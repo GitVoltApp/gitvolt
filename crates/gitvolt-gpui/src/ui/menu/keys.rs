@@ -105,6 +105,8 @@ pub(in crate::ui) fn on_key(k: &Keystroke, window: &mut Window, cx: &mut App) {
                 cx.refresh_windows();
             }
         }
+        // A held key's repeats pick nothing (`if (e.repeat) break`).
+        "enter" | "space" if crate::zoom::key_held() => {}
         "enter" | "space" => match rows.get(active) {
             Some(MenuRow::Submenu { .. }) => open_sub(depth, active, window, cx),
             Some(MenuRow::Action(_)) => match variant {

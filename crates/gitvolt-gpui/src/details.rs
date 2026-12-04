@@ -16,7 +16,7 @@ pub(crate) use rows::{
 pub(crate) use ruler::{FilesRuler, FilesRulerView, files_ruler};
 pub(crate) use view::{
     ListView, NARROW_TOOLBAR, PATH_TIP, SPLIT_DEFAULT, SplitDrag, TREE_TIP, details_panel, details_resizer, file_list,
-    path_tip, read_error, segment, segment_with_icon, segmented,
+    path_tip, read_error, segment, segment_with_icon, segmented, split_key,
 };
 
 pub(crate) const DETAILS_W: f32 = 400.;

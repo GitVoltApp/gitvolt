@@ -373,10 +373,14 @@ impl GitVolt {
         .detach();
     }
 
-    fn open_font_picker(&mut self, role: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens role's list, its search started with `seed` (a key typed on the button).
+    fn open_font_picker(&mut self, role: &'static str, seed: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.load_fonts(false, cx);
-        let query =
-            cx.new(|cx| TextInput::new(cx).placeholder("Search fonts").claim_arrows().claim_escape().enter_submits());
+        let query = cx.new(|cx| {
+            let mut i = TextInput::new(cx).placeholder("Search fonts").claim_arrows().claim_escape().enter_submits();
+            i.set_text(seed, cx);
+            i
+        });
         let sub = cx.subscribe(&query, move |this, input, e: &InputEvent, cx| match e {
             InputEvent::Changed => {
                 if let Some(p) = this.settings_ui.font_picker.as_mut() {
@@ -385,13 +389,13 @@ impl GitVolt {
                 let _ = input;
                 cx.notify();
             }
-            InputEvent::Arrow { down, .. } => this.font_step(*down, cx),
+            InputEvent::Arrow { down, .. } => this.font_step(if *down { 1 } else { -1 }, cx),
             InputEvent::Submit { .. } => this.font_pick_cursor(cx),
             InputEvent::Escape => this.font_close(cx),
             _ => {}
         });
         let list = self.settings_ui.fonts.clone().unwrap_or_default();
-        let items = items_for(self, role, false, "");
+        let items = items_for(self, role, false, seed);
         let value = self.settings[role].as_str().unwrap_or_default().to_string();
         let cursor = items.iter().position(|i| is_current(i, &value, &list)).unwrap_or(0);
         let return_to = window.focused(cx);
@@ -411,8 +415,10 @@ impl GitVolt {
     }
 
     fn font_close(&mut self, cx: &mut Context<Self>) {
+        // "Custom font list…" puts the keyboard in its box instead (`FontSetting.tsx`).
         if let Some(p) = self.settings_ui.font_picker.take()
             && let Some(back) = p.return_to
+            && self.settings_ui.font_custom_focus != Some(p.role)
         {
             self.focus_next_frame = Some(back);
         }
@@ -420,7 +426,8 @@ impl GitVolt {
         cx.notify();
     }
 
-    fn font_step(&mut self, down: bool, cx: &mut Context<Self>) {
+    /// ↑/↓ a row, Page Up/Down ten.
+    fn font_step(&mut self, by: isize, cx: &mut Context<Self>) {
         let Some(p) = self.settings_ui.font_picker.as_ref() else { return };
         let (role, all, q) = (p.role, p.all, p.query.read(cx).text().to_string());
         let items = items_for(self, role, all, &q);
@@ -428,7 +435,7 @@ impl GitVolt {
         if items.is_empty() {
             return;
         }
-        p.cursor = if down { (p.cursor + 1).min(items.len() - 1) } else { p.cursor.saturating_sub(1) };
+        p.cursor = p.cursor.saturating_add_signed(by).min(items.len() - 1);
         p.scroll.scroll_to_item(p.cursor, ScrollStrategy::Nearest);
         self.settings_ui.font_preview = match &items[self.settings_ui.font_picker.as_ref().map_or(0, |p| p.cursor)] {
             Item::Default => Some(String::new()),
@@ -451,6 +458,7 @@ impl GitVolt {
         match item {
             Item::Custom => {
                 self.settings_ui.font_asked.insert(role.to_string());
+                self.settings_ui.font_custom_focus = Some(role);
             }
             Item::Default => {
                 self.settings_ui.font_asked.remove(role);
@@ -487,9 +495,6 @@ pub(crate) fn font_control(
     let role = def.id;
     let value = this.settings[role].as_str().unwrap_or_default().to_string();
     let list = this.settings_ui.fonts.clone().unwrap_or_default();
-    if value.is_empty() {
-        this.settings_ui.font_asked.remove(role);
-    }
     let custom = this.settings_ui.font_asked.contains(role) || (!value.is_empty() && single_family(&value).is_none());
     let (_, default_name, _, placeholder) = role_of(role);
     let open = this.settings_ui.font_picker.as_ref().is_some_and(|p| p.role == role);
@@ -516,10 +521,37 @@ pub(crate) fn font_control(
     } else {
         stack_font(&shown.0, role_fallbacks(role, &this.base_font))
     };
+    // A Tab stop: Enter, Space, ↓ or ↑ opens it, and so does typing, the key starting the search.
+    let focus = this.settings_stop(&format!("input-{role}"), cx);
+    let focused = focus.is_focused(window);
+    let weak = cx.weak_entity();
     let button = crate::ui::anchor(
         format!("setting:{role}"),
         div()
             .id(ElementId::Name(format!("input-{role}").into()))
+            .role(Role::ComboBox)
+            .aria_label(def.label)
+            .track_focus(&focus)
+            .on_key_down(move |e: &KeyDownEvent, window, cx| {
+                let k = &e.keystroke;
+                if k.modifiers.control || k.modifiers.alt || k.modifiers.platform {
+                    return;
+                }
+                let typed = k.key_char.as_deref().filter(|c| c.chars().count() == 1 && *c != " ");
+                if !matches!(k.key.as_str(), "down" | "up" | "enter" | "space") && typed.is_none() {
+                    return;
+                }
+                cx.stop_propagation();
+                let seed = typed.unwrap_or_default().to_string();
+                weak.update(cx, |this, cx| this.open_font_picker(role, &seed, window, cx)).ok();
+            })
+            // ↑ and ↓ are the app's actions before they're keys.
+            .on_action(cx.listener(move |this, _: &crate::app::SelectNext, window, cx| {
+                this.open_font_picker(role, "", window, cx)
+            }))
+            .on_action(cx.listener(move |this, _: &crate::app::SelectPrevious, window, cx| {
+                this.open_font_picker(role, "", window, cx)
+            }))
             .flex()
             .flex_none()
             .w_full()
@@ -532,7 +564,7 @@ pub(crate) fn font_control(
             .text_color(theme::text_selected())
             .bg(theme::app_bg())
             .border_1()
-            .border_color(if open { theme::blue() } else { theme::section_border() })
+            .border_color(if open || focused { theme::blue() } else { theme::section_border() })
             .rounded(px(4.))
             .cursor_pointer()
             .hover(|d| d.bg(theme::hover_row()))
@@ -540,7 +572,7 @@ pub(crate) fn font_control(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.open_font_picker(role, window, cx);
+                    this.open_font_picker(role, "", window, cx);
                 }),
             )
             .child(
@@ -583,6 +615,11 @@ pub(crate) fn font_control(
             window,
             cx,
         );
+        if this.settings_ui.font_custom_focus == Some(role) {
+            this.settings_ui.font_custom_focus = None;
+            this.focus_next_frame = Some(input.read(cx).focus.clone());
+            cx.notify();
+        }
         col = col.child(input_box(ElementId::Name(key.into()), input, false, window, cx).w_full());
     }
     col.into_any_element()
@@ -900,6 +937,22 @@ pub(crate) fn font_picker_overlay(
         .rounded(px(6.))
         .shadow(crate::ui::shadow(theme::shadow_popup(), 8., 24.))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        // The search box lets Page Up/Down go on: ten rows.
+        .on_key_down({
+            let weak = weak.clone();
+            move |e: &KeyDownEvent, _, cx| {
+                let by = match e.keystroke.key.as_str() {
+                    "pagedown" => 10,
+                    "pageup" => -10,
+                    _ => return,
+                };
+                if e.keystroke.modifiers.modified() {
+                    return;
+                }
+                cx.stop_propagation();
+                weak.update(cx, |v, cx| v.font_step(by, cx)).ok();
+            }
+        })
         .child(
             div()
                 .flex()
@@ -971,7 +1024,58 @@ pub(crate) fn font_picker_overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::test_support::{focus_stop, open_on};
+    use gpui::{TestAppContext, VisualTestContext};
     use std::prelude::v1::test;
+
+    fn picker(window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext) -> Option<(usize, String)> {
+        window
+            .read_with(cx, |v, cx| {
+                v.settings_ui.font_picker.as_ref().map(|p| (p.cursor, p.query.read(cx).text().to_string()))
+            })
+            .unwrap()
+    }
+
+    #[gpui::test]
+    fn the_picker_button_opens_on_an_arrow_or_a_typed_letter(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = open_on("appearance", json!({}), json!({}), cx);
+        focus_stop(&window, "input-uiFontFamily", &mut cx);
+        cx.simulate_keystrokes("down");
+        assert!(picker(&window, &mut cx).is_some(), "↓ opens it");
+        cx.simulate_keystrokes("escape");
+        assert!(picker(&window, &mut cx).is_none());
+        focus_stop(&window, "input-uiFontFamily", &mut cx);
+        cx.simulate_keystrokes("j");
+        assert_eq!(picker(&window, &mut cx).map(|p| p.1).as_deref(), Some("j"), "the letter starts the search");
+    }
+
+    #[gpui::test]
+    fn page_down_and_up_go_ten_rows(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = open_on("appearance", json!({}), json!({}), cx);
+        let fonts: Vec<Value> = (0..30).map(|i| json!({ "name": format!("Family {i:02}") })).collect();
+        window.update(&mut cx, |v, _, _| v.settings_ui.fonts = Some(Rc::new(fonts))).unwrap();
+        focus_stop(&window, "input-uiFontFamily", &mut cx);
+        cx.simulate_keystrokes("down");
+        assert_eq!(picker(&window, &mut cx).map(|p| p.0), Some(0), "on Default, the font set");
+        cx.simulate_keystrokes("pagedown pagedown");
+        assert_eq!(picker(&window, &mut cx).map(|p| p.0), Some(20));
+        cx.simulate_keystrokes("pageup");
+        assert_eq!(picker(&window, &mut cx).map(|p| p.0), Some(10));
+    }
+
+    #[gpui::test]
+    fn custom_font_list_puts_the_keyboard_in_its_box(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = open_on("appearance", json!({}), json!({}), cx);
+        focus_stop(&window, "input-uiFontFamily", &mut cx);
+        cx.simulate_keystrokes("down pagedown");
+        assert_eq!(picker(&window, &mut cx).map(|p| p.0), Some(2), "on Custom font list…");
+        cx.simulate_keystrokes("enter");
+        assert!(picker(&window, &mut cx).is_none(), "picked");
+        assert!(window.read_with(&cx, |v, _| v.settings_ui.font_asked.contains("uiFontFamily")).unwrap());
+        cx.run_until_parked();
+        let input = crate::settings::test_support::field(&window, "uiFontFamily-custom", &mut cx);
+        assert!(window.update(&mut cx, |_, window, cx| input.read(cx).is_focused(window)).unwrap());
+    }
 
     #[test]
     fn a_pango_description_gives_its_family() {

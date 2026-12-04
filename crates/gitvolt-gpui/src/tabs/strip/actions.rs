@@ -364,9 +364,11 @@ impl GitVolt {
                 if on {
                     if this.strip_ui.drag.is_none() {
                         this.strip_ui.list = Some(id);
+                        this.strip_ui.list_keys = None;
                     }
                 } else {
                     this.strip_ui.list = None;
+                    this.strip_ui.list_keys = None;
                 }
                 cx.notify();
             })

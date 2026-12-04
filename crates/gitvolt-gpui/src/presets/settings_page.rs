@@ -1341,56 +1341,56 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
     });
     let (e2, copy, del_id, del_name, del_key) =
         (entry.clone(), p.clone(), pid.clone(), entry.name().to_string(), "bp-delete");
+    use crate::settings::frame::plain_action;
+    let duplicate =
+        plain_action(this, "bp-duplicate", "Duplicate", true, move |v, _, cx| v.preset_duplicate(&e2, cx), window, cx);
+    let copy_json = plain_action(
+        this,
+        "bp-copy",
+        "Copy as JSON",
+        true,
+        move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(preset_to_json(&copy)));
+            toast::show(format!("Copied {}", copy["name"].as_str().unwrap_or_default()), cx);
+        },
+        window,
+        cx,
+    );
+    let delete = (!read_only).then(|| {
+        let run = move |_: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>| {
+            let (weak, id) = (cx.weak_entity(), del_id.clone());
+            let req = arm::ArmRequest {
+                body: "Repositories on it go back to All.".into(),
+                ..arm::ArmRequest::danger(
+                    format!("Delete {del_name}"),
+                    format!("Delete {del_name}?"),
+                    format!("Delete {del_name}"),
+                )
+            };
+            arm::request(
+                req,
+                arm::Origin::control(del_key),
+                move |answer, _, cx| {
+                    if answer.ok {
+                        let id = id.clone();
+                        weak.update(cx, |v, cx| v.preset_delete(&id, cx)).ok();
+                    }
+                },
+                window,
+                cx,
+            );
+        };
+        plain_action(this, "bp-delete", "Delete preset", true, run, window, cx).text_color(theme::status_deleted())
+    });
     editor = editor.child(
         div()
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(crate::ui::anchor(
-                "bp-duplicate",
-                crate::settings::frame::plain_button("bp-duplicate", "Duplicate", true)
-                    .on_click(cx.listener(move |v, _, _, cx| v.preset_duplicate(&e2, cx))),
-            ))
-            .child(crate::ui::anchor(
-                "bp-copy",
-                crate::settings::frame::plain_button("bp-copy", "Copy as JSON", true).on_click(cx.listener(
-                    move |_, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(preset_to_json(&copy)));
-                        toast::show(format!("Copied {}", copy["name"].as_str().unwrap_or_default()), cx);
-                    },
-                )),
-            ))
+            .child(crate::ui::anchor("bp-duplicate", duplicate))
+            .child(crate::ui::anchor("bp-copy", copy_json))
             .child(div().flex_1())
-            .when(!read_only, |d| {
-                d.child(crate::ui::anchor(
-                    del_key,
-                    crate::settings::frame::plain_button("bp-delete", "Delete preset", true)
-                        .text_color(theme::status_deleted())
-                        .on_click(cx.listener(move |_, _, window, cx| {
-                            let (weak, id) = (cx.weak_entity(), del_id.clone());
-                            let req = arm::ArmRequest {
-                                body: "Repositories on it go back to All.".into(),
-                                ..arm::ArmRequest::danger(
-                                    format!("Delete {del_name}"),
-                                    format!("Delete {del_name}?"),
-                                    format!("Delete {del_name}"),
-                                )
-                            };
-                            arm::request(
-                                req,
-                                arm::Origin::control(del_key),
-                                move |answer, _, cx| {
-                                    if answer.ok {
-                                        let id = id.clone();
-                                        weak.update(cx, |v, cx| v.preset_delete(&id, cx)).ok();
-                                    }
-                                },
-                                window,
-                                cx,
-                            );
-                        })),
-                ))
-            }),
+            .when_some(delete, |d, del| d.child(crate::ui::anchor(del_key, del))),
     );
     let page = div()
         .flex()

@@ -993,7 +993,7 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
             .on_mouse_up(MouseButton::Left, cx.listener(|v, _, _, _| v.settings_ui.file_colours.drag = None)),
         );
     }
-    page = page.child(crate::ui::anchor("fc-new", div().id("fc-new").flex_none().w_auto().py(px(2.)).text_color(theme::link()).cursor_pointer().on_click(cx.listener(|v, _, _, cx| {
+    let new_scope = |v: &mut GitVolt, cx: &mut Context<GitVolt>| {
         let list = v.scopes();
         let tint = super::next_tint(&list);
         let taken: Vec<String> = list.iter().filter_map(|s| s["name"].as_str().map(str::to_string)).collect();
@@ -1002,7 +1002,24 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
         next.push(json!({ "id": id, "name": crate::settings::themes::unique_name("New scope", &taken), "tint": tint, "patterns": [], "startCollapsed": false }));
         v.settings_ui.file_colours.open = Some(id);
         v.set_scopes(next, cx);
-    })).child("+ New scope")));
+    };
+    let new_focus = this.settings_stop("fc-new", cx);
+    let weak = cx.weak_entity();
+    let new_link = div()
+        .id("fc-new")
+        .role(Role::Button)
+        .flex_none()
+        .w_auto()
+        .py(px(2.))
+        .text_color(theme::link())
+        .cursor_pointer()
+        .on_click(cx.listener(move |v, _, _, cx| new_scope(v, cx)))
+        .child("+ New scope");
+    let new_link = crate::ui::controls::tabbable_bare(new_link, &new_focus, move |_, cx| {
+        weak.update(cx, |v, cx| new_scope(v, cx)).ok();
+    });
+    page =
+        page.child(crate::ui::anchor("fc-new", crate::settings::frame::focus_ring(new_link, &new_focus, 2., window)));
     // Try a path.
     let weak = cx.weak_entity();
     let try_input = this.settings_field(

@@ -986,44 +986,69 @@ impl GitVolt {
         let chosen = Rc::new(std::cell::RefCell::new(g["color"].as_str().unwrap_or("gray").to_string()));
         let n = g["tabs"].as_array().map_or(0, Vec::len);
         let tabs = format!("{n} tab{}", if n == 1 { "" } else { "s" });
+        // The swatches and the rows are Tab stops, as the web's buttons: Enter or Space presses one.
+        let stops: Rc<Vec<FocusHandle>> =
+            Rc::new((0..GROUP_COLORS.len() + 4).map(|_| cx.focus_handle().tab_stop(true)).collect());
         let mut m = Modal::new(ID, move |window, cx| {
+            let keyed = |f: &FocusHandle| f.is_focused(window) && window.last_input_was_keyboard();
             let mut swatches = div().flex().gap(px(6.));
-            for c in GROUP_COLORS {
+            for (k, c) in GROUP_COLORS.into_iter().enumerate() {
                 let on = *chosen.borrow() == c;
                 let (w, i, ch) = (weak.clone(), id.clone(), chosen.clone());
+                let pick = Rc::new(move |_: &mut Window, cx: &mut App| {
+                    let i = i.clone();
+                    *ch.borrow_mut() = c.to_string();
+                    w.update(cx, |v, cx| {
+                        v.edit_groups(
+                            move |g| {
+                                if let Some(x) = g.iter_mut().find(|x| x["id"] == i.as_str()) {
+                                    x["color"] = json!(c);
+                                }
+                            },
+                            cx,
+                        )
+                    })
+                    .ok();
+                });
+                let p2 = pick.clone();
+                let swatch = div()
+                    .id(c)
+                    .role(Role::RadioButton)
+                    .aria_label(color_label(c))
+                    .relative()
+                    .size(px(18.))
+                    .rounded_full()
+                    .bg(theme::tag_group(c))
+                    .border_2()
+                    .border_color(if on { theme::text_selected() } else { transparent_black() })
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| pick(window, cx))
+                    // `:focus-visible`: 2 px, 3 px off it.
+                    .when(keyed(&stops[k]), |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(-5.))
+                                .left(px(-5.))
+                                .size(px(28.))
+                                .rounded_full()
+                                .border_2()
+                                .border_color(theme::focus_outline()),
+                        )
+                    });
                 swatches = swatches.child(crate::ui::tooltip::tip(
                     color_label(c),
                     crate::ui::anchor(
                         format!("tg-colour:{c}"),
-                        div()
-                            .id(c)
-                            .size(px(18.))
-                            .rounded_full()
-                            .bg(theme::tag_group(c))
-                            .border_2()
-                            .border_color(if on { theme::text_selected() } else { transparent_black() })
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| {
-                                let i = i.clone();
-                                *ch.borrow_mut() = c.to_string();
-                                w.update(cx, |v, cx| {
-                                    v.edit_groups(
-                                        move |g| {
-                                            if let Some(x) = g.iter_mut().find(|x| x["id"] == i.as_str()) {
-                                                x["color"] = json!(c);
-                                            }
-                                        },
-                                        cx,
-                                    )
-                                })
-                                .ok();
-                            }),
+                        crate::ui::controls::tabbable_bare(swatch, &stops[k], move |window, cx| p2(window, cx)),
                     ),
                 ));
             }
-            let row = |key: &'static str, ico: &'static str, label: &'static str| {
-                div()
+            let row = |n: usize, key: &'static str, ico: &'static str, label: &'static str, run: crate::ui::Action| {
+                let r2 = run.clone();
+                let el = div()
                     .id(key)
+                    .role(Role::Button)
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -1032,8 +1057,11 @@ impl GitVolt {
                     .rounded(px(4.))
                     .cursor_pointer()
                     .hover(|d| d.bg(theme::hover_row()))
+                    .when(keyed(&stops[GROUP_COLORS.len() + n]), |d| d.bg(theme::hover_row()))
+                    .on_click(move |_, window, cx| run(window, cx))
                     .child(icon(ico, 14., theme::text_secondary()))
-                    .child(label)
+                    .child(label);
+                crate::ui::controls::tabbable_bare(el, &stops[GROUP_COLORS.len() + n], move |window, cx| r2(window, cx))
             };
             let (w1, i1, w2, i2, w3, i3, w4, i4) = (
                 weak.clone(),
@@ -1047,6 +1075,41 @@ impl GitVolt {
             );
             let focused = view.read(cx).is_focused(window);
             let tabs = tabs.clone();
+            let new_tab: crate::ui::Action = Rc::new(move |window, cx| {
+                modal::close(ID, window, cx);
+                let i = i1.clone();
+                w1.update(cx, |v, cx| v.new_tab_in_group(&i, cx)).ok();
+            });
+            let save: crate::ui::Action = Rc::new(move |window, cx| {
+                modal::close(ID, window, cx);
+                let i = i2.clone();
+                w2.update(cx, |v, cx| v.save_and_close_group(&i, cx)).ok();
+            });
+            let ungroup: crate::ui::Action = Rc::new(move |window, cx| {
+                modal::close(ID, window, cx);
+                let i = i3.clone();
+                w3.update(cx, |v, cx| v.ungroup(&i, cx)).ok();
+            });
+            let delete: crate::ui::Action = Rc::new(move |window, cx| {
+                let (w, i) = (w4.clone(), i4.clone());
+                let req = arm::ArmRequest {
+                    body: format!("Closes the group's {tabs}.").into(),
+                    ..arm::ArmRequest::danger(format!("Click again to close {tabs}"), "Delete group?", "Delete group")
+                };
+                arm::request(
+                    req,
+                    arm::Origin::control("tg-delete"),
+                    move |answer, window, cx| {
+                        if answer.ok {
+                            modal::close(ID, window, cx);
+                            let i = i.clone();
+                            w.update(cx, |v, cx| v.close_group_tabs(&i, cx)).ok();
+                        }
+                    },
+                    window,
+                    cx,
+                );
+            });
             div()
                 .flex()
                 .flex_col()
@@ -1067,57 +1130,10 @@ impl GitVolt {
                         .child(view.clone()),
                 )
                 .child(swatches.mb(px(4.)))
-                .child(crate::ui::anchor(
-                    "tg-new-tab",
-                    row("tg-new-tab", "plus", "New tab in group").on_click(move |_, window, cx| {
-                        modal::close(ID, window, cx);
-                        let i = i1.clone();
-                        w1.update(cx, |v, cx| v.new_tab_in_group(&i, cx)).ok();
-                    }),
-                ))
-                .child(crate::ui::anchor(
-                    "tg-save",
-                    row("tg-save", "archive", "Save and close group").on_click(move |_, window, cx| {
-                        modal::close(ID, window, cx);
-                        let i = i2.clone();
-                        w2.update(cx, |v, cx| v.save_and_close_group(&i, cx)).ok();
-                    }),
-                ))
-                .child(crate::ui::anchor(
-                    "tg-ungroup",
-                    row("tg-ungroup", "ungroup", "Ungroup tabs").on_click(move |_, window, cx| {
-                        modal::close(ID, window, cx);
-                        let i = i3.clone();
-                        w3.update(cx, |v, cx| v.ungroup(&i, cx)).ok();
-                    }),
-                ))
-                .child(crate::ui::anchor(
-                    "tg-delete",
-                    row("tg-delete", "trash-2", "Delete group").on_click(move |_, window, cx| {
-                        let (w, i) = (w4.clone(), i4.clone());
-                        let req = arm::ArmRequest {
-                            body: format!("Closes the group's {tabs}.").into(),
-                            ..arm::ArmRequest::danger(
-                                format!("Click again to close {tabs}"),
-                                "Delete group?",
-                                "Delete group",
-                            )
-                        };
-                        arm::request(
-                            req,
-                            arm::Origin::control("tg-delete"),
-                            move |answer, window, cx| {
-                                if answer.ok {
-                                    modal::close(ID, window, cx);
-                                    let i = i.clone();
-                                    w.update(cx, |v, cx| v.close_group_tabs(&i, cx)).ok();
-                                }
-                            },
-                            window,
-                            cx,
-                        );
-                    }),
-                ))
+                .child(crate::ui::anchor("tg-new-tab", row(0, "tg-new-tab", "plus", "New tab in group", new_tab)))
+                .child(crate::ui::anchor("tg-save", row(1, "tg-save", "archive", "Save and close group", save)))
+                .child(crate::ui::anchor("tg-ungroup", row(2, "tg-ungroup", "ungroup", "Ungroup tabs", ungroup)))
+                .child(crate::ui::anchor("tg-delete", row(3, "tg-delete", "trash-2", "Delete group", delete)))
                 .into_any_element()
         })
         .anchored(bounds)
@@ -1205,6 +1221,37 @@ mod tests {
                 v.tab_remove_from_group(ids[1].clone(), cx);
                 assert_eq!(order(v), ["c", "a", "b"]);
                 assert_eq!(group_label(&v.groups()[0]), "Blue");
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn down_on_a_chip_opens_its_list_whose_keys_wrap_and_switch(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, window, cx| {
+                let ids = three_tabs(v, cx);
+                v.tab_new_group(ids[1].clone(), cx);
+                let g = v.groups()[0]["id"].as_str().unwrap().to_string();
+                v.tab_add_to_group(ids[2].clone(), g.clone(), cx);
+                v.active = 0;
+                v.strip_ui.keys = Some(format!("chip:{g}"));
+                assert!(v.strip_takes("down", window, cx));
+                assert_eq!(v.strip_ui.list.as_deref(), Some(g.as_str()));
+                assert_eq!(v.strip_ui.list_keys, Some(0), "on its first row");
+                v.strip_takes("up", window, cx);
+                assert_eq!(v.strip_ui.list_keys, Some(1), "wrapping");
+                v.strip_key(&Keystroke::parse("enter").unwrap(), window, cx);
+                assert_eq!(v.tabs[v.active].name.as_ref(), "c");
+                assert_eq!((v.strip_ui.list.is_none(), v.strip_ui.list_keys), (true, None));
+                // Esc goes back to the chip, the list closed.
+                v.strip_takes("down", window, cx);
+                assert!(v.strip_takes("escape", window, cx));
+                assert!(v.strip_ui.list.is_none());
+                assert_eq!(v.strip_ui.keys, Some(format!("chip:{g}")));
+                // A modified arrow moves among the stops, as a plain one.
+                assert!(v.strip_key(&Keystroke::parse("ctrl-right").unwrap(), window, cx));
+                assert_ne!(v.strip_ui.keys, Some(format!("chip:{g}")));
             })
             .unwrap();
     }

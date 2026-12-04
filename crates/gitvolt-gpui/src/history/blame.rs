@@ -187,7 +187,13 @@ fn group_span(diff: &DiffState, g: &BlameGroup) -> (f32, f32) {
 
 /// The gutter, left of the line numbers: per line group a colour bar, the avatar, the summary and the
 /// date, on the code's line box. It's reserved while `blame` loads.
-pub(super) fn blame_strip(h: &FileHistory, diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(super) fn blame_strip(
+    h: &FileHistory,
+    diff: &DiffState,
+    width: f32,
+    window: &Window,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
     let mut strip = div()
         .id("blame-strip")
         .relative()
@@ -216,10 +222,26 @@ pub(super) fn blame_strip(h: &FileHistory, diff: &DiffState, width: f32, cx: &mu
             let id: SharedString = format!("blame-{}", g.start).into();
             let tip_key = format!("blame:{}:{}", g.sha, g.start);
             let card = c.map(|c| (c.summary.clone(), c.author.clone(), c.time));
+            // A Tab stop: Enter or Space picks its commit, Alt+Enter in the graph; a press doesn't take the keyboard.
+            let focus = diff.stop(&format!("blame:{}", g.start), cx);
+            let keyed = focus.is_focused(window) && window.last_input_was_keyboard();
+            let s2 = sha.clone();
+            let weak = cx.weak_entity();
             strip = strip.child(
                 crate::ui::tooltip::Anchor::new(
                     div()
                         .id(id)
+                        .role(Role::Button)
+                        .track_focus(&focus)
+                        .on_key_down(move |e: &KeyDownEvent, _, cx| {
+                            let (m, k) = (&e.keystroke.modifiers, e.keystroke.key.as_str());
+                            if !m.control && !m.shift && !m.platform && (k == "enter" || (k == "space" && !m.alt)) {
+                                cx.stop_propagation();
+                                let (sha, alt) = (s2.clone(), m.alt);
+                                weak.update(cx, |this, cx| this.pick_blame(sha, alt, cx)).ok();
+                            }
+                        })
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .absolute()
                         .top(px(top - diff.scroll))
                         .left_0()
@@ -260,7 +282,19 @@ pub(super) fn blame_strip(h: &FileHistory, diff: &DiffState, width: f32, cx: &mu
                                 ),
                         )
                         // The separator is a line on top, so it doesn't push the row down.
-                        .child(div().absolute().top_0().left_0().right_0().h(px(1.)).bg(theme::section_border())),
+                        .child(div().absolute().top_0().left_0().right_0().h(px(1.)).bg(theme::section_border()))
+                        // `:focus-visible`: 1 px inside it.
+                        .when(keyed, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full()
+                                    .border_1()
+                                    .border_color(theme::focus_outline()),
+                            )
+                        }),
                 )
                 .card(tip_key, move |_, _| match &card {
                     Some((summary, author, time)) => blame_tip(summary, author, *time),

@@ -84,6 +84,8 @@ pub(crate) struct MarkdownField {
     pub(crate) input: Entity<TextInput>,
     preview: Entity<MdView>,
     preview_focus: FocusHandle,
+    /// Write's and Preview's tabs: Tab stops, as the web's buttons.
+    tab_focus: [FocusHandle; 2],
     pub(crate) mode: Mode,
     shown: String,
     label: SharedString,
@@ -130,6 +132,7 @@ impl MarkdownField {
             input,
             preview,
             preview_focus: cx.focus_handle(),
+            tab_focus: [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)],
             mode: Mode::Write,
             shown: String::new(),
             label: opts.label,
@@ -292,11 +295,23 @@ impl MarkdownField {
         id: &'static str,
         label: &'static str,
         mode: Mode,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let on = self.mode == mode;
+        let focus = &self.tab_focus[usize::from(mode == Mode::Preview)];
+        let keyed = focus.is_focused(window) && window.last_input_was_keyboard();
         div()
             .id(id)
+            .role(Role::Tab)
+            .relative()
+            .track_focus(focus)
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                if crate::ui::controls::is_press(e) {
+                    cx.stop_propagation();
+                    this.show(mode, window, cx);
+                }
+            }))
             .mb(px(-1.))
             .px(px(10.))
             .pt(px(4.))
@@ -317,6 +332,19 @@ impl MarkdownField {
             })
             .on_click(cx.listener(move |this, _, window, cx| this.show(mode, window, cx)))
             .child(label)
+            // `:focus-visible`: 1 px inside it.
+            .when(keyed, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .rounded_t(px(5.))
+                        .border_1()
+                        .border_color(theme::focus_outline()),
+                )
+            })
     }
 
     fn popup(&mut self, hits: &[Hit], trigger: &Trigger, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -527,12 +555,11 @@ impl Render for MarkdownField {
                     .justify_between()
                     .items_center()
                     .child(
-                        div().flex().gap(px(2.)).child(self.tab("md-write", "Write", Mode::Write, cx)).child(self.tab(
-                            "md-preview",
-                            "Preview",
-                            Mode::Preview,
-                            cx,
-                        )),
+                        div()
+                            .flex()
+                            .gap(px(2.))
+                            .child(self.tab("md-write", "Write", Mode::Write, window, cx))
+                            .child(self.tab("md-preview", "Preview", Mode::Preview, window, cx)),
                     )
                     .children(tool),
             )

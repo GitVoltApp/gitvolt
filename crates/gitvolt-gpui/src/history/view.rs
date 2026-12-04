@@ -153,7 +153,7 @@ fn view_switch(view: HistoryView, cx: &mut Context<GitVolt>) -> AnyElement {
     .into_any_element()
 }
 
-pub(crate) fn history_panel(tab: &Tab, width: f32, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+pub(crate) fn history_panel(tab: &Tab, width: f32, window: &Window, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
     let h = tab.history.as_ref()?;
     let diff = tab.diff.as_ref();
     let no_blame_why = h.no_blame_why(diff);
@@ -260,7 +260,7 @@ pub(crate) fn history_panel(tab: &Tab, width: f32, cx: &mut Context<GitVolt>) ->
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .when(margin > 0., |d| d.child(blame_strip(h, diff, margin, cx)))
+                .when(margin > 0., |d| d.child(blame_strip(h, diff, margin, window, cx)))
                 .child({
                     diff.has_keys.set(tab.keys == crate::app::KeyArea::Diff);
                     diff_body(diff, editor - margin, &tab.zoom_input, None, cx)

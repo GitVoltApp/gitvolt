@@ -29,7 +29,7 @@ mod strip;
 
 pub(crate) use caret::CaretMove;
 pub(crate) use data::{DiffData, Texts, ViewKind, load_saved_prefs};
-pub(crate) use mouse::word_at;
+pub(crate) use mouse::{text_menu_key, word_at};
 pub(crate) use paint::runs;
 use paint::text_area;
 pub(crate) use paint::{mono, num_w};

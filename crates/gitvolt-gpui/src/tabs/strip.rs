@@ -124,13 +124,15 @@ pub(crate) struct StripState {
     /// The tab being renamed, by its id, and its field.
     pub(crate) renaming: Option<(u32, Entity<TextInput>)>,
     /// The chip whose list of tabs shows.
-    list: Option<String>,
+    pub(super) list: Option<String>,
+    /// Its row with the keyboard, when ↓ on the chip opened it.
+    pub(super) list_keys: Option<usize>,
     list_gen: u64,
     revealed: Option<u32>,
     /// Each tab's width when last drawn whole, by its state id: a collapse slides it from there.
     widths: HashMap<String, f32>,
     /// The tab or chip with the keyboard, by its strip key (`tab:<state id>`, `chip:<group id>`).
-    keys: Option<String>,
+    pub(super) keys: Option<String>,
     /// The tab a middle press went down on, by its state id: its release there closes it (`auxclick`).
     pub(crate) middle: Option<String>,
 }

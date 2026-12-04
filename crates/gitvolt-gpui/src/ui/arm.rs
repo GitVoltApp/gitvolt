@@ -139,6 +139,8 @@ pub(crate) struct Armed {
     pub(crate) req: ArmRequest,
     pub(crate) origin: Origin,
     at: Instant,
+    /// What had the keyboard the first frame it was armed: the keyboard going elsewhere disarms it.
+    focus: Option<Option<FocusHandle>>,
     pub(crate) checked: bool,
     /// The overlay's box, while it's drawn.
     overlay: Option<Bounds<Pixels>>,
@@ -166,6 +168,17 @@ pub(crate) fn request(
     window: &mut Window,
     cx: &mut App,
 ) {
+    // The armed control again: its own Enter or Space (a click lands on the overlay), the second click once past the
+    // settle, else nothing (`setArmedIntercept`).
+    if let Origin::Control { key, .. } = &origin
+        && armed_control(cx).as_ref() == Some(key)
+    {
+        // After the control's own handler: what the confirm runs may update the view that handler is updating.
+        window.defer(cx, |window, cx| {
+            confirm_key(window, cx);
+        });
+        return;
+    }
     disarm(window, cx);
     // A control with an option has no room for it in place, and a missing one has no place at all.
     let usable = match &origin {
@@ -178,8 +191,15 @@ pub(crate) fn request(
         return;
     }
     let checked = req.option.as_ref().is_some_and(|o| o.checked);
-    Ui::get_mut(cx).arm.armed =
-        Some(Armed { req, origin, at: Instant::now(), checked, overlay: None, then: Some(Box::new(then)) });
+    Ui::get_mut(cx).arm.armed = Some(Armed {
+        req,
+        origin,
+        at: Instant::now(),
+        focus: None,
+        checked,
+        overlay: None,
+        then: Some(Box::new(then)),
+    });
     super::tooltip::hide(cx);
     cx.refresh_windows();
 }
@@ -317,6 +337,19 @@ pub(super) fn on_blur(window: &mut Window, cx: &mut App) {
             .ok();
     })
     .detach();
+}
+
+/// The keyboard moved elsewhere (Tab, a field taking it): what's armed in place disarms (`ArmLayer.tsx`'s focusin).
+pub(super) fn check_focus(window: &mut Window, cx: &mut App) {
+    let now = window.focused(cx);
+    let Some(a) = Ui::get_mut(cx).arm.armed.as_mut().filter(|a| matches!(a.origin, Origin::Control { .. })) else {
+        return;
+    };
+    match &a.focus {
+        None => a.focus = Some(now),
+        Some(had) if *had != now => window.defer(cx, disarm),
+        Some(_) => {}
+    }
 }
 
 /// The control went away: the thing it would act on changed.
@@ -504,6 +537,23 @@ mod tests {
         assert!(cx.update(|_, cx| is_armed(cx)), "still armed");
         cx.deactivate_window();
         cx.executor().advance_clock(super::super::menu::BLUR_SETTLE * 2);
+        cx.run_until_parked();
+        assert_eq!(*answers.borrow(), [false]);
+    }
+
+    #[gpui::test]
+    fn the_keyboard_moving_elsewhere_disarms(cx: &mut TestAppContext) {
+        let (mut cx, answers) = open(cx);
+        cx.simulate_click(point(px(10.), px(10.)), Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| is_armed(cx)), "a frame later, still armed");
+        let elsewhere = cx.update(|_, cx| cx.focus_handle());
+        cx.update(|window, cx| {
+            window.focus(&elsewhere, cx);
+            window.refresh();
+        });
         cx.run_until_parked();
         assert_eq!(*answers.borrow(), [false]);
     }

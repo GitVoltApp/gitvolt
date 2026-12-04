@@ -268,11 +268,12 @@ impl GitVolt {
         self.review_pick(tab, new_side, a, b, cx);
     }
 
-    /// F9, Shift+F9: between the threads and pending comments of the file; the card's first control takes the keyboard.
-    pub(crate) fn review_step(&mut self, next: bool, cx: &mut Context<Self>) {
+    /// F9, Shift+F9: between the threads and pending comments of the file, and the folded threads' icons, which take the
+    /// keyboard (`reviewZones.ts`'s `goTo`).
+    pub(crate) fn review_step(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.get_mut(self.active) else { return };
         let Some(d) = t.diff.as_mut() else { return };
-        let stops: Vec<(usize, String)> = d
+        let mut stops: Vec<(usize, String)> = d
             .rows
             .iter()
             .enumerate()
@@ -283,6 +284,12 @@ impl GitVolt {
                 _ => None,
             })
             .collect();
+        for &(new_side, line) in d.review.as_ref().map(|r| r.icons.keys()).into_iter().flatten() {
+            if let Some(row) = d.icon_row(new_side, line) {
+                stops.push((row, icon_key(new_side, line)));
+            }
+        }
+        stops.sort();
         if stops.is_empty() {
             return;
         }
@@ -297,7 +304,10 @@ impl GitVolt {
         };
         let (row, key) = stops[to].clone();
         d.center_on(row);
+        let icon = d.review.as_ref().and_then(|r| r.icons.keys().find(|(s, l)| icon_key(*s, *l) == key)).copied();
+        let focus = icon.map(|_| d.stop(&key, cx));
         t.forge.review_ui.stop = Some(key);
+        window.focus(focus.as_ref().unwrap_or(&self.focus), cx);
         cx.notify();
     }
 
@@ -436,6 +446,19 @@ impl GitVolt {
         self.review_pick(tab, new_side, a, b, cx);
     }
 
+    /// Esc in a drag from the "+": it ends without picking (`reviewGutter.ts`).
+    pub(crate) fn cancel_review_drag(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(t) = self.tabs.get_mut(self.active) else { return false };
+        if t.forge.review_ui.drag.take().is_none() {
+            return false;
+        }
+        if let Some(d) = t.diff.as_mut() {
+            d.review_drag = None;
+        }
+        cx.notify();
+        true
+    }
+
     /// The pointer moved with a press from the "+": the lines it's gone over; or it was let go anywhere.
     pub(crate) fn review_drag_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) -> bool {
         let Some(t) = self.tabs.get_mut(self.active) else { return false };
@@ -471,4 +494,9 @@ impl GitVolt {
         }
         cx.notify();
     }
+}
+
+/// A folded thread's icon as an F9 stop, and its key among the diff's stops.
+pub(crate) fn icon_key(new_side: bool, line: u32) -> String {
+    format!("icon:{new_side}:{line}")
 }

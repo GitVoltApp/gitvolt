@@ -50,8 +50,6 @@ ui/src/debug/RequestLogView.tsx: Show git command #
 ui/src/details/CoAuthors.tsx: Co-authors
 ui/src/details/HeadMessageEditor.tsx: Reword note
 ui/src/details/MultiSummary.tsx: Selected commits
-ui/src/details/SplitResizer.tsx: Resize commit details
-ui/src/details/WipSections.tsx: Resize unstaged and staged files
 ui/src/diff/DiffPanel.tsx: Close diff
 ui/src/diff/DiffPanel.tsx: Loading diff
 ui/src/diff/DiffPanel.tsx: Unsaved changes

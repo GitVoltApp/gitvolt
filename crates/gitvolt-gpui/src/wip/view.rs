@@ -615,6 +615,17 @@ fn section_view(
     Some(el.into_any_element())
 }
 
+impl GitVolt {
+    /// A key on the Unstaged/Staged split (`SplitResizer`, `WIP_PANEL.step`). Whether it took it.
+    fn wip_split_key(&mut self, k: &Keystroke, shown: f32, bounds: (f32, f32), cx: &mut Context<Self>) -> bool {
+        let Some(r) = crate::details::split_key(shown, bounds, 0.05, SPLIT_DEFAULT, k) else { return false };
+        self.wip_ratio = r;
+        self.save_layout();
+        cx.notify();
+        true
+    }
+}
+
 /// `wipSplitBounds`.
 pub(crate) fn split_bounds(height: f32) -> (f32, f32) {
     if height <= 0. {
@@ -904,20 +915,38 @@ pub(crate) fn wip_panel(
         None,
         cx,
     );
+    let split_focus = v.edge_focus[4].clone();
+    let keyed = split_focus.is_focused(window) && window.last_input_was_keyboard();
     let resizer = both.then(|| {
         crate::ui::tooltip::resize_tip(
             div()
                 .id("wip-split-resizer")
+                .role(Role::Splitter)
+                .aria_label("Resize unstaged and staged files")
                 .relative()
                 .flex_none()
                 .h(px(5.))
                 .my(px(-2.))
                 .cursor(CursorStyle::ResizeUpDown)
                 .group("wip-split-resizer")
+                .track_focus(&split_focus)
+                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                    if this.wip_split_key(&e.keystroke, shown, (lo, hi), cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                // ↑ and ↓ are the app's actions before they're keys.
+                .on_action(cx.listener(move |this, _: &crate::app::SelectNext, _, cx| {
+                    this.wip_split_key(&Keystroke::parse("down").expect("a key"), shown, (lo, hi), cx);
+                }))
+                .on_action(cx.listener(move |this, _: &crate::app::SelectPrevious, _, cx| {
+                    this.wip_split_key(&Keystroke::parse("up").expect("a key"), shown, (lo, hi), cx);
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
+                        window.focus(&this.edge_focus[4], cx);
                         if e.click_count == 2 {
                             this.wip_ratio = SPLIT_DEFAULT;
                             this.save_layout();
@@ -935,6 +964,7 @@ pub(crate) fn wip_panel(
                         .top(px(2.))
                         .h(px(1.))
                         .bg(theme::section_border())
+                        .when(keyed, |d| d.top(px(1.)).h(px(3.)).bg(theme::blue()))
                         .group_hover("wip-split-resizer", |d| d.top(px(1.)).h(px(3.)).bg(theme::blue())),
                 ),
         )

@@ -412,8 +412,8 @@ pub(crate) fn tabbable_bare(
     el.track_focus(focus).on_key_down(move |e: &KeyDownEvent, window, cx| {
         if is_press(e) {
             cx.stop_propagation();
-            // A button's Space acts on its release, once; Enter repeats, as a browser's.
-            if !(e.is_held && e.keystroke.key == "space") {
+            // A button's Space acts on its release, once; Enter repeats, as a browser's, but never onto an armed control.
+            if !(e.is_held && (e.keystroke.key == "space" || super::arm::is_armed(cx))) {
                 run(window, cx);
             }
         }

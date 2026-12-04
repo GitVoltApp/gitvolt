@@ -342,6 +342,21 @@ pub(super) fn thread_card(
         .into_any_element()
 }
 
+impl DiffState {
+    /// The row a folded thread's icon sits at: its line's.
+    pub(crate) fn icon_row(&self, new_side: bool, line: u32) -> Option<usize> {
+        self.rows.iter().position(|r| {
+            !matches!(r.kind, RowKind::Hidden { .. } | RowKind::Zone { .. })
+                && if new_side { r.new == Some(line - 1) } else { r.old == Some(line - 1) }
+        })
+    }
+
+    /// Whether F9 has somewhere to go: a card, or a folded thread's icon.
+    pub(crate) fn review_stops(&self) -> bool {
+        !self.zones.is_empty() || self.review.as_ref().is_some_and(|r| !r.icons.is_empty())
+    }
+}
+
 /// The zones' elements, the "+" and the folded threads' icons, over the rows.
 pub(crate) fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
     let mut out = Vec::new();
@@ -408,11 +423,7 @@ pub(crate) fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyEl
     let (x_old, x_new) = diff.glyph_columns();
     // Folded threads: their first author's avatar at the line, a check on a resolved one, a count when several fold there.
     for ((new_side, line), threads) in &review.icons {
-        let row = diff.rows.iter().position(|r| {
-            !matches!(r.kind, RowKind::Hidden { .. } | RowKind::Zone { .. })
-                && if *new_side { r.new == Some(line - 1) } else { r.old == Some(line - 1) }
-        });
-        let Some(row) = row else { continue };
+        let Some(row) = diff.icon_row(*new_side, *line) else { continue };
         let Some(top) = diff.layout.offsets.get(row).map(|t| t - scroll) else { continue };
         if top < -30. || top > height {
             continue;
@@ -435,71 +446,101 @@ pub(crate) fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyEl
         let ids: Vec<String> = threads.iter().map(|t| t.id.clone()).collect();
         let x = if *new_side { x_new } else { x_old };
         let size = (crate::metrics::line_h() - 2.).max(12.);
+        // A keyboard stop (F9 reaches it): Enter or Space unfolds, Esc goes back to the lines (`newIcon`).
+        let focus = diff.stop(&super::actions::icon_key(*new_side, *line), cx);
+        let unfold = {
+            let (ids, weak) = (ids.clone(), cx.weak_entity());
+            move |window: &mut Window, cx: &mut App| {
+                weak.update(cx, |v, cx| {
+                    if let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) {
+                        for id in &ids {
+                            t.forge.review_ui.folds.insert(id.clone(), true);
+                        }
+                    }
+                    // The icon goes: the lines have the keyboard.
+                    window.focus(&v.focus, cx);
+                    cx.notify();
+                })
+                .ok();
+            }
+        };
         out.push(
             tip(
                 text,
                 crate::ui::anchor(
                     format!("rv-icon:{new_side}:{line}"),
-                    div()
-                        .id(ElementId::Name(format!("rv-icon:{new_side}:{line}").into()))
-                        .absolute()
-                        .left(px(x))
-                        .top(px(top + 1.))
-                        .cursor_pointer()
-                        .on_hover({
-                            let at = (*new_side, *line);
-                            cx.listener(move |v, on: &bool, _, cx| {
-                                v.with_diff(cx, |d| d.review_icon_hover = on.then_some(at))
-                            })
-                        })
-                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        })
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            if let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) {
-                                for id in &ids {
-                                    t.forge.review_ui.folds.insert(id.clone(), true);
+                    crate::ui::controls::tabbable(
+                        div()
+                            .id(ElementId::Name(format!("rv-icon:{new_side}:{line}").into()))
+                            .role(Role::Button)
+                            .on_action(cx.listener(|v, _: &crate::app::ClearSelection, window, cx| {
+                                window.focus(&v.focus, cx);
+                                if let Some(t) = v.tabs.get_mut(v.active) {
+                                    t.keys = crate::app::KeyArea::Diff;
                                 }
-                            }
-                            cx.notify();
-                        }))
-                        .child(forge_avatar(&first.author, size))
-                        .when(d.resolved, |e| {
-                            e.child(
-                                div()
-                                    .absolute()
-                                    .right(px(-2.))
-                                    .bottom(px(-1.))
-                                    .flex()
-                                    .size(px(10.))
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .bg(theme::green())
-                                    .child(icon("check", 7., theme::text_on_accent())),
-                            )
-                        })
-                        .when(threads.len() > 1, |e| {
-                            e.child(
-                                div()
-                                    .absolute()
-                                    .right(px(-3.))
-                                    .top(px(-2.))
-                                    .flex()
-                                    .min_w(px(11.))
-                                    .h(px(11.))
-                                    .px(px(2.))
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(6.))
-                                    .bg(theme::blue())
-                                    .text_size(px(8.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme::text_on_accent())
-                                    .child(threads.len().to_string()),
-                            )
-                        }),
+                                cx.notify();
+                            }))
+                            .absolute()
+                            .left(px(x))
+                            .top(px(top + 1.))
+                            .cursor_pointer()
+                            .on_hover({
+                                let at = (*new_side, *line);
+                                cx.listener(move |v, on: &bool, _, cx| {
+                                    v.with_diff(cx, |d| d.review_icon_hover = on.then_some(at))
+                                })
+                            })
+                            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            })
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                if let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) {
+                                    for id in &ids {
+                                        t.forge.review_ui.folds.insert(id.clone(), true);
+                                    }
+                                }
+                                cx.notify();
+                            }))
+                            .child(forge_avatar(&first.author, size))
+                            .when(d.resolved, |e| {
+                                e.child(
+                                    div()
+                                        .absolute()
+                                        .right(px(-2.))
+                                        .bottom(px(-1.))
+                                        .flex()
+                                        .size(px(10.))
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded_full()
+                                        .bg(theme::green())
+                                        .child(icon("check", 7., theme::text_on_accent())),
+                                )
+                            })
+                            .when(threads.len() > 1, |e| {
+                                e.child(
+                                    div()
+                                        .absolute()
+                                        .right(px(-3.))
+                                        .top(px(-2.))
+                                        .flex()
+                                        .min_w(px(11.))
+                                        .h(px(11.))
+                                        .px(px(2.))
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(6.))
+                                        .bg(theme::blue())
+                                        .text_size(px(8.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(theme::text_on_accent())
+                                        .child(threads.len().to_string()),
+                                )
+                            }),
+                        &focus,
+                        unfold,
+                    ),
                 ),
             )
             .placement(Placement::Right)

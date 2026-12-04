@@ -270,6 +270,54 @@ pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut
 pub(super) fn on_text_menu(this: &mut GitVolt, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<GitVolt>) {
     let Some(diff) = this.tabs.get_mut(this.active).and_then(|t| t.diff.as_mut()) else { return };
     let Some((at, old_side)) = pos_at(diff, e.position, window) else { return };
+    open_text_menu(this, at, old_side, e.position, window, cx);
+}
+
+/// Where the caret is drawn: its text position, its side, and the point under it (the line's bottom at its x).
+fn caret_point(diff: &DiffState, window: &Window) -> Option<(TextPos, bool, Point<Pixels>)> {
+    let sel = diff.selection?;
+    let at = sel.head;
+    let (data, b) = (diff.data.as_ref()?, diff.body.get());
+    let r = diff.rows.get(at.row)?;
+    let split = diff.split();
+    let old_side = if split { sel.old_side } else { r.new.is_none() };
+    let gutter = if split && !old_side { b.size.width / 2. + px(num_w() + SIGN_W) } else { px(diff.gutter()) };
+    let top = *diff.layout.offsets.get(at.row)? - diff.scroll;
+    let (mut x, mut part) = (px(0.), 0);
+    if let Some(line) = row_line(data, r, split, old_side) {
+        let n = if old_side { r.old } else { r.new }.or(r.old).unwrap_or(0);
+        let breaks = diff.layout.breaks(old_side, n);
+        let text = line.text.as_ref();
+        part = breaks.iter().take_while(|b| **b as usize <= at.byte).count();
+        let from = if part == 0 { 0 } else { breaks[part - 1] as usize };
+        let to = breaks.get(part).map_or(text.len(), |b| *b as usize);
+        let shaped = shape_part(text, from, to, &[], &mono(), window);
+        x = shaped.x_for_index(at.byte.clamp(from, to) - from);
+    }
+    let y = top + (part as f32 + 1.) * crate::metrics::line_h();
+    Some((at, old_side, point(b.origin.x + gutter + x - px(diff.hscroll), b.origin.y + px(y))))
+}
+
+/// Shift+F10 or the menu key in the text: its menu, at the caret (`hostBase.ts`'s `addCommand`).
+pub(crate) fn text_menu_key(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> bool {
+    if !this.diff_text_keys() {
+        return false;
+    }
+    let Some(diff) = this.tabs.get(this.active).and_then(|t| t.diff.as_ref()) else { return false };
+    let Some((at, old_side, p)) = caret_point(diff, window) else { return false };
+    open_text_menu(this, at, old_side, p, window, cx);
+    true
+}
+
+fn open_text_menu(
+    this: &mut GitVolt,
+    at: TextPos,
+    old_side: bool,
+    position: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut Context<GitVolt>,
+) {
+    let Some(diff) = this.tabs.get_mut(this.active).and_then(|t| t.diff.as_mut()) else { return };
     let line_of = |row: usize, diff: &DiffState| diff.rows.get(row).and_then(|r| r.new.or(r.old)).map_or(1, |n| n + 1);
     let (from, to) = match diff.selection.map(|s| s.range()) {
         Some((a, b)) if a != b && a.row <= at.row && at.row <= b.row => (line_of(a.row, diff), line_of(b.row, diff)),
@@ -283,7 +331,7 @@ pub(super) fn on_text_menu(this: &mut GitVolt, e: &MouseDownEvent, window: &mut 
     let staging = this.staging_menu_rows(at.row, old_side, &weak);
     let rows =
         crate::ui::menu::grouped(vec![staging, this.diff_text_rows(&file, text, (from.min(to), from.max(to)), &weak)]);
-    crate::ui::menu::open_context(rows, e.position, window, cx);
+    crate::ui::menu::open_context(rows, position, window, cx);
 }
 
 pub(super) fn on_mouse_move(this: &mut GitVolt, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<GitVolt>) {

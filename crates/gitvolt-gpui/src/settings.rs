@@ -32,6 +32,8 @@ struct Field {
     cancel: Option<Cancel>,
     /// A form's box: only Enter commits, not leaving it.
     enter_only: bool,
+    /// Its setting was restored: it shows the value at the next frame, focused or not.
+    restored: bool,
 }
 
 /// `useSettingsUi`, with what each page keeps while it's on screen.
@@ -79,6 +81,8 @@ pub(crate) struct SettingsUi {
     item_stops: HashMap<String, FocusHandle>,
     font_draft: HashMap<String, String>,
     font_asked: HashSet<String>,
+    /// "Custom font list…" was picked: its box takes the keyboard once it's drawn.
+    font_custom_focus: Option<&'static str>,
     /// Editor pickers' custom command: what's being typed, its error.
     editor_custom: HashMap<String, (bool, Option<String>)>,
     editor_seq: u64,
@@ -127,6 +131,7 @@ impl Default for SettingsUi {
             item_stops: HashMap::new(),
             font_draft: HashMap::new(),
             font_asked: HashSet::new(),
+            font_custom_focus: None,
             editor_custom: HashMap::new(),
             editor_seq: 0,
             identity: None,
@@ -321,6 +326,7 @@ impl GitVolt {
                     shown: value.to_string(),
                     cancel: None,
                     enter_only: false,
+                    restored: false,
                 },
             );
         }
@@ -328,7 +334,8 @@ impl GitVolt {
         f.commit = commit;
         f.draft = draft;
         let input = f.input.clone();
-        if f.shown != value && !input.read(cx).is_focused(window) {
+        if f.shown != value && (f.restored || !input.read(cx).is_focused(window)) {
+            f.restored = false;
             f.shown = value.to_string();
             input.update(cx, |i, cx| i.set_text(value, cx));
         }

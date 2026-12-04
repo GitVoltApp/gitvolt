@@ -1,6 +1,6 @@
 //! The registry (`registry.ts`) and the pages' settings (`pages/*.tsx`, and each feature's own).
 
-use super::frame::{self, bound, input_box, plain_button, set_bound};
+use super::frame::{self, bound, input_box, plain_action, set_bound};
 use crate::app::GitVolt;
 use crate::theme;
 use crate::ui::arm;
@@ -1037,44 +1037,53 @@ fn title_bar_control(
     div().flex().flex_none().flex_col().items_end().gap(px(10.)).child(group).child(line).into_any_element()
 }
 
-fn manage_accounts(_: &mut GitVolt, _: &'static Def, _: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
+fn manage_accounts(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
+    let run = |this: &mut GitVolt, _: &mut Window, cx: &mut Context<GitVolt>| {
+        this.settings_ui.page = "accounts".to_string();
+        cx.notify();
+    };
     crate::ui::anchor(
         "setting:forgeAccounts",
-        plain_button("input-forgeAccounts", "Manage accounts", true).on_click(cx.listener(|this, _, _, cx| {
-            this.settings_ui.page = "accounts".to_string();
-            cx.notify();
-        })),
+        plain_action(this, "input-forgeAccounts", "Manage accounts", true, run, window, cx),
     )
     .into_any_element()
 }
 
-fn open_logs(_: &mut GitVolt, _: &'static Def, _: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
+fn open_logs(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
     crate::ui::anchor(
         "setting:openLogs",
-        plain_button("input-openLogs", "Open logs folder", true)
-            .on_click(cx.listener(|this, _, _, cx| this.open_logs_folder(cx))),
+        plain_action(
+            this,
+            "input-openLogs",
+            "Open logs folder",
+            true,
+            |this, _, cx| this.open_logs_folder(cx),
+            window,
+            cx,
+        ),
     )
     .into_any_element()
 }
 
-fn reset_all(_: &mut GitVolt, _: &'static Def, _: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
+fn reset_all(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
+    let run = |_: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>| {
+        let weak = cx.weak_entity();
+        let req = arm::ArmRequest { body: "Every setting in the GitVolt group goes back to its default. Profile and repository settings, custom themes, branch presets and file colours stay.".into(), ..arm::ArmRequest::danger("Click again to reset every GitVolt setting", "Reset GitVolt settings?", "Reset") };
+        arm::request(
+            req,
+            arm::Origin::control("setting:resetAll"),
+            move |answer, _, cx| {
+                if answer.ok {
+                    weak.update(cx, frame::reset_app_settings).ok();
+                }
+            },
+            window,
+            cx,
+        );
+    };
     crate::ui::anchor(
         "setting:resetAll",
-        plain_button("input-resetAll", "Reset all settings…", true).on_click(cx.listener(|_, _, window, cx| {
-            let weak = cx.weak_entity();
-            let req = arm::ArmRequest { body: "Every setting in the GitVolt group goes back to its default. Profile and repository settings, custom themes, branch presets and file colours stay.".into(), ..arm::ArmRequest::danger("Click again to reset every GitVolt setting", "Reset GitVolt settings?", "Reset") };
-            arm::request(
-                req,
-                arm::Origin::control("setting:resetAll"),
-                move |answer, _, cx| {
-                    if answer.ok {
-                        weak.update(cx, frame::reset_app_settings).ok();
-                    }
-                },
-                window,
-                cx,
-            );
-        })),
+        plain_action(this, "input-resetAll", "Reset all settings…", true, run, window, cx),
     )
     .into_any_element()
 }
@@ -1170,17 +1179,25 @@ fn repos_folder(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &m
         .child(input_box("input-reposFolder", input, false, window, cx))
         .child(crate::ui::anchor(
             "setting:reposFolder:choose",
-            plain_button("reposFolder-choose", "Choose…", true).on_click(cx.listener(move |this, _, _, cx| {
-                this.pick_folder(
-                    start.clone(),
-                    |v, dir, cx| {
-                        if let Some(dir) = dir {
-                            v.update_profile(move |p| p["reposFolder"] = json!(dir), cx);
-                        }
-                    },
-                    cx,
-                );
-            })),
+            plain_action(
+                this,
+                "reposFolder-choose",
+                "Choose…",
+                true,
+                move |this, _, cx| {
+                    this.pick_folder(
+                        start.clone(),
+                        |v, dir, cx| {
+                            if let Some(dir) = dir {
+                                v.update_profile(move |p| p["reposFolder"] = json!(dir), cx);
+                            }
+                        },
+                        cx,
+                    );
+                },
+                window,
+                cx,
+            ),
         ))
         .into_any_element()
 }
@@ -1367,8 +1384,7 @@ fn host_rows(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &mut 
             )))
             .child(crate::ui::anchor(
                 "setting:host-add",
-                plain_button("host-add-button", "Add", enabled)
-                    .when(enabled, |d| d.on_click(cx.listener(|this, _, _, cx| this.add_host(cx)))),
+                plain_action(this, "host-add-button", "Add", enabled, |this, _, cx| this.add_host(cx), window, cx),
             )),
     )
     .into_any_element()
@@ -1575,19 +1591,16 @@ pub(crate) fn on_its_page(this: &GitVolt, def: &Def) -> bool {
         || crate::forge::accounts::forge_account_shown(this.repo_accounts_seen(), bound(this, &def.binding).as_str())
 }
 
-fn gitflow_control(this: &mut GitVolt, _: &'static Def, _: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
+fn gitflow_control(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
     let has = this.tabs.get(this.active).is_some_and(|t| t.flow().is_some());
-    crate::ui::anchor(
-        "setting:gitflow",
-        plain_button("input-gitflow", if has { "Git flow settings…" } else { "Set up git flow…" }, true).on_click(
-            cx.listener(move |this, _, window, cx| {
-                this.close_settings(window, cx);
-                let id = if has { "gitflow.settings" } else { "gitflow.init" };
-                crate::commands::invoke(id, this, window, cx);
-            }),
-        ),
-    )
-    .into_any_element()
+    let label = if has { "Git flow settings…" } else { "Set up git flow…" };
+    let run = move |this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>| {
+        this.close_settings(window, cx);
+        let id = if has { "gitflow.settings" } else { "gitflow.init" };
+        crate::commands::invoke(id, this, window, cx);
+    };
+    crate::ui::anchor("setting:gitflow", plain_action(this, "input-gitflow", label, true, run, window, cx))
+        .into_any_element()
 }
 
 #[cfg(test)]

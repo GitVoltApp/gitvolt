@@ -790,9 +790,16 @@ fn editing_strip(this: &mut GitVolt, window: &Window, cx: &mut Context<GitVolt>)
                             arm::request(
                                 req,
                                 arm::Origin::control("theme-delete"),
-                                move |answer, _, cx| {
+                                move |answer, window, cx| {
                                     if answer.ok {
-                                        weak.update(cx, |v, cx| v.delete_theme(&id, cx)).ok();
+                                        // The keyboard goes to the theme now selected (`EditingStrip.tsx`).
+                                        weak.update(cx, |v, cx| {
+                                            v.delete_theme(&id, cx);
+                                            v.settings_ui.card_cursor = None;
+                                            let cards = v.settings_stop("theme-cards", cx);
+                                            window.focus(&cards, cx);
+                                        })
+                                        .ok();
                                     }
                                 },
                                 window,

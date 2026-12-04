@@ -750,10 +750,21 @@ pub(crate) fn ruler_marks(d: &TableDiff) -> Vec<RulerMark> {
         .collect()
 }
 
+impl DiffState {
+    /// Whether the table has the keyboard.
+    pub(crate) fn table_focused(&self, window: &Window) -> bool {
+        self.table_view.focus.borrow().as_ref().is_some_and(|f| f.is_focused(window))
+    }
+}
+
 /// The table's scroll and its last step, kept with the diff (`DiffState::table_view`).
 #[derive(Default)]
 pub(crate) struct TableView {
     scroll: UniformListScrollHandle,
+    /// Its scroll across.
+    across: ScrollHandle,
+    /// A Tab stop (`role="table" tabIndex={0}`): the arrows, Page Up/Down, Space and Home/End scroll it.
+    focus: RefCell<Option<FocusHandle>>,
     /// The change the last step went to, where that left the view and how many there were: the next goes on from there
     /// while the view hasn't moved (`stepTarget`'s `current`).
     stepped: Cell<Option<(usize, f32, usize)>>,
@@ -1016,8 +1027,37 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
     .flex_1()
     .min_h_0()
     .w(px(row_w));
+    let focus = view.focus.borrow_mut().get_or_insert_with(|| cx.focus_handle().tab_stop(true)).clone();
+    let (down, across) = (view.scroll.0.borrow().base_handle.clone(), view.across.clone());
+    // ↑, ↓ and the Page keys are the app's actions before they're keys.
+    let by_action = |key: &'static str| {
+        let down = down.clone();
+        move |_: &dyn std::any::Any, window: &mut Window, _: &mut App| {
+            crate::ui::scroll_by_key(&down, &Keystroke::parse(key).expect("a key"));
+            window.refresh();
+        }
+    };
+    let (next, prev, page_down, page_up) =
+        (by_action("down"), by_action("up"), by_action("pagedown"), by_action("pageup"));
     let grid = div()
         .id("table-view")
+        .role(Role::Table)
+        .track_focus(&focus)
+        .on_key_down(move |e: &KeyDownEvent, window, cx| {
+            // ← at its left edge goes on: back to the file list (`DiffPanel.tsx`).
+            if e.keystroke.key == "left" && across.offset().x >= px(0.) {
+                return;
+            }
+            if crate::ui::scroll_by_key(&down, &e.keystroke) || crate::ui::scroll_across_by_key(&across, &e.keystroke) {
+                cx.stop_propagation();
+                window.refresh();
+            }
+        })
+        .on_action(move |a: &crate::app::SelectNext, window, cx| next(a, window, cx))
+        .on_action(move |a: &crate::app::SelectPrevious, window, cx| prev(a, window, cx))
+        .on_action(move |a: &crate::app::PageDown, window, cx| page_down(a, window, cx))
+        .on_action(move |a: &crate::app::PageUp, window, cx| page_up(a, window, cx))
+        .track_scroll(&view.across)
         .flex()
         .flex_1()
         .min_w_0()

@@ -228,6 +228,44 @@ pub(crate) fn outline() -> Div {
     div().absolute().top_0().left_0().size_full().border_1().border_color(crate::theme::blue())
 }
 
+/// ↑/↓, Page Up/Down, Space and Home/End scroll a focused box, as a browser's. Whether the key was one of them.
+pub(crate) fn scroll_by_key(scroll: &ScrollHandle, k: &Keystroke) -> bool {
+    let m = &k.modifiers;
+    if m.control || m.alt || m.platform {
+        return false;
+    }
+    let (y, max, page) = (scroll.offset().y, scroll.max_offset().y, scroll.bounds().size.height);
+    let page = (page * 0.875).max(px(40.));
+    let to = match k.key.as_str() {
+        "up" if !m.shift => y + px(40.),
+        "down" if !m.shift => y - px(40.),
+        "pageup" => y + page,
+        "space" if m.shift => y + page,
+        "pagedown" | "space" => y - page,
+        "home" => px(0.),
+        "end" => -max,
+        _ => return false,
+    };
+    scroll.set_offset(point(scroll.offset().x, to.clamp(-max, px(0.))));
+    true
+}
+
+/// ←/→ scroll a focused box across, as a browser's. Whether the key was one of them.
+pub(crate) fn scroll_across_by_key(scroll: &ScrollHandle, k: &Keystroke) -> bool {
+    let m = &k.modifiers;
+    if m.modified() {
+        return false;
+    }
+    let (x, max) = (scroll.offset().x, scroll.max_offset().x);
+    let to = match k.key.as_str() {
+        "left" => x + px(40.),
+        "right" => x - px(40.),
+        _ => return false,
+    };
+    scroll.set_offset(point(to.clamp(-max, px(0.)), scroll.offset().y));
+    true
+}
+
 /// A box shadow: `0 y blur color`.
 pub(crate) fn shadow(color: Hsla, y: f32, blur: f32) -> Vec<BoxShadow> {
     vec![BoxShadow { color, offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(0.), inset: false }]
@@ -285,6 +323,7 @@ pub(crate) fn begin_frame(window: &mut Window, cx: &mut App) {
     }
     ui.last_anchors = std::mem::take(&mut ui.anchors);
     arm::check_anchor(window, cx);
+    arm::check_focus(window, cx);
     tooltip::check_anchor(cx);
     watch_window(window, cx);
 }

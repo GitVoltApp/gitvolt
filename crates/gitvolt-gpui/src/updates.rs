@@ -700,7 +700,7 @@ impl GitVolt {
                 .track_scroll(&notes_scroll)
                 .track_focus(&stops[NOTES])
                 .on_key_down(move |e: &KeyDownEvent, _, cx| {
-                    if scroll_by_key(&keys_scroll, &e.keystroke) {
+                    if crate::ui::scroll_by_key(&keys_scroll, &e.keystroke) {
                         cx.stop_propagation();
                         cx.refresh_windows();
                     }
@@ -774,28 +774,6 @@ const INSTALL: usize = 6;
 const LINK: usize = 7;
 const CLOSE: usize = 8;
 const STOPS: usize = 9;
-
-/// ↑/↓, Page Up/Down, Space and Home/End scroll a focused box, as a browser's. Whether the key was one of them.
-fn scroll_by_key(scroll: &ScrollHandle, k: &Keystroke) -> bool {
-    let m = &k.modifiers;
-    if m.control || m.alt || m.platform {
-        return false;
-    }
-    let (y, max, page) = (scroll.offset().y, scroll.max_offset().y, scroll.bounds().size.height);
-    let page = (page * 0.875).max(px(40.));
-    let to = match k.key.as_str() {
-        "up" if !m.shift => y + px(40.),
-        "down" if !m.shift => y - px(40.),
-        "pageup" => y + page,
-        "space" if m.shift => y + page,
-        "pagedown" | "space" => y - page,
-        "home" => px(0.),
-        "end" => -max,
-        _ => return false,
-    };
-    scroll.set_offset(point(scroll.offset().x, to.clamp(-max, px(0.))));
-    true
-}
 
 /// The status bar's pill: there only while there's an update, the same width in every state. Every state opens the update
 /// dialog: "Update to 0.3.0" (its notes, and Install and restart); while that runs, a small progress bar, then "Installing

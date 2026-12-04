@@ -172,6 +172,26 @@ impl GitVolt {
         }
     }
 
+    /// ← in the diff panel outside its text, a control, or a table scrolled across: the file list has the keyboard
+    /// (`DiffPanel.tsx`). Whether it took it.
+    pub(crate) fn diff_left_to_files(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if k.key != "left" || k.modifiers.modified() || self.editor_has_keys() {
+            return false;
+        }
+        let Some(tab) = self.tabs.get_mut(self.active) else { return false };
+        let Some(d) = tab.diff.as_ref().filter(|_| tab.keys == KeyArea::Diff && tab.files.is_some()) else {
+            return false;
+        };
+        let table = d.table_focused(window);
+        if !table && window.focused(cx).is_some_and(|f| f != self.focus) {
+            return false;
+        }
+        tab.keys = KeyArea::Files;
+        window.focus(&self.focus, cx);
+        cx.notify();
+        true
+    }
+
     /// A key the caret takes that isn't one of the app's actions: ←/→, Home, End, the word and page-select keys, and
     /// Ctrl+↑/↓, which scroll a line. False: not the caret's.
     pub(crate) fn diff_caret_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {

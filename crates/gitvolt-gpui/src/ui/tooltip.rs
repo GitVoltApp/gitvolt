@@ -110,6 +110,12 @@ pub(crate) fn hide(cx: &mut App) {
     }
 }
 
+/// What `show_at` put up from code, while it's shown.
+pub(crate) fn shown_from_code(cx: &App) -> Option<SharedString> {
+    let tips = &Ui::get(cx).tips;
+    if tips.imperative { tips.text() } else { None }
+}
+
 /// Shows `text` beside `bounds` from code: a menu row's tooltip, a canvas-drawn target.
 pub(crate) fn show_at(text: impl Into<SharedString>, bounds: Bounds<Pixels>, placement: Placement, cx: &mut App) {
     let tips = &mut Ui::get_mut(cx).tips;

@@ -116,6 +116,8 @@ pub(crate) struct DiffState {
     pub(crate) zones: Vec<crate::forge::review::zones::ZoneSlot>,
     pub(crate) zone_heights: Rc<std::cell::RefCell<HashMap<String, f32>>>,
     pub(crate) zone_elements: Rc<std::cell::RefCell<Vec<(String, AnyElement)>>>,
+    /// Tab stops drawn over the lines (a folded thread's icon, which F9 reaches; a blame group), by key.
+    pub(crate) stops: std::cell::RefCell<HashMap<String, FocusHandle>>,
     pub(crate) review: Option<ReviewState>,
     pub(crate) review_drag: Option<(bool, u32, u32)>,
     /// A folded thread's icon under the pointer: its side and line, whose range shows.
@@ -240,6 +242,13 @@ pub(crate) enum ToolbarKind {
 }
 
 impl DiffState {
+    /// The stop under `key`, the same one each frame.
+    pub(crate) fn stop(&self, key: &str, cx: &mut App) -> FocusHandle {
+        self.stops.borrow_mut().entry(key.to_string()).or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()
+    }
+}
+
+impl DiffState {
     pub(crate) fn new(file: FileChange) -> Self {
         let table_source = crate::delimited::source_picked() || crate::md::files::source_for(&file.path);
         Self {
@@ -283,6 +292,7 @@ impl DiffState {
             zones: Vec::new(),
             zone_heights: Default::default(),
             zone_elements: Default::default(),
+            stops: Default::default(),
             review: None,
             review_drag: None,
             review_icon_hover: None,

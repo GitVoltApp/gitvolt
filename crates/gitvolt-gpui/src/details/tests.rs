@@ -822,3 +822,17 @@ fn reword_keeps_off_what_origins_default_branch_has_first() {
         "a default not loaded: main again"
     );
 }
+
+#[test]
+fn a_splits_keys_step_go_to_the_bounds_and_enter_resets() {
+    let key = |k: &'static str, now: f32| split_key(now, (0.2, 0.7), 0.05, 0.5, &Keystroke::parse(k).unwrap());
+    let near = |got: Option<f32>, want: f32| got.is_some_and(|g| (g - want).abs() < 1e-5);
+    assert!(near(key("down", 0.4), 0.45));
+    assert!(near(key("up", 0.4), 0.35));
+    assert!(near(key("down", 0.69), 0.7), "within the bounds");
+    assert!(near(key("home", 0.4), 0.2));
+    assert!(near(key("end", 0.4), 0.7));
+    assert!(near(key("enter", 0.3), 0.5));
+    assert_eq!(key("ctrl-down", 0.4), None, "a chord isn't the split's");
+    assert_eq!(key("left", 0.4), None);
+}

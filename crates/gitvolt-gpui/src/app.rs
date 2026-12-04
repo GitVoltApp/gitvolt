@@ -212,8 +212,11 @@ pub(crate) struct GitVolt {
     /// The window's focus rechecks.
     recheck: recheck::FocusRecheck,
     /// The sidebar's, the details panel's and the MR/PR flyout's edges, which take ←/→ and Enter (`crate::sidebar::Edge`;
-    /// the flyout's, `mrview::flyout_resizer`).
-    pub(crate) edge_focus: [FocusHandle; 3],
+    /// the flyout's, `mrview::flyout_resizer`); then the commit/files and the Unstaged/Staged splits, Tab stops that take
+    /// ↑/↓ (`crate::details::split_key`).
+    pub(crate) edge_focus: [FocusHandle; 5],
+    /// The commit's signature badge, a Tab stop that shows its tooltip.
+    pub(crate) badge_focus: FocusHandle,
     /// Folders opened (true) or closed by hand, by repository, for the session (web: `folderMemory`).
     pub(crate) folder_memory: HashMap<String, HashMap<String, bool>>,
     /// A pasted folder put the file lists in Tree until Path or Tree is picked again, the pref untouched (web:
@@ -386,7 +389,14 @@ impl GitVolt {
             merge_colour_stop: Arc::default(),
             merge_after_save: None,
             recheck: Default::default(),
-            edge_focus: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
+            edge_focus: [
+                cx.focus_handle(),
+                cx.focus_handle(),
+                cx.focus_handle(),
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            ],
+            badge_focus: cx.focus_handle().tab_stop(true),
             folder_memory: HashMap::new(),
             tree_for_session: false,
         }
@@ -549,7 +559,10 @@ impl GitVolt {
             cx.notify();
             return true;
         }
-        self.cancel_rebase_drag(cx) || self.cancel_scope_drag(cx) || self.cancel_preset_drag(cx)
+        self.cancel_rebase_drag(cx)
+            || self.cancel_scope_drag(cx)
+            || self.cancel_preset_drag(cx)
+            || self.cancel_review_drag(cx)
     }
 }
 
@@ -704,7 +717,7 @@ impl Render for GitVolt {
         } else {
             match tab.and_then(|t| {
                 if t.history.is_some() {
-                    history_panel(t, center, cx)
+                    history_panel(t, center, window, cx)
                 } else {
                     diff_panel(
                         t,
@@ -790,7 +803,7 @@ impl Render for GitVolt {
                 if crate::ui::input::in_field(window) {
                     return cx.propagate();
                 }
-                if !this.sidebar_takes("down", window, cx) {
+                if !this.strip_takes("down", window, cx) && !this.sidebar_takes("down", window, cx) {
                     this.arrow(true, cx);
                 }
             }))
@@ -798,7 +811,7 @@ impl Render for GitVolt {
                 if crate::ui::input::in_field(window) {
                     return cx.propagate();
                 }
-                if !this.sidebar_takes("up", window, cx) {
+                if !this.strip_takes("up", window, cx) && !this.sidebar_takes("up", window, cx) {
                     this.arrow(false, cx);
                 }
             }))
@@ -833,9 +846,11 @@ impl Render for GitVolt {
                     return;
                 }
                 if this.diff_caret_key(k, cx)
+                    || (crate::menus::is_menu_key(k) && crate::diff::view::text_menu_key(this, window, cx))
                     || this.strip_key(k, window, cx)
                     || (k.key == "enter" && this.activate_open_in(cx))
                     || this.sidebar_key(k, window, cx)
+                    || this.diff_left_to_files(k, window, cx)
                     || this.file_list_key(k, window, cx)
                     || this.graph_key(k, window, cx)
                 {
@@ -846,7 +861,11 @@ impl Render for GitVolt {
                 // A text box's Esc is its own (`repo/escape.ts`): the field's owner's, on to its `on_key_down`.
                 if crate::ui::input::in_field(window) {
                     cx.propagate();
-                } else if this.flyout_escape(window, cx) || this.close_open_in(cx) || this.close_reveal(cx) {
+                } else if this.strip_takes("escape", window, cx)
+                    || this.flyout_escape(window, cx)
+                    || this.close_open_in(cx)
+                    || this.close_reveal(cx)
+                {
                 } else if this.tabs.get(this.active).is_some_and(|t| t.history.is_some()) {
                     this.close_history(cx);
                 } else if this.diff_open() {

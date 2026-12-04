@@ -246,6 +246,20 @@ fn the_keyboard_moves_opens_submenus_and_picks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_held_enter_picks_no_row(cx: &mut TestAppContext) {
+    let (mut cx, log) = open_window(cx);
+    cx.simulate_mouse_down(point(px(100.), px(200.)), MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(point(px(100.), px(200.)), MouseButton::Right, Modifiers::none());
+    crate::zoom::set_key_held(true);
+    cx.simulate_keystrokes("enter");
+    crate::zoom::set_key_held(false);
+    assert!(log.borrow().is_empty(), "a repeat picks nothing");
+    assert_eq!(levels(&mut cx).len(), 1);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(*log.borrow(), ["one"]);
+}
+
+#[gpui::test]
 fn a_submenu_opens_at_once_on_hover_and_survives_a_diagonal(cx: &mut TestAppContext) {
     let (mut cx, _) = open_window(cx);
     cx.simulate_mouse_down(point(px(100.), px(200.)), MouseButton::Right, Modifiers::none());

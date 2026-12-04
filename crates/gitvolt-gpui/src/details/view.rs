@@ -99,11 +99,18 @@ fn segment_base(id: impl Into<ElementId>, on: bool, enabled: bool) -> Stateful<D
 pub(crate) const PATH_TIP: &str = "Files by path";
 pub(crate) const TREE_TIP: &str = "Files in a folder tree";
 
-/// The line between the commit and its files, which moves.
-fn split_resizer(panel_h: f32, header: f32, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+/// The line between the commit and its files, which moves: by a drag, or ↑/↓ while it has the keyboard.
+fn split_resizer(
+    panel_h: f32,
+    header: f32,
+    focus: &FocusHandle,
+    cx: &mut Context<GitVolt>,
+) -> impl IntoElement + use<> {
     div().relative().flex_none().h(px(1.)).bg(theme::section_border()).child(crate::ui::tooltip::resize_tip(
         div()
             .id("details-split")
+            .role(Role::Splitter)
+            .aria_label("Resize commit details")
             .absolute()
             .left_0()
             .right_0()
@@ -111,10 +118,25 @@ fn split_resizer(panel_h: f32, header: f32, cx: &mut Context<GitVolt>) -> impl I
             .h(px(5.))
             .cursor(CursorStyle::ResizeUpDown)
             .hover(|d| d.bg(theme::blue()))
+            .track_focus(focus)
+            .focus_visible(|d| d.bg(theme::blue()))
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                if this.details_split_key(&e.keystroke, panel_h, header, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            // ↑ and ↓ are the app's actions before they're keys.
+            .on_action(cx.listener(move |this, _: &crate::app::SelectNext, _, cx| {
+                this.details_split_key(&Keystroke::parse("down").expect("a key"), panel_h, header, cx);
+            }))
+            .on_action(cx.listener(move |this, _: &crate::app::SelectPrevious, _, cx| {
+                this.details_split_key(&Keystroke::parse("up").expect("a key"), panel_h, header, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    window.focus(&this.edge_focus[3], cx);
                     if e.click_count == 2 {
                         this.details_split = SPLIT_DEFAULT;
                         this.save_layout();
@@ -129,6 +151,22 @@ fn split_resizer(panel_h: f32, header: f32, cx: &mut Context<GitVolt>) -> impl I
 
 /// The commit's share of the panel, dragged: the top keeps its header and a couple of message lines, the files 160 px.
 pub(crate) const SPLIT_DEFAULT: f32 = 0.25;
+
+/// A key on a split's line (`SplitResizer`): ↓ and ↑ a `step` of the share, Home and End the bounds, Enter the default.
+pub(crate) fn split_key(now: f32, (lo, hi): (f32, f32), step: f32, default: f32, k: &Keystroke) -> Option<f32> {
+    if k.modifiers.modified() {
+        return None;
+    }
+    let next = match k.key.as_str() {
+        "down" => now + step,
+        "up" => now - step,
+        "home" => lo,
+        "end" => hi,
+        "enter" => default,
+        _ => return None,
+    };
+    Some(next.max(lo).min(hi))
+}
 
 fn split_bounds(panel: f32, header: f32) -> (f32, f32) {
     if panel <= 0. {
@@ -156,6 +194,17 @@ impl GitVolt {
         let (lo, hi) = split_bounds(d.panel_h, d.header);
         self.details_split = (d.ratio + (e.position.y.as_f32() - d.y) / d.panel_h).clamp(lo, hi);
         cx.notify();
+    }
+
+    /// A key on the commit/files split. Whether it took it.
+    fn details_split_key(&mut self, k: &Keystroke, panel_h: f32, header: f32, cx: &mut Context<Self>) -> bool {
+        let (lo, hi) = split_bounds(panel_h, header);
+        let now = self.details_split.max(lo).min(hi);
+        let Some(r) = split_key(now, (lo, hi), 0.02, SPLIT_DEFAULT, k) else { return false };
+        self.details_split = r;
+        self.save_layout();
+        cx.notify();
+        true
     }
 
     pub(crate) fn end_split_drag(&mut self) {
@@ -796,9 +845,22 @@ pub(crate) fn details_panel(
     });
     let commit = tab.commit.as_ref().filter(|_| tab.compare.is_none()).map(|c| {
         let buttons = v.message_mr_buttons(&c.message());
-        commit_view(c, commit_h, tab.message_edit.as_ref().map(|e| (e, tab.id)), editable, buttons, window, cx)
+        commit_view(
+            c,
+            commit_h,
+            tab.message_edit.as_ref().map(|e| (e, tab.id)),
+            editable,
+            buttons,
+            &v.badge_focus,
+            window,
+            cx,
+        )
     });
-    let split = tab.commit.as_ref().filter(|_| tab.compare.is_none()).map(|_| split_resizer(height, header, cx));
+    let split = tab
+        .commit
+        .as_ref()
+        .filter(|_| tab.compare.is_none())
+        .map(|_| split_resizer(height, header, &v.edge_focus[3], cx));
     let details_error = tab.shown_error(&tab.details_error).filter(|_| tab.commit.is_none()).cloned().map(read_error);
     let files_error = tab.shown_error(&tab.files_error).filter(|_| tab.files.is_none()).cloned().map(read_error);
     let compare = tab.compare.as_ref().map(|c| crate::selection::compare_header(tab, c, cx));

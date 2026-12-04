@@ -36,6 +36,34 @@ pub(crate) fn plain_button(id: impl Into<ElementId>, label: impl Into<SharedStri
         .child(label.into())
 }
 
+/// `plain_button` as the web's `<button>`: a Tab stop (by its id) that a click, Enter or Space runs, ringed while the
+/// keyboard has it. A disabled one is no stop.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plain_action(
+    this: &mut GitVolt,
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    run: impl Fn(&mut GitVolt, &mut Window, &mut Context<GitVolt>) + 'static,
+    window: &Window,
+    cx: &mut Context<GitVolt>,
+) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    let label: SharedString = label.into();
+    let el = plain_button(ElementId::Name(id.clone()), label.clone(), enabled).role(Role::Button).aria_label(label);
+    if !enabled {
+        return el;
+    }
+    let focus = this.settings_stop(&id, cx);
+    let run = std::rc::Rc::new(run);
+    let (r, weak) = (run.clone(), cx.weak_entity());
+    let el = el.on_click(cx.listener(move |this, _, window, cx| r(this, window, cx)));
+    let el = controls::tabbable_bare(el, &focus, move |window, cx| {
+        weak.update(cx, |this, cx| run(this, window, cx)).ok();
+    });
+    focus_ring(el, &focus, 4., window)
+}
+
 /// A page's own control as a Tab stop (a grip, a lane): it takes the keyboard on a press too, and wears `:focus-visible`'s
 /// ring, 2 px a pixel off it, over its neighbours, while the keyboard has it.
 pub(crate) fn focus_ring(el: Stateful<Div>, focus: &FocusHandle, radius: f32, window: &Window) -> Stateful<Div> {
@@ -196,8 +224,30 @@ pub(crate) fn set_bound(this: &mut GitVolt, b: &Binding, value: Value, cx: &mut 
 fn reset(this: &mut GitVolt, def: &Def, cx: &mut Context<GitVolt>) {
     // An editor picker follows the value from outside: not its Custom being typed (`EditorPicker.tsx`).
     this.settings_ui.editor_custom.remove(def.id);
+    // Back to the default (↺, Reset all): a font's custom box goes with it; asked for on the default, it shows.
+    this.settings_ui.font_asked.remove(def.id);
     let d = default_of(&def.binding);
     set_bound(this, &def.binding, d, cx);
+}
+
+/// A row's ↺: the default back, and the keyboard on the row's control (`focusSettingControl`).
+fn restore_default(this: &mut GitVolt, def: &Def, window: &mut Window, cx: &mut Context<GitVolt>) {
+    reset(this, def, cx);
+    let ui = &mut this.settings_ui;
+    let control = if let Some(f) = ui.stops.get(def.id) {
+        Some(f.clone())
+    } else if let Some(f) = ui.fields.get_mut(def.id) {
+        // It shows the default though it has the keyboard, or its blur would commit what it showed.
+        f.shown = "\0".into();
+        f.restored = true;
+        Some(f.input.read(cx).focus.clone())
+    } else {
+        ui.item_stops.get(&format!("input-{}", def.id)).cloned()
+    };
+    if let Some(f) = control {
+        window.focus(&f, cx);
+    }
+    cx.notify();
 }
 
 /// Every setting on an app-scope page that has a binding (web: `resetAppSettings`).
@@ -604,7 +654,8 @@ impl GitVolt {
             .stops
             .get(id)
             .cloned()
-            .or_else(|| self.settings_ui.fields.get(id).map(|f| f.input.read(cx).focus.clone()));
+            .or_else(|| self.settings_ui.fields.get(id).map(|f| f.input.read(cx).focus.clone()))
+            .or_else(|| self.settings_ui.item_stops.get(&format!("input-{id}")).cloned());
         if let Some(f) = control {
             window.focus(&f, cx);
         }
@@ -620,6 +671,7 @@ impl GitVolt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::pages::Ctl;
     use serde_json::json;
     use std::prelude::v1::test;
 
@@ -691,5 +743,64 @@ mod tests {
         assert_eq!(lines.iter().filter(|l| l.0).count(), 3);
         assert_eq!(lines.last().unwrap().1, "Takes effect when GitVolt restarts.");
         assert!(pages::def("systemTitleBar").is_none(), "the switch is gone");
+    }
+
+    #[gpui::test]
+    fn a_plain_button_is_a_tab_stop_whose_enter_arms_and_then_confirms(cx: &mut TestAppContext) {
+        use crate::settings::test_support::{focus_stop, open_on};
+        let (window, mut cx, _rt) = open_on("advanced", json!({ "updateCheck": false }), json!({}), cx);
+        focus_stop(&window, "input-resetAll", &mut cx);
+        cx.simulate_keystrokes("enter");
+        let armed = cx.update(|_, cx| crate::ui::arm::armed_control(cx));
+        assert_eq!(armed.as_deref(), Some("setting:resetAll"));
+        // A second Enter too soon (a held key's) doesn't confirm; a fresh one does.
+        cx.simulate_keystrokes("enter");
+        assert!(cx.update(|_, cx| crate::ui::arm::is_armed(cx)));
+        cx.update(|_, cx| crate::ui::arm::age_for_test(cx));
+        cx.simulate_keystrokes("enter");
+        assert!(!cx.update(|_, cx| crate::ui::arm::is_armed(cx)));
+        assert_eq!(window.read_with(&cx, |v, _| v.settings["updateCheck"].clone()).unwrap(), json!(true));
+    }
+
+    #[gpui::test]
+    fn the_restore_button_is_a_stop_and_puts_the_keyboard_on_the_control(cx: &mut TestAppContext) {
+        use crate::settings::test_support::{focus_stop, open_on};
+        let (window, mut cx, _rt) = open_on("general", json!({ "updateCheck": false }), json!({}), cx);
+        focus_stop(&window, "reset-updateCheck", &mut cx);
+        cx.simulate_keystrokes("enter");
+        let (value, focused) = window
+            .update(&mut cx, |v, window, _| {
+                (v.settings["updateCheck"].clone(), v.settings_ui.stops["updateCheck"].is_focused(window))
+            })
+            .unwrap();
+        assert_eq!(value, json!(true));
+        assert!(focused, "the switch has the keyboard");
+    }
+
+    #[gpui::test]
+    fn a_restored_field_shows_the_default_while_it_has_the_keyboard(cx: &mut TestAppContext) {
+        use crate::settings::test_support::{field, focus_stop, open_on};
+        let def = pages::defs().iter().find(|d| matches!(d.control, Ctl::Number(_)) && d.page == "appearance").unwrap();
+        let Ctl::Number(spec) = &def.control else { unreachable!() };
+        let (window, mut cx, _rt) = open_on("appearance", json!({}), json!({}), cx);
+        let default = window.read_with(&cx, |v, _| spec.shown((spec.get)(v))).unwrap();
+        let reset_key = format!("reset-{}", def.id);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let d = default_of(&def.binding);
+                let other = json!(d.as_f64().unwrap_or(1.) + 1.);
+                set_bound(v, &def.binding, other, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        focus_stop(&window, &reset_key, &mut cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let input = field(&window, def.id, &mut cx);
+        let (text, focused) = window
+            .update(&mut cx, |_, window, cx| (input.read(cx).text().to_string(), input.read(cx).is_focused(window)))
+            .unwrap();
+        assert!(focused);
+        assert_eq!(text, default);
     }
 }

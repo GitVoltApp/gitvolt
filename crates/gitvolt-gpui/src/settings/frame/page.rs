@@ -1,7 +1,7 @@
 //! A Settings page: its rows and their descriptions, groups and cards, search results, and the page list.
 
 use super::inputs::{number_control, select_control, switch_control};
-use super::{bound, clip, description_lines, marked, modified, plain_button, reset, scope_label};
+use super::{bound, clip, description_lines, marked, modified, plain_action, restore_default, scope_label};
 use crate::app::{GitVolt, icon};
 use crate::settings::pages::{self, Ctl, Def, Page, Scope};
 use crate::theme;
@@ -68,35 +68,53 @@ fn setting_row(
         }
         Ctl::Number(spec) => number_control(this, def, *spec, window, cx),
         Ctl::Custom(f) => f(this, def, window, cx),
-        Ctl::OpenPage => plain_button(ElementId::Name(format!("open-{}", def.id).into()), "Open page", true)
-            .on_click(cx.listener(move |this, _, _, cx| {
+        Ctl::OpenPage => {
+            let run = move |this: &mut GitVolt, _: &mut Window, cx: &mut Context<GitVolt>| {
                 this.settings_ui.page = def.page.to_string();
                 cx.notify();
-            }))
-            .into_any_element(),
+            };
+            plain_action(this, format!("open-{}", def.id), "Open page", true, run, window, cx).into_any_element()
+        }
     };
     let font_row = def.id.ends_with("FontFamily");
     let (label, desc) = (
         crate::settings::search::highlights(def.label, words),
         crate::settings::search::highlights(&def.description, words),
     );
+    // A Tab stop while it's shown (`visibility: hidden` takes it out); restoring puts the keyboard on the control.
+    let reset_focus = this.settings_stop(&format!("reset-{}", def.id), cx);
+    let keyed = reset_focus.is_focused(window) && window.last_input_was_keyboard();
+    let weak = cx.weak_entity();
     let restore = tip(
         "Restore the default",
         crate::ui::anchor(
             format!("setting-reset:{}", def.id),
-            div()
-                .id(ElementId::Name(format!("reset-{}", def.id).into()))
-                .flex()
-                .flex_none()
-                .size(px(18.))
-                .items_center()
-                .justify_center()
-                .rounded(px(3.))
-                .when(!is_modified, |d| d.invisible())
-                .cursor_pointer()
-                .hover(|d| d.bg(theme::hover_row()))
-                .on_click(cx.listener(move |this, _, _, cx| reset(this, def, cx)))
-                .child(icon("rotate-ccw", 12., theme::text_secondary())),
+            crate::ui::controls::tabbable_bare(
+                div()
+                    .id(ElementId::Name(format!("reset-{}", def.id).into()))
+                    .role(Role::Button)
+                    .aria_label("Restore the default")
+                    .flex()
+                    .flex_none()
+                    .size(px(18.))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(3.))
+                    .when(!is_modified, |d| d.invisible())
+                    .cursor_pointer()
+                    .hover(|d| d.bg(theme::hover_row()))
+                    .when(keyed, |d| d.bg(theme::hover_row()))
+                    .on_click(cx.listener(move |this, _, window, cx| restore_default(this, def, window, cx)))
+                    .child(icon(
+                        "rotate-ccw",
+                        12.,
+                        if keyed { theme::text_selected() } else { theme::text_secondary() },
+                    )),
+                &reset_focus,
+                move |window, cx| {
+                    weak.update(cx, |this, cx| restore_default(this, def, window, cx)).ok();
+                },
+            ),
         ),
     );
     let text = div()
@@ -296,15 +314,22 @@ pub(super) fn results_view(
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text_normal()).child(page.label))
                     .child(format!(" › {group}")),
             )
-            .child(
-                div()
+            .child({
+                let focus = this.settings_stop(&format!("crumb-{first}"), cx);
+                let weak = cx.weak_entity();
+                let link = div()
                     .id(ElementId::Name(format!("crumb-{first}").into()))
+                    .role(Role::Button)
                     .text_color(theme::link())
                     .cursor_pointer()
                     .hover(|d| d.underline())
                     .on_click(cx.listener(move |this, _, window, cx| this.show_settings(Some(first), window, cx)))
-                    .child("Open page"),
-            );
+                    .child("Open page");
+                let link = crate::ui::controls::tabbable_bare(link, &focus, move |window, cx| {
+                    weak.update(cx, |this, cx| this.show_settings(Some(first), window, cx)).ok();
+                });
+                super::focus_ring(link, &focus, 2., window)
+            });
         let rows: Vec<AnyElement> =
             defs.iter().enumerate().map(|(i, d)| setting_row(this, d, i == 0, &words, window, cx)).collect();
         out.push(div().mt(px(20.)).child(crumb).child(card().children(rows)).into_any_element());

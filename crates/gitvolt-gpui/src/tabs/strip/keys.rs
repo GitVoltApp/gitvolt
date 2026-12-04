@@ -30,11 +30,30 @@ impl GitVolt {
         self.strip_ui.keys = None;
     }
 
+    /// A key the app's actions have first (↑, ↓, Esc): the strip's while it has the keyboard.
+    pub(crate) fn strip_takes(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.strip_ui.keys.is_some() && Keystroke::parse(key).is_ok_and(|k| self.strip_key(&k, window, cx))
+    }
+
     /// A key while a tab or a chip has the keyboard. Whether it took it.
     pub(crate) fn strip_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(at) = self.strip_ui.keys.clone() else { return false };
         if self.strip_ui.renaming.is_some() || self.strip_ui.drag.is_some() {
             return false;
+        }
+        if self.strip_ui.list_keys.is_some() {
+            return self.group_list_key(k, cx);
+        }
+        // ↓ on a chip opens its list, the keyboard on the first row (`GroupChip.tsx`).
+        if let Some(id) = at.strip_prefix("chip:")
+            && k.key == "down"
+            && !k.modifiers.modified()
+        {
+            self.strip_ui.list = Some(id.to_string());
+            self.strip_ui.list_gen += 1;
+            self.strip_ui.list_keys = Some(0);
+            cx.notify();
+            return true;
         }
         let active = self.tabs.get(self.active).map(|t| t.state_id.clone());
         let stops = self.strip().items(active.as_deref());
@@ -57,14 +76,15 @@ impl GitVolt {
             }
             return true;
         }
-        if k.modifiers.modified() {
-            return false;
-        }
+        // The arrows, Home and End move with a modifier too (`rove` reads the key alone); a shortcut took its own first.
         if let Some(to) = next_stop(stops.len(), from, &k.key) {
             self.strip_ui.keys = Some(stops[to].clone());
             self.strip_show(&stops[to], cx);
             cx.notify();
             return true;
+        }
+        if k.modifiers.modified() {
+            return false;
         }
         match k.key.as_str() {
             "enter" | "space" => match (at.strip_prefix("chip:"), tab) {
@@ -85,6 +105,47 @@ impl GitVolt {
             _ => return false,
         }
         true
+    }
+
+    /// A key while the chip's list has the keyboard (`GroupTabList`): ↑/↓ wrap, Home and End, Enter or Space switches to the
+    /// row's tab, Esc and Tab go back to the chip. Every key is the list's.
+    fn group_list_key(&mut self, k: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(at) = self.strip_ui.list_keys else { return false };
+        let rows = self.group_list_tabs();
+        let n = rows.len();
+        let back = |this: &mut Self| {
+            this.strip_ui.list = None;
+            this.strip_ui.list_keys = None;
+        };
+        match k.key.as_str() {
+            _ if n == 0 => back(self),
+            "down" => self.strip_ui.list_keys = Some((at + 1) % n),
+            "up" => self.strip_ui.list_keys = Some((at + n - 1) % n),
+            "home" => self.strip_ui.list_keys = Some(0),
+            "end" => self.strip_ui.list_keys = Some(n - 1),
+            "enter" | "space" => {
+                back(self);
+                self.active = rows[at.min(n - 1)];
+                self.save_tabs(cx);
+            }
+            "escape" | "tab" => back(self),
+            _ => {}
+        }
+        cx.notify();
+        true
+    }
+
+    /// The tabs of the group whose list shows, by index, in its order.
+    pub(super) fn group_list_tabs(&self) -> Vec<usize> {
+        let Some(id) = self.strip_ui.list.as_deref() else { return Vec::new() };
+        let groups = self.profile["tabGroups"].as_array().into_iter().flatten();
+        let Some(g) = groups.into_iter().find(|g| g["id"] == id) else { return Vec::new() };
+        g["tabs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| self.tabs.iter().position(|x| t == x.state_id.as_str()))
+            .collect()
     }
 
     /// Scrolls the strip so `key`'s stop is in view, as a focused tab is.

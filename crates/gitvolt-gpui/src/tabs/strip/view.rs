@@ -191,6 +191,7 @@ fn chip_element(this: &GitVolt, g: &Value, ring: bool, running: &mut bool, cx: &
                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     this.strip_ui.list = None;
+                    this.strip_ui.list_keys = None;
                     this.strip_ui.list_gen += 1;
                     this.strip_ui.keys = Some(press_key.clone());
                     this.strip_press(press_key.clone(), None, e.position.x.as_f32());
@@ -284,11 +285,14 @@ fn group_list(this: &GitVolt, id: &str, cx: &mut Context<GitVolt>) -> Option<Any
             }
         }))
         .child(div().absolute().top(px(-2.)).left(px(-1.)).right(px(-1.)).h(px(2.)).bg(color));
-    for (i, name, active) in tabs {
+    let keyed = this.strip_ui.list_keys;
+    for (row, (i, name, active)) in tabs.into_iter().enumerate() {
         let _ = &list_id;
         list = list.child(
             div()
                 .id(("tg-row", i))
+                // `:focus`: the row the keyboard is on.
+                .when(keyed == Some(row), |d| d.bg(theme::hover_row()).text_color(theme::text_selected()))
                 .flex()
                 .items_center()
                 .gap(px(8.))
@@ -301,6 +305,7 @@ fn group_list(this: &GitVolt, id: &str, cx: &mut Context<GitVolt>) -> Option<Any
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.active = i;
                     this.strip_ui.list = None;
+                    this.strip_ui.list_keys = None;
                     this.save_tabs(cx);
                     cx.notify();
                 }))

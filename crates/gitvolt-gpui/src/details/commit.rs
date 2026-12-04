@@ -251,7 +251,8 @@ impl GitVolt {
                         ];
                         (s["kind"].as_str().unwrap_or("unknownKey").to_string(), lines.into_iter().flatten().collect())
                     }
-                    _ => ("error".to_string(), Vec::new()),
+                    Ok(Err(e)) => ("error".to_string(), vec![e.message]),
+                    Err(_) => ("error".to_string(), Vec::new()),
                 });
                 cx.notify();
             })
@@ -387,7 +388,8 @@ pub(super) fn date_text(at: i64, prefix: Option<&str>) -> crate::ui::tooltip::An
 }
 
 /// A shield per verdict, in a box of its own; a bare dim one when it's not signed or not checked yet (web: `SignatureBadge`).
-fn signature_badge(c: &Commit) -> AnyElement {
+/// A Tab stop: the keyboard on it shows its tooltip.
+fn signature_badge(c: &Commit, focus: &FocusHandle, window: &Window, cx: &mut App) -> AnyElement {
     let kind = if !c.signed { "unsigned" } else { c.signature.as_ref().map_or("loading", |s| s.0.as_str()) };
     let (name, color, title): (&'static str, Hsla, &str) = match kind {
         "verified" => ("sig-verified", theme::status_added(), "Verified"),
@@ -395,7 +397,7 @@ fn signature_badge(c: &Commit) -> AnyElement {
         "bad" => ("sig-bad", theme::status_deleted(), "Bad signature"),
         "expired" => ("sig-expired", theme::status_modified(), "Expired"),
         "unknownKey" => ("sig-unknownKey", theme::status_modified(), "Unknown key"),
-        "error" => ("sig-error", theme::status_deleted(), "Couldn't check the signature"),
+        "error" => ("sig-error", theme::status_deleted(), "Signature check failed"),
         "loading" => ("sig-loading", theme::text_disabled(), "Checking signature…"),
         _ => ("sig-unsigned", theme::text_disabled(), "Not signed"),
     };
@@ -406,7 +408,19 @@ fn signature_badge(c: &Commit) -> AnyElement {
             text.push_str(l);
         }
     }
-    crate::ui::tooltip::tip(text, icon(name, 16., color)).into_any_element()
+    const KEY: &str = "signature-badge";
+    let keyed = focus.is_focused(window) && window.last_input_was_keyboard();
+    let up = crate::ui::tooltip::shown_from_code(cx).is_some_and(|t| t.as_ref() == text);
+    if keyed && !up {
+        if let Some(b) = crate::ui::Ui::get(cx).anchor(KEY) {
+            crate::ui::tooltip::show_at(text.clone(), b, crate::ui::tooltip::Placement::Below, cx);
+        }
+    } else if !keyed && up {
+        crate::ui::tooltip::hide(cx);
+    }
+    let badge =
+        div().id(KEY).role(Role::Image).aria_label(title.to_string()).track_focus(focus).child(icon(name, 16., color));
+    crate::ui::anchor(KEY, crate::ui::tooltip::tip(text, badge)).into_any_element()
 }
 
 /// A hash in the commit's bar: white monospace, underlined under the pointer.
@@ -673,12 +687,14 @@ fn message_editor(e: &MessageEdit, repo: u32, window: &Window, cx: &mut Context<
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn commit_view(
     c: &Commit,
     height: f32,
     edit: Option<(&MessageEdit, u32)>,
     editable: Option<bool>,
     mr_buttons: Vec<(String, String)>,
+    v_badge: &FocusHandle,
     window: &Window,
     cx: &mut Context<GitVolt>,
 ) -> impl IntoElement + use<> {
@@ -772,7 +788,7 @@ pub(super) fn commit_view(
                         .border_b_1()
                         .border_color(theme::section_border())
                         .gap(px(10.))
-                        .child(div().flex().flex_1().min_w_0().child(signature_badge(c)))
+                        .child(div().flex().flex_1().min_w_0().child(signature_badge(c, v_badge, window, cx)))
                         .child(
                             div()
                                 .flex()
