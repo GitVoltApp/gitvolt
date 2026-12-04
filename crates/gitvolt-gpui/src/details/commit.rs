@@ -649,14 +649,18 @@ pub(super) fn commit_view(
                 div().text_size(px(11.)).text_color(theme::text_disabled()).child(date_text(at, Some("authored")))
             }))
     };
+    // Hovering shows their full `Name <email>` (`Person` in `DetailsPanel.tsx`).
     let person = |name: &SharedString, email: &str, size: f32| {
-        div()
-            .flex()
-            .min_w_0()
-            .items_center()
-            .gap(px(6.))
-            .child(avatar(name, email, size))
-            .child(div().min_w_0().truncate().text_color(theme::text_selected()).child(name.clone()))
+        tip(
+            person_label(name, email),
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(6.))
+                .child(avatar(name, email, size))
+                .child(div().min_w_0().truncate().text_color(theme::text_selected()).child(name.clone())),
+        )
     };
     let author = div()
         .flex()

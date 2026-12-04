@@ -34,6 +34,8 @@ the same views, keys and settings as 1.8, without a browser underneath.
   changed file in its status colour (a collapsed folder gets one), and the view's place; click it to go there.
 - **Open merge request / pull request rows have a Copy link button.** In a merge request's menu, a branch's or
   commit's `Open MR !12`, and a commit message's `Open !12`; the row itself still opens it.
+- **Hovering an author in the graph shows their email,** `Name <email>`, in the Author column as on a commit's
+  avatar and in the details panel.
 
 ### Changed
 

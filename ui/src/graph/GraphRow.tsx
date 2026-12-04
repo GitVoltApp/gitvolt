@@ -8,6 +8,7 @@ import { DateText } from '../format/DateText';
 import { Avatar } from '../avatars/Avatar';
 import type { MenuEventLike } from '../menu/menuStore';
 import { HoverTooltip, useHoverTooltip } from '../ui/HoverTooltip';
+import { personLabel } from '../details/CoAuthors';
 import { isCollapsed, type ColumnWidths } from './columns';
 import { LINE_W } from './draw';
 import { foldText, hiddenText } from './stubs';
@@ -86,11 +87,11 @@ const onLabelsMouseDown = (e: MouseEvent<HTMLElement>) => {
  * open the menu at, as `FileList.tsx`'s `rowId` does for its own rows). */
 export const graphRowId = (id: string) => `graph-row-${id}`;
 
-/** The Author cell at its minimum: the author's avatar alone, named by an instant
+/** The Author cell at its minimum: the author's avatar alone, named with their email by an instant
  * tooltip (and for assistive tech). It never asks for the image: the view's visible-rows request
  * (latest set wins on a fast scroll) already covers every commit row on screen. */
 function AuthorAvatar({ name, email }: { name: string; email: string }) {
-  const { triggerProps, tooltip } = useHoverTooltip({ content: name });
+  const { triggerProps, tooltip } = useHoverTooltip({ content: personLabel(name, email) });
   return (
     <span className="author-avatar" role="img" aria-label={name} {...triggerProps}>
       <Avatar name={name} email={email} size={16} request={false} />
@@ -249,7 +250,7 @@ const RowCells = memo(function RowCells({ row, repoId, cols, labels, membership,
       <MessageCell row={row} repoId={repoId} width={isWip ? cols.message + cols.author + cols.date : cols.message} messages={messages} dim={dim} badges={badges} />
       {cols.author > 0 && !isWip && (
         <span role="gridcell" data-col="author" className={`col-author${authorAvatar ? ' col-author-avatar' : ''}${dim}`} style={{ width: cols.author }}>
-          {authorAvatar ? <AuthorAvatar name={row.authorName} email={row.authorEmail} /> : row.authorName}
+          {authorAvatar ? <AuthorAvatar name={row.authorName} email={row.authorEmail} /> : <HoverTooltip content={personLabel(row.authorName, row.authorEmail)}><span className="col-author-name">{row.authorName}</span></HoverTooltip>}
         </span>
       )}
       {cols.date > 0 && !isWip && <span role="gridcell" data-col="date" className={`col-date${dim}`} style={{ width: cols.date }}><DateText at={row.committerTime} imperativeTip /></span>}

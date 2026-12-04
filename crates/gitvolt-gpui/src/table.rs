@@ -534,7 +534,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                                     cell(cols.author, theme::text_disabled(), SharedString::default())
                                         .justify_center()
                                         .child(tip(
-                                            row.author.clone(),
+                                            crate::details::person_label(&row.author, &row.email),
                                             crate::details::avatar(&row.author, &row.email, 16.),
                                         )),
                                 )
@@ -549,7 +549,16 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                                     }
                                     None => row.author.clone(),
                                 };
-                                d.child(cell(cols.author, theme::text_disabled(), text))
+                                // Hovering names the author in full, with their email, as the details panel does.
+                                let full = row
+                                    .collapsed
+                                    .is_none()
+                                    .then(|| crate::details::person_label(&row.author, &row.email));
+                                let author = cell(cols.author, theme::text_disabled(), text);
+                                match full {
+                                    Some(full) => d.child(tip(full, author)),
+                                    None => d.child(author),
+                                }
                             }
                         })
                         .when(!off(Col::Date) && row.wip.is_none(), |d| {
