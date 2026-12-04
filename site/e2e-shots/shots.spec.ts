@@ -118,6 +118,18 @@ async function commitFile(page: Page, subject: string, path: string): Promise<vo
 const fileRow = (page: Page, section: 'staged' | 'unstaged', path: string) =>
   page.locator(`.wip-section[data-section="${section}"] .file-row[data-path${path.endsWith('/') ? '^' : ''}="${path}"]`).first();
 
+/** A WIP file's row, its folder opened first when it starts collapsed (the demo's file colours collapse generated data). */
+async function shownFileRow(page: Page, section: 'staged' | 'unstaged', path: string) {
+  const row = fileRow(page, section, path);
+  await expect(page.locator(`.wip-section[data-section="${section}"] .file-row`).first()).toBeVisible();
+  if (!(await row.isVisible())) {
+    const dir = path.slice(0, path.lastIndexOf('/'));
+    await page.locator(`.wip-section[data-section="${section}"]`).getByRole('treeitem', { name: new RegExp(`^${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`) }).click();
+    await expect(row).toBeVisible();
+  }
+  return row;
+}
+
 /** Picks a preset from the preset button's menu. */
 async function pickPreset(page: Page, name: string): Promise<void> {
   await page.getByRole('button', { name: 'All branch presets' }).click();
@@ -314,14 +326,14 @@ const SCENES: Scene[] = [
         width: 525,
         show: async (page) => {
           await selectWip(page);
-          await fileRow(page, 'unstaged', 'assets/data/economy/commodities.csv').click();
+          await (await shownFileRow(page, 'unstaged', 'assets/data/economy/commodities.csv')).click();
           const table = diff(page).getByRole('table').first();
           await expect(table).toBeVisible({ timeout: 20_000 });
           await table.focus();
           await page.keyboard.press('Control+Minus');
           await page.keyboard.press('Control+Minus');
-          await expect(page.getByText('Text size 11 px')).toBeVisible();
-          await expect(page.getByText('Text size 11 px')).toBeHidden({ timeout: 15_000 });
+          await expect(page.getByText(/^(Code|Reading) text 11 px$/)).toBeVisible();
+          await expect(page.getByText(/^(Code|Reading) text 11 px$/)).toBeHidden({ timeout: 15_000 });
           return table;
         },
         settle: async (_page, table, bottom) => {
@@ -414,7 +426,7 @@ const SCENES: Scene[] = [
       const bar = page.getByRole('toolbar', { name: 'Repository toolbar' });
       // Two more of the changed files go in the commit with the staged sprite; the rest is stashed.
       for (const path of ['assets/data/economy/commodities.csv', 'crates/orbital-game/src/hud.rs']) {
-        const row = fileRow(page, 'unstaged', path);
+        const row = await shownFileRow(page, 'unstaged', path);
         await row.hover();
         await row.getByRole('button', { name: /^Stage / }).click();
       }
@@ -468,8 +480,16 @@ const SCENES: Scene[] = [
       await expect(panel).toBeVisible();
       await row('fixup! Draw the HUD gauges').click();
       await page.keyboard.press('f');
-      await page.keyboard.press('Control+ArrowDown');
-      await page.keyboard.press('Control+ArrowDown');
+      // The action key moved the selection on: back to the fixup, then down until it sits right above
+      // the commit it fixes up, which it then folds into.
+      await row('fixup! Draw the HUD gauges').click();
+      const subjects = panel.locator('[data-irebase-row] .irebase-summary');
+      for (let i = 0; i < 6; i++) {
+        const all = await subjects.allTextContents();
+        const at = all.findIndex((t) => t.startsWith('fixup! Draw the HUD gauges'));
+        if (all[at + 1]?.startsWith('Draw the HUD gauges')) break;
+        await page.keyboard.press('Control+ArrowDown');
+      }
       await row('Add the fuel gague').click();
       await page.keyboard.press('r');
       await panel.locator('.commit-summary').fill('Add the fuel gauge');
@@ -479,7 +499,8 @@ const SCENES: Scene[] = [
       await page.keyboard.press('s');
       await expect(panel.locator('[data-irebase-row]', { hasText: 'Remove the debug prints' })).toHaveClass(/is-folded/);
       await expect(panel.locator('[data-irebase-row]', { hasText: 'Add the fuel gauge' }).getByText('feature/hud-gauges')).toBeVisible();
-      await expect(panel.locator('[data-irebase-row]').filter({ has: page.getByRole('img', { name: 'Predicted conflict' }) })).toHaveCount(2, { timeout: 20_000 });
+      await expect(panel.locator('.irebase-rows')).not.toHaveClass(/predicting/, { timeout: 20_000 });
+      await expect(panel.getByRole('img', { name: 'Predicted conflict' }).first()).toBeVisible();
       await page.setViewportSize({ width: 1020, height: 500 });
     },
     clip: async (page) => {

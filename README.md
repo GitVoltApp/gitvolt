@@ -4,7 +4,7 @@
 
 <h1 align="center">GitVolt</h1>
 
-<p align="center">A fast, keyboard-friendly desktop Git client with a commit graph at its heart.</p>
+<p align="center">A fast, native, keyboard-friendly desktop Git client with a commit graph at its heart.</p>
 
 ---
 
@@ -24,7 +24,7 @@ terminal) and a native UI drawn with [GPUI](https://www.gpui.rs/), Zed's UI fram
 
 ![GitVolt: the commit graph with repository tabs in three tab groups, branches with their GitHub pull requests, a second worktree, and a selected commit's files as a tree](docs/images/screenshot.webp)
 
-> **Status:** used day to day on Linux and Windows; newer on macOS.
+> **Status:** stable on Linux, Windows and macOS.
 
 ## Platforms
 
@@ -82,11 +82,10 @@ checksums. After that, GitVolt updates itself (see [Updates](#updates)).
 
 ### Highlights
 
-- **Code review on GitHub and GitLab.** Comment on a line or a range from the diff's gutter, in
-  every diff mode and on a rendered Markdown diff's blocks; collect the comments as drafts in a
-  pending review, then send them with Comment, Approve or Request changes. Suggested changes show
-  as a diff of the lines they replace, and **Apply** puts one in your working copy. GitHub.com
-  and GitLab, self-managed included.
+- **Code review on GitHub, GitLab and Forgejo.** Comment on a line or a range from the diff's
+  gutter, in every diff mode; collect the comments as drafts in a pending review, then send them with Comment, Approve or Request changes. Suggested changes show
+  as a diff of the lines they replace, and **Apply** puts one in your working copy. GitHub.com,
+  GitLab and Forgejo, self-hosted included.
 - **Worktrees.** Each worktree with changes has its own WIP row in the graph, with its name and
   change counts, linked to the commit it has checked out. Switch the tab to another worktree from
   that row, the sidebar or the toolbar, without reopening the repository, or open one in its own
@@ -113,11 +112,11 @@ checksums. After that, GitVolt updates itself (see [Updates](#updates)).
   slider, so near-identical images show where they differ. Zoom to fit or up close with crisp
   pixels, put a checkerboard, black, white or grey background behind transparency, and match two
   different sizes so every mode compares the same pixels. Each side shows its dimensions; an SVG
-  can switch to its source and any image to a hex dump, and Copy Image puts it on the clipboard.
-  PNG, JPEG, GIF, WebP, AVIF, BMP, ICO and SVG.
-- **File previews.** HTML pages render in a sandbox, CSV and TSV files show as tables with their
-  rows diffed, and PDFs as pages, old and new side by side. Audio and video get a player for each
-  version, and a font shows its name, sample text and glyphs. A hex view is there for any file.
+  can switch to its source and any image to a hex dump. PNG, JPEG, GIF, WebP, BMP, ICO and SVG.
+- **File previews.** CSV and TSV files show as tables with their rows diffed, and PDFs as pages,
+  old and new side by side. Audio and video get a player for each version, and a font shows its
+  name, sample text and glyphs. A hex view is there for any file, and an HTML page opens in your
+  browser, either version.
 - **File colours.** Tint files by path pattern in every file list: tests green, generated files
   gray, docs blue, or whatever groups your repository has. A big changeset then shows at a glance
   what's code, tests or docs, and generated folders can start collapsed, out of the way.
@@ -194,12 +193,11 @@ checksums. After that, GitVolt updates itself (see [Updates](#updates)).
 
 - **Diffs:** inline, split or hunk, with word-level changes, syntax highlighting and sticky
   scroll. Stage and unstage files, hunks and lines.
-- **Rendered HTML** in a sandbox: scripts don't run and nothing is fetched, but relative images
-  and stylesheets load from the repository.
+- **HTML pages** open in your browser, old or new: a stored version as a read-only copy, with
+  the images, stylesheets and scripts it links to from the repository.
 - **CSV and TSV tables:** the header row and row numbers stay in view, and a diff lines the rows
   up, a changed row's cells marked.
-- **PDFs** as pages with selectable text; a diff shows the two versions side by side, scrolled in
-  step.
+- **PDFs** as pages; a diff shows the two versions side by side, scrolled in step.
 - **Audio, video and fonts:** a player for each side, or a font's name, a pangram and its glyphs.
   **Hex** shows any file's bytes.
 - **File View:** read a file rendered or as source, and edit or create a working-tree file.

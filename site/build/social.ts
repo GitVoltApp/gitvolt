@@ -11,7 +11,7 @@ export const OG_IMAGE = {
   file: 'og.jpg',
   width: 1200,
   height: 630,
-  alt: "The GitVolt icon and name over the site's lane lines, the line \"A fast, keyboard-friendly desktop Git client\", and the app's commit graph",
+  alt: "The GitVolt icon and name over the site's lane lines, the line \"A fast, native, keyboard-friendly desktop Git client\", and the app's commit graph",
 };
 
 /** The site's address: `origin` (https and a host, no path) and `base` (the path it's served under). */

@@ -6,11 +6,11 @@
     <meta name="color-scheme" content="dark" />
     <meta name="darkreader-lock" />
     <title>GitVolt, a desktop Git client</title>
-    <meta name="description" content="A fast, keyboard-friendly desktop Git client with a commit graph at its heart. Free and MIT licensed; Linux, Windows and macOS." />
+    <meta name="description" content="A fast, native, keyboard-friendly desktop Git client with a commit graph at its heart. Free and MIT licensed; Linux, Windows and macOS." />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="GitVolt" />
     <meta property="og:title" content="GitVolt, a desktop Git client" />
-    <meta property="og:description" content="A fast, keyboard-friendly desktop Git client with a commit graph at its heart. Free and MIT licensed; Linux, Windows and macOS." />
+    <meta property="og:description" content="A fast, native, keyboard-friendly desktop Git client with a commit graph at its heart. Free and MIT licensed; Linux, Windows and macOS." />
     <meta name="twitter:card" content="summary_large_image" />
     <!--social:meta-->
     <link rel="icon" href="./src/art/favicon.svg" type="image/svg+xml" />
@@ -29,7 +29,7 @@
       <section class="hero" aria-labelledby="hero-title">
         <div class="lanes-bg" aria-hidden="true"><img src="./src/art/hero-lanes.svg" alt="" width="4400" height="900" /></div>
         <div class="wrap">
-          <h1 id="hero-title">A fast, keyboard&#8209;friendly desktop Git client with a <span class="grad">commit graph</span> at its heart.</h1>
+          <h1 id="hero-title">A fast, native, keyboard&#8209;friendly desktop Git client with a <span class="grad">commit graph</span> at its heart.</h1>
           <p class="sub">Free and MIT licensed, private repos included.<br />No account, no telemetry. Linux, Windows and macOS.</p>
           <div class="hero-demo" data-state="still">
             <a class="skip" href="#features">Skip the live demo</a>
@@ -42,7 +42,7 @@
             <div class="demo-bar desk">
               <button type="button" class="btn" data-action="reset"><span class="btn-stack"><span class="when-idle">Reset demo</span><span class="when-armed">Reset and lose your changes</span></span></button>
               <button type="button" class="btn" data-action="fullscreen">Full screen</button>
-              <span>This is GitVolt itself, running in your browser against a made-up repository. It resets when you reload.</span>
+              <span>This is GitVolt's interface in its web version, running in your browser against a made-up repository. It resets when you reload.</span>
             </div>
             <p class="demo-bar desk-only">Try the live demo on a desktop.</p>
             <noscript><p class="demo-bar">The live demo needs JavaScript.</p></noscript>
@@ -77,10 +77,10 @@
         <section class="block privacy" id="privacy" aria-labelledby="privacy-title"><div class="wrap">
           <div class="head"><p class="eyebrow">Privacy</p>
             <h2 id="privacy-title">No account. <span class="grad">No telemetry.</span></h2>
-            <p class="lede">Your repositories and tokens stay on your machine. The webview can't reach the network on its own; the Rust core makes every request.</p></div>
+            <p class="lede">Your repositories and tokens stay on your machine. There's no webview: the UI is native, and the Rust core makes every network request.</p></div>
           <div class="pgrid">
             <div class="pcard glass l-cyan"><svg viewBox="0 0 40 40" aria-hidden="true"><path class="ln" d="M8 34 V22 C8 14 20 14 20 6"/><path class="ln faint" d="M32 34 V6"/><circle class="node" cx="8" cy="26" r="4.5"/><circle class="node" cx="20" cy="8" r="4.5"/></svg><h3>No account, no telemetry</h3><p>No analytics or crash reporting. The update check is the only request GitVolt makes on its own that isn't about your repositories or accounts.</p></div>
-            <div class="pcard glass l-blue"><svg viewBox="0 0 40 40" aria-hidden="true"><path class="ln" d="M8 34 V22 C8 14 20 14 20 6"/><path class="ln faint" d="M32 34 V6"/><circle class="node" cx="8" cy="26" r="4.5"/><circle class="node" cx="20" cy="8" r="4.5"/></svg><h3>Locked-down webview</h3><p>A strict Content Security Policy, and Chromium can't resolve any host name but localhost: the Rust core makes every network request.</p></div>
+            <div class="pcard glass l-blue"><svg viewBox="0 0 40 40" aria-hidden="true"><path class="ln" d="M8 34 V22 C8 14 20 14 20 6"/><path class="ln faint" d="M32 34 V6"/><circle class="node" cx="8" cy="26" r="4.5"/><circle class="node" cx="20" cy="8" r="4.5"/></svg><h3>No webview</h3><p>No browser engine and no JavaScript: a document has nowhere to run a script. PDFs, Mermaid diagrams and videos are read in a separate process, memory-capped and stopped when it runs too long.</p></div>
             <div class="pcard glass l-violet"><svg viewBox="0 0 40 40" aria-hidden="true"><path class="ln" d="M8 34 V22 C8 14 20 14 20 6"/><path class="ln faint" d="M32 34 V6"/><circle class="node" cx="8" cy="26" r="4.5"/><circle class="node" cx="20" cy="8" r="4.5"/></svg><h3>Click-to-load images</h3><p>Images from hosts other than your forge load only after you click them.</p></div>
             <div class="pcard glass l-magenta"><svg viewBox="0 0 40 40" aria-hidden="true"><path class="ln" d="M8 34 V22 C8 14 20 14 20 6"/><path class="ln faint" d="M32 34 V6"/><circle class="node" cx="8" cy="26" r="4.5"/><circle class="node" cx="20" cy="8" r="4.5"/></svg><h3>Tokens in the keyring</h3><p>Forge tokens stay in the system keyring, never in a file or a log.</p></div>
             <div class="pcard glass l-pink"><svg viewBox="0 0 40 40" aria-hidden="true"><path class="ln" d="M8 34 V22 C8 14 20 14 20 6"/><path class="ln faint" d="M32 34 V6"/><circle class="node" cx="8" cy="26" r="4.5"/><circle class="node" cx="20" cy="8" r="4.5"/></svg><h3>Your system's git</h3><p>Writes go through the <code>git</code> command line, so your hooks, config and credentials behave as they always do.</p></div>
