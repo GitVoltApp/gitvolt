@@ -57,9 +57,6 @@ the same views, keys and settings as 1.8, without a browser underneath.
 
 - **The interactive rebase's chip × and "Add a branch here" are reachable by Tab.** They were hidden until the
   row was hovered, which also kept the keyboard off them; Shift+F10 on a chip's × opens the chip's menu.
-- **An SVG can't show a file from your computer.** An `<image>` in a previewed SVG may only be a `data:` URI, as
-  in a browser: a file path, or on Windows a `\\host\share` path, drew that file before.
-- **Week-old "Open in…" copies are deleted at startup again,** as in 1.x.
 - **Ignored files that keep growing no longer make GitVolt re-read status (performance).** A log that a
   container or a dev server appends to, inside a tracked folder but gitignored, re-ran `git status` every
   few seconds; it's now asked about once and its writes are left alone.
