@@ -12,9 +12,11 @@ the same views, keys and settings as 1.8, without a browser underneath.
 
 - **No Chromium.** The Chromium-based app is gone, and so is `chrome-sandbox`. The packages are a fraction of the
   size: the .deb is 38 MB instead of 170 MB, the Windows installer 32 MB instead of 193 MB.
-- **Quicker and lighter.** Measured against 1.8.1 on the same machine: it starts in about a fifth of the time, a
-  large diff is fully drawn 5 to 17 times sooner, it uses about a quarter of the memory, and an idle window uses
-  no CPU.
+- **Quicker and lighter.** Measured against 1.8.1 on the same machine: it starts in a quarter to a third of the
+  time (about half with a repository of 8 worktrees), a 3,000-line diff is fully drawn about 12 times sooner and a
+  30,000-line one 2 to 3 times sooner, scrolling uses about a fifth of the CPU, a saved file shows in the file list
+  in a quarter of a second instead of 0.6, it uses a quarter to a third of the memory, and an idle window uses no
+  CPU, also with 20 tabs open. The figures are in the table at the end of this section.
 - **1.x upgrades in place.** The packages keep their names, so installing 2.0 replaces 1.x and keeps its settings,
   profiles and accounts. On its first start 2.0 also copies, once, 1.x's unsent drafts (commit messages, new
   merge requests / pull requests) and the view preferences the two share (zoom, density, the diff's and file
@@ -27,6 +29,24 @@ the same views, keys and settings as 1.8, without a browser underneath.
 - **Windows 11's own window buttons, with Snap Layouts** on the maximise button.
 - **A CSV or TSV with thousands of changes stays a table,** where 1.x fell back to its source.
 - **Graphics:** Vulkan on Linux, Direct3D 11 on Windows, Metal on macOS.
+
+Measured on 2026-12-04, Linux, 4 CPUs, a 1600×900 window at 120 %, both apps in the same container on the same
+fictional repositories; the median of 3 runs. Memory is the proportional set size of all of the app's processes.
+
+| | 1.8.1 | 2.0 |
+|---|---|---|
+| Start to the graph, a medium repository | 0.79 s | 0.21 s |
+| Start to the graph, 50,000 commits | 0.82 s | 0.25 s |
+| Start with 20 restored tabs, the shown repository with 8 worktrees | 1.90 s | 1.07 s |
+| Switch tabs | 36 ms | 10 ms |
+| A 3,000-line diff, fully drawn | 1.75 s | 0.15 s |
+| A 30,000-line diff: text shown, fully drawn | 2.2 s, 2.3 s | 0.14 s, 0.95 s |
+| A saved file shown in the file list (8 worktrees) | 0.58 s | 0.25 s |
+| Scrolling the graph, CPU | 62 % of a core | 11 % |
+| Scrolling a 30,000-line diff, CPU | 37 % of a core | 7 % |
+| Memory: the graph, a 30,000-line diff, 20 tabs | 486, 688, 499 MB | 125, 160, 163 MB |
+| Idle CPU, 20 tabs open | 0.1 % | 0 % |
+| Idle CPU, a text field's caret blinking | 0.7 % | 0.03 % |
 
 ### Added
 
