@@ -1,7 +1,7 @@
 //! Branch presets and Hide (`ui/src/presets/`, `ui/src/graph/reveal/`): the button beside the sidebar's filter, what a graph
 //! request carries for the current preset, hiding by hand (a branch, a tag, a folder; on a built-in, in the repository's
 //! Custom), the ⋮ rows' reveal panel and the hidden list. The presets live in the settings and the profile; "Edit presets…"
-//! is Settings', which isn't here yet.
+//! opens Settings' Branch presets page (`settings_page`).
 
 mod actions;
 mod reveal;
@@ -304,6 +304,18 @@ fn panel_box(below: bool, row_top: f32, view_top: f32, view_bottom: f32, row_h: 
     (if below { row_top + row_h } else { row_top - height }, height)
 }
 
+/// The reveal key a graph row opens a panel for, its count, and whether it's a folded merge (web: `revealKeyOf`).
+fn reveal_key(row: &RowView) -> Option<(&str, u32, bool)> {
+    match (&row.collapsed, &row.fold) {
+        (Some(c), _) => Some((&c.key, c.count, false)),
+        (_, Some(f)) => Some((&f.key, f.count, true)),
+        _ => None,
+    }
+}
+
+/// Where a panel sits once fitted (its row, rows and the viewport's height then) and its box, in the graph's content.
+type Fit = ((usize, usize, f32), (f32, f32));
+
 /// An open reveal panel.
 pub(crate) struct Reveal {
     key: String,
@@ -315,12 +327,26 @@ pub(crate) struct Reveal {
     rows: Rc<Vec<RowView>>,
     tags: Vec<(u32, String)>,
     list: UniformListScrollHandle,
+    /// Fitted to the viewport as it was when it opened: scrolling the graph moves it with its row, never resizes it.
+    fit: std::cell::Cell<Option<Fit>>,
 }
 
 impl Reveal {
     /// The row it's open on.
     pub(crate) fn row(&self) -> usize {
         self.row
+    }
+
+    /// A new graph: it follows its key's row, or goes with it (web: `revealGraphChanged`). Whether it stays.
+    pub(crate) fn follow(&mut self, rows: &[RowView]) -> bool {
+        let at = |i: usize| rows.get(i).and_then(reveal_key).is_some_and(|k| k.0 == self.key);
+        match if at(self.row) { Some(self.row) } else { (0..rows.len()).find(|i| at(*i)) } {
+            Some(i) => {
+                self.row = i;
+                true
+            }
+            None => false,
+        }
     }
 
     /// For the real-input flows (`bench::start_debug_pipe`).

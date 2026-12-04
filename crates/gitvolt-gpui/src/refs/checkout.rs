@@ -9,7 +9,25 @@ use crate::write::{Write, WriteCtx, call};
 use gitvolt_core::error::{ErrorDetail, GbError};
 use gpui::*;
 use serde_json::{Value, json};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+
+/// Where checking out a remote branch leaves HEAD: a local branch of its name already there is where it lands,
+/// fast-forwarded to `remote` (the remote branch's tip) only when it tracks it and is just behind (`headMoveOf`).
+pub(super) fn remote_checkout_sha(
+    local: Option<&crate::sync::LocalBranch>,
+    remote_ref: &str,
+    remote: Option<String>,
+) -> Option<String> {
+    match local {
+        Some(l) if !(l.upstream.as_deref() == Some(remote_ref) && l.ahead == 0 && l.behind > 0) => {
+            Some(l.target.clone())
+        }
+        _ => remote,
+    }
+}
+
+/// What a tab showed when a checkout started: its graph, if any, and its sidebar.
+type Shown = (Option<Weak<crate::model::GraphView>>, Weak<Value>);
 
 impl GitVolt {
     /// One checkout; the core resolves the case when it runs. Diverged asks Reset or Cancel. `then`: HEAD
@@ -47,26 +65,85 @@ impl GitVolt {
             .as_ref()
             .and_then(|r| expect["refs"][r].as_str().map(str::to_string))
             .or_else(|| target["oid"].as_str().map(str::to_string));
-        let mv = self.head_move(repo, branch, sha);
+        let sha = match (target["kind"].as_str(), branch.clone().flatten()) {
+            (Some("remote"), Some(name)) => {
+                let local = self.tabs.iter().find(|t| t.id == repo).and_then(|t| t.local_branch(&name));
+                remote_checkout_sha(local.as_ref(), ref_of.as_deref().unwrap_or_default(), sha)
+            }
+            _ => sha,
+        };
+        let mv = self.head_move(&ctx, branch, sha);
+        // The spinner hands straight over to the new HEAD: on success it stays until the graph and the sidebar that
+        // show it have arrived (or 3 s), so there's no moment with neither.
+        let before = self
+            .tabs
+            .iter()
+            .find(|t| t.id == repo)
+            .map(|t| (t.graph.as_ref().map(Rc::downgrade), Rc::downgrade(&t.sidebar)));
+        let diverged = Rc::new(std::cell::Cell::new(false));
         let (worktree, t, e) = (ctx.worktree.clone(), target.clone(), expect.clone());
         let (d_ctx, d_target, d_expect, d_origin, d_then) = (ctx.clone(), target, expect, origin.clone(), then.clone());
         let w = Write::new(&ctx, move |asked| call("checkout", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "target": t, "onDiverged": on_diverged, "expect": e, "confirmAutostash": asked.autostash })))
             .origin(origin)
-            .handle(|this, err, cx| this.offer_worktree(err, cx))
-            .on_success(move |this, out, cx| {
-                if out["status"] == "diverged" {
-                    let (ctx, target, expect, origin, then) = (d_ctx.clone(), d_target.clone(), d_expect.clone(), d_origin.clone(), d_then.clone());
-                    this.ask_diverged(ctx, target, expect, out, origin, then, cx);
-                } else if let Some(then) = &d_then {
-                    then(this, cx);
+            .handle(move |this, err, cx| this.offer_worktree(repo, err, cx))
+            .on_success({
+                let diverged = diverged.clone();
+                move |this, out, cx| {
+                    diverged.set(out["status"] == "diverged");
+                    if out["status"] == "diverged" {
+                        let (ctx, target, expect, origin, then) = (d_ctx.clone(), d_target.clone(), d_expect.clone(), d_origin.clone(), d_then.clone());
+                        this.ask_diverged(ctx, target, expect, out, origin, then, cx);
+                    } else if let Some(then) = &d_then {
+                        then(this, cx);
+                    }
                 }
             })
-            .on_end(move |this, _, cx| {
-                this.end_move(repo, mv);
-                this.end_pending(repo, &refs, "checkout");
-                cx.notify();
+            .on_end(move |this, ok, cx| {
+                let refs = refs.clone();
+                let end: crate::write::After = Rc::new(move |this, cx| {
+                    this.end_move(repo, mv);
+                    this.end_pending(repo, &refs, "checkout");
+                    cx.notify();
+                });
+                match before.clone().filter(|_| ok && !diverged.get()) {
+                    Some(before) => this.after_refresh(repo, before, end, cx),
+                    None => end(this, cx),
+                }
             });
         self.write(w, cx);
+    }
+
+    /// `then`, once, when tab `repo`'s graph and sidebar are both newer than `before` (the read a write brings), or
+    /// after 3 s (`refreshedSince`). With no graph shown yet, at once: there's nothing to hand over to.
+    fn after_refresh(&mut self, repo: u32, before: Shown, then: crate::write::After, cx: &mut Context<Self>) {
+        let done = Rc::new(std::cell::Cell::new(false));
+        let once: crate::write::After = Rc::new(move |this, cx| {
+            if !done.replace(true) {
+                then(this, cx);
+            }
+        });
+        let timer = cx.background_executor().timer(std::time::Duration::from_millis(3000));
+        let late = once.clone();
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| late(this, cx)).ok();
+        })
+        .detach();
+        self.when_refreshed(repo, before, once, cx);
+    }
+
+    fn when_refreshed(&mut self, repo: u32, before: Shown, then: crate::write::After, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == repo) else { return then(self, cx) };
+        let newer = |t: &crate::app::Tab| {
+            !Weak::ptr_eq(&Rc::downgrade(&t.sidebar), &before.1)
+                && t.graph
+                    .as_ref()
+                    .is_none_or(|g| before.0.as_ref().is_none_or(|b| !Weak::ptr_eq(&Rc::downgrade(g), b)))
+        };
+        if before.0.is_none() || newer(t) {
+            return then(self, cx);
+        }
+        t.after_reload.push(Box::new(move |this, cx| this.when_refreshed(repo, before, then, cx)));
     }
 
     /// A remote branch whose local branch another worktree has checked out: that worktree becomes the tab's, and the
@@ -96,10 +173,11 @@ impl GitVolt {
         (ctx, expect)
     }
 
-    /// "feature/x is checked out in ../shop-feature-x": [Switch to it] [Open in a new tab] (`offerWorktree`).
-    fn offer_worktree(&mut self, err: &GbError, cx: &mut Context<Self>) -> bool {
+    /// "feature/x is checked out in ../shop-feature-x": [Switch to it] [Open in a new tab] (`offerWorktree`). For the
+    /// write's tab `repo`, wherever the user is by then.
+    fn offer_worktree(&mut self, repo: u32, err: &GbError, cx: &mut Context<Self>) -> bool {
         let Some(ErrorDetail::CheckedOutElsewhere { branch, .. }) = &err.detail else { return false };
-        let path = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).and_then(|g| {
+        let path = self.tabs.iter().find(|t| t.id == repo).and_then(|t| t.graph.as_ref()).and_then(|g| {
             g.worktrees
                 .iter()
                 .find(|w| w.branch.as_deref() == Some(format!("refs/heads/{branch}").as_str()))
@@ -111,7 +189,13 @@ impl GitVolt {
             run: Rc::new(move |_, cx| {
                 let path = path.clone();
                 this.update(cx, |v, cx| {
-                    if label == "Switch to it" { v.switch_worktree(path, cx) } else { v.open_worktree_tab(path, cx) }
+                    if label == "Switch to it" {
+                        let Some(i) = v.tabs.iter().position(|t| t.id == repo) else { return };
+                        v.set_active_tab(i, cx);
+                        v.switch_worktree(path, cx)
+                    } else {
+                        v.open_worktree_tab(path, cx)
+                    }
                 })
                 .ok();
             }),

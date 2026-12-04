@@ -98,7 +98,7 @@ impl Tab {
     /// The branch the tab's worktree has checked out, once the queued writes ran.
     pub(crate) fn head_branch(&self) -> Option<String> {
         let now = self.graph.as_ref().and_then(|g| g.worktree_branch(&self.worktree)).map(|b| b.to_string());
-        self.head_moves.iter().fold(now, |h, m| match &m.1 {
+        self.head_moves.iter().filter(|m| m.1 == self.worktree).fold(now, |h, m| match &m.2 {
             Some(b) => b.clone(),
             None => h,
         })
@@ -110,7 +110,7 @@ impl Tab {
             Some(w) => w.head.clone(),
             None => g.head_sha.clone(),
         });
-        self.head_moves.iter().fold(now, |h, m| m.2.clone().or(h))
+        self.head_moves.iter().filter(|m| m.1 == self.worktree).fold(now, |h, m| m.3.clone().or(h))
     }
 
     pub(crate) fn write_target(&self) -> WriteCtx {

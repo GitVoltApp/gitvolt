@@ -107,11 +107,12 @@ impl Tab {
 }
 
 impl GitVolt {
-    fn head_move(&mut self, repo: u32, branch: Option<Option<String>>, sha: Option<String>) -> u64 {
+    /// A write that moves the HEAD of `ctx`'s worktree, predicted until it ends (`withHeadMove`).
+    fn head_move(&mut self, ctx: &crate::write::WriteCtx, branch: Option<Option<String>>, sha: Option<String>) -> u64 {
         self.next_move += 1;
         let id = self.next_move;
-        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == repo) {
-            t.head_moves.push((id, branch, sha));
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == ctx.repo) {
+            t.head_moves.push((id, ctx.worktree.clone(), branch, sha));
         }
         id
     }

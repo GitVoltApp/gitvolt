@@ -26,6 +26,9 @@ pub(crate) struct OpenAs {
 }
 
 type AfterReload = Box<dyn FnOnce(&mut GitVolt, &mut Context<GitVolt>)>;
+/// A write moving a worktree's HEAD: its id, the worktree, the branch it lands on (`None`: the one it's on) and the
+/// commit, when known.
+pub(crate) type HeadMove = (u64, String, Option<Option<String>>, Option<String>);
 
 /// A write the user started is running (`watchHeadMove`). Once it's `done`, the first of the next two graphs whose HEAD
 /// differs from `from` brings the new tip into view: a rebase moves HEAD many times on the way, only its end counts. A
@@ -161,8 +164,9 @@ pub(crate) struct Tab {
     pub(crate) info: serde_json::Value,
     /// The sidebar's read, as the core says it: what the writes go by.
     pub(crate) sidebar: Rc<serde_json::Value>,
-    /// Writes queued or running that move HEAD: `(id, branch, commit)`, folded into what's shown.
-    pub(crate) head_moves: Vec<(u64, Option<Option<String>>, Option<String>)>,
+    /// Writes queued or running that move a worktree's HEAD: `(id, worktree, branch, commit)`, folded into what's shown
+    /// for that worktree.
+    pub(crate) head_moves: Vec<HeadMove>,
     /// Actions queued or running: the same one on the same target isn't started twice.
     pub(crate) in_flight: HashSet<String>,
     /// What a ref is being put through: its chip and row show a spinner meanwhile.

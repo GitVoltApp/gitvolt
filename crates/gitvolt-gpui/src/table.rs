@@ -412,7 +412,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                                                         }
                                                         let at = Bounds::new(e.position, size(px(8.), px(8.)));
                                                         let opener = format!("ghosts:{ix}").into();
-                                                        this.open_ghosts(ghosts.clone(), at, opener, window, cx);
+                                                        this.open_ghosts(ghosts.clone(), at, opener, false, window, cx);
                                                     }),
                                                 )
                                                 .child(crate::presets::hidden_text(&row.ghosts).0),

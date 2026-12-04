@@ -470,3 +470,52 @@ fn ancestry_is_exact_on_a_paged_graph_once_both_commits_are_loaded() {
     assert_eq!(is_ancestor(&g, "y", "m"), Some(false), "a child is never a parent's ancestor");
     assert_eq!(is_ancestor(&g, "older", "y"), None, "not loaded: unknown");
 }
+
+#[test]
+fn a_remote_checkout_lands_on_its_local_branch_unless_that_is_only_behind() {
+    use super::checkout::remote_checkout_sha;
+    let remote = "refs/remotes/origin/feature/lights";
+    let local = |upstream: &str, ahead, behind| {
+        let mut l = crate::sync::LocalBranch::default();
+        (l.name, l.target, l.upstream, l.ahead, l.behind) =
+            ("feature/lights".into(), "l1".into(), Some(upstream.into()), ahead, behind);
+        l
+    };
+    let at = |l: Option<crate::sync::LocalBranch>| remote_checkout_sha(l.as_ref(), remote, Some("r1".into()));
+    assert_eq!(at(None).as_deref(), Some("r1"), "a new local branch at the remote's tip");
+    assert_eq!(at(Some(local(remote, 0, 2))).as_deref(), Some("r1"), "only behind: fast-forwarded");
+    assert_eq!(at(Some(local(remote, 1, 0))).as_deref(), Some("l1"), "ahead: it stays");
+    assert_eq!(at(Some(local(remote, 1, 2))).as_deref(), Some("l1"), "diverged: Diverged's question, HEAD stays");
+    assert_eq!(at(Some(local("refs/remotes/fork/feature/lights", 0, 2))).as_deref(), Some("l1"), "another upstream");
+}
+
+#[gpui::test]
+fn a_checkout_running_in_one_worktree_moves_only_that_worktrees_head(cx: &mut gpui::TestAppContext) {
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, _| {
+            let tab = &mut v.tabs[0];
+            tab.worktree = "/work/ferry".into();
+            tab.head_moves.push((
+                1,
+                "/work/ferry-lights".into(),
+                Some(Some("feature/lights".into())),
+                Some("b2".into()),
+            ));
+            assert_eq!(tab.head_sha(), None, "another worktree's");
+            assert_ne!(tab.head_branch().as_deref(), Some("feature/lights"));
+            tab.head_moves.push((2, "/work/ferry".into(), Some(Some("main".into())), Some("a1".into())));
+            assert_eq!((tab.head_branch().as_deref(), tab.head_sha().as_deref()), (Some("main"), Some("a1")));
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_pick_or_reverts_error_loses_gits_prefix_in_any_case_and_its_full_stops() {
+    use super::integrate::bare_error;
+    assert_eq!(bare_error("error: gpg failed to sign the data."), "gpg failed to sign the data");
+    assert_eq!(bare_error("Error: hook declined..."), "hook declined");
+    assert_eq!(bare_error("FATAL: no"), "no");
+    assert_eq!(bare_error("error: error: twice"), "error: twice", "once, as the web's");
+    assert_eq!(bare_error("hook declined"), "hook declined");
+}

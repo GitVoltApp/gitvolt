@@ -319,9 +319,13 @@ impl GitVolt {
                                 handle.set_offset(point(handle.offset().x, px(-to)));
                             }
                         }
+                        // An open reveal panel follows its row, or goes with it; its rows, laid out on the old graph's
+                        // lanes, come again (below).
+                        if tab.reveal.as_mut().is_some_and(|r| !r.follow(&graph.0.rows)) {
+                            tab.reveal = None;
+                        }
+                        let reveal = tab.reveal.is_some();
                         tab.graph = Some(Rc::new(graph.0));
-                        // Its rows are laid out on the old graph's lanes.
-                        tab.reveal = None;
                         crate::bench::mark("graph_read");
                         tab.side.sections = sections.0;
                         tab.side.adopt_prefs(&this.profile["repos"][tab.repo_path.as_str()]);
@@ -339,6 +343,9 @@ impl GitVolt {
                         this.after_stop(repo, cx);
                         this.remap_picks(repo, &before, cx);
                         this.rerun_find(repo, cx);
+                        if reveal {
+                            this.refresh_reveal(repo, cx);
+                        }
                     }
                     // The active worktree is gone (removed elsewhere): the tab falls back to the main one, saved so.
                     Ok(Err(e))

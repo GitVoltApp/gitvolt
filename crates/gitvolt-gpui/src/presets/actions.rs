@@ -66,12 +66,37 @@ impl GitVolt {
         );
     }
 
-    /// Makes `id` the repository's current preset and reloads; the tab's expansions go.
+    /// The current preset's id, for the active tab.
+    fn current_id(&self) -> Option<String> {
+        self.preset_state().map(|(_, c)| c.id().to_string())
+    }
+
+    /// The preset is the repository's, so every tab on it reloads; one whose preset changed (`switched`) loses its
+    /// expansions, else those `drop` ends go (a branch or folder just hidden by hand) (web: `reload`).
+    fn reload_repo(&mut self, path: &str, switched: bool, drop: Option<&str>, cx: &mut Context<Self>) {
+        let mut ids = Vec::new();
+        for t in self.tabs.iter_mut().filter(|t| t.repo_path == path && !t.is_open_tab()) {
+            if switched {
+                t.expanded.clear();
+                t.reveal = None;
+            } else if let Some(d) = drop {
+                t.expanded.retain(|k| k.as_str() != d && !(d.ends_with('/') && k.starts_with(d)));
+            }
+            ids.push(t.id);
+        }
+        for id in ids {
+            self.reload(id, cx);
+        }
+    }
+
+    /// Makes `id` the repository's current preset and reloads; the expansions go. The current one again does
+    /// nothing (`setPreset`).
     fn set_preset(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(self.active) else { return };
-        let (repo, path) = (tab.id, tab.repo_path.clone());
-        tab.expanded.clear();
-        tab.reveal = None;
+        if self.current_id().is_none_or(|c| c == id) {
+            return;
+        }
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let path = tab.repo_path.clone();
         let id = id.to_string();
         self.update_repo(
             &path,
@@ -84,7 +109,7 @@ impl GitVolt {
             },
             cx,
         );
-        self.reload(repo, cx);
+        self.reload_repo(&path, true, None, cx);
     }
 
     /// The button's click: the next ticked preset.
@@ -103,12 +128,9 @@ impl GitVolt {
         edit: impl FnOnce(&Picks) -> Picks,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.tabs.get_mut(self.active) else { return };
-        let (repo, path) = (tab.id, tab.repo_path.clone());
-        if let Some(d) = &drop {
-            tab.expanded.retain(|k| k != d && !(d.ends_with('/') && k.starts_with(d.as_str())));
-        }
-        let settings = self.settings.clone();
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let path = tab.repo_path.clone();
+        let (was, settings) = (self.current_id(), self.settings.clone());
         self.update_repo(
             &path,
             move |rs| {
@@ -117,7 +139,8 @@ impl GitVolt {
             },
             cx,
         );
-        self.reload(repo, cx);
+        let switched = self.current_id() != was;
+        self.reload_repo(&path, switched, drop.as_deref(), cx);
     }
 
     pub(super) fn pick_branch(&mut self, name: String, show: bool, cx: &mut Context<Self>) {
@@ -139,9 +162,9 @@ impl GitVolt {
     /// The hidden list's Show all: one save, one reload (web: `showBranches`).
     pub(super) fn show_ghosts(&mut self, ghosts: Vec<Ghost>, cx: &mut Context<Self>) {
         let (branches, tags): (Vec<Ghost>, Vec<Ghost>) = ghosts.into_iter().partition(|g| !g.tag);
-        let settings = self.settings.clone();
+        let (was, settings) = (self.current_id(), self.settings.clone());
         let Some(tab) = self.tabs.get(self.active) else { return };
-        let (repo, path) = (tab.id, tab.repo_path.clone());
+        let path = tab.repo_path.clone();
         self.update_repo(
             &path,
             move |rs| {
@@ -154,7 +177,8 @@ impl GitVolt {
             },
             cx,
         );
-        self.reload(repo, cx);
+        let switched = self.current_id() != was;
+        self.reload_repo(&path, switched, None, cx);
     }
 
     /// `toggleBranch`, and Alt+click: hides it when it's shown, collapsed or folded; shows it when hidden.
@@ -700,6 +724,29 @@ fn default_tip(fork: Option<&serde_json::Value>) -> String {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[gpui::test]
+    fn the_current_preset_again_does_nothing_and_a_new_one_reloads_every_tab_of_the_repository(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let path = v.tabs[0].repo_path.clone();
+                v.profile = json!({ "repos": { path.clone(): { "branchPreset": "mine" } } });
+                let mut other = crate::app::Tab::new(2, "fixture".into(), cx);
+                (other.repo_path, other.worktree) = (path, "/elsewhere".into());
+                v.tabs.push(other);
+                for t in &mut v.tabs {
+                    (t.expanded, t.loading) = (vec!["branch:feature".into()], false);
+                }
+                v.set_preset("mine", cx);
+                assert!(v.tabs.iter().all(|t| t.expanded.len() == 1 && !t.loading), "Expand in graph stays");
+                v.set_preset("all-collapsed", cx);
+                assert!(v.tabs.iter().all(|t| t.expanded.is_empty() && t.loading), "both of its tabs");
+            })
+            .unwrap();
+    }
 
     #[gpui::test]
     fn choose_preset_with_the_sidebar_folded_unfolds_it_then_lists_at_the_button(cx: &mut gpui::TestAppContext) {

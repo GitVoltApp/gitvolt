@@ -369,10 +369,9 @@ impl GitVolt {
                 let mut s = state.borrow_mut();
                 s.prepared.extend(entries);
                 s.files_loading = false;
-                let (query, cursor) = (s.query.clone(), s.cursor);
-                let _ = query;
+                // New results: the highlight restarts at the top, as it does when typing; kept, it could sit on
+                // another row than the one arrowed to.
                 s.refilter();
-                s.cursor = cursor.min(s.results.len().saturating_sub(1));
                 cx.refresh_windows();
             });
         })

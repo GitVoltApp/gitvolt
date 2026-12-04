@@ -354,7 +354,7 @@ impl GitVolt {
                 let at = o["at"].as_str().map_or(String::new(), |a| format!(" at {}", a.chars().take(crate::model::SHORT_SHA).collect::<String>()));
                 if let (true, Some(e)) = (committed, o["error"].as_str()) {
                     let op = if pick { "cherry-pick" } else { "revert" };
-                    let e = e.trim_start_matches("error: ").trim_start_matches("fatal: ").trim_end_matches('.');
+                    let e = bare_error(e);
                     warn(format!("The {op} couldn't commit{at}: {e}. Its changes are staged."), cx);
                 } else if !committed {
                     let rest = if count > 1 { format!(": {} of {count} applied, the rest weren't", o["applied"].as_u64().unwrap_or(0)) } else { String::new() };
@@ -367,4 +367,13 @@ impl GitVolt {
         });
         self.write(w, cx);
     }
+}
+
+/// git's own prefix off, once and in any case, and the full stops at its end (`pick.ts`).
+pub(super) fn bare_error(e: &str) -> &str {
+    let e = match e.get(..7) {
+        Some(p) if p.eq_ignore_ascii_case("error: ") || p.eq_ignore_ascii_case("fatal: ") => &e[7..],
+        _ => e,
+    };
+    e.trim_end_matches('.')
 }

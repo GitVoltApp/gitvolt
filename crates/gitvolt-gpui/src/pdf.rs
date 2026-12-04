@@ -377,6 +377,12 @@ impl PdfView {
 }
 
 impl GitVolt {
+    fn end_pdf_drag(&mut self) {
+        if let Some(p) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()).and_then(|d| d.pdf.as_mut()) {
+            p.drag = PdfDrag::None;
+        }
+    }
+
     fn with_pdf(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut PdfView)) {
         self.with_diff(cx, |d| {
             if let Some(p) = d.pdf.as_mut() {
@@ -786,16 +792,9 @@ fn pane(is_old: bool, label: Option<&'static str>, pdf: &PdfView, cx: &mut Conte
                 _ => {}
             }
         }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|this, _, _, _| {
-                if let Some(pdf) =
-                    this.tabs.get_mut(this.active).and_then(|t| t.diff.as_mut()).and_then(|d| d.pdf.as_mut())
-                {
-                    pdf.drag = PdfDrag::None;
-                }
-            }),
-        )
+        .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.end_pdf_drag()))
+        // A release anywhere ends it: the next press-drag in a pane is its own.
+        .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.end_pdf_drag()))
         .child(body)
         .when_some(message, |d, m| {
             d.child(
@@ -904,19 +903,8 @@ fn toolbar(pdf: &PdfView, cx: &mut Context<GitVolt>) -> AnyElement {
                                     this.pdf_slider(e.position.x.as_f32(), cx);
                                 }
                             }))
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, _| {
-                                    if let Some(p) = this
-                                        .tabs
-                                        .get_mut(this.active)
-                                        .and_then(|t| t.diff.as_mut())
-                                        .and_then(|d| d.pdf.as_mut())
-                                    {
-                                        p.drag = PdfDrag::None;
-                                    }
-                                }),
-                            )
+                            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.end_pdf_drag()))
+                            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.end_pdf_drag()))
                         })
                         .child(
                             canvas(

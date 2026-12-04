@@ -39,6 +39,8 @@ pub(crate) struct PageState {
     pub(crate) drag: Option<(&'static str, usize)>,
     /// Where it started, and a rule's preset.
     pub(crate) drag_from: (usize, String),
+    /// The drag has moved something at some point, if back where it started: its release's click doesn't select.
+    pub(crate) travelled: bool,
     /// A drag moved something: the release's click doesn't also select it.
     pub(crate) swallow_click: bool,
     /// A new preset's Name takes the keyboard when it's drawn (`focusName`).
@@ -344,7 +346,10 @@ impl GitVolt {
             toast::show("That isn't a GitVolt branch preset", cx);
             return;
         };
-        let name = unique_name(p["name"].as_str().unwrap_or_default(), &self.preset_names());
+        // Taken: a built-in's name or one of the all-repositories list's, where it lands (`importPreset`).
+        let taken: Vec<String> =
+            preset_list(&self.settings, &Value::Null).iter().map(|e| e.name().to_string()).collect();
+        let name = unique_name(p["name"].as_str().unwrap_or_default(), &taken);
         let id = new_id();
         p["name"] = json!(name);
         p["id"] = json!(id);
@@ -427,7 +432,10 @@ impl GitVolt {
             });
             let answer = read.await;
             this.update(cx, |v, cx| {
-                if let Ok(Ok(p)) = answer {
+                // One asked before the last edit answers late: the newer one's count stays.
+                if let Ok(Ok(p)) = answer
+                    && v.settings_ui.presets.asked == key
+                {
                     v.settings_ui.presets.preview = Some((id, p));
                     cx.notify();
                 }
@@ -503,8 +511,15 @@ fn section_head(title: &str, note: Option<&str>) -> Div {
 
 /// Show / Hide / Collapse.
 fn action_choice(key: String, value: &str, read_only: bool, on: OnAction, cx: &mut Context<GitVolt>) -> Div {
-    let mut seg =
-        div().flex().flex_none().rounded(px(4.)).border_1().border_color(theme::section_border()).overflow_hidden();
+    // Its buttons own their presses: a rule row doesn't drag from them.
+    let mut seg = div()
+        .flex()
+        .flex_none()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme::section_border())
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
     for (a, text) in [("show", "Show"), ("hide", "Hide"), ("collapse", "Collapse")] {
         let on_now = value == a;
         let handler = on.clone();
@@ -532,6 +547,11 @@ fn action_choice(key: String, value: &str, read_only: bool, on: OnAction, cx: &m
         ));
     }
     seg
+}
+
+/// A control in a rule row: its press is its own, never the row's drag (`useSortable`'s `OWN_PRESS`).
+fn own_press(control: impl IntoElement) -> Div {
+    div().flex().flex_none().on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()).child(control)
 }
 
 fn count_text(n: Option<u64>) -> String {
@@ -590,14 +610,14 @@ fn rule_row(
             let s2 = s2.clone();
             weak.update(cx, |v, cx| s2(v, next, cx)).ok();
         });
-        what = what.child(controls::select_fit(
+        what = what.child(own_press(controls::select_fit(
             format!("rule-kind:{n}"),
             kind.clone(),
             Rc::new(options),
             None,
             on_change,
             cx,
-        ));
+        )));
     }
     match kind.as_str() {
         "checkedOut" => what = what.child(hint("in any worktree; always shown, even when a rule hides it")),
@@ -640,6 +660,7 @@ fn rule_row(
                     "",
                     Rc::new(move |v, text, cx| {
                         if let Ok(d) = text.trim().parse::<f64>().map(|d| d.round())
+                            && d.is_finite()
                             && d >= 0.
                             && r3["matcher"]["days"].as_f64() != Some(d)
                         {
@@ -674,14 +695,14 @@ fn rule_row(
                 });
                 let options: Vec<(String, SharedString, Option<SharedString>)> =
                     vec![("me".to_string(), "me".into(), None), ("person".to_string(), "someone".into(), None)];
-                what = what.child(controls::select_fit(
+                what = what.child(own_press(controls::select_fit(
                     format!("rule-who:{n}"),
                     if person { "person" } else { "me" }.to_string(),
                     Rc::new(options),
                     None,
                     on_change,
                     cx,
-                ));
+                )));
                 if person {
                     let (s3, r3) = (set.clone(), rule.clone());
                     let input = this.settings_field_reverting(
@@ -847,7 +868,7 @@ fn list_row(
     let grip_key = format!("bp-grip:{id}");
     let grip = this.settings_stop(&grip_key, cx);
     crate::ui::anchor(
-        format!("bp-item:{}", entry.name()),
+        format!("bp-item:{id}"),
         div()
             .id(ElementId::Name(format!("bp-item-{id}").into()))
             .when_some(group_index, |d, (g, i, n)| {
@@ -871,7 +892,7 @@ fn list_row(
             .cursor_pointer()
             .when(selected, |d| d.bg(theme::selected_row()))
             .when(!selected, |d| d.hover(|d| d.bg(theme::hover_row())))
-            // A press anywhere on it but its tick drags it, as its grip does (`useSortable`'s item).
+            // A press anywhere on it but its name and tick drags it, as its grip does (`useSortable`'s item).
             .when_some(group_index, |d, (g, i, _)| {
                 d.on_mouse_down(
                     MouseButton::Left,
@@ -929,6 +950,8 @@ fn list_row(
                     .min_w_0()
                     .truncate()
                     .py(px(2.))
+                    // Its own press, as the web's `.bp-name` button: it selects, never drags.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .when(custom, |d| d.italic())
                     .text_color(if selected { theme::text_selected() } else { theme::text_normal() })
                     .child(entry.name().to_string()),
@@ -940,7 +963,7 @@ fn list_row(
                 ))
             })
             .child(crate::ui::anchor(
-                format!("bp-tick:{}", entry.name()),
+                format!("bp-tick:{id}"),
                 div()
                     .id(ElementId::Name(format!("bp-tick-{id}").into()))
                     .flex_none()
@@ -1291,21 +1314,13 @@ pub(crate) fn body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Git
                                     .text_size(px(10.))
                                     .text_color(theme::text_secondary())
                                     .cursor_pointer()
+                                    // A reload only where the view changed (`apply(forgetPick)`).
                                     .on_click(cx.listener(move |v, _, _, cx| {
-                                        let Some(path) = v.tabs.get(v.active).map(|t| t.repo_path.clone()) else {
-                                            return;
-                                        };
-                                        let (id, n) = (id5.clone(), n2.clone());
-                                        v.update_repo(
-                                            &path,
-                                            move |r| {
-                                                if let Some(l) = r["branchPicks"][&id][which].as_array_mut() {
-                                                    l.retain(|x| x != n.as_str());
-                                                }
-                                            },
-                                            cx,
-                                        );
-                                        v.reload_active(cx);
+                                        let mut repo = v.repo_doc();
+                                        if let Some(l) = repo["branchPicks"][id5.as_str()][which].as_array_mut() {
+                                            l.retain(|x| x != n2.as_str());
+                                        }
+                                        v.presets_apply(v.settings.clone(), repo, cx);
                                     }))
                                     .child("✕"),
                             ),
@@ -1474,7 +1489,8 @@ impl GitVolt {
 
     fn start_preset_drag(&mut self, group: &'static str, i: usize, pid: &str) {
         let page = &mut self.settings_ui.presets;
-        (page.drag, page.drag_from, page.swallow_click) = (Some((group, i)), (i, pid.to_string()), false);
+        (page.drag, page.drag_from, page.swallow_click, page.travelled) =
+            (Some((group, i)), (i, pid.to_string()), false, false);
     }
 
     /// Esc in a drag that's moved something: it goes back where it started.
@@ -1511,8 +1527,9 @@ impl GitVolt {
             return;
         }
         let entries = preset_list(&self.settings, &self.repo_doc());
+        // By id: two presets can share a name.
         let group: Vec<String> =
-            entries.iter().filter(|x| x.group == g && x.id() != CUSTOM_ID).map(|x| x.name().to_string()).collect();
+            entries.iter().filter(|x| x.group == g && x.id() != CUSTOM_ID).map(|x| x.id().to_string()).collect();
         let ui = crate::ui::Ui::get(cx);
         let Some(to) = (0..group.len()).find(|i| {
             *i != from
@@ -1522,7 +1539,7 @@ impl GitVolt {
         }) else {
             return;
         };
-        self.settings_ui.presets.drag = Some((g, to));
+        (self.settings_ui.presets.drag, self.settings_ui.presets.travelled) = (Some((g, to)), true);
         self.preset_move(g, from, to, cx);
     }
 
@@ -1550,7 +1567,7 @@ impl GitVolt {
         }) else {
             return;
         };
-        self.settings_ui.presets.drag = Some(("rule", to));
+        (self.settings_ui.presets.drag, self.settings_ui.presets.travelled) = (Some(("rule", to)), true);
         self.preset_edit(
             pid,
             move |p| {
@@ -1711,10 +1728,11 @@ mod tests {
         cx.run_until_parked();
         let selected =
             |cx: &mut VisualTestContext| window.read_with(cx, |v, _| v.settings_ui.presets.selected.clone()).unwrap();
-        let drag = |from: &str, to: &str, esc: bool, cx: &mut VisualTestContext| {
-            let at = |name: &str, cx: &mut VisualTestContext| {
-                let b = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(&format!("bp-item:{name}"))).expect("drawn");
-                point(b.left() + px(60.), b.center().y)
+        // `x`: from the row's left; 32 px is its colour dot, 60 its name.
+        let drag_at = |x: f32, from: &str, to: &str, esc: bool, cx: &mut VisualTestContext| {
+            let at = |id: &str, cx: &mut VisualTestContext| {
+                let b = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(&format!("bp-item:{id}"))).expect("drawn");
+                point(b.left() + px(x), b.center().y)
             };
             let (from, to) = (at(from, cx), at(to, cx));
             cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
@@ -1724,12 +1742,57 @@ mod tests {
             }
             cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
         };
-        drag("Alpha", "Beta", false, &mut cx);
+        let drag = |from: &str, to: &str, esc: bool, cx: &mut VisualTestContext| drag_at(32., from, to, esc, cx);
+        drag("p-a", "p-b", false, &mut cx);
         assert_eq!(ids(&window, &mut cx), ["p-b", "p-a"]);
         assert_eq!(selected(&mut cx).as_deref(), Some("p-b"), "the release doesn't select it");
-        drag("Alpha", "Beta", true, &mut cx);
+        drag("p-a", "p-b", true, &mut cx);
         assert_eq!(ids(&window, &mut cx), ["p-b", "p-a"], "Esc puts it back");
         assert!(window.read_with(&cx, |v, _| v.settings_ui.open).unwrap(), "Settings stays open");
+        drag_at(60., "p-a", "p-b", false, &mut cx);
+        assert_eq!(ids(&window, &mut cx), ["p-b", "p-a"], "a press on its name never drags");
+    }
+
+    #[gpui::test]
+    fn two_presets_of_one_name_each_drag_as_itself(cx: &mut TestAppContext) {
+        use crate::settings::test_support::open_on;
+        let same = json!({ "branchPresets": [preset("p-a", "Alpha", json!([])), preset("p-b", "Alpha", json!([])), preset("p-c", "Gamma", json!([]))] });
+        let (window, mut cx, _rt) = open_on("branch-presets", same, json!({}), cx);
+        let at = |id: &str, cx: &mut VisualTestContext| {
+            let b = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(&format!("bp-item:{id}"))).expect("drawn");
+            point(b.left() + px(32.), b.center().y)
+        };
+        let (from, to) = (at("p-b", &mut cx), at("p-c", &mut cx));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        assert_eq!(ids(&window, &mut cx), ["p-a", "p-c", "p-b"]);
+    }
+
+    #[gpui::test]
+    fn a_pasted_name_is_taken_only_by_a_built_in_or_one_for_all_repositories(cx: &mut TestAppContext) {
+        use crate::settings::test_support::open_on;
+        let (window, mut cx, _rt) = open_on("branch-presets", two(), json!({}), cx);
+        let names = window
+            .update(&mut cx, |v, _, cx| {
+                let path = v.tabs[0].repo_path.clone();
+                v.profile = json!({ "repos": { path: { "branchPresets": [preset("p-r", "Gamma", json!([]))] } } });
+                for name in ["Alpha", "Gamma"] {
+                    v.paste_preset(&preset_to_json(&preset("x", name, json!([]))), cx);
+                }
+                v.settings["branchPresets"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p["name"].to_string())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        assert_eq!(
+            names,
+            ["\"Alpha\"", "\"Beta\"", "\"Alpha (2)\"", "\"Gamma\""],
+            "this repository's own doesn't count"
+        );
     }
 
     #[gpui::test]

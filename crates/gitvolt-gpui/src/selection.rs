@@ -243,7 +243,7 @@ impl GitVolt {
                 let at = handle.bounds().origin
                     + point(px(300.), handle.offset().y + px(ix as f32 * crate::metrics::row_h()));
                 let opener = format!("ghosts:{ix}").into();
-                self.open_ghosts(ghosts, Bounds::new(at, size(px(8.), px(8.))), opener, window, cx);
+                self.open_ghosts(ghosts, Bounds::new(at, size(px(8.), px(8.))), opener, true, window, cx);
             }
             "enter"
                 if !m.shift

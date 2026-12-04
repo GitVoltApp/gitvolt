@@ -53,7 +53,10 @@ impl GitVolt {
         if here {
             return rows;
         }
-        let where_ = away.filter(|_| busy.is_none()).map(|w| format!("{b} is checked out in {w}"));
+        let main = g.worktrees.iter().find(|w| w.is_main).map_or(String::new(), |w| w.path.clone());
+        let where_ = away
+            .filter(|_| busy.is_none())
+            .map(|w| format!("{b} is checked out in {}", crate::manage::worktree_shown(&main, &w)));
         rows.into_iter()
             .map(|r| {
                 let MenuRow::Action(mut a) = r else { return r };

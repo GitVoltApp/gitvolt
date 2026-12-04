@@ -269,7 +269,7 @@ pub(crate) fn page_revision(tab: &Tab, file: &FileChange, old: bool) -> Option<g
 }
 
 /// The opener a side opens in its own app with (a page in the browser, a video in the player): the system's default
-/// app, else its Open With chooser (the web's).
+/// app, else its Open With chooser, the web's only one (the decisions doc's "Better than the web UI, on purpose").
 fn browser_opener(list: &[Opener]) -> Option<&Opener> {
     list.iter().find(|o| o.kind == "defaultApp").or_else(|| list.iter().find(|o| o.kind == "chooser"))
 }

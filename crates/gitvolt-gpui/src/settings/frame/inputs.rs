@@ -203,7 +203,7 @@ impl GitVolt {
         let fc = &mut self.settings_ui.file_colours;
         fc.swallow_click |= fc.drag.take().is_some_and(|d| d.1);
         let presets = &mut self.settings_ui.presets;
-        presets.swallow_click |= presets.drag.take().is_some_and(|d| d.1 != presets.drag_from.0);
+        presets.swallow_click |= presets.drag.take().is_some_and(|d| d.1 != presets.drag_from.0 || presets.travelled);
         self.end_lane_drag(cx);
     }
 }

@@ -73,7 +73,7 @@ impl GitVolt {
         cx: &mut Context<Self>,
     ) {
         let repo = ctx.repo;
-        let mv = checkout.then(|| self.head_move(repo, Some(Some(name.clone())), Some(sha.clone())));
+        let mv = checkout.then(|| self.head_move(&ctx, Some(Some(name.clone())), Some(sha.clone())));
         let worktree = ctx.worktree.clone();
         let full = format!("refs/heads/{name}");
         let w = Write::new(&ctx, move |asked| call("createBranch", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "name": name, "start": sha, "startRef": start_ref, "checkout": checkout, "expect": { "head": null, "refs": { full.clone(): null } }, "confirmAutostash": asked.autostash }))).on_end(move |this, _, cx| {
@@ -280,7 +280,7 @@ impl GitVolt {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let (ctx, head) = (tab.write_target(), tab.head_sha());
         let repo = ctx.repo;
-        let mv = self.head_move(repo, None, Some(sha.clone()));
+        let mv = self.head_move(&ctx, None, Some(sha.clone()));
         let worktree = ctx.worktree.clone();
         let w = Write::new(&ctx, move |asked| call("reset", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "to": sha, "mode": mode, "expect": { "head": head, "refs": {} }, "discard": asked.discard })))
             .origin(origin)

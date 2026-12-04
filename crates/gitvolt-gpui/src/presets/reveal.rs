@@ -17,16 +17,12 @@ use std::time::Duration;
 pub(crate) const REVEAL_ANCHOR: &str = "reveal-panel";
 
 impl GitVolt {
-    /// `fetchReveal` and open: the panel's rows from the core.
+    /// `fetchReveal` and open: the panel's rows from the core. A hover's doesn't replace a pinned panel (`aim`).
     pub(crate) fn open_reveal(&mut self, ix: usize, pinned: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(g) = tab.graph.clone() else { return };
-        let Some(row) = g.rows.get(ix) else { return };
-        let (key, count, fold) = match (&row.collapsed, &row.fold) {
-            (Some(c), _) => (c.key.clone(), c.count, false),
-            (_, Some(f)) => (f.key.clone(), f.count, true),
-            _ => return,
-        };
+        let Some((key, count, fold)) = g.rows.get(ix).and_then(super::reveal_key) else { return };
+        let key = key.to_string();
         if let Some(r) = tab.reveal.as_ref().filter(|r| r.key == key) {
             if pinned && !r.pinned {
                 if let Some(r) = self.tabs.get_mut(self.active).and_then(|t| t.reveal.as_mut()) {
@@ -36,46 +32,24 @@ impl GitVolt {
             }
             return;
         }
-        let handle = tab.list.0.borrow().base_handle.clone();
-        let (top, view_h) = (-handle.offset().y.as_f32(), handle.bounds().size.height.as_f32());
-        let row_top = ix as f32 * crate::metrics::row_h();
-        let below = reveal_below(row_top, top, crate::metrics::row_h(), count as f32, fold);
-        let _ = view_h;
-        let repo = tab.id;
-        let limit = self.graph_limit(repo);
-        let asked_hover = tab.reveal_hover;
-        let (view, pin) = self.graph_options(repo);
-        let Some(view) = view else { return };
-        if cfg!(test) {
+        if !pinned && tab.reveal.as_ref().is_some_and(|r| r.pinned) {
             return;
         }
-        let api = self.api.clone();
-        let asked = key.clone();
-        let read = self.rt.spawn(async move {
-            api.dispatch(Request::GraphReveal {
-                repo: crate::app::core_repo(repo),
-                limit: Some(limit),
-                pin,
-                active: None,
-                view,
-                key: asked,
-                below,
-            })
-            .await
-        });
+        let handle = tab.list.0.borrow().base_handle.clone();
+        let row_top = ix as f32 * crate::metrics::row_h();
+        let below = reveal_below(row_top, -handle.offset().y.as_f32(), crate::metrics::row_h(), count as f32, fold);
+        let (repo, asked_hover) = (tab.id, tab.reveal_hover);
+        let Some(read) = self.read_reveal(repo, key.clone(), below) else { return };
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(v)) = read.await else { return };
-            if v.is_null() {
-                return;
-            }
-            let Ok(payload) = serde_json::from_value::<gitvolt_graph::RevealPayload>(v) else { return };
+            let Some(payload) = read.await else { return };
             this.update(cx, |this, cx| {
                 let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 // A hover's panel that comes after the pointer moved on (or a press, or Esc) doesn't open: nothing
                 // would close it, as no leave comes for a panel the pointer was never over.
-                if !pinned && tab.reveal_hover != asked_hover {
+                if !pinned && (tab.reveal_hover != asked_hover || tab.reveal.as_ref().is_some_and(|r| r.pinned)) {
                     return;
                 }
+                tab.reveal_over = false;
                 tab.reveal = Some(Reveal {
                     key,
                     row: ix,
@@ -86,7 +60,71 @@ impl GitVolt {
                     rows: Rc::new(graph_rows(&payload.rows)),
                     tags: payload.tags.iter().map(|t| (t.row, t.text.clone())).collect(),
                     list: UniformListScrollHandle::new(),
+                    fit: Default::default(),
                 });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The panel's rows for `key` on side `below`, asked as the tab's graph is (`fetchReveal`). `None` under All, and
+    /// in tests; the answer's `None` is a key the core no longer knows.
+    fn read_reveal(
+        &self,
+        repo: u32,
+        key: String,
+        below: bool,
+    ) -> Option<impl Future<Output = Option<gitvolt_graph::RevealPayload>> + use<>> {
+        let limit = self.graph_limit(repo);
+        let (view, pin) = self.graph_options(repo);
+        let view = view?;
+        if cfg!(test) {
+            return None;
+        }
+        let api = self.api.clone();
+        let read = self.rt.spawn(async move {
+            api.dispatch(Request::GraphReveal {
+                repo: crate::app::core_repo(repo),
+                limit: Some(limit),
+                pin,
+                active: None,
+                view,
+                key,
+                below,
+            })
+            .await
+        });
+        Some(async move {
+            let Ok(Ok(v)) = read.await else { return None };
+            serde_json::from_value::<Option<gitvolt_graph::RevealPayload>>(v).ok().flatten()
+        })
+    }
+
+    /// A new graph kept the open panel (its row followed): its rows come again, laid out on the new graph's lanes; the
+    /// ones shown so far stay until they do. Gone from the core, it closes.
+    pub(crate) fn refresh_reveal(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let Some(r) = self.tabs.iter().find(|t| t.id == repo).and_then(|t| t.reveal.as_ref()) else { return };
+        let key = r.key.clone();
+        let Some(read) = self.read_reveal(repo, key.clone(), r.below) else { return };
+        cx.spawn(async move |this, cx| {
+            let payload = read.await;
+            this.update(cx, |this, cx| {
+                let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
+                if tab.reveal.as_ref().is_none_or(|r| r.key != key) {
+                    return;
+                }
+                match payload {
+                    Some(p) => {
+                        let Some(r) = tab.reveal.as_mut() else { return };
+                        r.branch = p.branch.clone();
+                        r.count = p.count;
+                        r.rows = Rc::new(graph_rows(&p.rows));
+                        r.tags = p.tags.iter().map(|t| (t.row, t.text.clone())).collect();
+                    }
+                    None => tab.reveal = None,
+                }
                 cx.notify();
             })
             .ok();
@@ -97,6 +135,8 @@ impl GitVolt {
     pub(crate) fn close_reveal(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(tab) = self.tabs.get_mut(self.active) else { return false };
         tab.reveal_hover = tab.reveal_hover.wrapping_add(1);
+        // The pointer may be on it: no leave comes for a panel that's gone.
+        tab.reveal_over = false;
         if tab.reveal.take().is_some() {
             cx.notify();
             return true;
@@ -129,14 +169,14 @@ impl GitVolt {
         .detach();
     }
 
-    /// The pointer left a ⋮ row or its panel: an unpinned panel closes, unless it went from one to the other.
+    /// The pointer left a ⋮ row or its panel: an unpinned panel closes, unless it went from one to the other. That's
+    /// known once the rest of this move's hovers have run.
     pub(crate) fn leave_reveal(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let (repo, generation) = (tab.id, tab.reveal_hover);
-        let timer = cx.background_executor().timer(Duration::from_millis(120));
-        cx.spawn(async move |this, cx| {
-            timer.await;
-            this.update(cx, |this, cx| {
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            weak.update(cx, |this, cx| {
                 let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) else { return };
                 if tab.reveal_hover == generation && !tab.reveal_over && tab.reveal.as_ref().is_some_and(|r| !r.pinned)
                 {
@@ -145,8 +185,7 @@ impl GitVolt {
                 }
             })
             .ok();
-        })
-        .detach();
+        });
     }
 
     /// A press anywhere but the open panel and its row closes it, pinned or not (`RevealPanel.tsx`'s `away`).
@@ -187,12 +226,13 @@ impl GitVolt {
 
     /// The hidden list: which branches or tags fork here, each its chip, tip and Show; which preset hides them, Show all.
     /// A press outside closes it and still lands, as the web's; one on `opener` (the anchor of the stub it opened from)
-    /// is the stub's to toggle.
+    /// is the stub's to toggle. Opened from the keyboard (`focus`), its first Show has it.
     pub(crate) fn open_ghosts(
         &mut self,
         ghosts: Vec<Ghost>,
         at: Bounds<Pixels>,
         opener: SharedString,
+        focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -200,12 +240,17 @@ impl GitVolt {
         let name = self.preset_state().map_or(String::new(), |(_, c)| c.name().to_string());
         let now = crate::format::now();
         let weak = cx.weak_entity();
+        // Each Show, then Show all.
+        let stops: Rc<Vec<FocusHandle>> =
+            Rc::new((0..=ghosts.len()).map(|_| cx.focus_handle().tab_stop(true)).collect());
+        let first = stops[0].clone();
         let m = modal::Modal::new(ID, move |_, _| {
             let title = hidden_text(&ghosts).1;
             let (w, all) = (weak.clone(), ghosts.clone());
-            let button = |id: SharedString, label: &'static str| {
-                div()
-                    .id(id)
+            let button = |id: SharedString, label: &'static str, stop: &FocusHandle, run: crate::ui::Action| {
+                let click = run.clone();
+                crate::ui::controls::tabbable(div().id(id), stop, move |window, cx| run(window, cx))
+                    .on_click(move |_, window, cx| click(window, cx))
                     .flex_none()
                     .px(px(8.))
                     .py(px(2.))
@@ -218,7 +263,7 @@ impl GitVolt {
                     .hover(|d| d.bg(theme::hover_row()).text_color(theme::text_selected()))
                     .child(label)
             };
-            let rows = ghosts.iter().map(|g| {
+            let rows = ghosts.iter().enumerate().map(|(i, g)| {
                 let lane = g.color as usize;
                 let (w, branch, tag) = (weak.clone(), g.branch.clone(), g.tag);
                 div()
@@ -256,12 +301,20 @@ impl GitVolt {
                                 format!("{} · {}", g.author_name, crate::format::relative_time(g.author_time, now)),
                             )),
                     )
-                    .child(button(format!("ghost-show:{}", g.branch).into(), "Show").on_click(move |_, window, cx| {
-                        modal::close(ID, window, cx);
-                        let b = branch.clone();
-                        w.update(cx, |v, cx| if tag { v.pick_tag(b, true, cx) } else { v.pick_branch(b, true, cx) })
+                    .child(button(
+                        format!("ghost-show:{}", g.branch).into(),
+                        "Show",
+                        &stops[i],
+                        Rc::new(move |window, cx| {
+                            modal::close(ID, window, cx);
+                            let b = branch.clone();
+                            w.update(
+                                cx,
+                                |v, cx| if tag { v.pick_tag(b, true, cx) } else { v.pick_branch(b, true, cx) },
+                            )
                             .ok();
-                    }))
+                        }),
+                    ))
             });
             div()
                 .flex()
@@ -304,11 +357,16 @@ impl GitVolt {
                                 .text_color(theme::text_secondary())
                                 .child(format!("Hidden by “{name}”")),
                         )
-                        .child(button("ghost-show-all".into(), "Show all").on_click(move |_, window, cx| {
-                            modal::close(ID, window, cx);
-                            let list = all.clone();
-                            w.update(cx, |v, cx| v.show_ghosts(list, cx)).ok();
-                        })),
+                        .child(button(
+                            "ghost-show-all".into(),
+                            "Show all",
+                            &stops[ghosts.len()],
+                            Rc::new(move |window, cx| {
+                                modal::close(ID, window, cx);
+                                let list = all.clone();
+                                w.update(cx, |v, cx| v.show_ghosts(list, cx)).ok();
+                            }),
+                        )),
                 )
                 .into_any_element()
         })
@@ -317,6 +375,9 @@ impl GitVolt {
         .anchored(Some(at))
         .pass_through(opener);
         modal::open(m, window, cx);
+        if focus {
+            window.focus(&first, cx);
+        }
     }
 }
 
@@ -334,8 +395,16 @@ pub(crate) fn reveal_panel(
     let handle = tab.list.0.borrow().base_handle.clone();
     let offset = handle.offset().y.as_f32();
     let (view_top, row_top) = (-offset, r.row as f32 * crate::metrics::row_h());
-    let (top, height) =
-        panel_box(r.below, row_top, view_top, view_top + view_h, crate::metrics::row_h(), r.rows.len() as f32);
+    let at = (r.row, r.rows.len(), view_h);
+    let (top, height) = match r.fit.get() {
+        Some((was, b)) if was == at => b,
+        _ => {
+            let b =
+                panel_box(r.below, row_top, view_top, view_top + view_h, crate::metrics::row_h(), r.rows.len() as f32);
+            r.fit.set(Some((at, b)));
+            b
+        }
+    };
     let list_h = height - crate::metrics::row_h();
     let fold = r.key.starts_with("fold:");
     let word = if r.count == 1 { "commit" } else { "commits" };
@@ -369,9 +438,15 @@ pub(crate) fn reveal_panel(
                 .text_color(theme::blue())
                 .cursor_pointer()
                 .hover(|d| d.underline())
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     let k = key.clone();
                     this.expand_view(&k, cx);
+                    window.focus(&this.focus, cx);
+                    this.strip_keys_off();
+                    if let Some(tab) = this.tabs.get_mut(this.active) {
+                        tab.side.keys = None;
+                        tab.keys = crate::app::KeyArea::Graph;
+                    }
                 }))
                 .child("Expand in graph"),
         ));
@@ -542,8 +617,69 @@ mod tests {
             rows: Rc::new(Vec::new()),
             tags: Vec::new(),
             list: UniformListScrollHandle::new(),
+            fit: Default::default(),
         });
         cx.notify();
+    }
+
+    #[gpui::test]
+    fn a_new_graph_keeps_the_panel_on_its_runs_row_or_closes_it(cx: &mut TestAppContext) {
+        use crate::model::Collapsed;
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 30);
+        window
+            .update(&mut cx, |v, _, cx| {
+                opened(v, 3, cx);
+                v.tabs[0].reveal_over = true;
+                let run = |i: usize| {
+                    let mut r = crate::app::tests::row(i);
+                    r.collapsed = Some(Collapsed { key: "k".into(), branch: "feature".into(), count: 1, authors: 1 });
+                    r
+                };
+                let r = v.tabs[0].reveal.as_mut().unwrap();
+                let mut rows: Vec<_> = (0..10).map(crate::app::tests::row).collect();
+                rows[3] = run(3);
+                assert!(r.follow(&rows) && r.row == 3, "its row kept its key");
+                rows[3] = crate::app::tests::row(3);
+                rows[7] = run(7);
+                assert!(r.follow(&rows) && r.row == 7, "it follows the key to its new row");
+                rows[7] = crate::app::tests::row(7);
+                assert!(!r.follow(&rows), "the key is gone: so is the panel");
+                assert!(v.close_reveal(cx));
+                assert!(!v.tabs[0].reveal_over, "no leave comes for a panel that's gone");
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn enter_on_a_commit_hidden_branches_fork_from_puts_the_keyboard_on_its_first_show(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 5);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let path = v.tabs[0].repo_path.clone();
+                v.profile = serde_json::json!({ "repos": { path: {} } });
+                let ghost = |b: &str| Ghost {
+                    branch: b.into(),
+                    tag: false,
+                    color: 0,
+                    summary: "Tidy".into(),
+                    author_name: "Ada".into(),
+                    author_time: 0,
+                };
+                let g = Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+                g.rows[2].ghosts = vec![ghost("feature"), ghost("spike")];
+                v.tabs[0].selected = Some(2);
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| modal::is_open("ghost-pop", cx)));
+        cx.simulate_keystrokes("tab enter");
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| modal::is_open("ghost-pop", cx)), "Show closed it");
+        let picks = window.read_with(&cx, |v, _| v.profile.to_string()).unwrap();
+        assert!(picks.contains("spike") && !picks.contains("feature"), "Tab went on to the second Show: {picks}");
     }
 
     #[gpui::test]
