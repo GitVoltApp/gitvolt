@@ -100,6 +100,8 @@ pub(crate) struct Tab {
     pub(crate) diff: Option<DiffState>,
     /// The merge tool, while `diff` is a conflicted file.
     pub(crate) merge: Option<crate::merge::MergeTool>,
+    /// Where the reader was in each conflicted file's tool, by worktree and path (`put_merge`).
+    pub(crate) merge_views: HashMap<(String, String), crate::merge::MergeView>,
     /// The interactive rebase's session: its view stands in the graph's place.
     pub(crate) rebase: Option<crate::irebase::RebaseSession>,
     /// File History in the diff's and the graph's place; `diff` then is the file it shows.
@@ -126,6 +128,9 @@ pub(crate) struct Tab {
     pub(crate) create_file: Option<crate::manage::CreateFile>,
     /// A file just made: it opens in File View once the WIP lists hold it.
     pub(crate) open_after_wip: Option<String>,
+    /// The file open when Go to working directory changes ran, and its view: once the WIP's lists are in, it opens on
+    /// the WIP's side if the WIP changes it (`jumpToWip`).
+    pub(crate) wip_follow: Option<(crate::details::FileChange, crate::diff::view::ViewKind)>,
     /// A stash just applied: the paths it holds (`None` unknown), and until when the WIP's lists are waited on to
     /// show one of them (`GitVolt::open_restored`).
     pub(crate) open_restored: Option<(Option<std::sync::Arc<HashSet<String>>>, std::time::Instant)>,
@@ -246,6 +251,7 @@ impl Tab {
             carry: None,
             diff: None,
             merge: None,
+            merge_views: HashMap::new(),
             rebase: None,
             history: None,
             keys: KeyArea::Graph,
@@ -259,6 +265,7 @@ impl Tab {
             list: UniformListScrollHandle::new(),
             create_file: None,
             open_after_wip: None,
+            wip_follow: None,
             open_restored: None,
             row_editor: None,
             open_screen: None,

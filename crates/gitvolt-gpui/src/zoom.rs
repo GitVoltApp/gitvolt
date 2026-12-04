@@ -29,6 +29,27 @@ thread_local! {
     static INPUT_TRACE: RefCell<std::collections::VecDeque<String>> = const { RefCell::new(std::collections::VecDeque::new()) };
 }
 
+thread_local! {
+    /// Whether the key going through dispatch now is a held key's repeat: GPUI's interceptors, where the app's chords run,
+    /// aren't told.
+    static KEY_HELD: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn key_held() -> bool {
+    KEY_HELD.get()
+}
+
+#[cfg(test)]
+pub(crate) fn set_key_held(held: bool) {
+    KEY_HELD.set(held);
+}
+
+fn note_key(e: &PlatformInput) {
+    if let PlatformInput::KeyDown(k) = e {
+        KEY_HELD.set(k.is_held);
+    }
+}
+
 pub(crate) fn trace_input() {
     TRACE_INPUT.store(true, Relaxed);
 }

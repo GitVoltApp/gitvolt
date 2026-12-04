@@ -144,15 +144,12 @@ fn bound(id: &str) -> Vec<String> {
     HINTS.iter().find(|h| h.id == id).map_or(Vec::new(), |h| h.keys.iter().map(|k| k.to_string()).collect())
 }
 
-/// A key of the list as this platform shows it: the bound chord it names when there's one, so a chord that's Ctrl on a Mac
-/// too (Ctrl+Tab) stays so; else its Ctrl is the primary modifier.
-fn shown_key(key: &str, bound: &[String]) -> String {
-    let chord = bound.iter().find(|b| commands::resolve_on_linux(b) == key).cloned().unwrap_or_else(|| {
-        match key.strip_prefix("Ctrl+") {
-            Some(rest) => format!("Mod+{rest}"),
-            None => key.to_string(),
-        }
-    });
+/// A key of the list that nothing binds, as this platform shows it: its Ctrl is the primary modifier.
+fn shown_key(key: &str) -> String {
+    let chord = match key.strip_prefix("Ctrl+") {
+        Some(rest) => format!("Mod+{rest}"),
+        None => key.to_string(),
+    };
     commands::display_chord(&chord)
 }
 
@@ -169,13 +166,18 @@ fn sections() -> Vec<Section> {
                 .map(|r| {
                     let id = r["id"].as_str().unwrap_or_default().to_string();
                     let ours = bound(&id);
-                    let keys = r["keys"]
-                        .as_array()
-                        .map_or(&[][..], Vec::as_slice)
-                        .iter()
-                        .filter_map(|k| k.as_str())
-                        .map(|k| shown_key(k, &ours))
-                        .collect();
+                    // What's bound, as off macOS it's the list's keys: macOS has a few of its own (⌘[, ⌃1).
+                    let keys = if ours.is_empty() {
+                        r["keys"]
+                            .as_array()
+                            .map_or(&[][..], Vec::as_slice)
+                            .iter()
+                            .filter_map(|k| k.as_str())
+                            .map(shown_key)
+                            .collect()
+                    } else {
+                        ours.iter().map(|k| commands::display_chord(k)).collect()
+                    };
                     Row {
                         label: r["label"].as_str().unwrap_or_default().to_string(),
                         keys,

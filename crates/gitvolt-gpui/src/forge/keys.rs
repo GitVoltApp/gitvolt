@@ -115,17 +115,23 @@ impl GitVolt {
         }
     }
 
-    /// Esc: a flyout's first; what it holds open goes before it does.
+    /// Esc from outside the flyout (inside, its frame's own takes it), or with Tab's ring in it: what it holds open goes
+    /// before it does. From outside, a docked one is a pane like the graph and stays, and a compare or picked rows are
+    /// Esc's first (`FlyoutHost`).
     pub(crate) fn flyout_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.flyout_open() {
             return false;
         }
-        self.flyout_kb = None;
         let Some(t) = self.tabs.get(self.active) else { return false };
-        let tab = t.id;
-        if t.create.is_some() {
+        let docked = t.create.is_none() && self.mr_dock_width(self.center_room).is_some();
+        if self.flyout_kb.is_none() && (docked || t.compare.is_some() || !t.picks.rows.is_empty()) {
+            return false;
+        }
+        let (tab, create, open) = (t.id, t.create.is_some(), t.forge.open_mr);
+        self.flyout_kb = None;
+        if create {
             self.forge_close_create(tab, cx);
-        } else if let Some(n) = t.forge.open_mr {
+        } else if let Some(n) = open {
             self.mr_escape(tab, n, window, cx);
         }
         true
@@ -200,6 +206,30 @@ mod tests {
             ("off".to_string(), b(10., 500.)),
         ];
         assert_eq!(stops(found, area), ["b", "a", "c"]);
+    }
+
+    #[gpui::test]
+    fn esc_from_outside_leaves_a_docked_flyout_and_a_compare_goes_first(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+        window
+            .update(&mut cx, |v, window, cx| {
+                let open = |v: &GitVolt| v.tabs[v.active].forge.open_mr.is_some();
+                v.tabs[v.active].forge.open_mr = Some(7);
+                v.tabs[v.active].picks.rows = vec![0, 2];
+                assert!(!v.flyout_escape(window, cx), "the picked rows' Esc");
+                assert!(open(v));
+                v.tabs[v.active].picks.rows.clear();
+                v.prefs["flyoutDock"]["docked"] = serde_json::json!(true);
+                assert!(!v.flyout_escape(window, cx), "docked, it's a pane like the graph");
+                v.flyout_kb = Some("mr-close".into());
+                assert!(v.flyout_escape(window, cx), "unless Tab's ring is in it");
+                assert!(!open(v));
+                v.prefs["flyoutDock"]["docked"] = serde_json::json!(false);
+                v.tabs[v.active].forge.open_mr = Some(7);
+                assert!(v.flyout_escape(window, cx), "floating, it's Esc's first");
+                assert!(!open(v));
+            })
+            .unwrap();
     }
 
     #[test]

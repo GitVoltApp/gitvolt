@@ -24,9 +24,10 @@ impl GitVolt {
         // a view of its own.
         if tab.selected != Some(ix) && tab.history.is_none() {
             tab.diff = None;
-            tab.merge = None;
+            tab.put_merge(None);
         }
         tab.carry = None;
+        tab.wip_follow = None;
         tab.details_error = None;
         tab.files_error = None;
         tab.panel_slow = false;

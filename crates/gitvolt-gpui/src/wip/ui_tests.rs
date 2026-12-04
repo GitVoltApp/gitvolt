@@ -531,3 +531,37 @@ fn the_message_is_off_while_an_operation_runs_and_for_one_gitvolt_has_no_control
         .unwrap();
     assert_eq!(off(&window, &mut cx), (true, true));
 }
+
+#[gpui::test]
+fn go_to_wip_keeps_an_open_file_the_wip_changes_on_its_side_and_closes_any_other(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = wip_window(cx, &[("a.txt", "M")], &[]);
+    let (u, s) = (payload(&[("a.txt", "M")]), payload(&[]));
+    window
+        .update(&mut cx, |v, _, cx| {
+            let g = Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+            g.rows.push(RowView { id: "c1".into(), kind: NodeKind::Commit, worktree: None, wip: None, ..wip_row() });
+            for (path, kept) in [("a.txt", true), ("b.txt", false)] {
+                v.select(1, cx);
+                let mut open = DiffState::carrying(crate::details::file_in_worktree(path, "/w"), None);
+                open.view = crate::diff::view::ViewKind::File;
+                v.tabs[0].diff = Some(open);
+                v.go_to_wip(cx);
+                assert_eq!(v.tabs[0].selected, Some(0));
+                assert!(v.tabs[0].diff.is_none(), "until the WIP's lists are in");
+                v.put_wip(1, "/w".into(), &u, &s, cx);
+                let tab = &v.tabs[0];
+                let shown = tab.diff.as_ref().map(|d| (d.file.path.to_string(), d.file.origin.clone(), d.view));
+                if kept {
+                    let wip = Origin::Wip { worktree: "/w".into(), staged: false };
+                    assert_eq!(shown, Some(("a.txt".into(), wip, crate::diff::view::ViewKind::File)));
+                    assert_eq!(tab.keys, crate::app::KeyArea::Files);
+                    v.go_to_wip(cx);
+                    assert!(v.tabs[0].diff.is_some(), "with the WIP selected, nothing happens");
+                } else {
+                    assert_eq!(shown, None, "the WIP doesn't change it");
+                    assert_eq!(tab.keys, crate::app::KeyArea::Graph);
+                }
+            }
+        })
+        .unwrap();
+}

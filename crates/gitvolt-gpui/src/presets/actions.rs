@@ -464,6 +464,40 @@ impl GitVolt {
     }
 
     /// The ▾ menu: every preset by group, its colour and name, a check on the current one.
+    /// Choose branch preset: its list at the button beside the sidebar filter. With the sidebar folded, or a file view
+    /// over it, the full sidebar comes back first and the list opens once the button is drawn (web: `presets.choose`).
+    pub(crate) fn choose_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::ui::Ui::get(cx).drawn("preset-caret") {
+            self.open_preset_menu(window, cx);
+            return;
+        }
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        // `leaveFileView`: a file or File History that folds the sidebar closes.
+        if (tab.diff.is_some() || tab.history.is_some()) && !tab.sidebar_open {
+            if tab.history.is_some() {
+                self.close_history(cx);
+            } else {
+                self.close_file(cx);
+            }
+        }
+        self.sidebar_narrow = false;
+        self.preset_menu_due = true;
+        cx.notify();
+    }
+
+    /// At a frame's start: Choose branch preset's list, at its button once this frame has drawn it (or not at all).
+    pub(crate) fn preset_menu_when_drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.preset_menu_due) {
+            return;
+        }
+        // Once this frame is painted: its button's place.
+        cx.defer_in(window, |v, window, cx| {
+            if crate::ui::Ui::get(cx).drawn("preset-caret") {
+                v.open_preset_menu(window, cx);
+            }
+        });
+    }
+
     pub(crate) fn open_preset_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((list, cur)) = self.preset_state() else { return };
         let weak = cx.weak_entity();
@@ -656,6 +690,25 @@ fn default_tip(fork: Option<&serde_json::Value>) -> String {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[gpui::test]
+    fn choose_preset_with_the_sidebar_folded_unfolds_it_then_lists_at_the_button(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.sidebar_narrow = true;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(window.read_with(&cx, |_, cx| !crate::ui::Ui::get(cx).drawn("preset-caret")).unwrap());
+        window.update(&mut cx, |v, window, cx| v.choose_preset(window, cx)).unwrap();
+        cx.run_until_parked();
+        let (narrow, open) =
+            window.read_with(&cx, |v, cx| (v.sidebar_narrow, menu::is_open_on("preset-caret", cx))).unwrap();
+        assert!(!narrow, "the full sidebar");
+        assert!(open, "its list, at the button");
+    }
 
     #[test]
     fn the_default_tooltip_is_the_rule_then_what_makes_the_repository_a_fork() {

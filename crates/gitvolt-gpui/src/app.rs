@@ -27,6 +27,7 @@ mod tab;
 use bars::resizable_edges;
 pub(crate) use bars::{hamburger, icon, repo_menu};
 use bars::{resize_handles, status_bar, tab_bar, text_drag_listener, toolbar};
+pub(crate) use lifecycle::same_file;
 pub(crate) use tab::{HeadWatch, OpenAs, Tab};
 
 actions!(
@@ -186,6 +187,8 @@ pub(crate) struct GitVolt {
     pub(crate) details_w: f32,
     /// What the last frame had right of the sidebar: the details panel's widest leaves the centre its room of it.
     pub(crate) details_room: f32,
+    /// The last frame's room for the centre and a docked MR/PR view: whether one docks.
+    pub(crate) center_room: f32,
     /// The commit's share of the details panel, and its divider being dragged.
     pub(crate) details_split: f32,
     pub(crate) split_drag: Option<crate::details::SplitDrag>,
@@ -204,6 +207,8 @@ pub(crate) struct GitVolt {
     pub(crate) saved_columns: serde_json::Value,
     /// Where the keyboard goes next frame: a subscription has no window to move it with.
     pub(crate) focus_next_frame: Option<FocusHandle>,
+    /// Choose branch preset's list, once the sidebar that was folded draws its button.
+    pub(crate) preset_menu_due: bool,
     /// The window's focus rechecks.
     recheck: recheck::FocusRecheck,
     /// The sidebar's, the details panel's and the MR/PR flyout's edges, which take ←/→ and Enter (`crate::sidebar::Edge`;
@@ -345,6 +350,7 @@ impl GitVolt {
             branch_order_recent: false,
             details_w: crate::details::DETAILS_W,
             details_room: f32::INFINITY,
+            center_room: f32::INFINITY,
             details_split: crate::details::SPLIT_DEFAULT,
             split_drag: None,
             column_drag: None,
@@ -355,6 +361,7 @@ impl GitVolt {
             strip_ui: Default::default(),
             saved_columns: serde_json::Value::Null,
             focus_next_frame: None,
+            preset_menu_due: false,
             last_opener: None,
             retired_images: Rc::default(),
             frame_hook: None,
@@ -552,6 +559,7 @@ impl Render for GitVolt {
         crate::zoom::frame_start();
         crate::media::install::frame_start();
         crate::ui::begin_frame(window, cx);
+        self.preset_menu_when_drawn(window, cx);
         self.nav_watch();
         self.restore_all_files(cx);
         self.reread_shown_contents(cx);
@@ -615,6 +623,7 @@ impl Render for GitVolt {
         let center = viewport.width.as_f32() - left - if details.is_some() { details_w + 1. } else { 0. };
         // A docked MR/PR view is a pane beside the graph, which shrinks to fit.
         let center_room = center;
+        self.center_room = center_room;
         let center = center - self.mr_dock_width(center_room).unwrap_or(0.);
         let body_h = viewport.height.as_f32() - self.chrome.title_h() - TAB_H - TOOLBAR_H - STATUS_H;
         if let Some(m) = self.tabs.get_mut(self.active).and_then(Tab::merge_shown_mut) {

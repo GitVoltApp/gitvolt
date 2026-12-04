@@ -42,7 +42,7 @@ impl GitVolt {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         // A tool left from a file that closed some other way isn't this one's work.
         if tab.diff.is_none() {
-            tab.merge = None;
+            tab.put_merge(None);
         }
         // A file with no history (new in the working tree) ends File History.
         if let Some(history) = tab.history.take() {
@@ -70,7 +70,7 @@ impl GitVolt {
         }
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.diff = None;
-            tab.merge = None;
+            tab.put_merge(None);
             tab.history = None;
             tab.keys = KeyArea::Graph;
             if let Some(files) = tab.files.as_mut() {

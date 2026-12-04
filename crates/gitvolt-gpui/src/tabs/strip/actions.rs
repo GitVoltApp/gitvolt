@@ -2,7 +2,7 @@
 
 use super::drop::{DragBox, Kind, TabDrop, tab_drag_range, tab_drop_at, target_index};
 use super::model::{Place, Strip};
-use super::{LEAVE_GRACE, LIST_DELAY, Plan, Preview, Slide, StripDrag, THRESHOLD};
+use super::{LEAVE_GRACE, LIST_DELAY, Plan, Preview, Slide, StripDrag, THRESHOLD, edge_scroll_step};
 use crate::app::GitVolt;
 use crate::ui::input::{InputEvent, TextInput};
 use gpui::prelude::*;
@@ -41,6 +41,8 @@ impl GitVolt {
             key: key.clone(),
             moving: vec![key],
             press_x: x,
+            pointer_x: x,
+            scroll0: 0.,
             active: false,
             dx: 0.,
             range: (0., 0.),
@@ -61,7 +63,10 @@ impl GitVolt {
     fn strip_begin(&mut self, cx: &mut Context<Self>) -> bool {
         let active_id = self.tabs.get(self.active).map(|t| t.state_id.clone());
         let ui = crate::ui::Ui::get(cx);
+        let (scroll0, overflow) =
+            (-self.strip_ui.handle.offset().x.as_f32(), self.strip_ui.handle.max_offset().x.as_f32());
         let Some(d) = self.strip_ui.drag.as_mut() else { return false };
+        d.scroll0 = scroll0;
         let items = d.strip.items(active_id.as_deref());
         for k in &items {
             let Some(b) = ui.anchor(&format!("strip:{k}")) else { return false };
@@ -70,7 +75,8 @@ impl GitVolt {
         }
         d.start = items.first().and_then(|k| d.lefts.get(k)).copied().unwrap_or(0.);
         let Some(view) = ui.anchor("strip-view") else { return false };
-        let (strip_left, strip_right) = (view.left().as_f32(), view.right().as_f32());
+        // The content's edges, as it lies now: past the visible ones by what's scrolled out of view.
+        let (strip_left, strip_right) = (view.left().as_f32() - scroll0, view.right().as_f32() + overflow - scroll0);
         let content_right = items.last().map_or(strip_right, |k| d.lefts[k] + d.widths[k]);
         let group_tab = |s: &Strip, t: &str| s.group_of(t).map(|g| g["id"].as_str().unwrap_or_default().to_string());
         if let Some(gid) = d.key.strip_prefix("chip:").map(String::from) {
@@ -184,11 +190,20 @@ impl GitVolt {
                 return;
             }
         }
+        if let Some(d) = self.strip_ui.drag.as_mut() {
+            d.pointer_x = e.position.x.as_f32();
+        }
+        self.strip_follow(cx);
+    }
+
+    /// The unit under the pointer, in the strip's content: its scroll since the press added (`follow`).
+    fn strip_follow(&mut self, cx: &mut Context<Self>) {
+        let scrolled = -self.strip_ui.handle.offset().x.as_f32();
         let active_id = self.tabs.get(self.active).map(|t| t.state_id.clone());
         let new_group = (crate::tabs::new_tab_state_id(), self.next_group_color().to_string());
         let Some(d) = self.strip_ui.drag.as_mut() else { return };
         d.active = true;
-        d.dx = dx.clamp(d.range.0, d.range.1);
+        d.dx = (d.pointer_x - d.press_x + scrolled - d.scroll0).clamp(d.range.0, d.range.1);
         let preview = d.locate(active_id.as_deref(), &new_group);
         let changed = d.preview.as_ref().is_none_or(|p| p.order != preview.order);
         if changed {
@@ -199,12 +214,29 @@ impl GitVolt {
                 .into_iter()
                 .map(|(k, to)| {
                     let from = from_now.get(&k).copied().unwrap_or(0.);
-                    (k, Slide { from, to, start: now })
+                    (k, Slide::new(from, to, cx))
                 })
                 .collect();
         }
         d.preview = Some(preview);
         cx.notify();
+    }
+
+    /// A drag near the strip's visible edge: a frame's scroll that way, and the drag follows; true while it goes on, until
+    /// the pointer leaves the zone or the strip's end is reached (`edgeScroll`).
+    pub(super) fn strip_edge_scroll(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(d) = self.strip_ui.drag.as_ref().filter(|d| d.active && d.settle.is_none()) else { return false };
+        let Some(view) = crate::ui::Ui::get(cx).anchor("strip-view") else { return false };
+        let step = edge_scroll_step(d.pointer_x, view.left().as_f32(), view.right().as_f32());
+        let h = &self.strip_ui.handle;
+        let before = -h.offset().x.as_f32();
+        let after = (before + step).clamp(0., h.max_offset().x.as_f32());
+        if after == before {
+            return false;
+        }
+        h.set_offset(point(px(-after), h.offset().y));
+        self.strip_follow(cx);
+        true
     }
 
     /// Esc during a drag that's begun: everything slides back.
@@ -215,8 +247,8 @@ impl GitVolt {
         }
         let now = Instant::now();
         let from_now: HashMap<String, f32> = d.slides.iter().map(|(k, s)| (k.clone(), s.now(now))).collect();
-        d.slides = from_now.into_iter().map(|(k, from)| (k, Slide { from, to: 0., start: now })).collect();
-        d.settle = Some((Slide { from: d.dx, to: 0., start: now }, None));
+        d.slides = from_now.into_iter().map(|(k, from)| (k, Slide::new(from, 0., cx))).collect();
+        d.settle = Some((Slide::new(d.dx, 0., cx), None));
         d.preview = None;
         cx.notify();
         true
@@ -249,7 +281,7 @@ impl GitVolt {
             d.preview.as_ref().map(|p| offsets(&p.order, &d.lefts, &d.widths, d.start)).unwrap_or_default();
         let to = order_offset.get(&d.key).copied().unwrap_or(0.);
         let result = d.preview.as_ref().and_then(|p| p.result.clone());
-        d.settle = Some((Slide { from: d.dx, to, start: Instant::now() }, result));
+        d.settle = Some((Slide::new(d.dx, to, cx), result));
         cx.notify();
     }
 

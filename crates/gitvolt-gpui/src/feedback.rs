@@ -181,7 +181,7 @@ pub(crate) struct ActivityUi {
     extra_view: Option<&'static str>,
     requests: Vec<Value>,
     /// What the user ran, newest last (`actionLog.ts`).
-    actions: Vec<ActionEntry>,
+    pub(crate) actions: Vec<ActionEntry>,
     failed_only: bool,
     errors_only: bool,
     show_background: bool,
@@ -201,7 +201,7 @@ pub(crate) struct ActivityUi {
 }
 
 #[derive(Debug, Clone, Default)]
-struct ActionEntry {
+pub(crate) struct ActionEntry {
     id: String,
     label: String,
     at: String,

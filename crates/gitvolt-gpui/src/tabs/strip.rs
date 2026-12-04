@@ -28,6 +28,26 @@ const SLIDE: Duration = Duration::from_millis(150);
 /// `GROUP_LIST_DELAY_MS`, the strip's hover delay.
 const LIST_DELAY: Duration = Duration::from_millis(400);
 const LEAVE_GRACE: Duration = Duration::from_millis(120);
+/// A drag this close to the strip's visible left or right edge scrolls it that way (`EDGE_ZONE_PX`).
+const EDGE_ZONE: f32 = 40.;
+/// The scroll per frame at the edge itself and past it (`EDGE_MAX_PX`).
+const EDGE_MAX: f32 = 14.;
+
+/// The strip's scroll per frame for a drag's pointer at `x`, its visible edges `left` and `right`: none outside the edge
+/// zones, else toward that edge, faster the closer the pointer is, in whole px (web: `edgeScrollStep`).
+fn edge_scroll_step(x: f32, left: f32, right: f32) -> f32 {
+    let depth = if x < left + EDGE_ZONE {
+        x - (left + EDGE_ZONE)
+    } else if x > right - EDGE_ZONE {
+        x - (right - EDGE_ZONE)
+    } else {
+        0.
+    };
+    if depth == 0. {
+        return 0.;
+    }
+    depth.signum() * (EDGE_MAX * (depth.abs() / EDGE_ZONE).min(1.)).round().max(1.)
+}
 
 /// What a release at some offset gives.
 #[derive(Clone, Debug)]
@@ -51,6 +71,13 @@ struct Slide {
 }
 
 impl Slide {
+    /// A slide from now, or one already over with the system's reduce motion (`--tab-slide: 0s`).
+    fn new(from: f32, to: f32, cx: &App) -> Self {
+        let now = Instant::now();
+        let start = if cx.reduce_motion() { now.checked_sub(SLIDE).unwrap_or(now) } else { now };
+        Self { from, to, start }
+    }
+
     fn now(&self, at: Instant) -> f32 {
         let t = (at - self.start).as_secs_f32() / SLIDE.as_secs_f32();
         if t >= 1. {
@@ -69,6 +96,10 @@ struct StripDrag {
     key: String,
     moving: Vec<String>,
     press_x: f32,
+    /// Where the pointer is, and the strip's scroll when the drag began: a scroll since (the edge zones) moves the pointer
+    /// through the content, not the measures.
+    pointer_x: f32,
+    scroll0: f32,
     active: bool,
     dx: f32,
     range: (f32, f32),
@@ -115,6 +146,16 @@ mod tests {
 
     fn tab(g: Option<&str>, left: f32) -> DragBox {
         DragBox { kind: Kind::Tab(g.map(String::from)), left, width: 100. }
+    }
+
+    #[test]
+    fn a_drag_near_an_edge_scrolls_that_way_faster_the_closer() {
+        assert_eq!(edge_scroll_step(500., 0., 1000.), 0.);
+        assert_eq!(edge_scroll_step(40., 0., 1000.), 0.);
+        assert_eq!(edge_scroll_step(39.5, 0., 1000.), -1., "at least a px");
+        assert_eq!(edge_scroll_step(20., 0., 1000.), -7.);
+        assert_eq!(edge_scroll_step(-30., 0., 1000.), -14., "past the edge, the most");
+        assert_eq!(edge_scroll_step(990., 0., 1000.), 11.);
     }
 
     #[test]

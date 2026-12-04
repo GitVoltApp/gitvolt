@@ -140,6 +140,11 @@ impl Ui {
         self.anchors.get(key).or_else(|| self.last_anchors.get(key)).copied()
     }
 
+    /// Whether the last frame drew `key`: `anchor` falls back to the one before.
+    pub(crate) fn drawn(&self, key: &str) -> bool {
+        self.anchors.contains_key(key)
+    }
+
     /// Something floats that wants the keyboard: the app's shortcuts stay out of it.
     fn captures_keys(&self) -> bool {
         self.menu.is_some()

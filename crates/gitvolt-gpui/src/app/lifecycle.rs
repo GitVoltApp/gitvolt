@@ -358,7 +358,7 @@ impl GitVolt {
                             carried = tab.diff.take().map(|d| (d, tab.keys));
                         }
                         tab.diff = None;
-                        tab.merge = None;
+                        tab.put_merge(None);
                         if tab.keys == super::KeyArea::Diff {
                             tab.keys = super::KeyArea::Graph;
                         }
@@ -661,7 +661,7 @@ impl GitVolt {
 const WORKTREE_GONE: &str = "is not a worktree of this repository";
 
 /// Whether `a` is `b` under either path of a rename (`sameFile`).
-fn same_file(a: &crate::details::FileChange, b: &crate::details::FileChange) -> bool {
+pub(crate) fn same_file(a: &crate::details::FileChange, b: &crate::details::FileChange) -> bool {
     [Some(a.path.as_ref()), a.old_path.as_deref()]
         .into_iter()
         .flatten()

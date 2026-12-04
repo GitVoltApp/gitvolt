@@ -3,7 +3,7 @@
 //! hamburger menu, the shortcuts, the toolbar and the palette's actions all read it; the Keyboard
 //! Shortcuts panel will too. A command with no `run` isn't ported yet: its menu rows stay, disabled.
 //!
-//! To add one: a row in `all()`. Shortcuts are named as the web UI names them, `Mod` for Ctrl (Cmd on
+//! To add one: a row in `all_on()`. Shortcuts are named as the web UI names them, `Mod` for Ctrl (Cmd on
 //! macOS). The chords here go through `dispatch`; bare keys (arrows, Esc) stay GPUI bindings.
 
 use crate::app::GitVolt;
@@ -42,6 +42,8 @@ pub(crate) struct Command {
     /// And a read-only editor's (`isTypingOrEditor`): a write on a chord that's also an editor key (Ctrl+Shift+K deletes
     /// lines) isn't run from a hand used to it.
     yields_to_editor: bool,
+    /// A held chord's repeats run it again (`Action.repeats`).
+    pub(crate) repeats: bool,
     pub(crate) run: Option<Run>,
 }
 
@@ -65,6 +67,7 @@ impl Command {
             menu: true,
             yields_to_typing: false,
             yields_to_editor: false,
+            repeats: true,
             run: None,
         }
     }
@@ -86,6 +89,11 @@ impl Command {
 
     fn yields(mut self) -> Self {
         self.yields_to_typing = true;
+        self
+    }
+
+    fn once(mut self) -> Self {
+        self.repeats = false;
         self
     }
 
@@ -120,6 +128,7 @@ pub(crate) fn resolve_chord(chord: &str) -> String {
 }
 
 /// A chord by its Linux names, as the CEF panel's exported list has them.
+#[cfg(test)]
 pub(crate) fn resolve_on_linux(chord: &str) -> String {
     resolve_on(chord, false)
 }
@@ -168,8 +177,12 @@ pub(crate) fn display_chord(chord: &str) -> String {
 
 /// The name a key press goes by; `None` for a bare key (web: `comboOf`).
 pub(crate) fn combo_of(k: &Keystroke) -> Option<String> {
+    combo_on(k, cfg!(target_os = "macos"))
+}
+
+fn combo_on(k: &Keystroke, mac: bool) -> Option<String> {
     let m = &k.modifiers;
-    if m.platform && (m.control || !cfg!(target_os = "macos")) {
+    if m.platform && (m.control || !mac) {
         return None;
     }
     let primary = if m.platform {
@@ -179,16 +192,18 @@ pub(crate) fn combo_of(k: &Keystroke) -> Option<String> {
     } else {
         None
     };
-    // A Shift+digit by the character it types on a US or a German keyboard: the web has the key's code, a platform here gives
-    // the character and takes the Shift away.
-    let shifted_digit = primary.and(match k.key.as_str() {
+    // A Shift+digit by the character it types on a US or a German keyboard, a Shift+bracket on a US one: the web has the key's
+    // code, a platform here gives the character and takes the Shift away (macOS' Cmd+Shift+] is Cmd+}).
+    let shifted = primary.and(match k.key.as_str() {
         "!" => Some("1"),
         "@" | "\"" => Some("2"),
         "#" | "section" => Some("3"),
+        "{" => Some("["),
+        "}" => Some("]"),
         _ => None,
     });
     let key = match k.key.as_str() {
-        _ if shifted_digit.is_some() => shifted_digit.unwrap_or_default().to_string(),
+        _ if shifted.is_some() => shifted.unwrap_or_default().to_string(),
         "tab" => "Tab".to_string(),
         "pageup" => "PageUp".to_string(),
         "pagedown" => "PageDown".to_string(),
@@ -216,7 +231,7 @@ pub(crate) fn combo_of(k: &Keystroke) -> Option<String> {
     if m.alt {
         parts.push("Alt");
     }
-    if m.shift || shifted_digit.is_some() {
+    if m.shift || shifted.is_some() {
         parts.push("Shift");
     }
     parts.push(&key);
@@ -260,8 +275,15 @@ fn has_wip(v: &GitVolt, _: &App) -> bool {
     })
 }
 
-/// Every action, in the order the web UI registers them.
-fn all() -> Vec<Command> {
+/// The focus zones' keys: Ctrl+1…4 on macOS, where Option+digit types a character (¡ ™ £ ¢) and Cmd+1…8 are the tabs;
+/// Alt+1…4 elsewhere (web: `zoneKey`).
+fn zone_key(mac: bool, n: usize) -> &'static str {
+    let keys = if mac { ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4"] } else { ["Alt+1", "Alt+2", "Alt+3", "Alt+4"] };
+    keys[n - 1]
+}
+
+/// Every action, in the order the web UI registers them; `mac`'s keys where macOS has its own.
+fn all_on(mac: bool) -> Vec<Command> {
     use Group::*;
     let mut out = vec![
         Command::new(
@@ -311,7 +333,7 @@ fn all() -> Vec<Command> {
             View,
             "arrow-right-to-line",
             "Switch to the next tab",
-            &["Ctrl+Tab", "Ctrl+PageDown"],
+            if mac { &["Ctrl+Tab", "Ctrl+PageDown", "Mod+Shift+]"] } else { &["Ctrl+Tab", "Ctrl+PageDown"] },
         )
         .when(many_tabs)
         .hidden()
@@ -322,7 +344,7 @@ fn all() -> Vec<Command> {
             View,
             "arrow-left-to-line",
             "Switch to the previous tab",
-            &["Ctrl+Shift+Tab", "Ctrl+PageUp"],
+            if mac { &["Ctrl+Shift+Tab", "Ctrl+PageUp", "Mod+Shift+["] } else { &["Ctrl+Shift+Tab", "Ctrl+PageUp"] },
         )
         .when(many_tabs)
         .hidden()
@@ -393,22 +415,22 @@ fn all() -> Vec<Command> {
         Command::new("edit.filterSidebar", "Filter sidebar", Edit, "list-filter", "Focus the sidebar filter", &["Mod+Alt+F"]).when(has_tab).run(|v, window, cx| v.focus_sidebar_filter(window, cx)),
         Command::new("edit.find", "Find in graph", Edit, "search", "Find commits by message, SHA or path", &["Mod+F"]).when(|v, cx| has_graph(v, cx) && v.tabs.get(v.active).is_none_or(|t| t.merge_shown().is_none() && t.rebase_shown().is_none())).run(|v, window, cx| v.open_find(window, cx)),
         Command::new("edit.palette", "Command palette", Edit, "command", "Search actions, branches, files, settings and tabs", &["Mod+P"]).run(|v, window, cx| v.open_palette("", window, cx)),
-        Command::new("edit.gotoClipboard", "Go to what's on the clipboard", Edit, "clipboard-paste", "Go to the commit, merge request, file or branch the clipboard names", &["Mod+V"]).when(|v, _| v.tabs.iter().any(|t| !t.is_open_tab())).yields_to_editor().run(|v, _, cx| v.go_to_clipboard(cx)),
+        Command::new("edit.gotoClipboard", "Go to what's on the clipboard", Edit, "clipboard-paste", "Go to the commit, merge request, file or branch the clipboard names", &["Mod+V"]).when(|v, _| v.tabs.iter().any(|t| !t.is_open_tab())).yields_to_editor().once().run(|v, _, cx| v.go_to_clipboard(cx)),
         Command::new("view.goToWip", "Go to working directory changes", View, "file-pen", "Show the working directory changes", &["Mod+Shift+G"]).when(has_wip).run(|v, _, cx| v.go_to_wip(cx)),
         Command::new("view.toggleSidebar", "Toggle sidebar", View, "panel-left", "Switch the sidebar between full and icon strip", &["Mod+B"]).when(has_tab).run(|v, _, cx| v.toggle_sidebar(cx)),
         Command::new("view.theme", "Theme…", View, "palette", "Choose the colour theme", &[]).run(|v, window, cx| v.show_settings(Some("theme"), window, cx)),
         // "Mouse back" and "Mouse forward" are names for the panel: the side buttons are `app.rs`'s.
-        Command::new("nav.back", "Go back", View, "arrow-left", "Back to the previous MR/PR, file or commit you visited", &["Alt+Left", "Mouse back"]).yields().when(has_repo).run(|v, _, cx| v.nav_go(-1, cx)),
-        Command::new("nav.forward", "Go forward", View, "arrow-right", "Forward to the next MR/PR, file or commit you visited", &["Alt+Right", "Mouse forward"]).yields().when(has_repo).run(|v, _, cx| v.nav_go(1, cx)),
+        Command::new("nav.back", "Go back", View, "arrow-left", "Back to the previous MR/PR, file or commit you visited", if mac { &["Mod+[", "Alt+Left", "Mouse back"] } else { &["Alt+Left", "Mouse back"] }).yields().when(has_repo).run(|v, _, cx| v.nav_go(-1, cx)),
+        Command::new("nav.forward", "Go forward", View, "arrow-right", "Forward to the next MR/PR, file or commit you visited", if mac { &["Mod+]", "Alt+Right", "Mouse forward"] } else { &["Alt+Right", "Mouse forward"] }).yields().when(has_repo).run(|v, _, cx| v.nav_go(1, cx)),
         Command::new("presets.next", "Next branch preset", View, "git-fork", "Switch the graph to the next branch preset in the cycle", &["Mod+Alt+G"]).when(has_repo).run(|v, _, cx| v.cycle_preset(cx)),
-        Command::new("presets.choose", "Choose branch preset…", View, "git-fork", "List every branch preset, at the button beside the sidebar filter", &["Mod+Alt+Shift+G"]).when(has_repo).run(|v, window, cx| v.open_preset_menu(window, cx)),
-        Command::new("view.focusSidebar", "Focus the sidebar", View, "panel-left", "Put the keyboard in the sidebar", &["Alt+1"]).when(has_tab).hidden().run(|v, window, cx| v.focus_sidebar(window, cx)),
-        Command::new("view.focusGraph", "Focus the graph", View, "git-graph", "Put the keyboard in the graph (closing the open file, as Esc does)", &["Alt+2"]).when(has_tab).hidden().run(|v, window, cx| v.focus_graph(window, cx)),
-        Command::new("view.focusFiles", "Focus the file list", View, "list", "Put the keyboard in the file list", &["Alt+3"]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.files.is_some())).hidden().run(|v, window, cx| v.focus_files(window, cx)),
+        Command::new("presets.choose", "Choose branch preset…", View, "git-fork", "List every branch preset, at the button beside the sidebar filter", &["Mod+Alt+Shift+G"]).when(|v, cx| has_repo(v, cx) && v.tabs.get(v.active).is_some_and(|t| t.rebase_shown().is_none())).run(|v, window, cx| v.choose_preset(window, cx)),
+        Command::new("view.focusSidebar", "Focus the sidebar", View, "panel-left", "Put the keyboard in the sidebar", &[zone_key(mac, 1)]).when(has_tab).hidden().run(|v, window, cx| v.focus_sidebar(window, cx)),
+        Command::new("view.focusGraph", "Focus the graph", View, "git-graph", "Put the keyboard in the graph (closing the open file, as Esc does)", &[zone_key(mac, 2)]).when(has_tab).hidden().run(|v, window, cx| v.focus_graph(window, cx)),
+        Command::new("view.focusFiles", "Focus the file list", View, "list", "Put the keyboard in the file list", &[zone_key(mac, 3)]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.files.is_some())).hidden().run(|v, window, cx| v.focus_files(window, cx)),
         Command::new("diff.showHex", "Show hex", View, "type", "Switch a PDF, sound, video or font between its view and its hex", &[]).when(|v, _| v.tabs.get(v.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.pdf.is_some() || d.media.is_some())).run(|v, _, cx| v.toggle_rich_hex(cx)),
         Command::new("details.parent", "Diff against parent…", View, "git-merge", "Choose the parent a merge's files are diffed against", &[]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.merge_shown_id(0).is_some())).run(|v, window, cx| v.choose_parent(window, cx)),
         Command::new("diff.playVideo", "Play or pause the video", View, "play", "Play or pause the open video: its new side's, or the only one", &[]).when(|v, _| v.video_shown()).run(|v, _, cx| v.toggle_video(cx)),
-        Command::new("view.focusDiff", "Focus the diff", View, "file-code", "Put the keyboard in the open file", &["Alt+4"]).when(file_open).hidden().run(|v, window, cx| v.focus_diff(window, cx)),
+        Command::new("view.focusDiff", "Focus the diff", View, "file-code", "Put the keyboard in the open file", &[zone_key(mac, 4)]).when(file_open).hidden().run(|v, window, cx| v.focus_diff(window, cx)),
         // Shift+↓/↑ outside a field step too: the window's Extend actions take them (`app.rs`), as `changeKeys.ts`.
         Command::new("diff.nextChange", "Next change", View, "arrow-down", "Go to the next change in the diff", &["F7", "Shift+Down"]).when(file_open).hidden().run(|v, _, cx| v.step_change(true, cx)),
         Command::new("diff.prevChange", "Previous change", View, "arrow-up", "Go to the previous change in the diff", &["Shift+F7", "Shift+Up"]).when(file_open).hidden().run(|v, _, cx| v.step_change(false, cx)),
@@ -417,9 +439,9 @@ fn all() -> Vec<Command> {
         Command::new("diff.nextFile", "Next file", View, "file-down", "Open the next file in the file list", &["F8"]).when(file_open).hidden().run(|v, _, cx| v.step_files(true, cx)),
         Command::new("diff.prevFile", "Previous file", View, "file-up", "Open the previous file in the file list", &["Shift+F8"]).when(file_open).hidden().run(|v, _, cx| v.step_files(false, cx)),
         // Cmd+Shift+3 is macOS's screenshot.
-        Command::new("diff.mode.hunk", "Hunk diff view", View, "type", "Show the diff as Hunk", &[if cfg!(target_os = "macos") { "Mod+Alt+1" } else { "Mod+Shift+1" }]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Hunk))),
-        Command::new("diff.mode.inline", "Inline diff view", View, "type", "Show the diff as Inline", &[if cfg!(target_os = "macos") { "Mod+Alt+2" } else { "Mod+Shift+2" }]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Inline))),
-        Command::new("diff.mode.split", "Split diff view", View, "type", "Show the diff as Split", &[if cfg!(target_os = "macos") { "Mod+Alt+3" } else { "Mod+Shift+3" }]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Split))),
+        Command::new("diff.mode.hunk", "Hunk diff view", View, "type", "Show the diff as Hunk", &[if mac { "Mod+Alt+1" } else { "Mod+Shift+1" }]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Hunk))),
+        Command::new("diff.mode.inline", "Inline diff view", View, "type", "Show the diff as Inline", &[if mac { "Mod+Alt+2" } else { "Mod+Shift+2" }]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Inline))),
+        Command::new("diff.mode.split", "Split diff view", View, "type", "Show the diff as Split", &[if mac { "Mod+Alt+3" } else { "Mod+Shift+3" }]).when(file_open).hidden().run(|v, _, cx| v.with_diff(cx, |d| d.set_mode(crate::diff::model::Mode::Split))),
         Command::new("history.file", "File history of the open file", View, "history", "Show the commits that changed the open file", &["Mod+Shift+H"]).when(file_open).hidden().run(|v, _, cx| v.open_history(false, cx)),
         Command::new("history.blame", "Blame the open file", View, "user", "Show who last changed each line of the open file", &["Mod+Shift+B"]).when(file_open).hidden().run(|v, _, cx| v.open_history(true, cx)),
         Command::new("repo.copyPath", "Copy repository path", Repository, "copy", "Copy the current repository's directory path", &[]).when(has_repo).run(|v, _, cx| v.copy_repo_path(cx)),
@@ -478,7 +500,7 @@ fn all() -> Vec<Command> {
         Command::new("lfs.pull", "LFS: Pull", Repository, "cloud-download", "Download the Git LFS files of the checked-out commit and put them in the working tree (git lfs pull)", &[]).when(lfs_ready).run(|v, _, cx| v.lfs_transfer(true, cx)),
         Command::new("lfs.fetch", "LFS: Fetch", Repository, "download", "Download the Git LFS files of the checked-out commit, leaving the working tree as it is (git lfs fetch)", &[]).when(lfs_ready).run(|v, _, cx| v.lfs_transfer(false, cx)),
         Command::new("review.submit", "Submit the pending review…", Repository, "send", "Send your pending review comments as one review: Comment, Approve or Request changes", &["Mod+Alt+R"]).hidden().when(|v, _| v.tabs.get(v.active).is_some_and(|t| crate::forge::review::is_pending(t.forge.review.as_ref()))).run(|v, _, cx| v.review_toggle_submit(cx)),
-        Command::new("review.comment", "Comment on the line or selection", View, "message-square", "Comment on the cursor's line, or the selected lines, of the merge request's diff", &["Mod+Alt+C"]).hidden().when(|v, _| v.tabs.get(v.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.review.is_some())).run(|v, _, cx| v.review_comment_key(cx)),
+        Command::new("review.comment", "Comment on the line or selection", View, "message-square", "Comment on the cursor's line, or the selected lines, of the merge request's diff", &["Mod+Alt+C"]).yields().hidden().when(|v, _| v.tabs.get(v.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| d.review.is_some())).run(|v, _, cx| v.review_comment_key(cx)),
         Command::new("review.nextThread", "Next thread", View, "chevrons-down", "Go to the next comment thread in the merge request's diff", &["F9"]).hidden().when(|v, _| v.tabs.get(v.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| !d.zones.is_empty())).run(|v, _, cx| v.review_step(true, cx)),
         Command::new("review.prevThread", "Previous thread", View, "chevrons-up", "Go to the previous comment thread in the merge request's diff", &["Shift+F9"]).hidden().when(|v, _| v.tabs.get(v.active).and_then(|t| t.diff.as_ref()).is_some_and(|d| !d.zones.is_empty())).run(|v, _, cx| v.review_step(false, cx)),
         Command::new("forge.createMr", "Create MR/PR…", Repository, "git-pull-request-create", "Create a merge request or pull request from the current branch", &[])
@@ -546,7 +568,7 @@ fn all() -> Vec<Command> {
 }
 
 thread_local! {
-    static TABLE: Rc<Vec<Command>> = Rc::new(all());
+    static TABLE: Rc<Vec<Command>> = Rc::new(all_on(cfg!(target_os = "macos")));
 }
 
 pub(crate) fn table() -> Rc<Vec<Command>> {
@@ -652,7 +674,14 @@ impl GitVolt {
         if c.yields_to_typing && typing || c.yields_to_editor && self.editor_has_keys() {
             return false;
         }
-        self.log_action(c.id, &c.label);
+        // A held chord runs again on each repeat but is logged once, on its press.
+        let held = crate::zoom::key_held();
+        if held && !c.repeats {
+            return true;
+        }
+        if !held {
+            self.log_action(c.id, &c.label);
+        }
         if let Some(run) = c.run {
             run(self, window, cx);
         }
@@ -727,10 +756,21 @@ impl GitVolt {
         .detach();
     }
 
-    fn step_tab(&mut self, by: i64, cx: &mut Context<Self>) {
-        let n = self.tabs.len() as i64;
+    /// The next or previous tab the strip shows: a collapsed group's are skipped, but the active one (web: `cycleTab`).
+    pub(crate) fn step_tab(&mut self, by: i64, cx: &mut Context<Self>) {
+        let groups = self.groups();
+        let hidden: Vec<&str> = groups
+            .iter()
+            .filter(|g| g["collapsed"] == true)
+            .flat_map(|g| g["tabs"].as_array().into_iter().flatten().filter_map(|t| t.as_str()))
+            .collect();
+        let shown: Vec<usize> = (0..self.tabs.len())
+            .filter(|&i| i == self.active || !hidden.contains(&self.tabs[i].state_id.as_str()))
+            .collect();
+        let n = shown.len() as i64;
         if n > 0 {
-            self.active = (self.active as i64 + by).rem_euclid(n) as usize;
+            let at = shown.iter().position(|&i| i == self.active).unwrap_or(0) as i64;
+            self.active = shown[(at + by).rem_euclid(n) as usize];
             self.save_tabs(cx);
             cx.notify();
         }
@@ -752,8 +792,19 @@ impl GitVolt {
         }
     }
 
-    fn go_to_wip(&mut self, cx: &mut Context<Self>) {
+    /// The WIP row, as a click on it would select it; nothing while it's selected. The open file stays open on the WIP's
+    /// side once its lists are in, if the WIP changes it; any other closes (web: `jumpToWip`).
+    pub(crate) fn go_to_wip(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        if tab.selected == Some(0) && tab.compare.is_none() && tab.picks.rows.is_empty() {
+            return;
+        }
+        let open = tab.diff.as_ref().map(|d| (d.file.clone(), d.view));
         self.select(0, cx);
+        if let Some(tab) = self.tabs.get_mut(self.active).filter(|t| t.selected == Some(0)) {
+            tab.keys = crate::app::KeyArea::Graph;
+            tab.wip_follow = open;
+        }
     }
 }
 
@@ -797,7 +848,7 @@ mod tests {
 
     #[test]
     fn every_id_is_unique_and_every_chord_resolves() {
-        let list = all();
+        let list = all_on(false);
         let mut ids: Vec<&str> = list.iter().map(|c| c.id).collect();
         ids.sort_unstable();
         ids.dedup();
@@ -806,11 +857,36 @@ mod tests {
         assert_eq!(resolve_on("Mod+Shift+T", true), "Cmd+Shift+T");
         assert_eq!(resolve_on("Ctrl+Tab", true), "Ctrl+Tab", "written Ctrl, it stays Ctrl on a Mac");
         assert_eq!(resolve_chord("Alt+1"), "Alt+1");
-        for c in &list {
+        for c in list.iter().chain(&all_on(true)) {
             for s in &c.shortcuts {
                 assert!(!s.starts_with("Cmd+"), "{}: Mod, so it's Ctrl off macOS", c.id);
             }
         }
+    }
+
+    #[test]
+    fn macos_has_its_own_keys_for_back_forward_the_tabs_and_the_zones() {
+        let keys = |mac: bool, id: &str| -> Vec<String> {
+            let c = all_on(mac).into_iter().find(|c| c.id == id).unwrap();
+            c.shortcuts.iter().map(|s| resolve_on(s, mac)).collect()
+        };
+        assert_eq!(keys(true, "nav.back"), ["Cmd+[", "Alt+Left", "Mouse back"]);
+        assert_eq!(keys(true, "nav.forward"), ["Cmd+]", "Alt+Right", "Mouse forward"]);
+        assert_eq!(keys(true, "view.nextTab"), ["Ctrl+Tab", "Ctrl+PageDown", "Cmd+Shift+]"]);
+        assert_eq!(keys(true, "view.prevTab"), ["Ctrl+Shift+Tab", "Ctrl+PageUp", "Cmd+Shift+["]);
+        assert_eq!(keys(true, "view.focusSidebar"), ["Ctrl+1"]);
+        assert_eq!(keys(true, "view.focusDiff"), ["Ctrl+4"]);
+        assert_eq!(keys(false, "nav.back"), ["Alt+Left", "Mouse back"]);
+        assert_eq!(keys(false, "view.nextTab"), ["Ctrl+Tab", "Ctrl+PageDown"]);
+        assert_eq!(keys(false, "view.focusSidebar"), ["Alt+1"]);
+        // As macOS' GPUI gives them: Cmd+Shift+] is Cmd+} with no Shift.
+        let cmd = |key: &str| Keystroke { modifiers: Modifiers::command(), key: key.into(), key_char: None };
+        assert_eq!(combo_on(&cmd("["), true).as_deref(), Some("Cmd+["));
+        assert_eq!(combo_on(&cmd("]"), true).as_deref(), Some("Cmd+]"));
+        assert_eq!(combo_on(&cmd("}"), true).as_deref(), Some("Cmd+Shift+]"));
+        assert_eq!(combo_on(&cmd("{"), true).as_deref(), Some("Cmd+Shift+["));
+        let ctrl = Keystroke { modifiers: Modifiers::control(), key: "1".into(), key_char: None };
+        assert_eq!(combo_on(&ctrl, true).as_deref(), Some("Ctrl+1"));
     }
 
     #[test]

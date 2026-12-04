@@ -349,3 +349,37 @@ fn delete_file_arms_before_it_resolves(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|_, cx| crate::ui::arm::armed_control(cx)).as_deref(), Some("merge-delete-file"));
     assert!(!window.read_with(&cx, |v, _| v.tabs[0].merge.as_ref().unwrap().busy).unwrap(), "nothing sent yet");
 }
+
+/// Another file and back (or a re-read): the tool opens where the reader was, not at the first conflict, while the conflict
+/// is the same one (`MergeTool`'s `views`).
+#[gpui::test]
+fn another_file_and_back_opens_where_the_reader_was(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, cx| {
+            let fresh = |f: ConflictFile, cx: &mut App| {
+                let picks = empty_picks(&f.segments);
+                MergeTool::build(Rc::new(f), picks, Some("h".into()), 1, "/w".into(), cx)
+            };
+            let output_caret = |t: &MergeTool| t.output.as_ref().unwrap().edit.buffer.caret();
+            let tab = &mut v.tabs[0];
+            let mut a = tool(cx);
+            assert_eq!(output_caret(&a), 4, "the first conflict");
+            a.panes[0].caret = (3, 1);
+            a.output.as_mut().unwrap().caret_to(8);
+            tab.put_merge(Some(a));
+            tab.put_merge(Some(fresh(ConflictFile { path: "b.rs".into(), ..file() }, cx)));
+            tab.put_merge(Some(fresh(file(), cx)));
+            let back = tab.merge.as_mut().unwrap();
+            back.set_size(1158., 733.);
+            assert_eq!((back.panes[0].caret, output_caret(back)), ((3, 1), 8));
+            // Its conflict changed: at the first one again.
+            let mut changed = file();
+            changed.segments.pop();
+            tab.put_merge(Some(fresh(changed, cx)));
+            let t = tab.merge.as_mut().unwrap();
+            t.set_size(1158., 733.);
+            assert_eq!(output_caret(t), 4);
+        })
+        .unwrap();
+}

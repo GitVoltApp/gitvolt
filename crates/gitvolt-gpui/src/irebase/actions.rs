@@ -176,7 +176,7 @@ impl GitVolt {
         let colors = tab.lane_colors();
         // The editor takes the graph's place, and a row it selects shows in the details panel.
         tab.diff = None;
-        tab.merge = None;
+        tab.put_merge(None);
         tab.history = None;
         tab.rebase = Some(RebaseSession {
             ctx,

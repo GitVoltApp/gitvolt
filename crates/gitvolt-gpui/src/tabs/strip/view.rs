@@ -321,6 +321,9 @@ fn group_list(this: &GitVolt, id: &str, cx: &mut Context<GitVolt>) -> Option<Any
 
 /// `.tabs`: the strip, a child of the tab bar.
 pub(crate) fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
+    if this.strip_edge_scroll(cx) {
+        window.request_animation_frame();
+    }
     let now = Instant::now();
     let done = this
         .strip_ui
@@ -350,7 +353,10 @@ pub(crate) fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Gi
     let mut sliding = false;
     let mut seen_widths = Vec::new();
     let moving: Vec<String> = drag.filter(|d| d.active).map(|d| d.moving.clone()).unwrap_or_default();
-    let lifted_dx = drag.map_or(0., |d| d.settle.as_ref().map_or(d.dx, |(s, _)| s.now(now)));
+    // In the strip's content, less what it's scrolled since the drag began: the lifted unit isn't in the scrolled row.
+    let lifted_dx = drag.map_or(0., |d| {
+        d.settle.as_ref().map_or(d.dx, |(s, _)| s.now(now)) - (-handle.offset().x.as_f32() - d.scroll0)
+    });
     let (mut row, mut lifted_children) = (
         div()
             .id("tabs")
@@ -420,8 +426,12 @@ pub(crate) fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Gi
             .into_any_element();
             // `.tab-hidden`'s slide: the width and the opacity, 150 ms ease-out, to and from none.
             let mut running = false;
-            let shown =
-                crate::ui::ease::number(slide_key(state_id), if *hidden { 0. } else { 1. }, SLIDE, &mut running);
+            let to = if *hidden { 0. } else { 1. };
+            let shown = if cx.reduce_motion() {
+                to
+            } else {
+                crate::ui::ease::number(slide_key(state_id), to, SLIDE, &mut running)
+            };
             sliding |= running;
             if shown >= 1. {
                 shrinks_to = Some(this.chrome.tab_min_w());

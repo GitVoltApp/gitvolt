@@ -596,7 +596,65 @@ impl MergeTool {
     }
 }
 
+/// Where the reader was in a file's tool: each editor's scroll and caret (web: `MergeView`), for the conflict it was in.
+pub(crate) struct MergeView {
+    file: Rc<ConflictFile>,
+    panes: Vec<(f32, f32, (usize, usize))>,
+    output: (f32, f32, usize),
+}
+
+impl MergeTool {
+    pub(crate) fn key(&self) -> (String, String) {
+        (self.worktree.clone(), self.path.clone())
+    }
+
+    /// `None` until a text conflict's editors are built.
+    fn view_state(&self) -> Option<MergeView> {
+        let file = self.file().filter(|f| f.textual())?.clone();
+        let o = self.output.as_ref()?;
+        Some(MergeView {
+            file,
+            panes: self.panes.iter().map(|p| (p.view.scroll, p.view.hscroll, p.caret)).collect(),
+            output: (o.view.scroll, o.view.hscroll, o.edit.buffer.caret()),
+        })
+    }
+
+    /// Opens where `v` was, rather than at the first conflict, if its conflict is this one.
+    fn restore_view(&mut self, v: &MergeView) {
+        if self.file().is_none_or(|f| f.segments != v.file.segments) || self.panes.len() != v.panes.len() {
+            return;
+        }
+        for (p, &(scroll, hscroll, caret)) in self.panes.iter_mut().zip(&v.panes) {
+            (p.view.scroll, p.view.hscroll, p.caret, p.anchor) = (scroll, hscroll, caret, None);
+        }
+        if let Some(o) = self.output.as_mut() {
+            (o.view.scroll, o.view.hscroll) = (v.output.0, v.output.1);
+            let at = v.output.2;
+            if at <= o.edit.buffer.len() && o.edit.buffer.flat().is_char_boundary(at) {
+                o.caret_to(at);
+            }
+        }
+        self.pending_reveal = None;
+    }
+}
+
 impl Tab {
+    /// The merge tool shown, or none. The one going keeps where the reader was for its file's next build (another file
+    /// and back, a re-read), which opens there while its conflict is the same (web: `MergeTool`'s `views`).
+    pub(crate) fn put_merge(&mut self, tool: Option<MergeTool>) {
+        if let Some(old) = self.merge.take()
+            && let Some(v) = old.view_state()
+        {
+            self.merge_views.insert(old.key(), v);
+        }
+        self.merge = tool.map(|mut t| {
+            if let Some(v) = self.merge_views.get(&t.key()) {
+                t.restore_view(v);
+            }
+            t
+        });
+    }
+
     /// The merge tool, while it's what the open file shows.
     pub(crate) fn merge_shown(&self) -> Option<&MergeTool> {
         self.diff.as_ref().filter(|d| is_conflict(&d.file) && self.history.is_none())?;

@@ -144,7 +144,7 @@ impl GitVolt {
         let Some(id) = tab.merge_shown_id(parent) else { return };
         tab.parent = parent;
         tab.diff = None;
-        tab.merge = None;
+        tab.put_merge(None);
         tab.history = None;
         if matches!(tab.keys, KeyArea::Diff | KeyArea::History) {
             tab.keys = KeyArea::Files;

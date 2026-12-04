@@ -82,7 +82,7 @@ fn contiguous(order: &[String], groups: &[Value]) -> Vec<String> {
 }
 
 impl GitVolt {
-    fn groups(&self) -> Vec<Value> {
+    pub(crate) fn groups(&self) -> Vec<Value> {
         self.profile["tabGroups"].as_array().cloned().unwrap_or_default()
     }
 
@@ -1229,6 +1229,57 @@ mod tests {
                     (group["collapsed"].as_bool(), group["tabs"].as_array().map(Vec::len)),
                     (Some(false), Some(3))
                 );
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn next_tab_skips_a_collapsed_groups_tabs_but_the_active_one(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let ids = three_tabs(v, cx);
+                v.tab_new_group(ids[1].clone(), cx);
+                v.edit_groups(|x| x[0]["collapsed"] = json!(true), cx);
+                assert_eq!(order(v), ["a", "b", "c"]);
+                v.active = 0;
+                let name = |v: &GitVolt| v.tabs[v.active].name.to_string();
+                v.step_tab(1, cx);
+                assert_eq!(name(v), "c", "b is in the collapsed group");
+                v.step_tab(1, cx);
+                assert_eq!(name(v), "a");
+                v.step_tab(-1, cx);
+                assert_eq!(name(v), "c");
+                v.active = 1;
+                v.step_tab(1, cx);
+                assert_eq!(name(v), "c", "from the collapsed group's active tab, on");
+                v.step_tab(-1, cx);
+                assert_eq!(name(v), "a", "and it's left out once it isn't active");
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_held_chord_repeats_logged_once_and_go_to_the_clipboard_doesnt_repeat(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, window, cx| {
+                three_tabs(v, cx);
+                v.activity.actions.clear();
+                let press =
+                    |v: &mut GitVolt, key: &'static str, held: bool, window: &mut Window, cx: &mut Context<GitVolt>| {
+                        crate::zoom::set_key_held(held);
+                        let ran = v.app_key(&Keystroke::parse(key).unwrap(), window, cx);
+                        crate::zoom::set_key_held(false);
+                        ran
+                    };
+                assert!(press(v, "ctrl-tab", false, window, cx));
+                assert!(press(v, "ctrl-tab", true, window, cx));
+                assert_eq!(v.tabs[v.active].name.as_ref(), "c", "each repeat steps");
+                assert_eq!(v.activity.actions.len(), 1, "logged on the press only");
+                assert!(press(v, "ctrl-v", true, window, cx), "a repeat of it is still the app's");
+                assert_eq!(v.activity.actions.len(), 1);
+                assert!(!crate::commands::get("edit.gotoClipboard").unwrap().repeats);
             })
             .unwrap();
     }

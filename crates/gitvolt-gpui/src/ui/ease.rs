@@ -115,6 +115,60 @@ pub(crate) fn eased(key: u64, target: f32, length: Duration, curve: Curve, runni
     })
 }
 
+/// The system's reduce motion, as Chromium reads it for `prefers-reduced-motion`: GTK's `gtk-enable-animations` (GNOME's
+/// `enable-animations`, or `settings.ini` as KDE writes it), Windows' client area animation, macOS' Reduce motion. It spawns
+/// a process on Linux and macOS: off the UI thread.
+pub(crate) fn os_reduce_motion() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    {
+        let gsettings = || {
+            let o = std::process::Command::new("gsettings")
+                .args(["get", "org.gnome.desktop.interface", "enable-animations"])
+                .output()
+                .ok()?;
+            o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim() == "false")
+        };
+        let ini = || {
+            let home = std::env::var_os("XDG_CONFIG_HOME")
+                .map(std::path::PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".config")))?;
+            let text = std::fs::read_to_string(home.join("gtk-3.0/settings.ini")).ok()?;
+            text.lines().find_map(|l| {
+                let v = l.trim().strip_prefix("gtk-enable-animations")?.trim_start().strip_prefix('=')?;
+                Some(matches!(v.trim(), "false" | "0"))
+            })
+        };
+        let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.to_uppercase().contains("KDE"));
+        (if kde { ini().or_else(gsettings) } else { gsettings().or_else(ini) }).unwrap_or(false)
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+        };
+        let mut on = windows::core::BOOL(1);
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL, into `on`, which outlives the call.
+        let read = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some((&mut on as *mut windows::core::BOOL).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+        };
+        read.is_ok() && !on.as_bool()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("defaults")
+            .args(["read", "com.apple.universalaccess", "reduceMotion"])
+            .output()
+            .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "1")
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd", windows, target_os = "macos")))]
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

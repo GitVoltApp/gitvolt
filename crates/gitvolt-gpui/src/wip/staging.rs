@@ -134,6 +134,7 @@ impl GitVolt {
     ) {
         self.put_wip_lists(repo, worktree, unstaged, staged, cx);
         self.open_restored(repo, cx);
+        self.follow_to_wip(repo, cx);
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
         let Some(path) = tab.open_after_wip.clone() else { return };
         let Some(file) = tab
@@ -150,6 +151,32 @@ impl GitVolt {
             crate::md::files::show_source_for(&path);
         }
         self.open_change_as_file(file, cx);
+    }
+
+    /// Go to working directory changes' open file, once the lists are in: the same file (by either path of a rename) on
+    /// the WIP's side, unstaged before staged, in the same view, and the file list has the keys; else the graph has them.
+    /// One the user opened meanwhile wins.
+    fn follow_to_wip(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo && t.selected == Some(0)) else { return };
+        if tab.files.as_ref().is_none_or(|f| f.wip.is_none()) {
+            return;
+        }
+        let Some((open, view)) = tab.wip_follow.take() else { return };
+        let Some(files) = tab.files.as_ref().filter(|_| tab.diff.is_none()) else { return };
+        let on = |staged: bool| {
+            files.changes.iter().find(|c| {
+                matches!(c.origin, Origin::Wip { staged: s, .. } if s == staged) && crate::app::same_file(c, &open)
+            })
+        };
+        let Some(file) = on(false).or_else(|| on(true)).cloned() else {
+            tab.keys = KeyArea::Graph;
+            return cx.notify();
+        };
+        self.open_change(file, cx);
+        self.with_diff(cx, |d| d.view = view);
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) {
+            tab.keys = KeyArea::Files;
+        }
     }
 
     fn put_wip_lists(&mut self, repo: u32, worktree: String, unstaged: &Value, staged: &Value, cx: &mut Context<Self>) {

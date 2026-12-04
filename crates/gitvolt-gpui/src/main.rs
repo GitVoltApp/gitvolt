@@ -443,6 +443,13 @@ fn main() {
             app::bind_keys(cx);
             ui::init(cx);
             ui::set_font(font.clone(), cx);
+            // `prefers-reduced-motion`: read once, off the UI thread.
+            let reduce = cx.background_executor().spawn(async { ui::ease::os_reduce_motion() });
+            cx.spawn(async move |cx| {
+                let reduce = reduce.await;
+                cx.update(|cx| cx.set_reduce_motion(reduce));
+            })
+            .detach();
             // The saved theme before the first paint: a light theme's user never sees the dark one.
             if let Ok(v) = serde_json::to_value(&saved.settings) {
                 theme::apply(theme::theme_def(

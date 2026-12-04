@@ -93,7 +93,7 @@ impl GitVolt {
                 let mut loading = MergeTool::loading(worktree.clone(), path.clone());
                 loading.generation = generation;
                 loading.kept = kept;
-                tab.merge = Some(loading);
+                tab.put_merge(Some(loading));
             }
         } else {
             let (w, p) = (worktree.clone(), path.clone());
@@ -108,7 +108,7 @@ impl GitVolt {
                     if tab.merge.as_ref().is_none_or(|m| m.path != p || m.worktree != w) {
                         let mut loading = MergeTool::loading(w.clone(), p.clone());
                         loading.generation = generation;
-                        tab.merge = Some(loading);
+                        tab.put_merge(Some(loading));
                         cx.notify();
                     }
                 })
@@ -154,14 +154,14 @@ impl GitVolt {
                 let mut failed = MergeTool::loading(worktree, path);
                 failed.loaded = Loaded::Failed(e.message);
                 failed.generation = generation;
-                tab.merge = Some(failed);
+                tab.put_merge(Some(failed));
             }
             Ok(v) => {
                 let Some(file) = ConflictFile::of(&v) else {
                     let mut gone = MergeTool::loading(worktree, path.clone());
                     gone.loaded = Loaded::Ready(None);
                     gone.generation = generation;
-                    tab.merge = Some(gone);
+                    tab.put_merge(Some(gone));
                     if kept.is_some_and(|k| k.2) {
                         self.show_toast(format!("{path} isn't conflicted any more: your merge of it was dropped"), cx);
                     }
@@ -180,7 +180,7 @@ impl GitVolt {
                 let file = Rc::new(file);
                 let tool = MergeTool::build(file.clone(), picks, base, generation, worktree, cx);
                 let Some(tab) = self.merge_tab(repo) else { return };
-                tab.merge = Some(tool);
+                tab.put_merge(Some(tool));
                 tab.keys = KeyArea::Diff;
                 if dropped {
                     self.show_toast(format!("The conflict in {path} changed: your merge of it was dropped"), cx);
@@ -566,7 +566,10 @@ impl GitVolt {
         }
         let rest: Vec<&FileChange> = conflicted.iter().filter(|f| f.path.as_ref() != open_path).collect();
         let next = rest.iter().find(|f| f.path.as_ref() > open_path.as_str()).or(rest.first()).map(|f| (*f).clone());
-        tab.merge = None;
+        // Resolved: its place goes with it.
+        if let Some(m) = tab.merge.take() {
+            tab.merge_views.remove(&m.key());
+        }
         match next {
             Some(file) => {
                 tab.diff = Some(crate::diff::view::DiffState::carrying(file.clone(), tab.diff.as_ref()));

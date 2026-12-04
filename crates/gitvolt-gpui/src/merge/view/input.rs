@@ -460,7 +460,7 @@ impl GitVolt {
         let picks = empty_picks(&file.segments);
         let tool = MergeTool::build(file, picks, base, generation, worktree, cx);
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) {
-            tab.merge = Some(tool);
+            tab.put_merge(Some(tool));
         }
         self.colour_merge(repo, generation, cx);
         cx.notify();
