@@ -1026,7 +1026,7 @@ pub(super) fn commit_view(
                     .bg(theme::app_bg())
                     // The pencil comes first in the web's box, so the summary keeps its 4 px top margin.
                     .when_some(editable, |d, older| {
-                        d.pr(px(28.)).child(crate::ui::anchor(
+                        d.child(crate::ui::anchor(
                             "message-edit",
                             tip(
                                 if older {
@@ -1055,7 +1055,8 @@ pub(super) fn commit_view(
                     })
                     .child(
                         div()
-                            .when(editable.is_some(), |d| d.mt(px(4.)))
+                            // Only the summary sits beside the pencil; the description below takes the whole width.
+                            .when(editable.is_some(), |d| d.mt(px(4.)).pr(px(20.)))
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text_selected())

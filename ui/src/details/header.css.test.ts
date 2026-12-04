@@ -18,3 +18,10 @@ describe('header.css signature card', () => {
     expect(rule('.sig-card')).toMatch(/white-space:\s*normal/);
   });
 });
+
+describe('header.css edit pencil', () => {
+  it('keeps clear of the summary only, so the description has the box’s whole width', () => {
+    expect(rule('.commit-message:has(> .message-edit) > .details-summary')).toMatch(/padding-right:\s*20px/);
+    expect(rule('.commit-message:has(> .message-edit)')).toBe('');
+  });
+});

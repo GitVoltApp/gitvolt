@@ -60,6 +60,7 @@ the same views, keys and settings as 1.8, without a browser underneath.
 
 ### Fixed
 
+- **A commit's description uses the message box's whole width;** only its summary keeps clear of the edit pencil.
 - **Undo and Redo work again after the interactive rebase's Reload drops the commit whose message was open.** They
   stayed disabled, "Finish editing the message first", with no message to finish.
 - **Create worktree from a branch on several remotes tracks origin,** as Check out does, not whichever remote

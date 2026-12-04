@@ -28,7 +28,8 @@
 /* The HEAD message pencil and the in-place editor. */
 .commit-message { position: relative; }
 .message-edit { position: absolute; top: 4px; right: 4px; }
-.commit-message:has(> .message-edit) { padding-right: 28px; }
+/* Only the summary sits beside the pencil: the description below it takes the box's whole width. */
+.commit-message:has(> .message-edit) > .details-summary { padding-right: 20px; }
 /* While editing, the commit box's one text box takes the message box's place, so
    there's no second box behind it. */
 .commit-message.message-box:has(> .head-message-editor) { background: none; padding: 2px; }
