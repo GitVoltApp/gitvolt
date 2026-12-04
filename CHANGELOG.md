@@ -41,6 +41,9 @@ the same views, keys and settings as 1.8, without a browser underneath.
 
 ### Changed
 
+- **Stage this line takes both halves of a changed line.** On a one-line edit, the gutter's + and the menu's Stage,
+  Unstage or Discard this line now take the removed line and the added one together, rather than one half, which
+  left the old line in place as well. An uneven change's extra lines still go alone; a selection takes what it covers.
 - **A PDF or Mermaid diagram is read in a worker as confined as a video's** (on Linux: ended with the app, no new
   privileges, Landlock), and an answer larger than a page or a diagram can be ends it.
 - **The packages include the spell-check dictionary's license** (SCOWL's, and Chromium's for its words), and their

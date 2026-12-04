@@ -61,16 +61,50 @@ export function atCursor(hunks: Hunk[], sel: LineSpan | null, cursor: { side: Si
 }
 
 /** One line's selection, on its side. */
-const oneLine = (side: Side, line: number): StageSelection => ({ kind: 'lines', old: side === 'original' ? [{ start: line, end: line }] : [], new: side === 'modified' ? [{ start: line, end: line }] : [] });
+/**
+ * A changed line's other half: in its change block (the `-` and `+` lines between two unchanged ones), the `+` line
+ * at the same place as a `-` line, or the other way round, when the block has one. Stage this line on either half of
+ * a one-line edit takes both; an uneven block's extra lines stand alone.
+ */
+export function pairedLine(hunks: Hunk[], side: Side, line: number): number | null {
+  const h = hunks[hunkAt(hunks, side, line)];
+  if (!h) return null;
+  const [oldEnd, newEnd] = [h.oldStart + h.oldLines, h.newStart + h.newLines];
+  let [o, n] = [h.oldStart, h.newStart];
+  let dels: number[] = [];
+  let adds: number[] = [];
+  for (;;) {
+    if (o < oldEnd && h.del.includes(o)) { dels.push(o++); continue; }
+    if (n < newEnd && h.add.includes(n)) { adds.push(n++); continue; }
+    // The block ends: an unchanged line, or the hunk's end.
+    const [mine, theirs] = side === 'original' ? [dels, adds] : [adds, dels];
+    const k = mine.indexOf(line);
+    if (k >= 0) return theirs[k] ?? null;
+    if (o >= oldEnd && n >= newEnd) return null;
+    dels = [];
+    adds = [];
+    o++;
+    n++;
+  }
+}
+
+/** One clicked changed line, with its other half (`pairedLine`). */
+export function oneLine(hunks: Hunk[], side: Side, line: number): StageSelection {
+  const pair = pairedLine(hunks, side, line);
+  const r = (n: number | null) => (n === null ? [] : [{ start: n, end: n }]);
+  return side === 'original' ? { kind: 'lines', old: r(line), new: r(pair) } : { kind: 'lines', old: r(pair), new: r(line) };
+}
 
 /**
  * The editor menu's staging rows: for the changed lines the selection covers (else
  * the clicked line), Stage / Discard (unstaged) or Unstage "this line" / "these lines"; then the
  * clicked line's hunk. `span` is the lines on their side; `hunk` the hunk's index, or -1.
  */
-export function stagingMenuRows({ hunks, span, hunk, staged, canDiscard, reason, run }: {
+export function stagingMenuRows({ hunks, span, hunk, staged, canDiscard, reason, run, clicked = false }: {
   hunks: Hunk[];
   span: LineSpan;
+  /** The span is the clicked line, not a selection: one changed line takes its other half (`pairedLine`). */
+  clicked?: boolean;
   hunk: number;
   staged: boolean;
   canDiscard: boolean;
@@ -82,7 +116,9 @@ export function stagingMenuRows({ hunks, span, hunk, staged, canDiscard, reason,
   const out: MenuRow[] = [];
   const changes = selectedChanges(hunks, span);
   if (changes.count > 0) {
-    const sel: StageSelection = { kind: 'lines', old: changes.old, new: changes.new };
+    // The clicked line alone: with its other half, so a one-line edit stages whole, and it's still "this line".
+    const single = clicked && changes.count === 1;
+    const sel: StageSelection = single ? oneLine(hunks, span.side, span.start) : { kind: 'lines', old: changes.old, new: changes.new };
     const which = changes.count === 1 ? 'this line' : 'these lines';
     if (staged) out.push(row('diff.unstageLines', `Unstage ${which}`, Minus, `Move ${which} back to Unstaged`, () => run(sel, false)));
     else {
@@ -170,7 +206,7 @@ export function HunkActions({ target }: { target: DiffTarget }) {
       new: new Set(hunks.flatMap((h) => h.add)),
       staged: !!side?.staged,
       disabled: reason,
-      onLine: (s, n) => latest.current.run(oneLine(s, n), false),
+      onLine: (s, n) => latest.current.run(oneLine(latest.current.hunks, s, n), false),
     });
     return () => host.setLineGutter(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -178,13 +214,14 @@ export function HunkActions({ target }: { target: DiffTarget }) {
   useEffect(() => provideStagingRows((e: EditorContextMenuEvent) => {
     const l = latest.current;
     if (e.path !== l.path || e.side === 'file' || l.hunks.length === 0) return [];
+    const fromSelection = e.deletedLine === undefined && !!e.selection;
     const span: LineSpan = e.deletedLine !== undefined
       ? { side: 'original', start: e.deletedLine, end: e.deletedLine }
       : l.sel && l.sel.side === e.side && e.selection
         ? l.sel
         : e.selection ? { side: e.side, start: e.selection.startLine, end: e.selection.endLine } : { side: e.side, start: e.line, end: e.line };
     const hunk = hunkAt(l.hunks, e.deletedLine !== undefined ? 'original' : e.side, e.deletedLine ?? e.line);
-    return stagingMenuRows({ hunks: l.hunks, span, hunk, staged: l.staged, canDiscard: l.canDiscard, reason: l.reason, run: l.run });
+    return stagingMenuRows({ hunks: l.hunks, span, hunk, staged: l.staged, canDiscard: l.canDiscard, reason: l.reason, run: l.run, clicked: !fromSelection });
   }), []);
   // Ctrl+Shift+D (`stage/keyActions.ts`): the selected lines, else the hunk at the cursor.
   const staging = !!side && !!payload && payload.refused === null && hunks.length > 0;

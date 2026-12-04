@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Hunk } from '../api/gen/Hunk';
-import { atCursor, HunkButtons, hunkAt, selectedChanges, stagingMenuRows, wipSideOf } from './hunkActions';
+import { atCursor, HunkButtons, hunkAt, oneLine, pairedLine, selectedChanges, stagingMenuRows, wipSideOf } from './hunkActions';
 import type { MenuRow } from '../menu/types';
 import { provideStagingRows, stagingRows } from './stagingMenu';
 import { hunkHeader, zoneAfter } from './wipHunks';
@@ -12,6 +12,25 @@ const hunks: Hunk[] = [
   { oldStart: 17, oldLines: 7, newStart: 17, newLines: 8, del: [20], add: [20, 21] },
 ];
 const rect = { top: 0, left: 0, bottom: 0 };
+
+describe('pairedLine', () => {
+  // Old 1-7, new 1-9: old 2-3 became new 2-3; new 5 is added alone; old 6 became new 7-8.
+  const hunks = [{ oldStart: 1, oldLines: 7, newStart: 1, newLines: 9, del: [2, 3, 6], add: [2, 3, 5, 7, 8] }];
+  it("is the line at the same place in its change block, on the other side", () => {
+    expect(pairedLine(hunks, 'modified', 3)).toBe(3);
+    expect(pairedLine(hunks, 'original', 2)).toBe(2);
+    expect(pairedLine(hunks, 'original', 6)).toBe(7);
+  });
+  it('is none for a line added alone, an uneven block\'s extra line, or an unchanged line', () => {
+    expect(pairedLine(hunks, 'modified', 5)).toBeNull();
+    expect(pairedLine(hunks, 'modified', 8)).toBeNull();
+    expect(pairedLine(hunks, 'modified', 4)).toBeNull();
+  });
+  it('one clicked line takes its other half', () => {
+    expect(oneLine(hunks, 'modified', 2)).toEqual({ kind: 'lines', old: [{ start: 2, end: 2 }], new: [{ start: 2, end: 2 }] });
+    expect(oneLine(hunks, 'modified', 5)).toEqual({ kind: 'lines', old: [], new: [{ start: 5, end: 5 }] });
+  });
+});
 
 describe('the hunk or lines at the cursor (Ctrl+Shift+D)', () => {
   it('takes the selected changed lines, else the hunk the cursor is in', () => {

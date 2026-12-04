@@ -99,6 +99,46 @@ fn hunk_at(hunks: &[Hunk], old_side: bool, line: u32) -> Option<usize> {
     })
 }
 
+/// A changed line's other half (`pairedLine`): in its change block (the `-` and `+` lines between two unchanged ones),
+/// the `+` line at the same place as a `-` line, or the other way round, when the block has one. Stage this line on
+/// either half of a one-line edit takes both; an uneven block's extra lines stand alone.
+pub(crate) fn paired_line(hunks: &[Hunk], old_side: bool, line: u32) -> Option<u32> {
+    let h = &hunks[hunk_at(hunks, old_side, line)?];
+    let (old_end, new_end) = (h.old_start + h.old_lines, h.new_start + h.new_lines);
+    let (mut o, mut n) = (h.old_start, h.new_start);
+    let (mut dels, mut adds) = (Vec::new(), Vec::new());
+    loop {
+        if o < old_end && h.del.contains(&o) {
+            dels.push(o);
+            o += 1;
+            continue;
+        }
+        if n < new_end && h.add.contains(&n) {
+            adds.push(n);
+            n += 1;
+            continue;
+        }
+        // The block ends: an unchanged line, or the hunk's end.
+        let (mine, theirs) = if old_side { (&dels, &adds) } else { (&adds, &dels) };
+        if let Some(k) = mine.iter().position(|&l| l == line) {
+            return theirs.get(k).copied();
+        }
+        if o >= old_end && n >= new_end {
+            return None;
+        }
+        dels.clear();
+        adds.clear();
+        o += 1;
+        n += 1;
+    }
+}
+
+/// One clicked changed line, with its other half (`paired_line`).
+fn one_line(hunks: &[Hunk], old_side: bool, line: u32) -> Value {
+    let pair = paired_line(hunks, old_side, line);
+    if old_side { lines_selection(&[line], pair.as_slice()) } else { lines_selection(pair.as_slice(), &[line]) }
+}
+
 /// Ctrl+Shift+D's selection: the changed lines selected, else the hunk the cursor is in. A pure deletion's
 /// hunk is numbered by the line before it, and Next change puts the cursor on the line after it.
 fn at_cursor(hunks: &[Hunk], selected: (&[u32], &[u32]), cursor: Option<(bool, u32)>) -> Option<Value> {
@@ -257,8 +297,18 @@ impl GitVolt {
             .selected_changes()
             .filter(|(o, n)| !o.is_empty() || !n.is_empty())
             .filter(|_| diff.selection_holds(row));
-        let (old, new) =
+        let from_selection = selected.is_some();
+        let (mut old, mut new) =
             selected.unwrap_or_else(|| changed_in_rows(&diff.rows, row, row, &h.hunks, split.then_some(old_side)));
+        // The clicked line alone: with its other half, so a one-line edit stages whole, and it's still "this line".
+        let single = !from_selection && old.len() + new.len() == 1;
+        if single {
+            match (old.first().copied(), new.first().copied()) {
+                (Some(o), None) => new.extend(paired_line(&h.hunks, true, o)),
+                (None, Some(n)) => old.extend(paired_line(&h.hunks, false, n)),
+                _ => {}
+            }
+        }
         let reason = reason_of(diff);
         let staged = *staged;
         let discardable = can_discard(diff);
@@ -274,7 +324,7 @@ impl GitVolt {
         let mut out = Vec::new();
         let count = old.len() + new.len();
         if count > 0 {
-            let which = if count == 1 { "this line" } else { "these lines" };
+            let which = if count == 1 || single { "this line" } else { "these lines" };
             let sel = lines_selection(&old, &new);
             if staged {
                 out.push(action(
@@ -589,9 +639,9 @@ pub(crate) fn overlays(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyEl
             .into_any_element()
         };
         if let Some(n) = old_on {
-            out.push(glyph("line-glyph-old", x_old, lines_selection(&[n], &[]), cx));
+            out.push(glyph("line-glyph-old", x_old, one_line(&h.hunks, true, n), cx));
         } else if let Some(n) = new_on {
-            out.push(glyph("line-glyph-new", x_new, lines_selection(&[], &[n]), cx));
+            out.push(glyph("line-glyph-new", x_new, one_line(&h.hunks, false, n), cx));
         }
     }
     // The bar, under a selection that covers changed lines.
@@ -655,6 +705,20 @@ mod tests {
 
     fn h(old_start: u32, old_lines: u32, new_start: u32, new_lines: u32, del: &[u32], add: &[u32]) -> Hunk {
         Hunk { old_start, old_lines, new_start, new_lines, del: del.to_vec(), add: add.to_vec() }
+    }
+
+    #[test]
+    fn a_changed_lines_other_half_is_the_one_at_its_place_in_the_block() {
+        // Old 1-7, new 1-9: old 2-3 became new 2-3; new 5 is added alone; old 6 became new 7-8.
+        let hunks = [h(1, 7, 1, 9, &[2, 3, 6], &[2, 3, 5, 7, 8])];
+        assert_eq!(paired_line(&hunks, false, 3), Some(3));
+        assert_eq!(paired_line(&hunks, true, 2), Some(2));
+        assert_eq!(paired_line(&hunks, false, 5), None, "an added line alone has none");
+        assert_eq!(paired_line(&hunks, true, 6), Some(7));
+        assert_eq!(paired_line(&hunks, false, 8), None, "an uneven block's extra line stands alone");
+        assert_eq!(paired_line(&hunks, false, 4), None, "an unchanged line");
+        assert_eq!(one_line(&hunks, false, 2), lines_selection(&[2], &[2]));
+        assert_eq!(one_line(&hunks, true, 6), lines_selection(&[6], &[7]));
     }
 
     #[test]
