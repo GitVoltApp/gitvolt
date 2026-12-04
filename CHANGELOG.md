@@ -13,7 +13,7 @@ the same views, keys and settings as 1.8, without a browser underneath.
 - **No Chromium.** The Chromium-based app is gone, and so is `chrome-sandbox`. The packages are a fraction of the
   size: the .deb is 38 MB instead of 170 MB, the Windows installer 32 MB instead of 193 MB.
 - **Quicker and lighter.** Measured against 1.8.1 on the same machine: it starts in a quarter to a third of the
-  time (about half with a repository of 8 worktrees), a 3,000-line diff is fully drawn about 12 times sooner and a
+  time (a sixth with 20 tabs restored), a 3,000-line diff is fully drawn about 12 times sooner and a
   30,000-line one 2 to 3 times sooner, scrolling uses about a fifth of the CPU, a saved file shows in the file list
   in a quarter of a second instead of 0.6, it uses a quarter to a third of the memory, and an idle window uses no
   CPU, also with 20 tabs open. The figures are in the table at the end of this section.
@@ -37,7 +37,7 @@ fictional repositories; the median of 3 runs. Memory is the proportional set siz
 |---|---|---|
 | Start to the graph, a medium repository | 0.79 s | 0.21 s |
 | Start to the graph, 50,000 commits | 0.82 s | 0.25 s |
-| Start with 20 restored tabs, the shown repository with 8 worktrees | 1.90 s | 1.07 s |
+| Start with 20 restored tabs, the shown repository with 8 worktrees | 1.86 s | 0.33 s |
 | Switch tabs | 36 ms | 10 ms |
 | A 3,000-line diff, fully drawn | 1.75 s | 0.15 s |
 | A 30,000-line diff: text shown, fully drawn | 2.2 s, 2.3 s | 0.14 s, 0.95 s |
