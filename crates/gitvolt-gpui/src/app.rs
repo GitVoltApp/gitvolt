@@ -39,7 +39,10 @@ pub(crate) const TITLE_H: f32 = 30.;
 pub(crate) const TAB_H: f32 = 34.;
 
 /// The update state, Install's running, its outcome, the install kind, About's failed check.
-pub(crate) type UpdateMirror = (serde_json::Value, bool, serde_json::Value, String, Option<String>, Option<String>);
+/// What the update dialogs read while the app renders them (they're built inside its render, where reading the app's
+/// entity panics): the state, running, outcome, install kind, check error, error, and Arch's chosen install method.
+pub(crate) type UpdateMirror =
+    (serde_json::Value, bool, serde_json::Value, String, Option<String>, Option<String>, Option<String>);
 const TOOLBAR_H: f32 = 44.;
 const STATUS_H: f32 = 22.;
 const RESIZE: f32 = 6.;
@@ -817,6 +820,7 @@ impl Render for GitVolt {
             self.install_kind.clone(),
             self.update_check_error.clone(),
             self.update_error.clone(),
+            self.settings["updateArchMethod"].as_str().map(str::to_string),
         );
         let submit_popover = crate::forge::review::zones::submit_popover(self, window, cx);
         self.close_open_in_on_resize(window.viewport_size());

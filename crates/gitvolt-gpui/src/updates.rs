@@ -420,13 +420,11 @@ impl GitVolt {
         let stops: Rc<[FocusHandle; STOPS]> = Rc::new(std::array::from_fn(|_| cx.focus_handle().tab_stop(true)));
         let focus = stops[CLOSE].clone();
         let notes_scroll = ScrollHandle::new();
-        let m = Modal::new(DIALOG, move |_, cx| {
-            let (state, running, outcome, kind, _, error) = mirror.borrow().clone();
-            // Arch asks how first: Install and restart then knows what to do at the end.
-            let method = weak
-                .upgrade()
-                .and_then(|v| v.read(cx).settings["updateArchMethod"].as_str().map(str::to_string))
-                .filter(|_| kind == "arch");
+        let m = Modal::new(DIALOG, move |_, _| {
+            let (state, running, outcome, kind, _, error, arch_method) = mirror.borrow().clone();
+            // Arch asks how first: Install and restart then knows what to do at the end. From the mirror: this runs inside
+            // the app's render, where reading its entity panics.
+            let method = arch_method.filter(|_| kind == "arch");
             let needs_choice = kind == "arch" && method.is_none();
             let release = if state["release"].is_object() { state["release"].clone() } else { release.clone() };
             let ver = release["version"].as_str().unwrap_or_default().to_string();
@@ -884,6 +882,36 @@ mod tests {
                 assert!(v.update_outcome.is_null());
             })
             .unwrap();
+    }
+
+    /// The dialog is built inside the app's render: it read the app's entity there and panicked ("cannot read GitVolt
+    /// while it is already being updated") the moment an offered update's pill opened it, on every install kind.
+    #[gpui::test]
+    fn the_update_dialog_opens_and_draws_for_each_install_kind(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _runtime) = crate::app::tests::with_rows(cx, 0);
+        for (kind, method) in [("deb", None), ("arch", None), ("arch", Some("pacman")), ("msi", None)] {
+            window
+                .update(&mut vcx, |v, window, cx| {
+                    v.install_kind = kind.into();
+                    if let Some(m) = method {
+                        v.settings["updateArchMethod"] = m.into();
+                    }
+                    v.set_update_state(
+                        json!({ "state": "available", "release": { "version": "9.9.9", "notes": "- A fix" } }),
+                    );
+                    v.open_update_dialog(window, cx);
+                })
+                .unwrap();
+            vcx.update(|window, _| window.refresh());
+            vcx.run_until_parked();
+            window
+                .update(&mut vcx, |_, window, cx| {
+                    assert!(crate::ui::modal::is_open(DIALOG, cx), "{kind} {method:?}");
+                    crate::ui::modal::close(DIALOG, window, cx);
+                })
+                .unwrap();
+            vcx.run_until_parked();
+        }
     }
 
     #[test]
