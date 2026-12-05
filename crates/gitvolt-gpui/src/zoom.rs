@@ -36,9 +36,9 @@ thread_local! {
 }
 
 thread_local! {
-    /// Whether the scroll going through dispatch now was a wheel's notch: `wheel_delta` turns its lines into pixels, as a
-    /// touchpad's are, before any view sees it.
-    static WHEEL_NOTCH: Cell<bool> = const { Cell::new(false) };
+    /// The lines a wheel gave for the scroll going through dispatch now, `None` for a touchpad's pixels: `wheel_delta` turns
+    /// them into pixels, as a touchpad's are, before any view sees it.
+    static WHEEL_LINES: Cell<Option<Point<f32>>> = const { Cell::new(None) };
 }
 
 pub(crate) fn key_held() -> bool {
@@ -50,19 +50,22 @@ pub(crate) fn set_key_held(held: bool) {
     KEY_HELD.set(held);
 }
 
-pub(crate) fn wheel_notch() -> bool {
-    WHEEL_NOTCH.get()
+pub(crate) fn wheel_lines() -> Option<Point<f32>> {
+    WHEEL_LINES.get()
 }
 
 #[cfg(test)]
-pub(crate) fn set_wheel_notch(notch: bool) {
-    WHEEL_NOTCH.set(notch);
+pub(crate) fn set_wheel_lines(lines: Option<Point<f32>>) {
+    WHEEL_LINES.set(lines);
 }
 
 fn note_input(e: &PlatformInput) {
     match e {
         PlatformInput::KeyDown(k) => KEY_HELD.set(k.is_held),
-        PlatformInput::Scroll(s) => WHEEL_NOTCH.set(!s.delta.precise()),
+        PlatformInput::Scroll(s) => WHEEL_LINES.set(match s.delta {
+            ScrollDelta::Lines(l) => Some(l),
+            ScrollDelta::Pixels(_) => None,
+        }),
         _ => {}
     }
 }

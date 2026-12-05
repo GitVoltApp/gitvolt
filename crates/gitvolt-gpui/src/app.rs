@@ -1286,12 +1286,12 @@ pub(crate) mod tests {
         let offset = |window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext| {
             window.read_with(cx, |v, _| v.tabs[0].list.0.borrow().base_handle.offset().y.as_f32()).unwrap()
         };
-        // As `zoom` gives them: a notch's lines already in pixels, with the notch noted.
-        let scroll = |cx: &mut VisualTestContext, notch: bool, dy: f32| {
-            crate::zoom::set_wheel_notch(notch);
+        // As `zoom` gives them: a wheel's lines already in pixels (3 a notch, 53 px), with its lines noted.
+        let wheel = |cx: &mut VisualTestContext, lines: f32| {
+            crate::zoom::set_wheel_lines(Some(point(0., lines)));
             cx.simulate_event(ScrollEvent {
                 position: point(px(800.), px(500.)),
-                delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+                delta: ScrollDelta::Pixels(point(px(0.), px(lines * 53. / 3.))),
                 ..Default::default()
             });
         };
@@ -1302,7 +1302,7 @@ pub(crate) mod tests {
         };
         let t0 = Instant::now();
         wheel::set_now(t0);
-        scroll(&mut cx, true, -53.);
+        wheel(&mut cx, -3.);
         assert_eq!(offset(&window, &mut cx), -53., "off, as by default: a notch jumps at once");
 
         window
@@ -1311,7 +1311,7 @@ pub(crate) mod tests {
                 v.settings_changed(cx);
             })
             .unwrap();
-        scroll(&mut cx, true, -53.);
+        wheel(&mut cx, -3.);
         assert_eq!(offset(&window, &mut cx), -53., "on: nothing moves before the next frame");
         frame(&mut cx, t0 + Duration::from_millis(30));
         let early = offset(&window, &mut cx);
@@ -1325,19 +1325,51 @@ pub(crate) mod tests {
         // A notch on its way takes the next one from where it is.
         let t1 = t0 + Duration::from_secs(1);
         wheel::set_now(t1);
-        scroll(&mut cx, true, -53.);
+        wheel(&mut cx, -3.);
         frame(&mut cx, t1 + Duration::from_millis(40));
         let mid = offset(&window, &mut cx);
         wheel::set_now(t1 + Duration::from_millis(40));
-        scroll(&mut cx, true, -53.);
+        wheel(&mut cx, -3.);
         frame(&mut cx, t1 + Duration::from_millis(60));
         assert!(offset(&window, &mut cx) < mid, "it goes on");
         frame(&mut cx, t1 + Duration::from_millis(40) + wheel::GLIDE);
         assert!((offset(&window, &mut cx) + 212.).abs() < 1e-3, "both notches' way: {}", offset(&window, &mut cx));
 
-        scroll(&mut cx, false, -20.);
+        crate::zoom::set_wheel_lines(None);
+        cx.simulate_event(ScrollEvent {
+            position: point(px(800.), px(500.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-20.))),
+            ..Default::default()
+        });
         assert!((offset(&window, &mut cx) + 232.).abs() < 1e-3, "a touchpad's pixels go through as they come");
         assert!(!wheel::gliding());
+
+        // A high-resolution wheel spun: an eighth of a notch every 8 ms, each moving at once by its own share.
+        let t2 = t1 + Duration::from_secs(1);
+        let before = offset(&window, &mut cx);
+        let mut was = before;
+        for i in 0..20 {
+            wheel::set_now(t2 + Duration::from_millis(8 * i));
+            wheel(&mut cx, -3. / 8.);
+            let now = offset(&window, &mut cx);
+            assert!((was - now - 53. / 8.).abs() < 1e-3, "step {i}: {was} to {now}");
+            assert!(!wheel::gliding(), "step {i}");
+            was = now;
+        }
+        assert!((before - was - 20. * 53. / 8.).abs() < 1e-2, "the eighths' sum: {before} to {was}");
+        // A fast spin's whole notch in one scroll is still the same wheel's.
+        wheel::set_now(t2 + Duration::from_millis(500));
+        wheel(&mut cx, -3.);
+        assert!((was - offset(&window, &mut cx) - 53.).abs() < 1e-3 && !wheel::gliding(), "at once");
+        // Once it has rested, a stepped wheel's notch glides again.
+        let t3 = t2 + Duration::from_millis(500) + Duration::from_secs(1);
+        let rested = offset(&window, &mut cx);
+        wheel::set_now(t3);
+        wheel(&mut cx, -3.);
+        assert_eq!(offset(&window, &mut cx), rested);
+        assert!(wheel::gliding(), "gliding again");
+        frame(&mut cx, t3 + wheel::GLIDE);
+        assert!((rested - offset(&window, &mut cx) - 53.).abs() < 1e-3);
     }
 
     #[gpui::test]

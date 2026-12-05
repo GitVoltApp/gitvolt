@@ -12,6 +12,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **A tab is one character to the caret.** A press, a drag or the arrow keys no longer land inside a tab's width,
   selecting part of it: a press in one goes to its nearer edge, as in 1.x. With Show whitespace, its arrow spans the
   tab instead of one space.
+- **Smooth scrolling with a high-resolution wheel** (a free-spinning one, such as Logitech's MX Master) no longer
+  jitters: its fine steps scroll as they come, and a stepped wheel spun fast glides on at an even speed.
 
 ## [2.0.0] - 2026-12-04
 
