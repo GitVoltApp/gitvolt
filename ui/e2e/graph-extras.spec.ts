@@ -12,6 +12,8 @@ const open = async (page: Page, path = fixtures.basic) => {
   await page.goto(openUrl(path));
   await expect(page.getByRole('grid', { name: 'Commit graph' })).toBeVisible();
 };
+/** The shown tab's graph canvas: a tab an earlier step opened stays behind it, its canvas hidden. */
+const graphCanvas = (page: Page) => page.getByRole('grid', { name: 'Commit graph' }).getByTestId('graph-canvas');
 /** Presses ArrowLeft on `name`'s resize handle until the column is at its minimum. */
 const toMinimum = async (page: Page, name: string, min: number) => {
   const handle = page.getByRole('separator', { name: `Resize ${name} column` });
@@ -24,11 +26,11 @@ const toMinimum = async (page: Page, name: string, min: number) => {
 async function expectConnectorMeetsCanvas(page: Page, row: Locator) {
   const connector = row.locator('.ref-connector').first();
   await expect(connector).toBeVisible();
-  const [conn, canvas, box] = await Promise.all([connector.boundingBox(), page.getByTestId('graph-canvas').boundingBox(), row.boundingBox()]);
+  const [conn, canvas, box] = await Promise.all([connector.boundingBox(), graphCanvas(page).boundingBox(), row.boundingBox()]);
   expect(conn!.width).toBeGreaterThanOrEqual(8);
   expect(Math.abs(conn!.x + conn!.width - canvas!.x)).toBeLessThanOrEqual(0.5);
   const y = box!.y + box!.height / 2 - canvas!.y;
-  const a = await page.getByTestId('graph-canvas').evaluate((c: HTMLCanvasElement, cy: number) => {
+  const a = await graphCanvas(page).evaluate((c: HTMLCanvasElement, cy: number) => {
     const dpr = c.width / c.getBoundingClientRect().width;
     const ctx = c.getContext('2d')!;
     // The connector straddles the centre line: the brighter of the two device rows around it.
@@ -40,7 +42,7 @@ async function expectConnectorMeetsCanvas(page: Page, row: Locator) {
 test.describe('graph extras', () => {
   test('a wide graph narrowed: the lane scrollbar spans the lane area and scrolls the lanes; the zone stays put', async ({ page }) => {
     await open(page, fixtures.wide);
-    const canvas = page.getByTestId('graph-canvas');
+    const canvas = graphCanvas(page);
     await expect(page.getByLabel('Scroll lanes')).toHaveCount(0);
     const handle = page.getByRole('separator', { name: 'Resize Graph column' });
     await handle.focus();
@@ -94,7 +96,8 @@ test.describe('graph extras', () => {
       const name = await cell.locator('.author-avatar').getAttribute('aria-label');
       expect(name).toBeTruthy();
       await cell.locator('.author-avatar').hover();
-      await expect(page.getByRole('tooltip')).toHaveText(name!);
+      // The tooltip adds the email (`Name <email>`), as a commit's node does.
+      await expect(page.getByRole('tooltip')).toHaveText(new RegExp(`^${name!} <[^>]+@[^>]+>$`));
     });
     await test.step('right-clicking the header hides and shows columns', async () => {
       // A commit row: a WIP row's message spans Author and Date.
@@ -214,11 +217,11 @@ async function minimums(page: Page) {
   const graph = page.getByRole('separator', { name: 'Resize Graph column' });
   await graph.focus();
   await page.keyboard.press('ArrowLeft');
-  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-clipped', 'true');
+  await expect(graphCanvas(page)).toHaveAttribute('data-clipped', 'true');
   await expectConnectorMeetsCanvas(page, row);
   // And at its minimum (the strip).
   await toMinimum(page, 'Graph', COLUMN_MIN.graph);
-  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-strip', 'true');
+  await expect(graphCanvas(page)).toHaveAttribute('data-strip', 'true');
   await expectConnectorMeetsCanvas(page, row);
 }
 
@@ -232,7 +235,7 @@ async function packedRow(page: Page, d: (typeof DENSITIES)[number]) {
   // Narrowed until about five lanes fit beside the zone: the rows below them are packed.
   const target = zoneWidth(m) + m.padX + 5 * m.laneW + SHADE_W;
   for (let i = 0; i < 200 && Number(await handle.getAttribute('aria-valuenow')) > target; i++) await page.keyboard.press('ArrowLeft');
-  const canvas = page.getByTestId('graph-canvas');
+  const canvas = graphCanvas(page);
   await expect(canvas).toHaveAttribute('data-clipped', 'true');
   const width = Number(await handle.getAttribute('aria-valuenow'));
   const { area, packedX } = graphLayout(width, m, true);

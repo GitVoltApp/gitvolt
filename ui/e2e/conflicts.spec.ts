@@ -119,6 +119,7 @@ test.describe('conflicts', () => {
     // logo.bin), and closes it once none is left.
     await expect(tool.getByText('Deleted in main (current), modified in feature/x (incoming)')).toBeVisible();
     await tool.getByRole('button', { name: 'Delete file' }).click();
+    await confirmArmed(armedOverlay(page, 'Click again to delete the file'));
     await expect.poll(() => git(repo, 'diff', '--name-only', '--diff-filter=U')).not.toContain('gone.txt');
     await expect(tool.getByText('Changed in both main (current) and feature/x (incoming) (not text)')).toBeVisible();
     await tool.getByRole('button', { name: 'Take incoming' }).click();

@@ -522,8 +522,8 @@ impl GitCli {
         // A write dropped mid-run must get SIGTERM first (git removes its locks), so its stop is
         // `DropStop`'s alone; a read may die at once.
         cmd.kill_on_drop(inv.term_grace.is_none());
-        // Windows: what a stopped write's git left behind is swept from its start on.
-        let sweep = (KILL_LEAVES_LOCKS && inv.term_grace.is_some()).then(|| (inv.cwd.clone(), SystemTime::now()));
+        // What a stopped write's git left behind is swept from its start on (`locks::sweep`).
+        let sweep = inv.term_grace.is_some().then(|| (inv.cwd.clone(), SystemTime::now()));
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
@@ -558,7 +558,12 @@ impl GitCli {
         let group = Group::of(&child);
         // If this future is dropped before the end (an app quit, an aborted task), the group
         // still stops: SIGTERM then SIGKILL for a write, SIGKILL for a read.
-        let mut drop_stop = DropStop { group: group.clone(), grace: inv.term_grace, sweep: sweep.clone(), armed: true };
+        let mut drop_stop = DropStop {
+            group: group.clone(),
+            grace: inv.term_grace,
+            sweep: sweep.clone().filter(|_| KILL_LEAVES_LOCKS),
+            armed: true,
+        };
         let stdin_task = match (input, child.stdin.take()) {
             (Some(bytes), Some(mut pipe)) => Some(tokio::spawn(async move {
                 use tokio::io::AsyncWriteExt;
@@ -620,7 +625,9 @@ impl GitCli {
             if let Some((cwd, since)) = sweep {
                 wait_empty(&group).await;
                 drop(hold.take());
-                locks_left = tokio::task::spawn_blocking(move || locks::sweep(&cwd, since)).await.unwrap_or_default();
+                locks_left = tokio::task::spawn_blocking(move || locks::sweep(&cwd, since, !KILL_LEAVES_LOCKS))
+                    .await
+                    .unwrap_or_default();
             }
         }
         drop(hold);
@@ -839,7 +846,7 @@ impl Drop for DropStop {
                     while !group.is_empty() && Instant::now() < deadline {
                         std::thread::sleep(Duration::from_millis(10));
                     }
-                    locks::sweep(&cwd, since);
+                    locks::sweep(&cwd, since, false);
                 });
             }
             None => self.group.kill(),

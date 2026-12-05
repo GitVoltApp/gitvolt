@@ -239,7 +239,8 @@ test('the open editor: a theme switch repaints it without re-creating it; Settin
     await expect(fonts.getByRole('option', { name: 'Noto Sans', exact: true })).toHaveCount(0);
     await page.keyboard.type('liber');
     await expect(fonts.getByRole('option')).toHaveText(['Liberation Mono', 'Custom font list…']);
-    await expect(dialog(page).getByTestId('editorFontFamily-preview')).toHaveCSS('font-family', /^"Liberation Mono", "JetBrains Mono"/);
+    // (Chromium quotes the computed names, WebKit doesn't.)
+    await expect(dialog(page).getByTestId('editorFontFamily-preview')).toHaveCSS('font-family', /^"?Liberation Mono"?, "?JetBrains Mono/);
     // The open list sits beside the preview, never over it: what's under the arrows shows.
     const list = (await page.locator('.font-picker').boundingBox())!;
     const panel = (await dialog(page).getByRole('img', { name: 'Preview of the editor font' }).boundingBox())!;

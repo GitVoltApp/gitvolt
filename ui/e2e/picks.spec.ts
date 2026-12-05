@@ -1,5 +1,5 @@
 import { freshFixture, git, openUrl } from './fixtures';
-import { armedOverlay, expect, test } from './test';
+import { armedOverlay, confirmArmed, expect, test } from './test';
 import { fileRow } from './wip';
 
 test.describe('cherry-pick', () => {
@@ -25,6 +25,7 @@ test.describe('cherry-pick', () => {
     await page.keyboard.press('Control+S');
     await expect.poll(() => git(repo, 'diff', '--name-only', '--diff-filter=U')).not.toContain('a.txt');
     await tool.getByRole('button', { name: 'Delete file' }).click();
+    await confirmArmed(armedOverlay(page, 'Click again to delete the file'));
     await expect.poll(() => git(repo, 'diff', '--name-only', '--diff-filter=U')).not.toContain('gone.txt');
     await tool.getByRole('button', { name: 'Take incoming' }).click();
     await expect.poll(() => git(repo, 'diff', '--name-only', '--diff-filter=U')).toBe('');

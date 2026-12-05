@@ -39,6 +39,23 @@ describe('TooltipHost (the shared imperative tooltip)', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
+  it('its target going (hidden or removed) hides it, as the pointer resting there sends no mouseleave', () => {
+    let fire: (shown: boolean) => void = () => {};
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(cb: (e: { isIntersecting: boolean }[]) => void) { fire = (shown) => cb([{ isIntersecting: shown }]); }
+      observe() {}
+      disconnect() {}
+    });
+    try {
+      render(<><span>11 months ago</span><TooltipHost /></>);
+      act(() => showTooltip(screen.getByText('11 months ago'), '2025-12-31 @ 7:22 PM'));
+      act(() => fire(true));
+      expect(screen.getByRole('tooltip')).toBeInTheDocument();
+      act(() => fire(false));
+      expect(screen.queryByRole('tooltip')).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("placement 'right' sits beside the target instead of below it", () => {
     render(<><button type="button">row</button><TooltipHost /></>);
     const el = screen.getByRole('button');

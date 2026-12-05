@@ -19,11 +19,11 @@ test.describe('WIP staging', () => {
     });
     await test.step('the file menu stages a file, from the keyboard too', async () => {
       await fileRow(page, 'unstaged', 'new.txt').click({ button: 'right' });
-      await page.getByRole('menuitem', { name: 'Stage' }).click();
+      await page.getByRole('menuitem', { name: 'Stage', exact: true }).click();
       await expect(fileRow(page, 'staged', 'new.txt')).toBeVisible();
       await fileRow(page, 'staged', 'new.txt').click();
       await page.keyboard.press('Shift+F10');
-      await page.getByRole('menuitem', { name: 'Unstage' }).click();
+      await page.getByRole('menuitem', { name: 'Unstage', exact: true }).click();
       await expect(fileRow(page, 'unstaged', 'new.txt')).toBeVisible();
     });
     await test.step('Ctrl+Shift+S stages the open file, and unstages it from Staged', async () => {

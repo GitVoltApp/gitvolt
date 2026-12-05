@@ -7,9 +7,11 @@
 //! it, and git can start no other.
 //!
 //! On Windows a stop kills git outright (`platform::process`), where on Unix its SIGTERM handler
-//! removes its locks itself: once the whole process tree is gone, [`sweep`] does that for it, so
-//! a Cancel leaves the repository as a terminal's Ctrl+C would, and the op's own abort
-//! (`rebase --abort`, …) can run.
+//! removes its locks itself, all but one it was creating at that instant (opened, not yet
+//! registered for removal: a `HEAD.lock` or `CHERRY_PICK_HEAD.lock` now and then, in a long
+//! pick). Once the whole process tree is gone, [`sweep`] removes what's left, so a Cancel leaves
+//! the repository as a terminal's Ctrl+C should, and the op's own abort (`rebase --abort`, …)
+//! can run.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -22,12 +24,17 @@ const CLOCK_SLACK: Duration = Duration::from_secs(2);
 /// command's start): its own git dir, and the common dir's shared part (refs, `packed-refs`,
 /// submodules' `modules/`, `objects/info` and `objects/pack`, but not the other worktrees' dirs
 /// or the loose objects). A lock written earlier isn't this command's (git creates a lock only if
-/// it isn't there), so it stays. Returns the ones still there: removal failed (another program
-/// holds it open), after a few tries.
-pub(super) fn sweep(cwd: &Path, since: SystemTime) -> Vec<PathBuf> {
+/// it isn't there), so it stays. `spare_index` keeps every `index.lock` (Unix: a read refreshing
+/// the index may hold one, and git's handler had removed its own, taken long before the signal).
+/// Returns the ones still there: removal failed (another program holds it open), after a few
+/// tries.
+pub(super) fn sweep(cwd: &Path, since: SystemTime, spare_index: bool) -> Vec<PathBuf> {
     let since = since.checked_sub(CLOCK_SLACK).unwrap_or(since);
     let mut left = Vec::new();
     for lock in candidates(cwd, since) {
+        if spare_index && lock.file_name().is_some_and(|n| n == "index.lock") {
+            continue;
+        }
         if !remove(&lock) {
             left.push(lock);
         }
@@ -164,13 +171,27 @@ mod tests {
         age(&old, Duration::from_secs(60));
         touch(&g.join("HEAD"));
         let since = SystemTime::now() - Duration::from_secs(1);
-        assert_eq!(sweep(t.path(), since), Vec::<PathBuf>::new());
+        assert_eq!(sweep(t.path(), since, false), Vec::<PathBuf>::new());
         for p in ours {
             assert!(!g.join(p).exists(), "{p} is removed");
         }
         assert!(!objects_info.exists());
         assert!(old.exists() && other_wt.exists() && loose.exists());
         assert!(g.join("HEAD").exists(), "only locks");
+    }
+
+    /// Unix: every `index.lock` stays (a read may hold it); the stopped write's other locks go.
+    #[test]
+    fn sparing_the_index_keeps_every_index_lock() {
+        let t = tempfile::tempdir().unwrap();
+        let g = t.path().join(".git");
+        let (index, sub_index, head) = (g.join("index.lock"), g.join("modules/sm/index.lock"), g.join("HEAD.lock"));
+        for p in [&index, &sub_index, &head] {
+            touch(p);
+        }
+        assert_eq!(sweep(t.path(), SystemTime::now() - Duration::from_secs(1), true), Vec::<PathBuf>::new());
+        assert!(index.exists() && sub_index.exists());
+        assert!(!head.exists());
     }
 
     /// A lock another program has open stays, and is reported.
@@ -183,7 +204,7 @@ mod tests {
         touch(&lock);
         // FILE_SHARE_READ alone: no delete while it's open.
         let _held = std::fs::File::options().read(true).share_mode(1).open(&lock).unwrap();
-        assert_eq!(sweep(t.path(), SystemTime::now() - Duration::from_secs(1)), vec![lock.clone()]);
+        assert_eq!(sweep(t.path(), SystemTime::now() - Duration::from_secs(1), false), vec![lock.clone()]);
         assert!(lock.exists());
     }
 
@@ -219,7 +240,7 @@ mod tests {
         for p in [&own_lock, &ref_lock, &main_index, &other] {
             touch(p);
         }
-        sweep(&wt, SystemTime::now() - Duration::from_secs(1));
+        sweep(&wt, SystemTime::now() - Duration::from_secs(1), false);
         assert!(!own_lock.exists() && !ref_lock.exists());
         // The main worktree's private files sit in the common dir's root: its index.lock is as
         // much a candidate as `packed-refs.lock` (only a write of this repository's could have

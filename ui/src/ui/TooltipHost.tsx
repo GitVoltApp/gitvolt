@@ -9,7 +9,8 @@ import './tooltip.css';
 /**
  * The page's one imperative tooltip (`showTooltip`), mounted once next to the context menu.
  * It looks like `HoverTooltip`'s (the same class) and is placed the same way. A press, a scroll,
- * a resize or the window losing focus hides it.
+ * a resize, the window losing focus or its target going (hidden or removed: a graph date's,
+ * when Enter opens a diff over the graph) hides it.
  */
 export function TooltipHost() {
   const tip = useTooltip((s) => s.tip);
@@ -29,11 +30,19 @@ export function TooltipHost() {
     window.addEventListener('scroll', hide, true);
     window.addEventListener('resize', hide);
     const offLeave = onPointerLeftWindow(hide);
+    // The pointer resting on it sends no mouseleave when the target goes (WebKit's never does
+    // until the pointer moves): hidden or removed, it no longer intersects the window.
+    const { target } = tip;
+    const io = target && typeof IntersectionObserver !== 'undefined' && new IntersectionObserver((entries) => {
+      if (entries.some((e) => !e.isIntersecting)) hide();
+    });
+    if (io) io.observe(target);
     return () => {
       window.removeEventListener('pointerdown', hide, true);
       window.removeEventListener('scroll', hide, true);
       window.removeEventListener('resize', hide);
       offLeave();
+      if (io) io.disconnect();
     };
   }, [tip]);
   // Esc dismisses it, as a HoverTooltip's does (the key router's `tooltip` layer). Inside a menu

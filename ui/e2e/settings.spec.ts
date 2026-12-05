@@ -224,8 +224,16 @@ test.describe('settings', () => {
       await patterns.press('Enter');
       await expect(dialog(page).getByRole('listitem', { name: 'Rule 1' })).toContainText(/\d+ branch(es)?✕$/);
       await expect(dialog(page).getByText(/^In .+ now: \d+ shown · \d+ collapsed · \d+ hidden · \d+ merged branches folded$/)).toBeVisible();
-      await dialog(page).getByRole('button', { name: 'Copy as JSON' }).click();
-      await dialog(page).getByRole('button', { name: 'Paste preset' }).click();
+      if (test.info().project.name === 'chromium') {
+        await dialog(page).getByRole('button', { name: 'Copy as JSON' }).click();
+        await dialog(page).getByRole('button', { name: 'Paste preset' }).click();
+      } else {
+        // WebKit refuses `navigator.clipboard.readText()` under Playwright: a second preset by hand.
+        await dialog(page).getByRole('button', { name: '+ New preset' }).click();
+        await expect(name).toBeFocused();
+        await name.fill('Payments (2)');
+        await name.press('Enter');
+      }
       await expect(all.getByRole('button', { name: 'Payments (2)', exact: true })).toHaveAttribute('aria-pressed', 'true');
       // Alt+↑ on its grip moves it up, past the dialog's claim on every key.
       await all.getByRole('button', { name: 'Reorder Payments (2)' }).focus();

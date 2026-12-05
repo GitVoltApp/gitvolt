@@ -11,7 +11,13 @@ import { create } from 'zustand';
  * covers the rows under it.
  */
 export type TooltipPlacement = 'below' | 'right' | 'left';
-export interface Tip { text: string; rect: DOMRect; placement: TooltipPlacement }
+export interface Tip {
+  text: string;
+  rect: DOMRect;
+  placement: TooltipPlacement;
+  /** The element it was shown for: the tooltip goes when that's hidden or removed. */
+  target?: Element;
+}
 
 export const useTooltip = create<{ tip: Tip | null }>(() => ({ tip: null }));
 
@@ -38,7 +44,7 @@ export const hover: { owner: HoverOwner | null } = { owner: null };
 export function showTooltip(target: Element | DOMRect, text: string, delay = 0, placement: TooltipPlacement = 'below'): void {
   clearTimeout(timer);
   hover.owner?.hide();
-  const show = () => useTooltip.setState({ tip: { text, rect: target instanceof Element ? target.getBoundingClientRect() : target, placement } });
+  const show = () => useTooltip.setState({ tip: target instanceof Element ? { text, rect: target.getBoundingClientRect(), placement, target } : { text, rect: target, placement } });
   if (delay > 0) timer = setTimeout(show, delay);
   else show();
 }

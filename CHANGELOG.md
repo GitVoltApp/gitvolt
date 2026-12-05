@@ -128,9 +128,12 @@ fictional repositories; the median of 3 runs. Memory is the proportional set siz
 - **On Windows, cancelling a rebase, cherry-pick, merge, pull or other write no longer leaves the repository
   locked or half done.** git was stopped mid-step and left its `.lock` files behind, so the rebase couldn't be
   aborted or the next action failed on "another git process seems to be running"; and on every system a Cancel
-  could land mid-checkout and leave files that blocked the abort. A Cancel now waits for git's current step to end,
+  could land mid-checkout and leave files that blocked the abort, or, now and then, leave a `.lock` git was creating
+  at that instant (a cherry-pick then stayed in progress). A Cancel now waits for git's current step to end,
   removes the locks the stopped git left, and puts the repository back as it was; one that comes once the work is
   done says so instead of reporting Cancelled.
+- **The web demo: a graph date's tooltip goes when Enter opens a diff over it.** In Safari and other WebKit
+  browsers it stayed until the pointer moved, and the first Esc only dismissed it instead of closing the diff.
 - **A commit's description uses the message box's whole width;** only its summary keeps clear of the edit pencil.
 - **Undo and Redo work again after the interactive rebase's Reload drops the commit whose message was open.** They
   stayed disabled, "Finish editing the message first", with no message to finish.

@@ -1,4 +1,4 @@
-import { test as base, expect as baseExpect, type BrowserContext, type BrowserContextOptions } from '@playwright/test';
+import { test as base, expect as baseExpect, type BrowserContext, type BrowserContextOptions, type Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { harnessHttp } from './fixtures';
 
@@ -7,6 +7,15 @@ import { harnessHttp } from './fixtures';
  * profiles and recorded launches (POST /test/reset; later also tabs and watchers), so tests
  * never see each other's state.
  */
+/** Closes a test's page once its pending settings and tab saves have landed. Left to the save
+ * the page sends as it closes (`pagehide`), one could reach the harness after the next test's
+ * reset and bring this test's tabs back there (an extra tab, or a repo tab instead of the Open
+ * screen). */
+async function closeSaved(page: Page) {
+  await page.evaluate(() => window.__gb?.flush()).catch(() => {});
+  await page.close();
+}
+
 /** The console line each Content Security Policy violation logs (`reportCspViolations`). */
 const CSP_VIOLATION = '[csp-violation]';
 
@@ -56,6 +65,7 @@ export const test = base.extend<{ resetHarness: void; isolatedContext: boolean; 
         }
       });
       await use(fresh);
+      await Promise.all(fresh.pages().map(closeSaved));
       await fresh.close();
       return;
     }
@@ -78,7 +88,7 @@ export const test = base.extend<{ resetHarness: void; isolatedContext: boolean; 
     }
     await context.clearCookies();
     await use(context);
-    await Promise.all(context.pages().map((p) => p.close()));
+    await Promise.all(context.pages().map(closeSaved));
   },
   // Every test fails on a Content Security Policy violation, unless it provokes one on purpose.
   cspViolationsAllowed: [false, { option: true }],

@@ -245,7 +245,7 @@ test.describe('commit graph', () => {
       const colour = (sel: string) => tip.locator(sel).evaluate((el) => getComputedStyle(el).color);
       const [remote, branch] = [await colour('.ref-tip-remote'), await colour('.ref-tip-branch')];
       expect(remote).not.toBe(branch);
-      expect(alphaOf(remote)).toBeGreaterThan(alphaOf(branch));
+      expect(alphaOf(remote), `remote ${remote}, branch ${branch}`).toBeGreaterThan(alphaOf(branch));
       // Still there once the chip has expanded under the resting pointer.
       await page.waitForTimeout(300);
       await expect(tip).toHaveText('origin → feature/login (Remote)');
@@ -1013,7 +1013,8 @@ test.describe('resizable columns', () => {
     await page.setViewportSize({ width: 2200, height: 700 });
     await page.goto(openUrl(fixtures.basic));
     await expect(page.getByRole('grid', { name: 'Commit graph' })).toBeVisible();
-    const row = page.getByRole('row').nth(3);
+    // By its text: the linked worktree's WIP row can arrive after the graph and shift the rows.
+    const row = page.getByRole('row').filter({ hasText: 'Hotfix: null check' });
     await row.locator('[data-col="message"]').click();
     await expect(row).toHaveAttribute('aria-selected', 'true');
     // The details panel appears only once the selection's details loaded, and the columns

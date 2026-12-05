@@ -850,7 +850,10 @@ test.describe('presenting a long file', () => {
       await expect.poll(() => inMiddleThird(page, 120)).toBe(true);
       // Somewhere mid-file, off a line boundary.
       await d.locator('.editor.modified').hover();
+      const start = await centreLine('modified');
       await page.mouse.wheel(0, -333);
+      // WebKit may scroll a frame or more after the wheel event: the line read must be after it.
+      await expect.poll(() => centreLine('modified')).not.toBe(start);
       await expect.poll(() => centreLine('modified')).not.toBeNull();
       const before = (await centreLine('modified'))!;
       expect(before).toBeGreaterThan(60);
