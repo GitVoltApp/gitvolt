@@ -87,6 +87,7 @@ impl GitVolt {
         let text = m.view(index).lines.lines.get(line).map_or(SharedString::default(), |l| l.text.clone());
         let hscroll = m.view(index).hscroll;
         let byte = shape(&text, window).closest_index_for_x(px((x - gutter + hscroll).max(0.)));
+        let byte = m.view(index).lines.lines.get(line).map_or(byte, |l| l.snap(byte, None));
         window.focus(&m.view(index).focus.clone(), cx);
         m.last_pressed = index;
         m.drag_unit = None;
@@ -201,6 +202,7 @@ impl GitVolt {
                     None,
                 );
                 let byte = shaped.closest_index_for_x(px((x - gutter + hscroll).max(0.)));
+                let byte = v.lines.lines.get(line).map_or(byte, |l| l.snap(byte, None));
                 // After a double or triple click, by words or lines, the clicked one kept.
                 let unit = m.drag_unit.map(|((sl, sb), (el, eb), whole)| {
                     let (s, e) = (At::new(sl, sb), At::new(el, eb));
@@ -354,6 +356,7 @@ impl GitVolt {
                 At::new(last, Text::len(lines, last))
             }
         };
+        let at = At::new(at.line, lines.get(at.line).map_or(at.byte, |l| l.snap(at.byte, to.tab_edge())));
         p.caret_to((at.line, at.byte), select);
         p.want_col = if vertical { want } else { None };
         m.sync_scroll(index);

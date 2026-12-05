@@ -48,7 +48,8 @@ fn pos_on(diff: &DiffState, position: Point<Pixels>, side: Option<bool>, window:
         from,
         (x - px(indent)).max(px(0.)),
     );
-    Some((TextPos { row, byte: from + shaped.closest_index_for_x(x) }, old_side))
+    // A tab is one character: inside its spaces, its nearer edge.
+    Some((TextPos { row, byte: line.snap(from + shaped.closest_index_for_x(x), None) }, old_side))
 }
 
 /// A double click's word, Monaco's (`motion::word_at`).

@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn whitespace_shows_by_its_mode() {
     use crate::metrics::Whitespace as W;
-    let marks = |text: &str, tabs: &[u32], mode, sel| whitespace_marks(text, tabs, 0, text.len(), mode, 4, sel);
+    let marks = |text: &str, tabs: &[(u32, u32)], mode, sel| whitespace_marks(text, tabs, 0, text.len(), mode, sel);
     assert_eq!(marks("  a b  ", &[], W::None, Some((0, 7))).0, [0usize; 0]);
     assert_eq!(
         marks("  a b  ", &[], W::Boundary, None).0,
@@ -11,25 +11,27 @@ fn whitespace_shows_by_its_mode() {
         "at boundaries: not the single one between words"
     );
     assert_eq!(marks("  a b  ", &[], W::All, None).0, [0, 1, 3, 5, 6]);
-    let (dots, tabs) = marks("    a", &[0], W::All, None);
-    assert_eq!((dots, tabs), (vec![], vec![0]), "a tab's spaces are its arrow");
+    let (dots, tabs) = marks("    a", &[(0, 4)], W::All, None);
+    assert_eq!((dots, tabs), (vec![], vec![(0, 4)]), "a tab's spaces are its arrow");
+    // "abc\t  ": a tab one column wide, and the spaces after it dots.
+    assert_eq!(marks("abc   ", &[(3, 4)], W::All, None), (vec![4, 5], vec![(3, 4)]));
 
     // In a selection: every space it holds, the single ones between words too, and none without one.
     assert_eq!(marks("  a b  ", &[], W::Selection, None).0, [0usize; 0]);
     assert_eq!(marks("  a b  ", &[], W::Selection, Some((1, 4))).0, [1, 3]);
     assert_eq!(marks("  a b  ", &[], W::Selection, Some((5, usize::MAX))).0, [5, 6], "selected on past the line's end");
-    assert_eq!(marks("a   b", &[1], W::Selection, Some((0, 1))), (vec![], vec![]));
-    assert_eq!(marks("a   b", &[1], W::Selection, Some((1, 2))).1, [1], "a tab by its first byte");
+    assert_eq!(marks("a   b", &[(1, 4)], W::Selection, Some((0, 1))), (vec![], vec![]));
+    assert_eq!(marks("a   b", &[(1, 4)], W::Selection, Some((1, 2))).1, [(1, 4)], "a tab by its first byte");
 
     // Trailing: only past the last other character; a blank line's all.
     assert_eq!(marks("  a b  ", &[], W::Trailing, None).0, [5, 6]);
     assert_eq!(marks("    ", &[], W::Trailing, None).0, [0, 1, 2, 3]);
     // "\ta \t" at four columns a tab: the leading tab plain, the trailing space and tab marked.
-    assert_eq!(marks("    a   ", &[0, 6], W::Trailing, None), (vec![5], vec![6]));
-    assert_eq!(marks("        ", &[0, 4], W::Trailing, None).1, [0, 4]);
+    assert_eq!(marks("    a   ", &[(0, 4), (6, 8)], W::Trailing, None), (vec![5], vec![(6, 8)]));
+    assert_eq!(marks("        ", &[(0, 4), (4, 8)], W::Trailing, None).1, [(0, 4), (4, 8)]);
 
     // A wrapped line's part: only its own bytes, judged against the whole line.
-    assert_eq!(whitespace_marks("  a b  ", &[], 4, 7, W::Trailing, 4, None).0, [5, 6]);
+    assert_eq!(whitespace_marks("  a b  ", &[], 4, 7, W::Trailing, None).0, [5, 6]);
 }
 
 fn ops(a: &str, b: &str) -> Vec<DiffOp> {
@@ -214,6 +216,21 @@ fn tabs_expand_to_their_stops_and_offsets_follow() {
     assert_eq!(l.raw_text(4, 6), "b\t", "to inside one");
     assert_eq!(l.raw_text(2, 3), "\t");
     assert_eq!(l.raw_text(2, 2), "");
+}
+
+#[test]
+fn a_tab_is_one_character_the_caret_on_its_edges() {
+    // "a\tb\tc": the tabs' spaces are 1..4 and 5..8.
+    let l = Line::new("a\tb\tc");
+    assert_eq!(l.tab_spans, [(1, 4), (5, 8)]);
+    let near: Vec<usize> = (0..=9).map(|b| l.snap(b, None)).collect();
+    assert_eq!(near, [0, 1, 1, 4, 4, 5, 5, 8, 8, 9], "inside one, its nearer edge; a tie its start");
+    assert_eq!((l.snap(2, Some(true)), l.snap(3, Some(false))), (4, 1));
+    assert_eq!((l.snap(1, Some(true)), l.snap(4, Some(false))), (1, 4), "on an edge, it stays");
+    // A tab one column wide has no inside.
+    let l = Line::new("abc\td");
+    assert_eq!(l.tab_spans, [(3, 4)]);
+    assert_eq!((0..=5).map(|b| l.snap(b, None)).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
 }
 
 #[test]

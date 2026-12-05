@@ -9,6 +9,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 - **Show whitespace In a selection shows the selected spaces and tabs.** The selection was drawn over their dots
   and arrows, hiding them; it hid them in Everywhere and the other modes too.
+- **A tab is one character to the caret.** A press, a drag or the arrow keys no longer land inside a tab's width,
+  selecting part of it: a press in one goes to its nearer edge, as in 1.x. With Show whitespace, its arrow spans the
+  tab instead of one space.
 
 ## [2.0.0] - 2026-12-04
 

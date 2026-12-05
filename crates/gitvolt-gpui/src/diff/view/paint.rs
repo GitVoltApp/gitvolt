@@ -247,6 +247,25 @@ pub(super) fn selected_bytes(sel: Option<Selection>, ix: usize, old_side: bool, 
         .then_some((if ix == a.row { a.byte } else { 0 }, if ix == b.row { b.byte } else { usize::MAX }))
 }
 
+/// A tab's arrow across its spaces, `left` to `right`, centred on `mid`, as quads on whole device pixels (crisp at any
+/// zoom, as the dots): a line a little in from each end and a chevron at its end. One a column wide is short, but shows.
+pub(super) fn tab_arrow(left: f32, right: f32, mid: f32, advance: f32, scale: f32) -> Vec<Bounds<Pixels>> {
+    let stroke = scale.round().max(1.);
+    let pad = (advance * 0.15 * scale).round().max(1.);
+    let (x0, x1) = ((left * scale).round() + pad, (right * scale).round() - pad);
+    let top = (mid * scale - stroke / 2.).round();
+    let head = (advance * 0.3 * scale).round().max(2.).min(x1 - x0 - stroke);
+    let quad = |x: f32, y: f32, w: f32| {
+        Bounds::new(point(px(x / scale), px(y / scale)), size(px(w / scale), px(stroke / scale)))
+    };
+    let mut out = vec![quad(x0, top, x1 - x0)];
+    for k in 1..=head as i32 {
+        let (x, k) = (x1 - stroke - k as f32, k as f32);
+        out.extend([quad(x, top - k, stroke), quad(x, top + k, stroke)]);
+    }
+    out
+}
+
 /// What `paint_text` drew, in order, for tests: a row's selection, and its whitespace marks (dots, arrows).
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
@@ -377,15 +396,16 @@ fn paint_text(
             if mode != crate::metrics::Whitespace::None {
                 let (dots, arrows) = crate::diff::model::whitespace_marks(
                     text,
-                    &line.tab_starts,
+                    &line.tab_spans,
                     from,
                     to,
                     mode,
-                    crate::metrics::tab_size(),
                     selected_bytes(p.selection, ix, old_side, p.split),
                 );
                 #[cfg(test)]
-                PAINTED.with_borrow_mut(|p| p.push(Painted::Whitespace(ix, dots.clone(), arrows.clone())));
+                PAINTED.with_borrow_mut(|p| {
+                    p.push(Painted::Whitespace(ix, dots.clone(), arrows.iter().map(|a| a.0).collect()))
+                });
                 let c = theme::editor().whitespace;
                 // Each dot on whole device pixels, all the same size (as the graph's dotted lines): at a fractional
                 // place antialiasing drew some bigger, some fainter.
@@ -400,22 +420,12 @@ fn paint_text(
                         c,
                     ));
                 }
-                for i in arrows {
-                    let at = start + xs(i);
-                    let arrow = window.text_system().shape_line(
-                        "→".into(),
-                        px(crate::metrics::editor_font_size()),
-                        &[TextRun {
-                            len: "→".len(),
-                            font: p.font.clone(),
-                            color: c,
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        }],
-                        None,
-                    );
-                    arrow.paint(point(at, y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
+                let mid = y.as_f32() + crate::metrics::line_h() / 2.;
+                for (a, b) in arrows {
+                    let (left, right) = ((start + xs(a)).as_f32(), (start + xe(b.min(to))).as_f32());
+                    for q in tab_arrow(left, right, mid, crate::metrics::advance(), scale) {
+                        window.paint_quad(fill(q, c));
+                    }
                 }
             }
             if to > from && inlays.at.is_empty() {

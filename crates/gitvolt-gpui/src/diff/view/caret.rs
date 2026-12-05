@@ -54,6 +54,12 @@ impl SideText<'_> {
     pub(crate) fn pos(&self, at: At) -> TextPos {
         TextPos { row: self.rows.get(at.line).copied().unwrap_or(0), byte: at.byte }
     }
+
+    /// `at` out of a tab's spaces, the way `to` went (`Line::snap`).
+    fn snap(&self, at: At, to: CaretMove) -> At {
+        let line = self.rows.get(at.line).and_then(|&r| row_line(self.data, &self.all[r], self.split, self.old_side));
+        At::new(at.line, line.map_or(at.byte, |l| l.snap(at.byte, to.tab_edge())))
+    }
 }
 
 /// What a key does to the caret.
@@ -73,6 +79,17 @@ pub(crate) enum CaretMove {
     End,
     DocStart,
     DocEnd,
+}
+
+impl CaretMove {
+    /// The edge of a tab a move that lands in its spaces goes to (`Line::snap`): ← its start, → its end, else the nearer.
+    pub(crate) fn tab_edge(self) -> Option<bool> {
+        match self {
+            Self::Left => Some(false),
+            Self::Right => Some(true),
+            _ => None,
+        }
+    }
 }
 
 /// What a key does in a read-only Monaco's text (the diff's sides, the merge tool's panes) that isn't one of the app's
@@ -187,7 +204,7 @@ impl DiffState {
             CaretMove::DocStart => At::default(),
             CaretMove::DocEnd => At::new(t.count() - 1, t.len(t.count() - 1)),
         };
-        let pos = t.pos(at);
+        let pos = t.pos(t.snap(at, to));
         self.selection = Some(if select {
             Selection { head: pos, ..sel }
         } else {

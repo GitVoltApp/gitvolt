@@ -15,7 +15,7 @@ fn same_data(got: &DiffData, want: &DiffData, what: &str) {
     for (side, (g, w)) in [("old", (&got.old, &want.old)), ("new", (&got.new, &want.new))] {
         assert_eq!(g.lines.len(), w.lines.len(), "{what}: {side}'s lines");
         for (i, (a, b)) in g.lines.iter().zip(&w.lines).enumerate() {
-            let line = |l: &Line| (l.text.clone(), l.marks.clone(), l.to_end, l.guides, l.tab_starts.clone());
+            let line = |l: &Line| (l.text.clone(), l.marks.clone(), l.to_end, l.guides, l.tab_spans.clone());
             assert_eq!(line(a), line(b), "{what}: {side} line {i}");
         }
     }
@@ -862,4 +862,35 @@ fn whitespace_in_a_selection_shows_over_it_on_each_selected_row(cx: &mut TestApp
         ],
         "the selected spaces and tab only, each painted over its row's selection: {painted:?}"
     );
+}
+
+#[test]
+fn a_tabs_arrow_spans_it_on_whole_device_pixels() {
+    use super::paint::tab_arrow;
+    let advance = 7.8;
+    for scale in [1., 1.2, 1.25] {
+        for (columns, left) in [(4., 33.3), (1., 18.7)] {
+            let right = left + columns * advance;
+            let quads = tab_arrow(left, right, 40.45, advance, scale);
+            let whole = |v: Pixels| ((v.as_f32() * scale) - (v.as_f32() * scale).round()).abs() < 1e-3;
+            for q in &quads {
+                assert!(
+                    whole(q.origin.x) && whole(q.origin.y) && whole(q.size.width) && whole(q.size.height),
+                    "{columns} columns at {scale}: {q:?} on whole device pixels"
+                );
+            }
+            let line = quads[0];
+            let (l, r) = (line.left().as_f32(), line.right().as_f32());
+            assert!(left <= l && l < left + 0.3 * advance, "{columns} at {scale}: starts near the tab's start, {l}");
+            assert!(right - 0.3 * advance < r && r <= right, "{columns} at {scale}: ends near its end, {r}");
+            let mid = (line.top() + line.bottom()).as_f32() / 2.;
+            assert!((mid - 40.45).abs() <= 0.5 / scale + 1e-3, "{columns} at {scale}: centred, {mid}");
+            // A head: its arms above and below the line, back from its end.
+            assert!(quads.len() >= 5, "{columns} at {scale}: {quads:?}");
+            assert!(quads[1..].iter().all(|q| q.right() < line.right() && q.left() >= line.left()));
+            assert!(
+                quads[1..].iter().any(|q| q.bottom() <= line.top()) && quads.iter().any(|q| q.top() >= line.bottom())
+            );
+        }
+    }
 }

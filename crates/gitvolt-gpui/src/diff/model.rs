@@ -35,8 +35,9 @@ pub(crate) struct Line {
     pub(crate) text: SharedString,
     /// What a tab-free line can skip: (raw byte, display byte) where the mapping changes.
     tabs: Vec<(u32, u32)>,
-    /// Where each tab's spaces start, for showing whitespace.
-    pub(super) tab_starts: Vec<u32>,
+    /// Each tab's spaces, from..to: a tab is one character, so the caret is never inside them (`snap`), and its arrow
+    /// spans them.
+    pub(super) tab_spans: Vec<(u32, u32)>,
     /// The words changed in this line.
     pub(super) marks: Vec<(u32, u32)>,
     /// A change that goes on past this line's end, from this column: Monaco tints on to the row's end. A line added or removed
@@ -67,16 +68,17 @@ impl Line {
             None => raw,
         };
         let mut tabs = Vec::new();
-        let mut tab_starts = Vec::new();
+        let mut tab_spans = Vec::new();
         let text = if raw.contains('\t') {
             let mut out = String::with_capacity(raw.len() + 16);
             let mut column = 0usize;
             for (i, c) in raw.char_indices() {
                 if c == '\t' {
                     let width = crate::metrics::tab_size() - column % crate::metrics::tab_size();
-                    tab_starts.push(out.len() as u32);
+                    let start = out.len() as u32;
                     out.extend(std::iter::repeat_n(' ', width));
                     column += width;
+                    tab_spans.push((start, out.len() as u32));
                     tabs.push(((i + 1) as u32, out.len() as u32));
                 } else {
                     out.push(c);
@@ -93,7 +95,7 @@ impl Line {
         Self {
             text: text.into(),
             tabs,
-            tab_starts,
+            tab_spans,
             marks: Vec::new(),
             to_end: None,
             guides: if blank { u16::MAX } else { (indent / crate::metrics::tab_size()) as u16 },
@@ -126,7 +128,7 @@ impl Line {
         }
         let mut out = String::with_capacity(to - from);
         let mut at = from;
-        for (&start, &(_, end)) in self.tab_starts.iter().zip(&self.tabs) {
+        for &(start, end) in &self.tab_spans {
             let (start, end) = (start as usize, end as usize);
             if end <= at {
                 continue;
@@ -140,6 +142,21 @@ impl Line {
         }
         out.push_str(&self.text[at.min(to)..to]);
         out
+    }
+
+    /// `byte`, out of a tab's spaces onto one of its edges, as Monaco's caret: `Some(true)` its end, `Some(false)` its
+    /// start, `None` the nearer (a tie its start, as `columnFromVisibleColumn`).
+    pub(crate) fn snap(&self, byte: usize, toward: Option<bool>) -> usize {
+        let k = self.tab_spans.partition_point(|&(_, end)| end as usize <= byte);
+        match self.tab_spans.get(k).map(|&(s, e)| (s as usize, e as usize)) {
+            Some((start, end)) if start < byte => match toward {
+                Some(true) => end,
+                Some(false) => start,
+                None if byte - start <= end - byte => start,
+                None => end,
+            },
+            _ => byte,
+        }
     }
 
     /// A byte of the raw line → a byte of `text`.
@@ -883,18 +900,17 @@ pub(super) fn ruler_marks(rows: &[Row]) -> Vec<(usize, usize, bool)> {
     out
 }
 
-/// Where in `text`, within `from..to`, a space's dot goes, and a tab's arrow, as Monaco's `renderWhitespace` picks them
+/// Where in `text`, within `from..to`, a space's dot goes, and a tab's arrow (across its spaces), as Monaco's `renderWhitespace` picks them
 /// (web: the same setting): `Boundary` leaves single spaces between words plain, `Trailing` marks only what's past the
 /// line's last other character, and `Selection` only `selected`, the selection's bytes on this line.
 pub(super) fn whitespace_marks(
     text: &str,
-    tab_starts: &[u32],
+    tabs: &[(u32, u32)],
     from: usize,
     to: usize,
     mode: Whitespace,
-    tab: usize,
     selected: Option<(usize, usize)>,
-) -> (Vec<usize>, Vec<usize>) {
+) -> (Vec<usize>, Vec<(usize, usize)>) {
     let b = text.as_bytes();
     // A blank line's whitespace is all trailing.
     let last = b.iter().rposition(|c| *c != b' ');
@@ -904,7 +920,7 @@ pub(super) fn whitespace_marks(
         Whitespace::Trailing => last.is_none_or(|last| i > last),
         Whitespace::Boundary | Whitespace::All => true,
     };
-    let in_tab = |i: usize| tab_starts.iter().any(|s| (*s as usize) <= i && i < *s as usize + tab);
+    let in_tab = |i: usize| tabs.iter().any(|&(s, e)| (s as usize) <= i && i < e as usize);
     let mut dots = Vec::new();
     for i in from..to.min(b.len()) {
         if b[i] != b' ' || in_tab(i) || !shown(i) {
@@ -915,7 +931,8 @@ pub(super) fn whitespace_marks(
             dots.push(i);
         }
     }
-    (dots, tab_starts.iter().map(|s| *s as usize).filter(|s| *s >= from && *s < to && shown(*s)).collect())
+    let arrows = tabs.iter().map(|&(s, e)| (s as usize, e as usize)).filter(|&(s, _)| s >= from && s < to && shown(s));
+    (dots, arrows.collect())
 }
 
 #[cfg(test)]

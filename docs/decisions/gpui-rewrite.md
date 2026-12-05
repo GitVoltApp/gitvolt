@@ -817,6 +817,9 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
 - **The Keyboard Shortcuts panel's scroll bar** keeps its lane's room whether it shows or not: the rows never move
   over for it, as the bar comes a frame after the list's first layout, nor back when a filter leaves too few to scroll.
   The web's `overflow: auto` lane comes and goes with the filter, and its rows widen and narrow with it.
+- **A tab's whitespace mark** (Show whitespace) is an arrow across the tab's whole width, on whole device pixels.
+  Monaco 0.57's (`whitespace.ts`, `_renderArrow`) is a space wide at the tab's start, with no option to widen it. The
+  caret is the same in both: never inside a tab, a press in one going to its nearer edge.
 
 ## Dependency
 

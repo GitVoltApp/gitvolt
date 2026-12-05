@@ -171,6 +171,42 @@ fn the_read_only_caret_moves_by_monacos_keys_past_removed_lines(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn a_tab_is_one_character_to_the_pointer_and_the_keys(cx: &mut TestAppContext) {
+    // "a\tb" shows as "a   b": the tab's spaces are bytes 1..4.
+    let text = "a\tb\nwxyz\n";
+    let mut f = open(cx, text, text, Mode::Inline, false);
+    let (r0, r1) = (f.row(false, 0), f.row(false, 1));
+    f.click(r0, 2, false);
+    assert_eq!(f.ends(), ((r0, 1), (r0, 1)), "a press in a tab's first half: its start");
+    f.click(r0, 3, false);
+    assert_eq!(f.ends(), ((r0, 4), (r0, 4)), "in its second half: its end");
+    // A drag into part of the tab takes all of it, or none.
+    let (at, half, most) = (f.point(r0, 0, false), f.point(r0, 2, false), f.point(r0, 3, false));
+    f.press(at, 1);
+    f.cx.simulate_mouse_move(most, Some(MouseButton::Left), Modifiers::none());
+    assert_eq!(f.ends(), ((r0, 0), (r0, 4)));
+    assert_eq!(f.diff(DiffState::selected_text).as_deref(), Some("a\t"));
+    f.cx.simulate_mouse_move(half, Some(MouseButton::Left), Modifiers::none());
+    f.release(half);
+    assert_eq!(f.ends(), ((r0, 0), (r0, 1)));
+    // The arrows go over it in one step; ↑ into it, to its nearer edge.
+    f.click(r0, 1, false);
+    f.keys("shift-right");
+    assert_eq!(f.ends(), ((r0, 1), (r0, 4)));
+    assert_eq!(f.diff(DiffState::selected_text).as_deref(), Some("\t"));
+    f.keys("shift-left");
+    assert_eq!(f.ends(), ((r0, 1), (r0, 1)));
+    f.click(r1, 3, false);
+    f.keys("up");
+    assert_eq!(f.ends().1, (r0, 4));
+    // The editor's caret too: after the tab.
+    let mut f = open(cx, text, text, Mode::Inline, true);
+    let r0 = f.row(false, 0);
+    f.click(r0, 3, false);
+    assert_eq!(f.diff(|d| d.edit.as_ref().unwrap().buffer.sel.clone()), 2..2);
+}
+
+#[gpui::test]
 fn ctrl_shift_k_in_a_read_only_editor_isnt_push(cx: &mut TestAppContext) {
     let mut f = open(cx, OLD, NEW, Mode::Inline, false);
     let first = f.row(false, 0);
