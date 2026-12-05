@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-05
+
 ### Fixed
 
 - **Show whitespace In a selection shows the selected spaces and tabs.** The selection was drawn over their dots
