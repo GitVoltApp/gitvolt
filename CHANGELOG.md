@@ -13,7 +13,7 @@ the same views, keys and settings as 1.8, without a browser underneath.
 ### The native app
 
 - **No Chromium.** The Chromium-based app is gone, and so is `chrome-sandbox`. The packages are a fraction of the
-  size: the .deb is 38 MB instead of 170 MB, the Windows installer 32 MB instead of 193 MB.
+  size: the .deb is 44 MB instead of 170 MB, the Windows installer 36 MB instead of 193 MB.
 - **Quicker and lighter.** Measured against 1.8.1 on the same machine: it starts in a quarter to a third of the
   time (a sixth with 20 tabs restored), a 3,000-line diff is fully drawn about 12 times sooner and a
   30,000-line one 2 to 3 times sooner, scrolling uses about a fifth of the CPU, a saved file shows in the file list
