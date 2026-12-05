@@ -230,7 +230,7 @@ fn demoted(body: &str) -> String {
         .join("\n")
 }
 
-fn current_version() -> &'static str {
+pub(crate) fn current_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 

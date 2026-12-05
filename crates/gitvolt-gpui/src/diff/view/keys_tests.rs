@@ -444,7 +444,12 @@ fn a_wheel_over_a_dialog_scrolls_the_dialog_not_the_diff_behind(cx: &mut TestApp
     wheel(&mut f);
     let behind = f.diff(|d| d.scroll);
     assert!(behind > 0., "the diff is under the point");
-    f.window.update(&mut f.cx, |v, window, cx| v.show_whats_new_now(window, cx)).unwrap();
+    // Every release since 1.0: notes long enough to scroll, whatever the current version's own section holds.
+    let range = crate::whats_new::Range {
+        version: crate::whats_new::current_version().to_string(),
+        since: Some("1.0.0".into()),
+    };
+    f.window.update(&mut f.cx, |v, window, cx| v.open_whats_new(range, window, cx)).unwrap();
     f.cx.run_until_parked();
     wheel(&mut f);
     assert_eq!(f.diff(|d| d.scroll), behind, "nothing behind the dialog moves");
