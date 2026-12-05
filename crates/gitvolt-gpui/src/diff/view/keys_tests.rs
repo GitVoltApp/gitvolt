@@ -429,6 +429,53 @@ fn the_line_bar_follows_any_selection_and_a_scroll_hides_the_gutters_button(cx: 
 }
 
 #[gpui::test]
+fn a_wheel_over_a_dialog_scrolls_the_dialog_not_the_diff_behind(cx: &mut TestAppContext) {
+    let text: String = (0..300).map(|n| format!("line {n}\n")).collect();
+    let mut f = open(cx, &text, &text, Mode::Inline, false);
+    let at = point(px(800.), px(450.));
+    let wheel = |f: &mut Fx| {
+        f.cx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-60.))),
+            ..Default::default()
+        });
+        f.cx.run_until_parked();
+    };
+    wheel(&mut f);
+    let behind = f.diff(|d| d.scroll);
+    assert!(behind > 0., "the diff is under the point");
+    f.window.update(&mut f.cx, |v, window, cx| v.show_whats_new_now(window, cx)).unwrap();
+    f.cx.run_until_parked();
+    wheel(&mut f);
+    assert_eq!(f.diff(|d| d.scroll), behind, "nothing behind the dialog moves");
+    let notes = f.window.read_with(&f.cx, |v, _| v.whats_new.scroll.offset().y).unwrap();
+    assert_eq!(notes, px(-60.), "the dialog's notes take the wheel");
+
+    // A smooth notch's glide goes where the notch was taken: into the dialog too.
+    use crate::ui::wheel;
+    use std::time::Instant;
+    f.window
+        .update(&mut f.cx, |v, _, cx| {
+            v.settings["smoothScrolling"] = json!(true);
+            v.settings_changed(cx);
+        })
+        .unwrap();
+    let t0 = Instant::now();
+    wheel::set_now(t0);
+    crate::zoom::set_wheel_lines(Some(point(0., -3.)));
+    wheel(&mut f);
+    assert!(wheel::gliding());
+    wheel::set_now(t0 + wheel::GLIDE);
+    f.cx.update(|window, cx| window.simulate_next_frame(cx));
+    f.cx.run_until_parked();
+    crate::zoom::set_wheel_lines(None);
+    assert!(!wheel::gliding());
+    assert_eq!(f.diff(|d| d.scroll), behind, "nor with a glide");
+    let notes = f.window.read_with(&f.cx, |v, _| v.whats_new.scroll.offset().y).unwrap();
+    assert_eq!(notes, px(-120.), "the glide's whole way");
+}
+
+#[gpui::test]
 fn a_copy_gives_the_files_tabs(cx: &mut TestAppContext) {
     let text = "\tif x {\n\t\tgo();\n\t}\n";
     let mut f = open(cx, text, text, Mode::Inline, false);

@@ -419,14 +419,16 @@ pub(crate) fn overlays(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
 }
 
 /// The window-wide listeners that go before every target's capture phase, painted first: a wheel hides the tooltip
-/// even where a view keeps it to itself (`HoverTooltip`'s scroll capture), as what's under a still pointer moves.
+/// even where a view keeps it to itself (`HoverTooltip`'s scroll capture), as what's under a still pointer moves, and
+/// outside an open menu it moves nothing, not even a view that takes its wheel in the capture phase.
 pub(crate) fn first_listeners() -> AnyElement {
     canvas(
         |_, _, _| {},
         |_, _, window, _| {
-            window.on_mouse_event(|_: &ScrollEvent, phase, _, cx| {
+            window.on_mouse_event(|e: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture {
                     tooltip::hide(cx);
+                    menu::on_wheel(e, window, cx);
                 }
             });
         },
@@ -461,10 +463,9 @@ fn listen(window: &mut Window) {
             menu::on_release(e, window, cx);
         }
     });
-    window.on_mouse_event(|e: &ScrollEvent, phase, window, cx| {
+    window.on_mouse_event(|_: &ScrollEvent, phase, _, cx| {
         if phase == DispatchPhase::Capture {
             tooltip::hide(cx);
-            menu::on_wheel(e, window, cx);
         }
     });
     window.on_mouse_event(|_: &MouseExitEvent, phase, _, cx| {

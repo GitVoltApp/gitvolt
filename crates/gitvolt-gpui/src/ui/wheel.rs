@@ -86,8 +86,9 @@ impl Glide {
 thread_local! {
     static ON: Cell<bool> = const { Cell::new(false) };
     static GLIDES: RefCell<Vec<Glide>> = const { RefCell::new(Vec::new()) };
-    /// Where a notch is a step, not a scroll (a focused number field, a colour slider, the lightbox's zoom): this frame's.
-    static STEPPERS: RefCell<Vec<Bounds<Pixels>>> = const { RefCell::new(Vec::new()) };
+    /// Where a notch is a step, not a scroll (a focused number field, a colour slider, the lightbox's zoom): this frame's,
+    /// as hitboxes, so one under a dialog doesn't count.
+    static STEPPERS: RefCell<Vec<Hitbox>> = const { RefCell::new(Vec::new()) };
     /// While a glide's own scrolls go out, so they aren't taken for notches.
     static PASSING: Cell<bool> = const { Cell::new(false) };
     /// A high-resolution wheel's last scroll.
@@ -125,7 +126,7 @@ pub(crate) fn listener() -> impl IntoElement {
         |_, _, window, _| {
             STEPPERS.with_borrow_mut(Vec::clear);
             window.on_mouse_event(|e: &ScrollEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture && takes(e) {
+                if phase == DispatchPhase::Capture && takes(e, window) {
                     cx.stop_propagation();
                     start(e, window);
                 }
@@ -138,17 +139,22 @@ pub(crate) fn listener() -> impl IntoElement {
 
 /// Over an element whose wheel steps something (one step a notch) rather than scrolling: its notches go through whole.
 pub(crate) fn steps_here() -> impl IntoElement {
-    canvas(|_, _, _| {}, |bounds, _, _, _| STEPPERS.with_borrow_mut(|s| s.push(bounds))).absolute().size_full()
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        |_, hitbox, _, _| STEPPERS.with_borrow_mut(|s| s.push(hitbox)),
+    )
+    .absolute()
+    .size_full()
 }
 
-fn takes(e: &ScrollEvent) -> bool {
+fn takes(e: &ScrollEvent, window: &Window) -> bool {
     ON.get()
         && !PASSING.get()
         && whole_notch()
         && matches!(e.delta, ScrollDelta::Pixels(_))
         && !e.modifiers.control
         && !e.modifiers.platform
-        && !STEPPERS.with_borrow(|s| s.iter().any(|b| b.contains(&e.position)))
+        && !STEPPERS.with_borrow(|s| s.iter().any(|h| h.should_handle_scroll(window)))
 }
 
 /// Whether the scroll is a stepped wheel's notch (or a few), whole. A high-resolution wheel (a free-spinning one, Logitech's

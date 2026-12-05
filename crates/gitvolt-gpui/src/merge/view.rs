@@ -224,7 +224,13 @@ fn editor(s: Snapshot, cx: &mut Context<GitVolt>) -> AnyElement {
             }
         });
     }))
-    .child(canvas(|_, _, _| {}, move |bounds, _, window, cx| paint_editor(&s, bounds, window, cx)).size_full())
+    .child(
+        canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |bounds, hitbox, window, cx| paint_editor(&s, bounds, hitbox, window, cx),
+        )
+        .size_full(),
+    )
     .into_any_element()
 }
 

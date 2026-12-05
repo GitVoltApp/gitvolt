@@ -808,12 +808,15 @@ fn stage(img: &ImageView, file: bool, cx: &mut Context<GitVolt>) -> AnyElement {
         // The stage's place, for a press; and while something's dragged, the pointer wherever it goes.
         .child(
             canvas(
-                |_, _, _| {},
-                move |b, _, window, _| {
+                |b, window, _| window.insert_hitbox(b, HitboxBehavior::Normal),
+                move |b, hitbox, window, _| {
                     left.set(Some(b.origin.x.as_f32()));
                     let scroll_entity = entity.clone();
                     window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Capture || !b.contains(&e.position) || !e.modifiers.control {
+                        if phase != DispatchPhase::Capture
+                            || !hitbox.should_handle_scroll(window)
+                            || !e.modifiers.control
+                        {
                             return;
                         }
                         cx.stop_propagation();

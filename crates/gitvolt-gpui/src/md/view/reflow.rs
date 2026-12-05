@@ -157,8 +157,13 @@ impl MdState {
             self.reshrink = true;
         }
         let Some(d) = self.doc.as_mut() else { return false };
+        // The box's edges snap to device pixels after the layout measured it: within a device pixel it's the width measured,
+        // which laying out again would wrap otherwise than the height the box was given.
+        let cw = if !pane && d.width > 0. && (cw - d.width).abs() * self.scale < 1. { d.width } else { cw };
+        let base = self.font.clone().unwrap_or_else(|| window.text_style().font());
         let stream = std::mem::take(&mut d.built.stream);
-        if d.width != cw {
+        if d.width != cw || self.laid_font.as_ref() != Some(&base) {
+            self.laid_font = Some(base.clone());
             self.reshrink |= d.width > 0.;
             d.width = cw;
             d.measured = 0;
@@ -178,7 +183,6 @@ impl MdState {
             }
             f
         };
-        let base = window.text_style().font();
         let sys = window.text_system().clone();
         let colours = std::mem::take(&mut d.colours);
         let mut slots = std::mem::take(&mut d.slots);

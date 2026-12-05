@@ -799,8 +799,8 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
         .on_mouse_up_out(MouseButton::Left, cx.listener(selection_settled))
         .child(
             canvas(
-                move |_, _, _| {},
-                move |bounds, _, window, cx| {
+                move |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |bounds, hitbox, window, cx| {
                     // Review cards are placed by the body's last width: a width that changed under them (a panel opened
                     // or closed beside, a mode's switch) draws again, so none stays as narrow as the body was.
                     if body_cell.replace(bounds).size.width != bounds.size.width && has_zones {
@@ -871,7 +871,7 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                     }
                     let entity = entity.clone();
                     window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Capture || !bounds.contains(&e.position) {
+                        if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
                             return;
                         }
                         cx.stop_propagation();

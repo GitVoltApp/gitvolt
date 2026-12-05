@@ -1126,11 +1126,11 @@ pub(crate) fn table_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>
 fn zoom_wheel(cx: &mut Context<GitVolt>) -> impl IntoElement {
     let entity = cx.entity().downgrade();
     canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
             let entity = entity.clone();
             window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture || !e.modifiers.control || !bounds.contains(&e.position) {
+                if phase != DispatchPhase::Capture || !e.modifiers.control || !hitbox.should_handle_scroll(window) {
                     return;
                 }
                 cx.stop_propagation();

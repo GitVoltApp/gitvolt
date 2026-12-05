@@ -521,15 +521,21 @@ pub(crate) fn media_body(
             let (has_video, entity) = (media.has_video(), cx.entity().downgrade());
             let mut row = div().id("media-stage").relative().flex().gap(px(2.)).flex_1().min_h_0().child(
                 canvas(
-                    move |b, _, _| origin.set((b.origin.x.as_f32(), b.origin.y.as_f32())),
-                    move |b, _, window, _| {
+                    move |b, window, _| {
+                        origin.set((b.origin.x.as_f32(), b.origin.y.as_f32()));
+                        window.insert_hitbox(b, HitboxBehavior::Normal)
+                    },
+                    move |b, hitbox, window, _| {
                         if !has_video {
                             return;
                         }
                         // Ctrl+wheel zooms a video around the pointer.
                         let entity = entity.clone();
                         window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
-                            if phase != DispatchPhase::Capture || !b.contains(&e.position) || !e.modifiers.control {
+                            if phase != DispatchPhase::Capture
+                                || !hitbox.should_handle_scroll(window)
+                                || !e.modifiers.control
+                            {
                                 return;
                             }
                             cx.stop_propagation();

@@ -7,6 +7,7 @@ use crate::md::view::{Content, MdOptions, MdView};
 use crate::theme;
 use crate::ui::controls::{self, ButtonKind};
 use crate::ui::modal::{self, Modal};
+use crate::ui::scrollbar;
 use gpui::prelude::*;
 use gpui::*;
 use std::sync::{Arc, OnceLock};
@@ -40,6 +41,10 @@ pub(crate) struct WhatsNew {
     /// The version this session updated from, kept when the notice is cleared (Help › What's new).
     updated_from: Option<String>,
     checked: bool,
+    /// The open panel's notes.
+    pub(crate) scroll: ScrollHandle,
+    #[cfg(test)]
+    notes: Vec<Entity<MdView>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,21 +285,25 @@ impl GitVolt {
                 (heading, view)
             })
             .collect();
-        let m = Modal::new(DIALOG, move |_, _| {
+        #[cfg(test)]
+        {
+            self.whats_new.notes = sections.iter().map(|(_, v)| v.clone()).collect();
+        }
+        self.whats_new.scroll = ScrollHandle::new();
+        let scroll = self.whats_new.scroll.clone();
+        let m = Modal::new(DIALOG, move |window, _| {
+            let vh = window.viewport_size().height.as_f32();
             let mut notes = div()
                 .id("whats-new-notes")
                 .flex()
                 .flex_col()
-                .max_h(px(460.))
-                .min_h(px(60.))
+                .flex_1()
+                .min_w_0()
                 .overflow_y_scroll()
                 .restrict_scroll_to_axis()
+                .track_scroll(&scroll)
                 .px(px(12.))
-                .pb(px(8.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(theme::section_border())
-                .bg(theme::app_bg());
+                .pb(px(8.));
             if sections.is_empty() {
                 notes = notes.child(
                     div().py(px(8.)).italic().text_color(theme::text_secondary()).child("No notes for this version."),
@@ -331,6 +340,8 @@ impl GitVolt {
                 .flex()
                 .flex_col()
                 .gap(px(10.))
+                // `.whats-new-dialog`'s `max-height: calc(100vh - 64px)`, inside the dialog's padding and border.
+                .max_h(px(vh - 64. - 34.))
                 .child(modal::title(format!("What's new in GitVolt {}", range.version)))
                 .when_some(range.since.clone(), |d, since| {
                     d.child(
@@ -340,7 +351,22 @@ impl GitVolt {
                             .child(format!("Every change since {since}, the version you used before.")),
                     )
                 })
-                .child(notes)
+                // The box's border is outside what scrolls, so the end and its padding come into view whole; the box's
+                // own scrollbar inside its right edge, as `overflow: auto` draws Chromium's.
+                .child(
+                    div()
+                        .flex()
+                        .flex_auto()
+                        .min_h(px(60.))
+                        .max_h(px(vh * 0.62))
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(theme::section_border())
+                        .bg(theme::app_bg())
+                        .overflow_hidden()
+                        .child(notes)
+                        .child(scrollbar::vertical("whats-new-bar", &scroll)),
+                )
                 .child(
                     modal::actions_row().child(crate::ui::anchor(
                         "whats-new-close",
@@ -448,6 +474,52 @@ mod tests {
         assert_eq!(last_run_change(Some("garbage"), "1.6.1"), LastRun::Store);
         assert_eq!(last_run_change(Some("1.6.1"), "1.6.1"), LastRun::Same);
         assert_eq!(last_run_change(Some("1.6.1+202611121200.abc1234"), "1.6.1"), LastRun::Same);
+    }
+
+    /// The notes' last block, laid out unscrolled, and the box it scrolls in.
+    fn notes_end(
+        window: &WindowHandle<GitVolt>,
+        cx: &mut VisualTestContext,
+    ) -> (ScrollHandle, Bounds<Pixels>, Bounds<Pixels>) {
+        let handle = window.read_with(cx, |v, _| v.whats_new.scroll.clone()).unwrap();
+        let last = (0..).map_while(|i| handle.bounds_for_item(i)).last().expect("notes");
+        let bounds = handle.bounds();
+        (handle, last, bounds)
+    }
+
+    #[gpui::test]
+    fn the_notes_scroll_to_their_last_line_whole_in_any_window(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let range = Range { version: current_version().to_string(), since: Some("1.0.0".into()) };
+        window.update(&mut cx, |v, window, cx| v.open_whats_new(range, window, cx)).unwrap();
+        cx.run_until_parked();
+        // At 120 %, as at 100 %: the box's edges snap to device pixels after the notes were measured.
+        for (tall, scale) in [(900., 1.), (480., 1.), (900., 1.2), (480., 1.25)] {
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(size(px(1600.), px(tall)));
+            cx.run_until_parked();
+            let (handle, _, _) = notes_end(&window, &mut cx);
+            let max = handle.max_offset().y;
+            assert!(max > px(0.), "{tall}: the notes scroll");
+            assert!(crate::ui::scrollbar::shows(&handle, Axis::Vertical), "{tall}: with a scrollbar to grab");
+            handle.set_offset(point(px(0.), -max));
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            let (handle, last, bounds) = notes_end(&window, &mut cx);
+            assert!(bounds.bottom() < px(tall - 32.), "{tall}: the box is in the window: {bounds:?}");
+            let shown = last.bottom() + handle.offset().y;
+            assert!(
+                (bounds.bottom() - shown - px(8.)).abs() < px(0.5),
+                "{tall}: the last line and the padding under it in view: {shown:?} in {bounds:?}"
+            );
+            let notes = window.read_with(&cx, |v, _| v.whats_new.notes.clone()).unwrap();
+            for (i, n) in notes.iter().enumerate() {
+                let (painted, given, font) = cx.read(|cx| n.read(cx).painted_and_box_heights());
+                assert_eq!(font.as_deref(), Some("Noto Sans"), "measured in the app's font, as painted");
+                // Within the device pixel its edges snap by.
+                assert!(painted <= given + 1. / scale, "{tall} at {scale}: section {i} paints {painted} px in {given}");
+            }
+        }
     }
 
     #[test]

@@ -7,7 +7,7 @@ use crate::theme;
 use crate::ui::scrollbar::{minimap_slider_colour, pointer_on, thumb_colour};
 use gpui::*;
 
-pub(super) fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+pub(super) fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window, cx: &mut App) {
     s.body.set(b);
     if let Some(entity) = &s.input {
         window.handle_input(&s.focus, ElementInputHandler::new(b, entity.clone()), cx);
@@ -116,7 +116,7 @@ pub(super) fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, window: &mut Window,
     });
     let (weak, index) = (s.weak.clone(), s.index);
     window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
-        if phase != DispatchPhase::Capture || !b.contains(&e.position) {
+        if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
             return;
         }
         cx.stop_propagation();

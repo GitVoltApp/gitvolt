@@ -239,6 +239,10 @@ pub(crate) struct MdState {
     mermaid_waits: bool,
     /// The window's device pixels to a pixel, which a picture's smaller copy is made at.
     scale: f32,
+    /// The font the element inherits, as its `request_layout` finds it: the layout measures it outside its parents' text
+    /// style, where the window's default font would wrap it otherwise than it's painted. And the one it was laid out in.
+    font: Option<Font>,
+    laid_font: Option<Font>,
     /// The column's width or the scale changed: the pictures' smaller copies are made again.
     reshrink: bool,
     api: Arc<Api>,
@@ -410,6 +414,13 @@ pub(super) fn device_snap(scale: f32) -> impl Fn(f32) -> f32 {
 }
 
 impl MdView {
+    /// What it painted and the box the layout gave it: their heights, and the font it was laid out in.
+    #[cfg(test)]
+    pub(crate) fn painted_and_box_heights(&self) -> (f32, f32, Option<SharedString>) {
+        let st = self.state.borrow();
+        (st.content_h(), st.bounds.size.height.as_f32(), st.laid_font.as_ref().map(|f| f.family.clone()))
+    }
+
     pub(crate) fn new(
         opts: MdOptions,
         api: Arc<Api>,
@@ -431,6 +442,8 @@ impl MdView {
             drawn: HashMap::new(),
             mermaid_waits: false,
             scale: 1.,
+            font: None,
+            laid_font: None,
             reshrink: false,
             stop: Arc::default(),
             theme_version: theme::version(),

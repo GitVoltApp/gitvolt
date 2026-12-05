@@ -43,6 +43,7 @@ impl Element for MdElement {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         let pane = self.state.borrow().opts.pane;
+        self.state.borrow_mut().font = Some(window.text_style().font());
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         if pane {

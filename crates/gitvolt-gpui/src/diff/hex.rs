@@ -449,8 +449,8 @@ pub(crate) fn hex_body(diff: &DiffState, view: &HexView, cx: &mut Context<GitVol
         .bg(theme::app_bg())
         .child(
             canvas(
-                |_, _, _| {},
-                move |bounds, _, window, cx| {
+                |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                move |bounds, hitbox, window, cx| {
                     let font = mono();
                     let first = (scroll / crate::metrics::line_h()) as usize;
                     let last = (((scroll + bounds.size.height.as_f32()) / crate::metrics::line_h()) as usize)
@@ -491,7 +491,7 @@ pub(crate) fn hex_body(diff: &DiffState, view: &HexView, cx: &mut Context<GitVol
                     });
                     let entity = entity.clone();
                     window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Capture || !bounds.contains(&e.position) {
+                        if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
                             return;
                         }
                         cx.stop_propagation();
