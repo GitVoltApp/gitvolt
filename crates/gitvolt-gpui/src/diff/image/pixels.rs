@@ -2,6 +2,7 @@
 
 use super::MAX_TEXTURE;
 use super::geometry::Rect;
+use crate::bordered;
 use base64::Engine;
 use gpui::*;
 use serde_json::Value;
@@ -9,6 +10,7 @@ use std::sync::Arc;
 
 /// A decoded side.
 pub(crate) struct Decoded {
+    /// Inside its border (`crate::bordered`).
     pub(crate) image: Arc<RenderImage>,
     /// Its own size, the frame's and the zoom's, whatever the size of the copy held.
     pub(crate) w: f32,
@@ -79,7 +81,7 @@ pub(crate) fn decode_raster(bytes: &[u8]) -> Option<Decoded> {
     } else {
         decoded.into_rgba8()
     };
-    Some(Decoded { image: Arc::new(render_image(rgba)), w: w as f32, h: h as f32 })
+    Some(Decoded { image: Arc::new(bordered::from_rgba(&rgba)), w: w as f32, h: h as f32 })
 }
 
 /// One side of a read: its raw bytes for a raster image, its text for an SVG.
@@ -92,13 +94,9 @@ pub(crate) fn decode_side(v: &Value, bytes: Option<&[u8]>, svg: &crate::svg::Svg
         decode_raster(b)
     } else if let Some(text) = v["text"].as_str() {
         svg.render(text.as_bytes(), 1.).ok().map(|image| {
-            let s = image.size(0);
+            let (w, h) = bordered::picture_size(&image);
             // It's rendered larger, to stay smooth: its own size is the file's.
-            Decoded {
-                w: s.width.0 as f32 / SMOOTH_SVG_SCALE_FACTOR,
-                h: s.height.0 as f32 / SMOOTH_SVG_SCALE_FACTOR,
-                image,
-            }
+            Decoded { w: w as f32 / SMOOTH_SVG_SCALE_FACTOR, h: h as f32 / SMOOTH_SVG_SCALE_FACTOR, image }
         })
     } else {
         None
@@ -109,14 +107,9 @@ pub(crate) fn decode_side(v: &Value, bytes: Option<&[u8]>, svg: &crate::svg::Svg
     }
 }
 
-fn rgba_of(d: &Decoded) -> Option<image::RgbaImage> {
-    let s = d.image.size(0);
-    image::RgbaImage::from_raw(s.width.0 as u32, s.height.0 as u32, d.image.as_bytes(0)?.to_vec())
-}
-
 /// |a − b| on black, brightened by `amplify`, opaque: the canvas `difference` blend's result. The old
 /// side at `rect` (Match sizes) or its own size, smoothed so a scale doesn't alias into differences
-/// that aren't there. Channels stay in the images' own order.
+/// that aren't there. Channels stay in the images' own order; it's inside its border too.
 pub(super) fn difference(
     old: &Decoded,
     new: &Decoded,
@@ -136,10 +129,10 @@ pub(super) fn difference(
         }
     };
     let rect = rect.unwrap_or(Rect { x: 0., y: 0., w: old.w, h: old.h });
-    let a = place(rgba_of(old)?, rect.w, rect.h);
-    let b = place(rgba_of(new)?, new.w, new.h);
+    let a = place(bordered::picture(&old.image)?, rect.w, rect.h);
+    let b = place(bordered::picture(&new.image)?, new.w, new.h);
     let (ax, ay) = ((rect.x * scale).round() as u32, (rect.y * scale).round() as u32);
-    let mut out = vec![0u8; (cw * ch * 4) as usize];
+    let mut out = vec![0u8; ((cw + 2) * (ch + 2) * 4) as usize];
     for y in 0..ch {
         for x in 0..cw {
             let mut c = [0f32; 3];
@@ -155,38 +148,40 @@ pub(super) fn difference(
                     *v = (1. - alpha) * *v + alpha * (*v - f32::from(p[i])).abs();
                 }
             }
-            let at = ((y * cw + x) * 4) as usize;
+            let at = (((y + 1) * (cw + 2) + x + 1) * 4) as usize;
             for i in 0..3 {
                 out[at + i] = (c[i] * amplify as f32).min(255.) as u8;
             }
             out[at + 3] = 255;
         }
     }
-    let buffer = image::RgbaImage::from_raw(cw, ch, out)?;
+    bordered::fill_border(&mut out, cw as usize, ch as usize);
+    let buffer = image::RgbaImage::from_raw(cw + 2, ch + 2, out)?;
     Some(RenderImage::new(vec![image::Frame::new(buffer)]))
 }
 
-/// The side's pixels `factor` times as big, each one square: the shader only samples linearly, and a
-/// zoomed image's pixels stay crisp as in the web UI (`image-rendering: pixelated`).
+/// The side's pixels `factor` times as big, each one square, inside a border as the side's: the shader only samples
+/// linearly, and a zoomed image's pixels stay crisp as in the web UI (`image-rendering: pixelated`).
 pub(super) fn crisp(image: &RenderImage, factor: u32) -> Option<RenderImage> {
-    let s = image.size(0);
-    let (w, h) = (s.width.0 as u32, s.height.0 as u32);
+    let (w, h) = bordered::picture_size(image);
+    let (w, h, f) = (w as usize, h as usize, factor as usize);
     let from = image.as_bytes(0)?;
-    let mut out = vec![0u8; (w * factor * h * factor * 4) as usize];
-    let stride = (w * factor * 4) as usize;
-    for y in 0..h {
-        let row = &from[(y * w * 4) as usize..((y + 1) * w * 4) as usize];
-        let first = (y * factor) as usize * stride;
-        for (x, p) in row.as_chunks::<4>().0.iter().enumerate() {
-            for k in 0..factor as usize {
-                out[first + (x * factor as usize + k) * 4..][..4].copy_from_slice(p);
+    let (cw, ch) = (w * f, h * f);
+    let stride = (cw + 2) * 4;
+    let mut out = vec![0u8; stride * (ch + 2)];
+    for (y, row) in from.chunks_exact((w + 2) * 4).skip(1).take(h).enumerate() {
+        let first = (y * f + 1) * stride;
+        for (x, p) in row[4..4 + w * 4].as_chunks::<4>().0.iter().enumerate() {
+            for k in 0..f {
+                out[first + (1 + x * f + k) * 4..][..4].copy_from_slice(p);
             }
         }
-        for k in 1..factor as usize {
+        for k in 1..f {
             out.copy_within(first..first + stride, first + k * stride);
         }
     }
-    let buffer = image::RgbaImage::from_raw(w * factor, h * factor, out)?;
+    bordered::fill_border(&mut out, cw, ch);
+    let buffer = image::RgbaImage::from_raw(cw as u32 + 2, ch as u32 + 2, out)?;
     Some(RenderImage::new(vec![image::Frame::new(buffer)]))
 }
 

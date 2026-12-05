@@ -47,20 +47,26 @@ static OPTIONS: LazyLock<usvg::Options<'static>> = LazyLock::new(|| {
 pub(crate) struct Svg;
 
 impl Svg {
-    /// As GPUI's `render_single_frame`: drawn at twice `scale`, for smoothness. The views paint it in bounds of their own,
-    /// so GPUI's scale factor (private to it) stays 1.
+    /// As GPUI's `render_single_frame`: drawn at twice `scale`, for smoothness, inside a border (`crate::bordered`). The
+    /// views paint it in bounds of their own, so GPUI's scale factor (private to it) stays 1.
     pub(crate) fn render(self, bytes: &[u8], scale: f32) -> Result<Arc<RenderImage>, usvg::Error> {
         let tree = usvg::Tree::from_data(bytes, &OPTIONS)?;
         let size = tree.size();
         let scale = scale * SMOOTH_SVG_SCALE_FACTOR;
         let (w, h) = (size.width() * scale, size.height() * scale);
-        let fit = (MAX_SIDE / w).min(MAX_SIDE / h).min(1.);
+        let fit = ((MAX_SIDE - 2.) / w).min((MAX_SIDE - 2.) / h).min(1.);
         let (w, h) = (w * fit, h * fit);
-        let mut pixmap = resvg::tiny_skia::Pixmap::new(w as u32, h as u32).ok_or(usvg::Error::InvalidSize)?;
-        let transform = resvg::tiny_skia::Transform::from_scale(w / size.width(), h / size.height());
+        let (pw, ph) = (w as u32, h as u32);
+        if pw == 0 || ph == 0 {
+            return Err(usvg::Error::InvalidSize);
+        }
+        // Drawn inside its border, which is then its edge's pixels whatever the drawing spilt there.
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(pw + 2, ph + 2).ok_or(usvg::Error::InvalidSize)?;
+        let transform =
+            resvg::tiny_skia::Transform::from_scale(w / size.width(), h / size.height()).post_translate(1., 1.);
         resvg::render(&tree, transform, &mut pixmap.as_mut());
-        let (pw, ph) = (pixmap.width(), pixmap.height());
-        let mut buffer = image::RgbaImage::from_raw(pw, ph, pixmap.take()).ok_or(usvg::Error::InvalidSize)?;
+        let mut buffer = image::RgbaImage::from_raw(pw + 2, ph + 2, pixmap.take()).ok_or(usvg::Error::InvalidSize)?;
+        crate::bordered::fill_border(&mut buffer, pw as usize, ph as usize);
         for pixel in buffer.as_chunks_mut::<4>().0 {
             gpui::swap_rgba_pa_to_bgra(pixel);
         }
@@ -130,7 +136,7 @@ mod tests {
         let b64 = base64::engine::general_purpose::STANDARD.encode(red_png());
         let image = Svg.render(with_image(&format!("data:image/png;base64,{b64}")).as_bytes(), 1.).unwrap();
         assert_eq!(centre_red(&image), 255);
-        assert_eq!(image.size(0).width.0, 16, "drawn at twice its size");
+        assert_eq!(crate::bordered::picture_size(&image), (16, 16), "drawn at twice its size, inside its border");
     }
 
     #[test]

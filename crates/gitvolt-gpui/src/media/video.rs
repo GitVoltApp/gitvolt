@@ -147,7 +147,7 @@ pub(crate) fn player_in(i: usize, video: &Arc<Video>, (w, h): (f32, f32), zoomed
             move |b, _, window, _| {
                 if let Some(image) = frame {
                     let to = at.map_or(b, |a| Bounds::new(b.origin + point(px(a.0), px(a.1)), size(px(a.2), px(a.3))));
-                    window.paint_image(b, to, Corners::default(), image, 0, false).ok();
+                    crate::bordered::paint(window, b, to, image);
                 }
             },
         )

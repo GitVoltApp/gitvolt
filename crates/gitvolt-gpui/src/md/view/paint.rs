@@ -292,7 +292,7 @@ impl PaintCx<'_> {
         match &s.state {
             SlotState::Shown { image, thumb, .. } => {
                 let b = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
-                window.paint_image(b, b, Corners::default(), thumb.as_ref().unwrap_or(image).clone(), 0, false).ok();
+                crate::bordered::paint(window, b, b, thumb.as_ref().unwrap_or(image).clone());
                 if let Some(ins) = s.src.word {
                     // An outline: outside the picture.
                     window.paint_quad(PaintQuad {

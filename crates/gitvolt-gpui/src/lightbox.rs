@@ -16,6 +16,7 @@ use std::sync::Arc;
 const PAN_STEP: f32 = 50.;
 
 pub(crate) struct Item {
+    /// Inside its border (`crate::bordered`).
     pub(crate) image: Arc<RenderImage>,
     pub(crate) w: f32,
     pub(crate) h: f32,
@@ -129,17 +130,15 @@ fn copy_image(cx: &mut App) {
     }
 }
 
-/// Puts `image` on the clipboard as a PNG, encoded off the UI thread (clipboards want PNG, whatever the file's format):
+/// Puts `image`'s picture (`crate::bordered`) on the clipboard as a PNG, encoded off the UI thread (clipboards want PNG, whatever the file's format):
 /// the lightbox's Copy, and an image diff's Copy Image.
 pub(crate) fn copy_png(image: Arc<RenderImage>, cx: &mut App) {
     let job = cx.background_executor().spawn(async move {
         const NOT_ENCODED: &str = "Could not encode the image";
-        let s = image.size(0);
-        let mut bytes = image.as_bytes(0).ok_or(NOT_ENCODED)?.to_vec();
-        for px in bytes.as_chunks_mut::<4>().0 {
+        let mut rgba = crate::bordered::picture(&image).ok_or(NOT_ENCODED)?;
+        for px in rgba.as_chunks_mut::<4>().0 {
             px.swap(0, 2);
         }
-        let rgba = image::RgbaImage::from_raw(s.width.0 as u32, s.height.0 as u32, bytes).ok_or(NOT_ENCODED)?;
         let mut out = std::io::Cursor::new(Vec::new());
         rgba.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
         Ok::<_, String>(out.into_inner())
@@ -249,7 +248,7 @@ pub(crate) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         move |b, _, window, _| {
             let at =
                 Bounds::new(b.origin + point(px(view.x), px(view.y)), size(px(w * view.scale), px(h * view.scale)));
-            window.paint_image(b, at, Corners::default(), image.clone(), 0, false).ok();
+            crate::bordered::paint(window, b, at, image.clone());
             // Grabbing while a drag pans, as the web's `:active`.
             if dragging {
                 window.set_window_cursor_style(CursorStyle::ClosedHand);

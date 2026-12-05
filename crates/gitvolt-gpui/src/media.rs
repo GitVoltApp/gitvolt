@@ -269,7 +269,7 @@ impl MediaView {
             s.map(|s| {
                 let video = s.video.as_ref().map(|f| {
                     let st = f.state();
-                    serde_json::json!({ "loaded": st.loaded, "failed": st.failed, "pos": st.pos, "duration": st.duration, "paused": st.paused, "ended": st.ended, "size": st.size, "frame": f.frame().map(|i| { let s = i.size(0); (s.width.0, s.height.0) }) })
+                    serde_json::json!({ "loaded": st.loaded, "failed": st.failed, "pos": st.pos, "duration": st.duration, "paused": st.paused, "ended": st.ended, "size": st.size, "frame": f.frame().map(|i| crate::bordered::picture_size(&i)) })
                 });
                 serde_json::json!({ "kind": format!("{:?}", s.kind), "codec": s.codec, "info": s.info, "family": s.name.as_ref().map(|n| n.family.clone()), "style": s.name.as_ref().map(|n| n.style.clone()), "sample": s.sample.as_ref().map(|i| (i.w, i.h)), "failed": s.failed, "size": s.size, "library": s.library, "video": video })
             })

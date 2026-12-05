@@ -214,32 +214,34 @@ fn an_undecodable_side_says_so_and_a_decoded_one_is_bgra() {
     assert!(decode_raster_base64("not base64!").is_none());
     let d = decode_raster_base64(&png(2, 3)).unwrap();
     assert_eq!((d.w, d.h), (2., 3.));
-    assert_eq!(&d.image.as_bytes(0).unwrap()[..4], [30, 20, 10, 255]);
+    assert_eq!(crate::bordered::picture_size(&d.image), (2, 3), "inside its border");
+    assert_eq!(&crate::bordered::picture(&d.image).unwrap().as_raw()[..4], [30, 20, 10, 255]);
 }
 
 #[test]
 fn the_difference_is_absolute_amplified_and_opaque() {
     let solid = |c: [u8; 4], w, h| {
         let rgba = image::RgbaImage::from_pixel(w, h, image::Rgba(c));
-        Decoded { image: Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])), w: w as f32, h: h as f32 }
+        Decoded { image: Arc::new(crate::bordered::from_bgra(&rgba)), w: w as f32, h: h as f32 }
     };
+    let picture = |d: &RenderImage| crate::bordered::picture(d).unwrap().into_raw();
     let d = difference(&solid([10, 20, 30, 255], 2, 2), &solid([12, 10, 30, 255], 2, 2), 2., 2., None, 4).unwrap();
-    assert_eq!(&d.as_bytes(0).unwrap()[..4], [8, 40, 0, 255]);
+    assert_eq!(&picture(&d)[..4], [8, 40, 0, 255]);
     // Where the new side has no pixels the old one shows as it is, and is brightened too.
     let d = difference(&solid([10, 0, 0, 255], 2, 1), &solid([0, 0, 0, 255], 1, 1), 2., 1., None, 2).unwrap();
-    assert_eq!(&d.as_bytes(0).unwrap()[4..8], [20, 0, 0, 255]);
+    assert_eq!(&picture(&d)[4..8], [20, 0, 0, 255]);
 }
 
 #[test]
 fn a_crisp_copy_repeats_each_pixel() {
     let rgba = image::RgbaImage::from_raw(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
-    let copy = crisp(&RenderImage::new(vec![image::Frame::new(rgba)]), 2).unwrap();
-    assert_eq!(copy.size(0).width.0, 4);
-    assert_eq!(copy.size(0).height.0, 2);
+    let copy = crisp(&crate::bordered::from_bgra(&rgba), 2).unwrap();
+    assert_eq!(crate::bordered::picture_size(&copy), (4, 2), "inside a border as its side");
     assert_eq!(
-        copy.as_bytes(0).unwrap(),
+        crate::bordered::picture(&copy).unwrap().into_raw(),
         [1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8, 5, 6, 7, 8, 1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8, 5, 6, 7, 8]
     );
+    assert_eq!(&copy.as_bytes(0).unwrap()[..4], [1, 2, 3, 4], "the border's its edge's pixels");
     assert_eq!(crisp_factor(1., 100, 100), None);
     assert_eq!(crisp_factor(2.5, 100, 100), Some(3));
     assert_eq!(crisp_factor(4., 2000, 100), None, "too large");
@@ -290,6 +292,25 @@ fn a_right_click_offers_the_image_under_it_first_and_copies_it_as_a_png(cx: &mut
     let copied = image::load_from_memory(&png.expect("a PNG on the clipboard")).unwrap().to_rgba8();
     assert_eq!((copied.width(), copied.height()), (30, 20));
     assert_eq!(copied.get_pixel(0, 0).0, [10, 20, 30, 255], "RGBA, not the texture's BGRA");
+}
+
+#[gpui::test]
+fn an_image_inside_its_border_shows_and_zooms_at_its_own_size(cx: &mut TestAppContext) {
+    let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+    window.update(&mut cx, |v, _, cx| opened(v, cx, view(Side::None, side(30, 20)))).unwrap();
+    cx.run_until_parked();
+    let (meta, content, v, (bw, bh)) =
+        image_of(&window, &mut cx, |i| (i.meta(false).0, i.content(false), i.view, i.box_size(false)));
+    assert_eq!(meta, ["30×20"]);
+    assert_eq!(content, (30., 20.));
+    assert_eq!(v, centered(1., 30., 20., bw, bh), "at 100 %, centred by its own size");
+    window.update(&mut cx, |v, _, cx| v.with_image(cx, |img, file| img.apply_scale(4., file))).unwrap();
+    cx.run_until_parked();
+    let (v, wanted) = image_of(&window, &mut cx, |i| (i.view, i.wanted_crisp(false)));
+    assert_eq!(v, centered(4., 30., 20., bw, bh), "zoomed by its own size");
+    let [(image, 4)] = wanted.as_slice() else { panic!("one crisp copy at 4×: {:?}", wanted.len()) };
+    assert_eq!(crate::bordered::picture_size(image), (30, 20));
+    assert_eq!(crate::bordered::picture_size(&crisp(image, 4).unwrap()), (120, 80));
 }
 
 #[test]

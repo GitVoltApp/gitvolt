@@ -11,6 +11,7 @@ mod app;
 mod audio;
 mod avatars;
 mod bench;
+mod bordered;
 mod chrome;
 mod commands;
 mod commit_box;

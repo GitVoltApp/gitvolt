@@ -4,8 +4,7 @@
 
 use crate::app::GitVolt;
 use crate::diff::image::{
-    ZOOM_STEPS, arrowed, nearest_step_index, next_step_index, paint_slider, render_image, slider_frac, toolbar_button,
-    wheel_step,
+    ZOOM_STEPS, arrowed, nearest_step_index, next_step_index, paint_slider, slider_frac, toolbar_button, wheel_step,
 };
 use crate::theme;
 use crate::ui::scrollbar;
@@ -647,16 +646,9 @@ fn pane(is_old: bool, label: Option<&'static str>, pdf: &PdfView, cx: &mut Conte
                     window.paint_quad(fill(at.dilate(px(1.)), theme::image_frame_border()));
                     window.paint_quad(fill(at, gpui::white()));
                     if let Some((_, image)) = pages.iter().find(|(p, _)| *p == i) {
-                        window
-                            .paint_image(
-                                b.intersect(&at),
-                                page_rect(at, image.size(0), dpr),
-                                Corners::default(),
-                                image.clone(),
-                                0,
-                                false,
-                            )
-                            .ok();
+                        let (pw, ph) = crate::bordered::picture_size(image);
+                        let to = page_rect(at, size(DevicePixels(pw as i32), DevicePixels(ph as i32)), dpr);
+                        crate::bordered::paint(window, b.intersect(&at), to, image.clone());
                     }
                 }
                 // The overview ruler's slider stands in for the scrollbar.
@@ -996,7 +988,7 @@ fn draw_page(worker: &Mutex<Worker>, page: usize, scale: f32) -> Result<RenderIm
     let mut worker = worker.lock().map_err(|_| None)?;
     let drawn = worker.render_page(page as u32, scale).map_err(|why| worker.is_dead().then_some(why))?;
     let rgba = image::RgbaImage::from_raw(drawn.w, drawn.h, drawn.rgba).ok_or(None)?;
-    Ok(render_image(rgba))
+    Ok(crate::bordered::from_rgba(&rgba))
 }
 
 fn undrawable(why: &str) -> Doc {

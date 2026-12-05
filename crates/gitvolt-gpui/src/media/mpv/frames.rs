@@ -171,19 +171,21 @@ impl Frames {
     }
 
     /// The frame in `slot` (checked with `fits`) as an image's bytes: rows packed, BGRA, opaque (mpv's `bgr0` leaves
-    /// the fourth byte unspecified).
+    /// the fourth byte unspecified), inside a border of its own edge pixels (`crate::bordered`), so `w + 2` by `h + 2`.
     pub(super) fn copy_out(&self, slot: u8, w: u32, h: u32, stride: u32) -> Option<Vec<u8>> {
         if !fits(slot, w, h, stride) {
             return None;
         }
-        let (row, stride) = (w as usize * 4, stride as usize);
-        let mut out = vec![0u8; row * h as usize];
+        let (row, stride, h) = (w as usize * 4, stride as usize, h as usize);
+        let out_row = row + 8;
+        let mut out = vec![0u8; out_row * (h + 2)];
         let src = self.slot(slot as usize);
-        for (y, dst) in out.chunks_exact_mut(row).enumerate() {
+        for (y, dst) in out.chunks_exact_mut(out_row).skip(1).take(h).enumerate() {
             // SAFETY: `fits` keeps every row within the slot; the bytes are copied, never referenced, so the worker
             // writing them meanwhile can only change what they say.
-            unsafe { std::ptr::copy_nonoverlapping(src.add(y * stride), dst.as_mut_ptr(), row) };
+            unsafe { std::ptr::copy_nonoverlapping(src.add(y * stride), dst[4..].as_mut_ptr(), row) };
         }
+        crate::bordered::fill_border(&mut out, w as usize, h);
         for px in out.as_chunks_mut::<4>().0 {
             px[3] = 255;
         }
@@ -311,10 +313,15 @@ mod tests {
             }
         }
         let got = app.copy_out(1, w, h, stride as u32).unwrap();
-        assert_eq!(got.len(), 24, "rows packed");
-        assert_eq!(&got[..8], &[0, 0, 1, 255, 1, 0, 1, 255], "slot 1's first row, opaque");
-        assert_eq!(&got[12..16], &[0, 1, 1, 255], "its second row");
-        assert_eq!(app.copy_out(0, w, h, stride as u32).unwrap()[2], 0, "slot 0's own");
+        let at = |x: usize, y: usize| &got[(y * 5 + x) * 4..][..4];
+        assert_eq!(got.len(), 5 * 4 * 4, "rows packed, a pixel's border round them");
+        assert_eq!((at(1, 1), at(2, 1)), (&[0, 0, 1, 255][..], &[1, 0, 1, 255][..]), "slot 1's first row, opaque");
+        assert_eq!(at(1, 2), &[0, 1, 1, 255], "its second row");
+        // The border is the edge's pixels again: corners too.
+        assert_eq!((at(0, 1), at(4, 1)), (at(1, 1), at(3, 1)), "left and right");
+        assert_eq!((at(2, 0), at(2, 3)), (at(2, 1), at(2, 2)), "top and bottom");
+        assert_eq!((at(0, 0), at(4, 3)), (at(1, 1), at(3, 2)), "corners");
+        assert_eq!(app.copy_out(0, w, h, stride as u32).unwrap()[5 * 4 + 4 + 2], 0, "slot 0's own");
         assert!(app.copy_out(0, w, h, 4).is_none(), "a stride that doesn't fit");
         #[cfg(windows)]
         std::mem::forget(worker);

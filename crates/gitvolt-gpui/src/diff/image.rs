@@ -472,7 +472,7 @@ fn rect_of(b: Bounds<Pixels>, v: View, at: Rect) -> Bounds<Pixels> {
 }
 
 fn paint_layer(clip: Bounds<Pixels>, image: Arc<RenderImage>, at: Bounds<Pixels>, window: &mut Window) {
-    window.paint_image(clip, at, Corners::default(), image, 0, false).ok();
+    crate::bordered::paint(window, clip, at, image);
 }
 
 fn broken() -> impl IntoElement {

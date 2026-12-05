@@ -169,7 +169,7 @@ fn font_pane(
                                             });
                                         }
                                         let at = Bounds::new(b.origin, size(px(w), px(h)));
-                                        window.paint_image(at, at, Corners::default(), image.clone(), 0, false).ok();
+                                        crate::bordered::paint(window, at, at, image.clone());
                                         let font = window.text_style().font();
                                         for (size_px, base) in &lines {
                                             let text: SharedString = format!("{}", *size_px as u32).into();

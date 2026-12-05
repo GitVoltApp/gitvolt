@@ -14,6 +14,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   tab instead of one space.
 - **Smooth scrolling with a high-resolution wheel** (a free-spinning one, such as Logitech's MX Master) no longer
   jitters: its fine steps scroll as they come, and a stepped wheel spun fast glides on at an even speed.
+- **A video or an image no longer has a thin coloured line along its edges** when it's shown larger than it is
+  (zoomed, or at a display scale above 100 %): the native app drew a sliver of another picture there. Images in the
+  image diff, the image viewer, Markdown, PDFs and SVGs keep their edges too.
 - **The wheel over a dialog scrolls the dialog.** With What's new (or any dialog, the lightbox or a menu) open over
   a diff, the wheel scrolled the diff behind it. What's new's notes have their scrollbar now and fit a short window,
   and their last lines are no longer cut off: Markdown outside a pane (notes, comments) was measured in another font

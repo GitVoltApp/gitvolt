@@ -57,7 +57,7 @@ fn remember_shown(id: String, image: Arc<RenderImage>, w: f32, h: f32) {
 
 /// A copy's width for a box `device` pixels wide: no wider than the picture.
 fn thumb_width(image: &RenderImage, device: f32) -> u32 {
-    (device.ceil() as u32).clamp(1, (image.size(0).width.0 as u32).max(1))
+    (device.ceil() as u32).clamp(1, crate::bordered::picture_size(image).0.max(1))
 }
 
 impl MdView {
@@ -96,19 +96,18 @@ impl MdView {
                 return;
             }
             let want = thumb_width(image, width * scale);
-            if thumb.as_ref().is_some_and(|t| t.size(0).width.0 as u32 == want) {
+            if thumb.as_ref().is_some_and(|t| crate::bordered::picture_size(t).0 == want) {
                 return;
             }
             (image.clone(), want, st.rt.clone(), st.generation)
         };
         let job = rt.spawn_blocking(move || {
-            let s = image.size(0);
-            let (w, h) = (s.width.0 as u32, s.height.0 as u32);
-            let rgba = image::RgbaImage::from_raw(w, h, image.as_bytes(0)?.to_vec())?;
+            let rgba = crate::bordered::picture(&image)?;
+            let (w, h) = rgba.dimensions();
             let th = ((h as f32 * want as f32 / w as f32).round() as u32).max(1);
             // Its bytes are BGRA already: a resize doesn't mind.
             let small = image::imageops::resize(&rgba, want, th, image::imageops::FilterType::Triangle);
-            Some(Arc::new(RenderImage::new(vec![image::Frame::new(small)])))
+            Some(Arc::new(crate::bordered::from_bgra(&small)))
         });
         cx.spawn(async move |this, cx| {
             let Ok(Some(made)) = job.await else { return };

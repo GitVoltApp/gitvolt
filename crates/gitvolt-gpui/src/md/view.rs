@@ -151,6 +151,7 @@ pub(crate) enum Content {
 
 enum SlotState {
     Loading,
+    /// The picture and its copy for the column, each inside its border (`crate::bordered`).
     Shown {
         image: Arc<RenderImage>,
         w: f32,

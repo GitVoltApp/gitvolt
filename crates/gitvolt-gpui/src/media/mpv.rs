@@ -520,6 +520,7 @@ impl Video {
         self.shared.state.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
+    /// The last frame, its picture inside a pixel's border (`frames::copy_out`; `crate::bordered`).
     pub(crate) fn frame(&self) -> Option<Arc<RenderImage>> {
         self.shared.frame.lock().ok().and_then(|f| f.clone())
     }
@@ -680,7 +681,7 @@ fn read_tells(mut r: impl Read, frames: &frames::Frames, shared: &Shared, releas
             Tell::Frame { slot, w, h, stride } => {
                 let bgra = frames.copy_out(slot, w, h, stride).ok_or("a frame that doesn't fit")?;
                 release.send(Ask::Release { slot }).ok();
-                let buffer = image::RgbaImage::from_raw(w, h, bgra).ok_or("a frame that doesn't fit")?;
+                let buffer = image::RgbaImage::from_raw(w + 2, h + 2, bgra).ok_or("a frame that doesn't fit")?;
                 let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
                 let old = shared.frame.lock().ok().and_then(|mut f| f.replace(image));
                 if let (Some(old), Ok(mut r)) = (old, shared.retired.lock()) {
@@ -934,19 +935,18 @@ mod tests {
         assert_eq!(state.size, Some((480, 270)));
         assert!(state.duration.is_some_and(|d| (d - 4.).abs() < 0.1), "{state:?}");
         let frame = video.frame().expect("a first frame");
-        let size = frame.size(0);
-        assert_eq!((size.width.0, size.height.0), (96, 54));
+        assert_eq!(crate::bordered::picture_size(&frame), (96, 54));
         // testsrc2's left column is a bright stripe; the pixels are opaque BGRA.
-        let px = &frame.as_bytes(0).unwrap()[(30 * 96 + 4) * 4..][..4];
+        let px = &frame.as_bytes(0).unwrap()[(31 * 98 + 5) * 4..][..4];
         assert_eq!(px[3], 255);
         assert!(px[..3].iter().any(|c| *c > 100), "{px:?}");
         // A new size draws again.
         video.draw_at(48, 27);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while video.frame().is_some_and(|f| f.size(0).width.0 != 48) && Instant::now() < deadline {
+        while video.frame().is_some_and(|f| crate::bordered::picture_size(&f).0 != 48) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert_eq!(video.frame().unwrap().size(0).width.0, 48);
+        assert_eq!(crate::bordered::picture_size(&video.frame().unwrap()).0, 48);
         video.send(Cmd::Seek(2.));
         assert!((wait_for(&video, 10, |s| (s.pos - 2.).abs() <= 0.1).pos - 2.).abs() <= 0.1, "{:?}", video.state());
         // Played to its end, Play starts it again. Muted: a test makes no sound.

@@ -359,8 +359,8 @@ impl ImageView {
             if self.active_mode(file) == Mode::Difference { self.diff_image.clone() } else { None },
         ];
         for image in images.into_iter().flatten() {
-            let s = image.size(0);
-            if let Some(f) = crisp_factor(self.view.scale, s.width.0 as u32, s.height.0 as u32) {
+            let (w, h) = crate::bordered::picture_size(&image);
+            if let Some(f) = crisp_factor(self.view.scale, w, h) {
                 out.push((image, f));
             }
         }
@@ -368,10 +368,8 @@ impl ImageView {
     }
 
     pub(super) fn crisp_or<'a>(&'a self, image: &'a Arc<RenderImage>, scale: f32) -> &'a Arc<RenderImage> {
-        let s = image.size(0);
-        crisp_factor(scale, s.width.0 as u32, s.height.0 as u32)
-            .and_then(|f| self.crisp.get(&(image_key(image), f)))
-            .unwrap_or(image)
+        let (w, h) = crate::bordered::picture_size(image);
+        crisp_factor(scale, w, h).and_then(|f| self.crisp.get(&(image_key(image), f))).unwrap_or(image)
     }
 
     pub(super) fn retire(&self, image: Arc<RenderImage>) {
