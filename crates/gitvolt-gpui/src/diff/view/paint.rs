@@ -247,6 +247,19 @@ pub(super) fn selected_bytes(sel: Option<Selection>, ix: usize, old_side: bool, 
         .then_some((if ix == a.row { a.byte } else { 0 }, if ix == b.row { b.byte } else { usize::MAX }))
 }
 
+/// What `paint_text` drew, in order, for tests: a row's selection, and its whitespace marks (dots, arrows).
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Painted {
+    Selection(usize),
+    Whitespace(usize, Vec<usize>, Vec<usize>),
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static PAINTED: std::cell::RefCell<Vec<Painted>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// One pane's text from `x`, clipped to `clip`: each visual line with its guides, word marks and
 /// selection under it.
 #[allow(clippy::too_many_arguments)]
@@ -313,43 +326,6 @@ fn paint_text(
                     ));
                 }
             }
-            let mode = crate::metrics::whitespace_mode();
-            if mode != crate::metrics::Whitespace::None {
-                let (dots, arrows) = crate::diff::model::whitespace_marks(
-                    text,
-                    &line.tab_starts,
-                    from,
-                    to,
-                    mode,
-                    crate::metrics::tab_size(),
-                    selected_bytes(p.selection, ix, old_side, p.split),
-                );
-                let c = theme::editor().whitespace;
-                for i in dots {
-                    let cx_ = start + xs(i) + px(crate::metrics::advance() / 2. - 1.);
-                    window.paint_quad(fill(
-                        Bounds::new(point(cx_, y + px(crate::metrics::line_h() / 2. - 1.)), size(px(2.), px(2.))),
-                        c,
-                    ));
-                }
-                for i in arrows {
-                    let at = start + xs(i);
-                    let arrow = window.text_system().shape_line(
-                        "→".into(),
-                        px(crate::metrics::editor_font_size()),
-                        &[TextRun {
-                            len: "→".len(),
-                            font: p.font.clone(),
-                            color: c,
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        }],
-                        None,
-                    );
-                    arrow.paint(point(at, y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
-                }
-            }
             // Monaco's colours for a match and the current one.
             let first = p.found.partition_point(|m| m.row < ix);
             for (k, m) in p.found.iter().enumerate().skip(first).take_while(|(_, m)| m.row == ix) {
@@ -391,7 +367,55 @@ fn paint_text(
                             ),
                             theme::selection_bg(),
                         ));
+                        #[cfg(test)]
+                        PAINTED.with_borrow_mut(|p| p.push(Painted::Selection(ix)));
                     }
+                }
+            }
+            // Over the selection and find marks, as Monaco draws them with the text: under one, they'd be hidden.
+            let mode = crate::metrics::whitespace_mode();
+            if mode != crate::metrics::Whitespace::None {
+                let (dots, arrows) = crate::diff::model::whitespace_marks(
+                    text,
+                    &line.tab_starts,
+                    from,
+                    to,
+                    mode,
+                    crate::metrics::tab_size(),
+                    selected_bytes(p.selection, ix, old_side, p.split),
+                );
+                #[cfg(test)]
+                PAINTED.with_borrow_mut(|p| p.push(Painted::Whitespace(ix, dots.clone(), arrows.clone())));
+                let c = theme::editor().whitespace;
+                // Each dot on whole device pixels, all the same size (as the graph's dotted lines): at a fractional
+                // place antialiasing drew some bigger, some fainter.
+                let scale = window.scale_factor();
+                let snap = |v: f32| (v * scale).round() / scale;
+                let d = (2. * scale).round().max(1.) / scale;
+                let dot_y = snap(y.as_f32() + crate::metrics::line_h() / 2. - d / 2.);
+                for i in dots {
+                    let centre = (start + xs(i)).as_f32() + crate::metrics::advance() / 2.;
+                    window.paint_quad(fill(
+                        Bounds::new(point(px(snap(centre - d / 2.)), px(dot_y)), size(px(d), px(d))),
+                        c,
+                    ));
+                }
+                for i in arrows {
+                    let at = start + xs(i);
+                    let arrow = window.text_system().shape_line(
+                        "→".into(),
+                        px(crate::metrics::editor_font_size()),
+                        &[TextRun {
+                            len: "→".len(),
+                            font: p.font.clone(),
+                            color: c,
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        }],
+                        None,
+                    );
+                    arrow.paint(point(at, y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
                 }
             }
             if to > from && inlays.at.is_empty() {

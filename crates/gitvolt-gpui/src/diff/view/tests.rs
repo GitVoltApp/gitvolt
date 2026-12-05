@@ -812,3 +812,54 @@ fn a_right_click_away_from_the_selection_moves_the_caret_there(cx: &mut TestAppC
     let (from, to) = moved.unwrap();
     assert_eq!((from.row, from == to, copied), (2, true, None), "elsewhere, the caret goes there and Copy has nothing");
 }
+
+#[gpui::test]
+fn whitespace_in_a_selection_shows_over_it_on_each_selected_row(cx: &mut TestAppContext) {
+    use super::paint::{PAINTED, Painted};
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+    // A tab is four spaces wide, its arrow at its start.
+    let text = "fn a() {\n    let x = 1;\n\tgo(x);  \n}\n";
+    window
+        .update(&mut cx, |v, _, cx| {
+            let mut d = DiffState::new(FileChange {
+                path: "a.rs".into(),
+                old_path: None,
+                status: 'M',
+                additions: None,
+                deletions: None,
+                old: Value::Null,
+                new: Value::Null,
+                conflict: None,
+                submodule: None,
+                origin: crate::details::Origin::Commit { id: "c".into() },
+            });
+            d.view = ViewKind::File;
+            d.set_data(Arc::new(DiffData::build(Some(text), Some(text), false, SharedString::default(), None)));
+            // From the space after `let` to the first trailing space.
+            let (anchor, head) = (TextPos { row: 1, byte: 7 }, TextPos { row: 2, byte: 11 });
+            d.selection = Some(Selection { anchor, head, old_side: false });
+            v.tabs[0].diff = Some(d);
+            crate::metrics::set_editor_style(crate::metrics::EditorStyle {
+                whitespace: "selection".into(),
+                ..crate::metrics::editor_style()
+            });
+            PAINTED.take();
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let painted = PAINTED.take();
+    let ws = |row, dots: &[usize], arrows: &[usize]| Painted::Whitespace(row, dots.to_vec(), arrows.to_vec());
+    assert_eq!(
+        painted[..6],
+        [
+            ws(0, &[], &[]),
+            Painted::Selection(1),
+            ws(1, &[7, 9, 11], &[]),
+            Painted::Selection(2),
+            ws(2, &[10], &[0]),
+            ws(3, &[], &[]),
+        ],
+        "the selected spaces and tab only, each painted over its row's selection: {painted:?}"
+    );
+}

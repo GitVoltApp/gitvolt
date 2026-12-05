@@ -5,6 +5,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Fixed
+
+- **Show whitespace In a selection shows the selected spaces and tabs.** The selection was drawn over their dots
+  and arrows, hiding them; it hid them in Everywhere and the other modes too.
+
 ## [2.0.0] - 2026-12-04
 
 GitVolt 2.0 is a native app. Its UI is drawn with GPUI, the UI framework of the Zed editor, instead of in Chromium:
