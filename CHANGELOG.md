@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-04
+
 GitVolt 2.0 is a native app. Its UI is drawn with GPUI, the UI framework of the Zed editor, instead of in Chromium:
 the same views, keys and settings as 1.8, without a browser underneath.
 
