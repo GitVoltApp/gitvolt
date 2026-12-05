@@ -21,6 +21,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   a diff, the wheel scrolled the diff behind it. What's new's notes have their scrollbar now and fit a short window,
   and their last lines are no longer cut off: Markdown outside a pane (notes, comments) was measured in another font
   than it was drawn in.
+- **A collapsed branch's hidden commits behave as the graph's rows.** In the panel that shows them, a row has the
+  pointer cursor, its author shows their email on hover and its date the other form (as the Date column shows
+  author or commit time), its message shows in full on a rest of the pointer, and a click on its SHA copies the hash.
 
 ## [2.0.0] - 2026-12-04
 

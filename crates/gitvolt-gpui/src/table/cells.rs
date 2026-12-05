@@ -1,10 +1,11 @@
 //! The table's cells: the header's, the WIP row's, a commit's message and sha, and Load older commits.
 
-use super::{ColumnDrag, HeadContext, MessageCache, SHA_PAD, WIP_DRAFT_H, with_commas};
+use super::{ColumnDrag, HeadContext, MESSAGE_TIP_DELAY, MessageCache, SHA_PAD, WIP_DRAFT_H, with_commas};
 use crate::app::{GitVolt, icon};
 use crate::model::*;
 use crate::theme;
-use crate::ui::tooltip::tip;
+use crate::ui::tooltip::{Anchor, Placement, tip};
+use gitvolt_graph::NodeKind;
 use gpui::prelude::*;
 use gpui::*;
 
@@ -187,9 +188,57 @@ pub(super) fn message_cell(
         .children(body.map(|t| div().flex_1().min_w_0().ml(px(10.)).truncate().text_color(dim).child(t)))
 }
 
+/// The Author cell: the name, or a ⋮ row's count of authors. Hovering a commit's names its author in full, with their
+/// email, as the details panel does; a collapsed column shows the avatar alone. `cell`: the row's plain cell.
+pub(crate) fn author_cell(row: &RowView, width: f32, cell: impl Fn(f32, Hsla, SharedString) -> Div) -> AnyElement {
+    if is_collapsed(Col::Author, width) && row.kind != NodeKind::Collapsed {
+        return cell(width, theme::text_disabled(), SharedString::default())
+            .justify_center()
+            .child(tip(
+                crate::details::person_label(&row.author, &row.email),
+                crate::details::avatar(&row.author, &row.email, 16.),
+            ))
+            .into_any_element();
+    }
+    match &row.collapsed {
+        Some(c) => {
+            let text = if c.authors == 1 { "1 author".to_string() } else { format!("{} authors", c.authors) };
+            cell(width, theme::text_disabled(), text.into()).into_any_element()
+        }
+        None => tip(
+            crate::details::person_label(&row.author, &row.email),
+            cell(width, theme::text_disabled(), row.author.clone()),
+        )
+        .into_any_element(),
+    }
+}
+
+/// The Date cell: the time the column shows, relative or not as set, and the other form on hover (`DateText.tsx`).
+pub(crate) fn time_cell(row: &RowView, width: f32, cell: impl Fn(f32, Hsla, SharedString) -> Div) -> AnyElement {
+    let time = row.column_time();
+    if time <= 0 {
+        return cell(width, theme::text_disabled(), row.date.clone()).into_any_element();
+    }
+    let c = cell(width, theme::text_disabled(), date_cell(time).into());
+    if crate::metrics::relative_dates() {
+        tip(format_date(time), c).into_any_element()
+    } else {
+        tip(crate::format::relative_time(time, crate::format::now()), c).into_any_element()
+    }
+}
+
+/// A commit's Message cell with its whole message on a rest of the pointer.
+pub(crate) fn with_message_card(body: Div, id: &str, cache: &MessageCache, this: &WeakEntity<GitVolt>) -> AnyElement {
+    let (id, cache, this) = (id.to_string(), cache.clone(), this.clone());
+    Anchor::new(body)
+        .card(format!("msg:{id}"), move |_, cx| message_card(&id, &cache, &this, cx))
+        .delay(MESSAGE_TIP_DELAY)
+        .placement(Placement::Pointer)
+        .into_any_element()
+}
+
 /// The SHA cell: the hash, which copies itself; a press on it doesn't select the row.
 pub(super) fn sha_cell(width: f32, row: &RowView, color: Hsla, selected: bool, group: SharedString) -> Div {
-    let id = row.id.to_string();
     let base = div()
         .font_family("JetBrains Mono")
         .h(px(crate::metrics::row_h()))
@@ -202,9 +251,15 @@ pub(super) fn sha_cell(width: f32, row: &RowView, color: Hsla, selected: bool, g
         .overflow_hidden()
         .when(selected, |d| d.bg(theme::selected_row()))
         .when(!selected, |d| d.group_hover(group, |d| d.bg(theme::hover_row())));
+    base.children(sha_button(row, color))
+}
+
+/// The hash in a SHA cell, which copies the full one on a click; a press on it doesn't select the row.
+pub(crate) fn sha_button(row: &RowView, color: Hsla) -> Option<AnyElement> {
     if row.sha.is_empty() {
-        return base;
+        return None;
     }
+    let id = row.id.to_string();
     let button = div()
         .id(SharedString::from(format!("sha-{id}")))
         .cursor_pointer()
@@ -217,7 +272,7 @@ pub(super) fn sha_cell(width: f32, row: &RowView, color: Hsla, selected: bool, g
             crate::ui::toast::show("Copied", cx);
         })
         .child(row.sha.clone());
-    base.child(tip("Copy full SHA", button))
+    Some(tip("Copy full SHA", button).into_any_element())
 }
 
 /// The row after the last of a truncated graph: loads the next step. `focused`: the keyboard's on it (↓ from the last
@@ -278,7 +333,7 @@ pub(super) fn load_older_row(
 const LOADING_AFTER: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The whole message, once it's read; "Loading…" if that takes over 100 ms, and nothing before (`useHoverTooltip`).
-pub(super) fn message_card(id: &str, cache: &MessageCache, this: &WeakEntity<GitVolt>, cx: &mut App) -> AnyElement {
+fn message_card(id: &str, cache: &MessageCache, this: &WeakEntity<GitVolt>, cx: &mut App) -> AnyElement {
     let known = cache.borrow().get(id).cloned();
     let (text, read) = match known {
         Some(Ok(t)) => (t, true),

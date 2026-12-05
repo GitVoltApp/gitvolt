@@ -8,7 +8,7 @@ use crate::model::*;
 use crate::theme;
 use crate::ui::menu;
 use crate::ui::scrollbar::OneAxis;
-use crate::ui::tooltip::{Anchor, Placement, tip};
+use crate::ui::tooltip::tip;
 use gitvolt_graph::NodeKind;
 use gpui::prelude::*;
 use gpui::*;
@@ -29,7 +29,8 @@ pub(crate) use chips::{detached_worktree, tag_tip};
 pub(crate) use float::ChipHover;
 pub(crate) use preview::preview_graph;
 // The graph's tests lay out the preview's history.
-use cells::{head_cell, load_older_row, message_card, message_cell, sha_cell, wip_cell};
+pub(crate) use cells::{author_cell, sha_button, time_cell, with_message_card};
+use cells::{head_cell, load_older_row, message_cell, sha_cell, wip_cell};
 #[cfg(test)]
 pub(crate) use preview::preview_rows;
 
@@ -428,12 +429,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                             if row.kind == NodeKind::Collapsed {
                                 body.into_any_element()
                             } else {
-                                let (id, cache, weak_msg) = (row.id.to_string(), messages.clone(), weak.clone());
-                                Anchor::new(body)
-                                    .card(format!("msg:{id}"), move |_, cx| message_card(&id, &cache, &weak_msg, cx))
-                                    .delay(MESSAGE_TIP_DELAY)
-                                    .placement(Placement::Pointer)
-                                    .into_any_element()
+                                with_message_card(body, &row.id, &messages, &weak)
                             }
                         }
                     };
@@ -537,61 +533,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                         .children(labels)
                         .child(div().flex_none().w(px(cols.graph)))
                         .child(message)
-                        .when(!off(Col::Author) && row.wip.is_none(), |d| {
-                            if is_collapsed(Col::Author, cols.author) && row.kind != NodeKind::Collapsed {
-                                d.child(
-                                    cell(cols.author, theme::text_disabled(), SharedString::default())
-                                        .justify_center()
-                                        .child(tip(
-                                            crate::details::person_label(&row.author, &row.email),
-                                            crate::details::avatar(&row.author, &row.email, 16.),
-                                        )),
-                                )
-                            } else {
-                                let text: SharedString = match &row.collapsed {
-                                    Some(c) => {
-                                        if c.authors == 1 {
-                                            "1 author".into()
-                                        } else {
-                                            format!("{} authors", c.authors).into()
-                                        }
-                                    }
-                                    None => row.author.clone(),
-                                };
-                                // Hovering names the author in full, with their email, as the details panel does.
-                                let full = row
-                                    .collapsed
-                                    .is_none()
-                                    .then(|| crate::details::person_label(&row.author, &row.email));
-                                let author = cell(cols.author, theme::text_disabled(), text);
-                                match full {
-                                    Some(full) => d.child(tip(full, author)),
-                                    None => d.child(author),
-                                }
-                            }
-                        })
-                        .when(!off(Col::Date) && row.wip.is_none(), |d| {
-                            let time = row.column_time();
-                            let text: SharedString = if crate::metrics::relative_dates() && time > 0 {
-                                crate::model::date_cell(time).into()
-                            } else if time > 0 {
-                                crate::model::format_date(time).into()
-                            } else {
-                                row.date.clone()
-                            };
-                            let c = cell(cols.date, theme::text_disabled(), text);
-                            // The other form on hover (`DateText.tsx`).
-                            if time <= 0 {
-                                d.child(c)
-                            } else if crate::metrics::relative_dates() {
-                                d.child(crate::ui::tooltip::tip(crate::model::format_date(time), c))
-                            } else {
-                                d.child(crate::ui::tooltip::tip(
-                                    crate::format::relative_time(time, crate::format::now()),
-                                    c,
-                                ))
-                            }
-                        })
+                        .when(!off(Col::Author) && row.wip.is_none(), |d| d.child(author_cell(row, cols.author, cell)))
+                        .when(!off(Col::Date) && row.wip.is_none(), |d| d.child(time_cell(row, cols.date, cell)))
                         .when(!off(Col::Sha), |d| {
                             let color = if filter {
                                 theme::text_row_dimmed()

@@ -392,6 +392,7 @@ pub(crate) fn reveal_panel(
 ) -> AnyElement {
     use crate::graph::{RowGeometry, paint_row};
     use crate::model::Col;
+    use crate::table;
     let handle = tab.list.0.borrow().base_handle.clone();
     let offset = handle.offset().y.as_f32();
     let (view_top, row_top) = (-offset, r.row as f32 * crate::metrics::row_h());
@@ -457,8 +458,9 @@ pub(crate) fn reveal_panel(
     let list = uniform_list(
         "reveal-list",
         rows.len(),
-        cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+        cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
             let rows = rows.clone();
+            let (messages, weak) = (view.messages.clone(), cx.weak_entity());
             range
                 .map(|ix| {
                     let row = &rows[ix];
@@ -512,6 +514,8 @@ pub(crate) fn reveal_panel(
                         .w_full()
                         .h(px(crate::metrics::row_h()))
                         .hover(|d| d.bg(theme::hover_row()))
+                        // A press selects, as on the graph's own rows.
+                        .cursor_pointer()
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _: &MouseDownEvent, _, cx| {
@@ -533,18 +537,21 @@ pub(crate) fn reveal_panel(
                         )
                         .when(!hidden.contains(&Col::Labels), |d| d.child(div().flex_none().w(px(cols.labels))))
                         .child(div().flex_none().w(px(cols.graph)))
-                        .child(cell(cols.message, theme::text_normal(), row.summary.clone()).children(badges))
-                        .when(!hidden.contains(&Col::Author), |d| {
-                            d.child(cell(cols.author, theme::text_disabled(), row.author.clone()))
-                        })
-                        .when(!hidden.contains(&Col::Date), |d| {
-                            d.child(cell(cols.date, theme::text_disabled(), row.date.clone()))
-                        })
+                        .child(table::with_message_card(
+                            cell(cols.message, theme::text_normal(), row.summary.clone()).children(badges),
+                            &row.id,
+                            &messages,
+                            &weak,
+                        ))
+                        .when(!hidden.contains(&Col::Author), |d| d.child(table::author_cell(row, cols.author, cell)))
+                        .when(!hidden.contains(&Col::Date), |d| d.child(table::time_cell(row, cols.date, cell)))
                         .when(!hidden.contains(&Col::Sha), |d| {
+                            let color = if on { theme::text_selected() } else { theme::text_disabled() };
                             d.child(
-                                cell(cols.sha, theme::text_disabled(), row.sha.clone())
+                                cell(cols.sha, color, SharedString::default())
                                     .font_family("JetBrains Mono")
-                                    .px(px(6.)),
+                                    .px(px(6.))
+                                    .children(table::sha_button(row, color)),
                             )
                         })
                         .child(div().flex_1().h(px(crate::metrics::row_h())).when(on, |d| d.bg(theme::selected_row())))
@@ -702,5 +709,55 @@ mod tests {
         cx.simulate_mouse_up(elsewhere, MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
         assert!(window.read_with(&cx, |v, _| v.tabs[0].reveal.is_none()).unwrap(), "a press elsewhere closes it");
+    }
+
+    #[gpui::test]
+    fn a_panel_rows_author_date_and_sha_hover_and_copy_as_the_graphs(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 30);
+        // The Date column shows the author time, as a date: its hover says how long ago.
+        crate::metrics::set_date_options("ymd24h", false, true);
+        let authored = 1_700_000_000;
+        window
+            .update(&mut cx, |v, _, cx| {
+                opened(v, 3, cx);
+                let mut row = crate::app::tests::row(40);
+                row.email = "ada@example.test".into();
+                row.time = 100;
+                row.author_time = authored;
+                v.tabs[0].reveal.as_mut().unwrap().rows = Rc::new(vec![row]);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let list = window.read_with(&cx, |v, _| v.tabs[0].list.0.borrow().base_handle.bounds()).unwrap();
+        // Opened below row 3: its first row is the graph's fifth.
+        let y = list.origin.y + px(crate::metrics::row_h() * 4.5);
+        let tip_text = |cx: &mut VisualTestContext| cx.update(|_, cx| crate::ui::Ui::get(cx).tips.text());
+        let mut seen = Vec::new();
+        let mut sha_at = None;
+        for x in (0..list.size.width.as_f32() as i32).step_by(8) {
+            let at = point(list.origin.x + px(x as f32), y);
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            if let Some(t) = tip_text(&mut cx).map(|t| t.to_string()) {
+                if t == "Copy full SHA" && sha_at.is_none() {
+                    sha_at = Some(at);
+                }
+                if !seen.contains(&t) {
+                    seen.push(t);
+                }
+            }
+        }
+        let ago = crate::format::relative_time(authored, crate::format::now());
+        assert!(seen.contains(&"Ada <ada@example.test>".to_string()), "the author in full: {seen:?}");
+        assert!(seen.contains(&ago), "the author time, how long ago: {seen:?}");
+        let at = sha_at.expect("the SHA has its tooltip");
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+        assert_eq!(copied.as_deref(), Some(format!("{:040}", 40).as_str()), "the full hash");
+        assert_eq!(cx.update(|_, cx| crate::ui::toast::message(cx)).as_deref(), Some("Copied"));
+        let (open, selected) =
+            window.read_with(&cx, |v, _| (v.tabs[0].reveal.is_some(), v.tabs[0].revealed.clone())).unwrap();
+        assert!(open && selected.is_none(), "a press on the SHA neither closes the panel nor selects its row");
     }
 }
