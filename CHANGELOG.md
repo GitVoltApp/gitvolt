@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-05
+
 ### Fixed
 
 - **Update no longer quits GitVolt.** In 2.0.0 and 2.0.1 the native app quit as soon as the update dialog opened
