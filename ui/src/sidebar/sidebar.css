@@ -73,5 +73,5 @@
 .sb-main-auto { opacity: 0.65; }
 .sb-lookup-warn { opacity: 0.7; }
 /* The MR/PR list selection is the open view: the row stays marked when the list loses focus, a touch quieter. */
-.sb-row[aria-selected="true"] { background: color-mix(in srgb, var(--selected-row) 55%, transparent); color: var(--text-selected); }
+.sb-row[aria-selected="true"] { background: var(--selected-row); color: var(--text-selected); }
 .sb-list:focus .sb-row[aria-selected="true"] { background: var(--selected-row); }

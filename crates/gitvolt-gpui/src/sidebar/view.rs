@@ -732,7 +732,7 @@ fn side_row(
             let body = outline(base)
                 .pl(px(row_indent(*depth)))
                 .when(selected_mr, |d| {
-                    d.bg(theme::mix(theme::selected_row(), 0.55, transparent_black()))
+                    d.bg(theme::selected_row())
                         .text_color(theme::text_selected())
                 })
                 .when(head, |d| {

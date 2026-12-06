@@ -18,7 +18,7 @@
 button.mr-stack-row { cursor: pointer; }
 button.mr-stack-row:hover { background: var(--hover-row); }
 button.mr-stack-row:focus-visible { outline: 1px solid var(--focus-outline); outline-offset: -1px; }
-.mr-stack-list li[aria-current='true'] > .mr-stack-row { background: color-mix(in srgb, var(--selected-row) 55%, transparent); color: var(--text-selected); }
+.mr-stack-list li[aria-current='true'] > .mr-stack-row { background: var(--selected-row); color: var(--text-selected); }
 /* The icon's box spans the row, so the line joining one icon to the next crosses the rows' edges. */
 .mr-stack-state { position: relative; flex: none; align-self: stretch; display: flex; align-items: center; justify-content: center; width: 14px; }
 .mr-stack-list li:not(:first-child) .mr-stack-state::before, .mr-stack-list li:not(:last-child) .mr-stack-state::after { content: ''; position: absolute; left: 50%; width: 1px; margin-left: -0.5px; background: var(--text-disabled); }

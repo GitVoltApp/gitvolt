@@ -512,7 +512,7 @@ pub(crate) fn stack_panel(
                 .child(div().flex_1().min_w_0().truncate().child(row_text(kind, m)))
                 .children(mr_marks(m, kind));
             list = list.child(if i == c.index {
-                row.bg(theme::mix(theme::selected_row(), 0.55, transparent_black()))
+                row.bg(theme::selected_row())
                     .text_color(theme::text_selected())
                     .into_any_element()
             } else {

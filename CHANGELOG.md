@@ -13,6 +13,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Changed
 
+- **A selected row in the sidebar and the Stack stands out from a hovered one.** It took a little more than half
+  the selection's tint, about as strong as a hover; it now takes the whole tint, twice a hover's.
 - **Find in a split diff searches one side at a time,** as the web UI's: the new side, or the old one once you click
   into it. Its count, its matches and Enter's steps are that side's, and the box sits over it.
 - **A merge request's Stack is a section like the view's others.** Framed as its Branches card, it lists the stack
