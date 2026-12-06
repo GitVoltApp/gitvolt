@@ -513,6 +513,35 @@ pub(crate) struct EditorColors {
     pub(crate) fold_icon: Hsla,
     pub(crate) line_highlight: Option<Hsla>,
     pub(crate) line_highlight_border: Option<Hsla>,
+    pub(crate) word_highlight: Hsla,
+    pub(crate) word_highlight_border: Option<Hsla>,
+    pub(crate) selection_highlight: Hsla,
+    pub(crate) selection_highlight_border: Option<Hsla>,
+    pub(crate) minimap_occurrence: Hsla,
+    pub(crate) ruler_word_highlight: Hsla,
+}
+
+/// Monaco's `lessProminent(colour, background, factor, transparency)`: `colour` moved toward the background's luminance by
+/// `factor` of the way, at `transparency` of its alpha.
+pub(crate) fn less_prominent(colour: Col, background: Col, factor: f32, transparency: f32) -> Hsla {
+    // `Color.getRelativeLuminance`, to four places.
+    let luminance = |c: Col| {
+        let part = |v: u8| {
+            let c = v as f32 / 255.;
+            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        ((0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)) * 1e4).round() / 1e4
+    };
+    let (l1, l2) = (luminance(colour), luminance(background));
+    let mut out = colour.hsla();
+    // `getLighterColor` and `getDarkerColor`: toward the background, by how far its luminance is.
+    if l1 < l2 {
+        out.l = (out.l + out.l * factor * (l2 - l1) / l2).min(1.);
+    } else if l1 > 0. {
+        out.l = (out.l - out.l * factor * (l1 - l2) / l1).max(0.);
+    }
+    out.a *= transparency;
+    out
 }
 
 /// What's drawn with now.
@@ -539,6 +568,11 @@ impl Palette {
         let t = crate::diff::textmate::theme_named(&def.editor_theme);
         let h = |c: Col| c.hsla();
         let e = &t.editor;
+        // The web UI gives Monaco the app's selection and background (`editorColors`), which a theme with no selection
+        // highlight of its own derives it from (`editor.selectionHighlightBackground`'s default).
+        let token = |k: &str| def.colors.get(k).copied().unwrap_or(BLACK);
+        let selection_highlight =
+            e.selection_highlight.map_or_else(|| less_prominent(token("selection-bg"), token("app-bg0"), 0.3, 0.6), h);
         let editor = EditorColors {
             foreground: h(e.foreground),
             line_number: h(e.line_number),
@@ -551,6 +585,12 @@ impl Palette {
             fold_icon: h(e.fold_icon),
             line_highlight: e.line_highlight.map(h),
             line_highlight_border: e.line_highlight_border.map(h),
+            word_highlight: h(e.word_highlight),
+            word_highlight_border: e.word_highlight_border.map(h),
+            selection_highlight,
+            selection_highlight_border: e.selection_highlight_border.map(h),
+            minimap_occurrence: e.minimap_occurrence.map_or(selection_highlight, h),
+            ruler_word_highlight: h(e.ruler_word_highlight),
         };
         Self {
             tokens,
@@ -719,6 +759,23 @@ pub(crate) fn lane_text(i: usize) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_selection_highlight_is_monacos_less_prominent_selection() {
+        // What Monaco's `Color` makes of each (`lessProminent(selection, background, 0.3, 0.6)`).
+        for (from, bg, want) in [
+            ("#264f78", "#1e1e1e", (29, 59, 90, 0.6)),
+            ("#add6ff", "#ffffff", (219, 237, 255, 0.6)),
+            ("#3d5a80b3", "#21252b", (46, 68, 97, 0.421)),
+        ] {
+            let got = super::less_prominent(Col::parse(from).unwrap(), Col::parse(bg).unwrap(), 0.3, 0.6).to_rgb();
+            let near = |a: f32, b: u8| (a * 255. - b as f32).abs() <= 1.;
+            assert!(
+                near(got.r, want.0) && near(got.g, want.1) && near(got.b, want.2) && (got.a - want.3).abs() < 0.01,
+                "{from} on {bg}: {got:?}"
+            );
+        }
+    }
 
     fn check(id: &str, name: &str, got: Option<&Col>, want: &str) {
         let want = Col::parse(want).unwrap_or_else(|| panic!("{want} parses"));

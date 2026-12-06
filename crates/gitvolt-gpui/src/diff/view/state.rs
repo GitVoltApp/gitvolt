@@ -187,6 +187,8 @@ pub(crate) struct DiffState {
     pub(super) minimap_hover: bool,
     /// Find's marks in the file, and the one it's on.
     pub(crate) found: Rc<Vec<crate::find::TextMatch>>,
+    /// The word under the caret's occurrences, and the selection's.
+    pub(crate) occurrences: super::occurrences::OccurrenceState,
     pub(crate) found_at: Option<usize>,
     pub(crate) cursor: usize,
     pub(crate) drag: Drag,
@@ -308,6 +310,7 @@ impl DiffState {
             pending_select_to: None,
             found: Rc::new(Vec::new()),
             found_at: None,
+            occurrences: Default::default(),
             minimap_hover: false,
             strip_held: None,
             cursor: 0,

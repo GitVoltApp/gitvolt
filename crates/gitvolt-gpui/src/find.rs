@@ -64,7 +64,7 @@ pub(crate) struct FindState {
     pub(crate) text_index: Option<usize>,
     /// Split's side they're on.
     pub(crate) text_old: bool,
-    flags: FindFlags,
+    pub(crate) flags: FindFlags,
 }
 
 impl FindState {
@@ -144,9 +144,9 @@ fn ordered(ids: &[String], by_sha: &HashMap<String, usize>) -> (Vec<String>, Vec
 /// Monaco's toggles.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct FindFlags {
-    case: bool,
-    word: bool,
-    regex: bool,
+    pub(crate) case: bool,
+    pub(crate) word: bool,
+    pub(crate) regex: bool,
     pub(crate) selection: bool,
 }
 

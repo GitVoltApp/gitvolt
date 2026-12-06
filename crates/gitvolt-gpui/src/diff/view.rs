@@ -22,6 +22,9 @@ mod data;
 mod keys_tests;
 mod layout;
 mod mouse;
+mod occurrences;
+#[cfg(test)]
+mod occurrences_tests;
 mod paint;
 mod selection;
 mod state;

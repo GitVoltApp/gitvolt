@@ -8,7 +8,7 @@ use serde_json::json;
 use std::prelude::v1::test;
 use std::sync::Arc;
 
-fn file(editable: bool) -> FileChange {
+pub(super) fn file(editable: bool) -> FileChange {
     FileChange {
         path: "src/harbour.rs".into(),
         old_path: None,
@@ -27,13 +27,13 @@ fn file(editable: bool) -> FileChange {
     }
 }
 
-struct Fx {
-    window: WindowHandle<GitVolt>,
-    cx: VisualTestContext,
+pub(super) struct Fx {
+    pub(super) window: WindowHandle<GitVolt>,
+    pub(super) cx: VisualTestContext,
     _rt: tokio::runtime::Runtime,
 }
 
-fn open(cx: &mut TestAppContext, old: &str, new: &str, mode: Mode, editable: bool) -> Fx {
+pub(super) fn open(cx: &mut TestAppContext, old: &str, new: &str, mode: Mode, editable: bool) -> Fx {
     let (window, mut vcx, rt) = crate::app::tests::with_rows(cx, 1);
     window
         .update(&mut vcx, |v, _, cx| {
@@ -53,17 +53,17 @@ fn open(cx: &mut TestAppContext, old: &str, new: &str, mode: Mode, editable: boo
 }
 
 impl Fx {
-    fn diff<R>(&mut self, f: impl FnOnce(&DiffState) -> R) -> R {
+    pub(super) fn diff<R>(&mut self, f: impl FnOnce(&DiffState) -> R) -> R {
         self.window.read_with(&self.cx, |v, _| f(v.tabs[0].diff.as_ref().unwrap())).unwrap()
     }
 
     /// The row of a side's line `n` (0-based).
-    fn row(&mut self, old_side: bool, n: u32) -> usize {
+    pub(super) fn row(&mut self, old_side: bool, n: u32) -> usize {
         self.diff(|d| d.rows.iter().position(|r| if old_side { r.old == Some(n) } else { r.new == Some(n) }).unwrap())
     }
 
     /// The middle of the left half of character `byte` on `row`, on a side in Split.
-    fn point(&mut self, row: usize, byte: usize, old_side: bool) -> Point<Pixels> {
+    pub(super) fn point(&mut self, row: usize, byte: usize, old_side: bool) -> Point<Pixels> {
         self.diff(|d| {
             let b = d.body.get();
             let gutter =
@@ -73,7 +73,7 @@ impl Fx {
         })
     }
 
-    fn press(&mut self, at: Point<Pixels>, clicks: usize) {
+    pub(super) fn press(&mut self, at: Point<Pixels>, clicks: usize) {
         self.cx.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
             position: at,
@@ -83,37 +83,37 @@ impl Fx {
         });
     }
 
-    fn release(&mut self, at: Point<Pixels>) {
+    pub(super) fn release(&mut self, at: Point<Pixels>) {
         self.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
         self.cx.run_until_parked();
     }
 
-    fn click(&mut self, row: usize, byte: usize, old_side: bool) {
+    pub(super) fn click(&mut self, row: usize, byte: usize, old_side: bool) {
         let at = self.point(row, byte, old_side);
         self.press(at, 1);
         self.release(at);
     }
 
-    fn keys(&mut self, keys: &str) {
+    pub(super) fn keys(&mut self, keys: &str) {
         self.cx.simulate_keystrokes(keys);
         self.cx.run_until_parked();
     }
 
-    fn sel(&mut self) -> Selection {
+    pub(super) fn sel(&mut self) -> Selection {
         self.diff(|d| d.selection.unwrap())
     }
 
     /// The selection's anchor and head as (row, byte).
-    fn ends(&mut self) -> ((usize, usize), (usize, usize)) {
+    pub(super) fn ends(&mut self) -> ((usize, usize), (usize, usize)) {
         let s = self.sel();
         ((s.anchor.row, s.anchor.byte), (s.head.row, s.head.byte))
     }
 
-    fn clipboard(&mut self) -> Option<String> {
+    pub(super) fn clipboard(&mut self) -> Option<String> {
         self.cx.read_from_clipboard().and_then(|i| i.text())
     }
 
-    fn edit_text(&mut self) -> String {
+    pub(super) fn edit_text(&mut self) -> String {
         self.diff(|d| d.edit.as_ref().unwrap().buffer.text.to_string())
     }
 }

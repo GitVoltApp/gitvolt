@@ -95,6 +95,9 @@ struct Painter {
     /// Find's marks, and the one it's on.
     found: Rc<Vec<crate::find::TextMatch>>,
     found_at: Option<usize>,
+    /// The word under the caret's occurrences and the selection's, and whether the text has the keyboard.
+    occurrences: Rc<super::occurrences::Occurrences>,
+    focused: bool,
     /// The caret while the text has the keyboard, and its side in Split (the editor's is the new side's).
     caret: Rc<Cell<Option<Caret>>>,
 }
@@ -272,6 +275,10 @@ pub(super) fn tab_arrow(left: f32, right: f32, mid: f32, advance: f32, scale: f3
 pub(super) enum Painted {
     Selection(usize),
     Whitespace(usize, Vec<usize>, Vec<usize>),
+    /// A row's occurrence, its bytes, and whether it's the word's (else the selection's).
+    Occurrence(usize, usize, usize, bool),
+    /// The minimap's mark of a row's occurrence, and its bytes.
+    MinimapMark(usize, usize, usize),
 }
 
 #[cfg(test)]
@@ -388,6 +395,42 @@ fn paint_text(
                         ));
                         #[cfg(test)]
                         PAINTED.with_borrow_mut(|p| p.push(Painted::Selection(ix)));
+                    }
+                }
+            }
+            // The occurrences over the selection, as Monaco's decorations are over its selections: the selection's text's,
+            // then the word's, as their class names sort. Unfocused, the selection's are at half strength, without a border.
+            if p.occurrences.old_side == old_side {
+                let e = theme::editor();
+                let scale = window.scale_factor();
+                let snap = |v: Pixels| px((v.as_f32() * scale).round() / scale);
+                let border_w = px(scale.floor().max(1.) / scale);
+                let selected = if p.focused {
+                    (e.selection_highlight, e.selection_highlight_border)
+                } else {
+                    (Hsla { a: e.selection_highlight.a * 0.5, ..e.selection_highlight }, None)
+                };
+                let lists = [
+                    (&p.occurrences.selected, selected, false),
+                    (&p.occurrences.words, (e.word_highlight, e.word_highlight_border), true),
+                ];
+                for (list, (colour, border), _word) in lists {
+                    for &(_, a, b) in super::occurrences::on_line(list, n) {
+                        let (a, b) = (a.max(from), b.min(to));
+                        if b <= a {
+                            continue;
+                        }
+                        let at = Bounds::from_corners(
+                            point(snap(start + xs(a)), snap(y)),
+                            point(snap(start + xe(b)), snap(y + px(crate::metrics::line_h()))),
+                        );
+                        let q = fill(at, colour);
+                        window.paint_quad(match border {
+                            Some(c) => q.border_widths(border_w).border_color(c),
+                            None => q,
+                        });
+                        #[cfg(test)]
+                        PAINTED.with_borrow_mut(|p| p.push(Painted::Occurrence(ix, a, b, _word)));
                     }
                 }
             }
@@ -733,7 +776,12 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
     let hover_row = diff
         .hover
         .and_then(|(r, _)| matches!(diff.rows.get(r).map(|x| x.kind), Some(RowKind::Hidden { .. })).then_some(r));
+    super::occurrences::watch(diff, cx);
+    // The word's occurrences in the strip beside Inline's and Hunk's ruler: the new side's editor's own overview ruler.
+    let ruler_rows = (diff.view == ViewKind::Diff && !diff.split()).then(|| diff.occurrences.word_rows(&diff.rows));
     let p = Painter {
+        occurrences: diff.occurrences.marks(),
+        focused: diff.has_keys.get(),
         found: diff.found.clone(),
         found_at: diff.found_at,
         data: data.clone(),
@@ -854,6 +902,13 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                             }
                         }
                     });
+                    if let Some(rows) = ruler_rows.clone() {
+                        let strip = Bounds::new(
+                            point(bounds.right() - px(SCROLLBAR_W), bounds.origin.y),
+                            size(px(SCROLLBAR_W), bounds.size.height),
+                        );
+                        super::occurrences::paint_ruler_marks(rows, &p.layout, strip, window);
+                    }
                     let pane = if p.split { bounds.size.width.as_f32() / 2. } else { bounds.size.width.as_f32() };
                     let content = content_width(&p.data);
                     let max_h = (content - (pane - gutter)).max(0.);

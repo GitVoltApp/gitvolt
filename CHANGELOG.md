@@ -5,6 +5,12 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Added
+
+- **The word under the caret and its other occurrences are highlighted** in the native app's diffs, File View and
+  editor, as the web UI's editor does: whole words, case-sensitive, with marks in the minimap and the scrollbar beside
+  the text. Selected text on one line highlights its other occurrences too.
+
 ### Changed
 
 - **Find in a split diff searches one side at a time,** as the web UI's: the new side, or the old one once you click

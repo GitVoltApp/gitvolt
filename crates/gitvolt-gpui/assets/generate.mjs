@@ -93,8 +93,8 @@ writeFileSync(new URL('../src/testdata/themes-golden.json', out), JSON.stringify
 
 // What Monaco draws with when a theme doesn't say: its registry's defaults by kind (`vs`, `vs-dark`).
 const MONACO = {
-  dark: { foreground: '#bbbbbb', lineNumber: '#858585', lineNumberActive: '#c6c6c6', indentGuide: '#e3e4e229', cursor: '#aeafad', findMatch: '#515c6a', findMatchHighlight: '#ea5c0055', foldIcon: '#c5c5c5', lineHighlightBorder: '#282828' },
-  light: { foreground: '#333333', lineNumber: '#237893', lineNumberActive: '#0b216f', indentGuide: '#33333333', cursor: '#000000', findMatch: '#a8ac94', findMatchHighlight: '#ea5c0055', foldIcon: '#424242', lineHighlightBorder: '#eeeeee' },
+  dark: { foreground: '#bbbbbb', lineNumber: '#858585', lineNumberActive: '#c6c6c6', indentGuide: '#e3e4e229', cursor: '#aeafad', findMatch: '#515c6a', findMatchHighlight: '#ea5c0055', foldIcon: '#c5c5c5', lineHighlightBorder: '#282828', wordHighlight: '#575757b8', rulerWordHighlight: '#a0a0a0cc' },
+  light: { foreground: '#333333', lineNumber: '#237893', lineNumberActive: '#0b216f', indentGuide: '#33333333', cursor: '#000000', findMatch: '#a8ac94', findMatchHighlight: '#ea5c0055', foldIcon: '#424242', lineHighlightBorder: '#eeeeee', wordHighlight: '#57575740', rulerWordHighlight: '#a0a0a0cc' },
 };
 const EDITOR_THEMES = [...new Set(THEME_IDS.map((id) => THEMES[id].editorTheme))];
 const themeFile = (name) => (name === 'darcula' ? darcula : JSON.parse(read(`node_modules/tm-themes/themes/${name}.json`)));
@@ -120,6 +120,14 @@ for (const name of EDITOR_THEMES) {
     foldIcon: c['editorGutter.foldingControlForeground'] ?? c['icon.foreground'] ?? m.foldIcon,
     lineHighlight: c['editor.lineHighlightBackground'] ?? null,
     lineHighlightBorder: c['editor.lineHighlightBorder'] ?? (c['editor.lineHighlightBackground'] ? null : m.lineHighlightBorder),
+    // The occurrences of the word under the caret (the textual provider's `wordHighlightText`) and of the selection.
+    // A theme without a selection highlight gets Monaco's, worked out from the app's selection (`theme.rs`).
+    wordHighlight: c['editor.wordHighlightTextBackground'] ?? c['editor.wordHighlightBackground'] ?? m.wordHighlight,
+    wordHighlightBorder: c['editor.wordHighlightTextBorder'] ?? c['editor.wordHighlightBorder'] ?? null,
+    selectionHighlight: c['editor.selectionHighlightBackground'] ?? null,
+    selectionHighlightBorder: c['editor.selectionHighlightBorder'] ?? null,
+    minimapOccurrence: c['minimap.selectionOccurrenceHighlight'] ?? null,
+    rulerWordHighlight: c['editorOverviewRuler.wordHighlightTextForeground'] ?? c['editorOverviewRuler.selectionHighlightForeground'] ?? m.rulerWordHighlight,
   };
   writeFileSync(new URL(`editor-themes/${name}.json`, out), JSON.stringify({ name, kind, foreground: fg, editor, tokenColors: settings.filter((s) => s.settings?.foreground || s.settings?.fontStyle !== undefined) }));
 }

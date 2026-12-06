@@ -25,6 +25,15 @@ pub(crate) struct EditorColors {
     pub(crate) fold_icon: crate::theme::Col,
     pub(crate) line_highlight: Option<crate::theme::Col>,
     pub(crate) line_highlight_border: Option<crate::theme::Col>,
+    /// The word under the caret's occurrences, and their border.
+    pub(crate) word_highlight: crate::theme::Col,
+    pub(crate) word_highlight_border: Option<crate::theme::Col>,
+    /// The selection's occurrences: the theme's own, else Monaco's from the selection (`theme::Palette::of`).
+    pub(crate) selection_highlight: Option<crate::theme::Col>,
+    pub(crate) selection_highlight_border: Option<crate::theme::Col>,
+    /// The occurrences' marks in the minimap (else the selection highlight's colour) and the overview ruler.
+    pub(crate) minimap_occurrence: Option<crate::theme::Col>,
+    pub(crate) ruler_word_highlight: crate::theme::Col,
 }
 
 struct ThemeRule {
@@ -61,6 +70,12 @@ impl Theme {
             fold_icon: col("foldIcon")?,
             line_highlight: col("lineHighlight"),
             line_highlight_border: col("lineHighlightBorder"),
+            word_highlight: col("wordHighlight")?,
+            word_highlight_border: col("wordHighlightBorder"),
+            selection_highlight: col("selectionHighlight"),
+            selection_highlight_border: col("selectionHighlightBorder"),
+            minimap_occurrence: col("minimapOccurrence"),
+            ruler_word_highlight: col("rulerWordHighlight")?,
         };
         let mut rules = Vec::new();
         let mut default = (parse_color(v["foreground"].as_str()?)?, 0u8);

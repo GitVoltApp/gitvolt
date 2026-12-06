@@ -166,6 +166,7 @@ pub(super) fn minimap(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -
     let hover = diff.minimap_hover || held;
     let (data, hl, rows, layout, scroll) =
         (diff.data.clone(), diff.highlight.clone(), diff.rows.clone(), diff.layout.clone(), diff.scroll);
+    let occurrences = diff.occurrences.marks();
     let cell = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let paint_cell = cell.clone();
     let view = cx.weak_entity();
@@ -233,6 +234,34 @@ pub(super) fn minimap(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -
                             }
                         }
                     }
+                    // The word's occurrences over the text, where they are in their lines (`MinimapPosition.Inline`).
+                    if occurrences.words.is_empty() {
+                        return;
+                    }
+                    let colour = theme::editor().minimap_occurrence;
+                    let scale = window.scale_factor();
+                    let snap = |v: f32| px((v * scale).round() / scale);
+                    for (i, r) in rows.iter().skip(first).take(shown).enumerate() {
+                        let Some(n) = (if occurrences.old_side { r.old } else { r.new }) else { continue };
+                        for &(_, from, to) in super::occurrences::on_line(&occurrences.words, n) {
+                            let (from, to) = (from.min(width as usize), to.min(width as usize));
+                            if to <= from {
+                                continue;
+                            }
+                            let (x, y) =
+                                (b.origin.x.as_f32() + from as f32, b.origin.y.as_f32() + i as f32 * MINIMAP_LINE);
+                            window.paint_quad(fill(
+                                Bounds::from_corners(
+                                    point(snap(x), snap(y)),
+                                    point(snap(x + (to - from) as f32), snap(y + MINIMAP_LINE)),
+                                ),
+                                colour,
+                            ));
+                            #[cfg(test)]
+                            super::paint::PAINTED
+                                .with_borrow_mut(|p| p.push(super::paint::Painted::MinimapMark(first + i, from, to)));
+                        }
+                    }
                 });
                 // Monaco's `showSlider: mouseover`.
                 if hover {
@@ -252,6 +281,7 @@ pub(super) fn minimap(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -
 /// File View's scrollbar: a thumb, with no track.
 pub(super) fn scrollbar(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
     let (layout, scroll) = (diff.layout.clone(), diff.scroll);
+    let marks = diff.occurrences.word_rows(&diff.rows);
     let held = diff.slider_held(false);
     let cell = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let paint_cell = cell.clone();
@@ -263,6 +293,8 @@ pub(super) fn scrollbar(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl Int
             move |b, _, window, _| {
                 paint_cell.set(b);
                 strip_drag(view.clone(), window);
+                // The scrollbar's the editor's overview ruler, under its thumb.
+                super::occurrences::paint_ruler_marks(marks.clone(), &layout, b, window);
                 let Some(s) = slider_of(layout.height, layout.total().max(1.), scroll, b.size.height.as_f32()) else {
                     return;
                 };
