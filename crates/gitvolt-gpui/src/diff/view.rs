@@ -591,12 +591,15 @@ pub(crate) fn diff_panel(
     let open_in = crate::open_in::open_in_button(tab, last_opener, cx);
     let media_open_in = if diff.media.is_some() { crate::open_in::open_in_button(tab, last_opener, cx) } else { None };
     let find = tab.find.open.then(|| {
-        crate::find::editor_find(
-            &tab.find,
-            if diff.view == ViewKind::File { minimap_width(width) } else { RULER_W },
-            window,
-            cx,
-        )
+        // Over the side it searches, as Monaco's widget is over its editor: Split's old side ends mid-body.
+        let right = match diff.view {
+            ViewKind::File => minimap_width(width),
+            _ if diff.find_old_side() => (RULER_W + (width - RULER_W) / 2.)
+                .min(width - crate::find::EDITOR_BOX_W - crate::find::EDITOR_BOX_GAP)
+                .max(RULER_W),
+            _ => RULER_W,
+        };
+        crate::find::editor_find(&tab.find, right, window, cx)
     });
     Some(
         div()

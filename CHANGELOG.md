@@ -5,6 +5,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Changed
+
+- **Find in a split diff searches one side at a time,** as the web UI's: the new side, or the old one once you click
+  into it. Its count, its matches and Enter's steps are that side's, and the box sits over it.
+
 ### Fixed
 
 - **A Markdown table keeps all its borders at any scroll position.** At a display scale like 120 % a line could fall

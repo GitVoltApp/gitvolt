@@ -280,6 +280,7 @@ pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut
         window.prevent_default();
         window.focus(&this.focus.clone(), cx);
     }
+    this.find_follow_side(cx);
     cx.notify();
 }
 
@@ -301,6 +302,7 @@ pub(super) fn on_text_menu(this: &mut GitVolt, e: &MouseDownEvent, window: &mut 
             diff.want_col = None;
         }
     }
+    this.find_follow_side(cx);
     open_text_menu(this, at, old_side, e.position, window, cx);
 }
 

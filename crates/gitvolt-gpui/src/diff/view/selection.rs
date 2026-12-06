@@ -7,6 +7,12 @@ use super::state::DiffState;
 use crate::diff::model::{Mode, RowKind};
 
 impl DiffState {
+    /// The side Split's find searches: the one the caret's in, the new one before a press, as Monaco's find widget is
+    /// the focused editor's. Elsewhere there's one text.
+    pub(crate) fn find_old_side(&self) -> bool {
+        self.split() && self.selection.is_some_and(|s| s.old_side)
+    }
+
     /// Find's matches in what's shown, in row order.
     pub(crate) fn find_text(&self, query: &str, flags: crate::find::FindFlags) -> Vec<crate::find::TextMatch> {
         let Some(data) = self.data.as_ref() else { return Vec::new() };
@@ -15,16 +21,13 @@ impl DiffState {
         }
         let matcher = crate::find::Matcher::new(query, flags);
         let within = self.selection.filter(|_| flags.selection).map(|s| s.range());
-        let split = self.split();
+        let (split, old_side) = (self.split(), self.find_old_side());
         let mut out = Vec::new();
         for (row, r) in self.rows.iter().enumerate() {
-            let sides: &[bool] = if split { &[true, false] } else { &[false] };
-            for &old_side in sides {
-                if let Some(line) = row_line(data, r, split, old_side) {
-                    for (from, to) in matcher.in_line(&line.text) {
-                        if within.is_none_or(|(a, b)| row >= a.row && row <= b.row) {
-                            out.push(crate::find::TextMatch { row, old_side, from, to });
-                        }
+            if let Some(line) = row_line(data, r, split, old_side) {
+                for (from, to) in matcher.in_line(&line.text) {
+                    if within.is_none_or(|(a, b)| row >= a.row && row <= b.row) {
+                        out.push(crate::find::TextMatch { row, old_side, from, to });
                     }
                 }
             }

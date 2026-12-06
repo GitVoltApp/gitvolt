@@ -544,3 +544,57 @@ fn a_read_only_sides_keys_are_monacos_on_each_platform() {
         assert_eq!(key(k, true), mac, "{k} on macOS");
     }
 }
+
+const KITES_OLD: &str = "a\nb\nc\nd\ne\nf\ng\nkite kite\nend\n";
+const KITES_NEW: &str = "a\nb\nc\nd\ne\nf\ng\nkite\nend\n";
+
+impl Fx {
+    fn find(&mut self, q: &str) {
+        self.window
+            .update(&mut self.cx, |v, window, cx| {
+                v.open_find(window, cx);
+                v.set_find_text(q, cx);
+            })
+            .unwrap();
+        self.cx.run_until_parked();
+    }
+
+    fn step_find(&mut self) {
+        self.window.update(&mut self.cx, |v, _, cx| v.step_find(1, cx)).unwrap();
+    }
+
+    /// Find's matches, how many are on the old side, and the current one.
+    fn found(&mut self) -> (usize, usize, Option<usize>) {
+        self.window
+            .read_with(&self.cx, |v, _| {
+                let f = &v.tabs[0].find;
+                (f.text_matches.len(), f.text_matches.iter().filter(|m| m.old_side).count(), f.text_index)
+            })
+            .unwrap()
+    }
+}
+
+#[gpui::test]
+fn split_find_searches_the_side_with_the_caret(cx: &mut TestAppContext) {
+    let mut f = open(cx, KITES_OLD, KITES_NEW, Mode::Split, false);
+    f.find("kite");
+    assert_eq!(f.found(), (1, 0, Some(0)), "the new side, before a press");
+    f.step_find();
+    assert_eq!(f.found(), (1, 0, Some(0)), "Enter steps through the new side's one match");
+    let kites = f.row(true, 7);
+    f.click(kites, 0, true);
+    assert_eq!(f.found(), (2, 2, Some(0)), "a press on the old side moves the search there");
+    assert_eq!(f.diff(|d| d.found.iter().filter(|m| m.old_side).count()), 2, "and its marks");
+    f.step_find();
+    assert_eq!(f.found(), (2, 2, Some(1)));
+    let kite = f.row(false, 7);
+    f.click(kite, 0, false);
+    assert_eq!(f.found(), (1, 0, Some(0)), "and back");
+}
+
+#[gpui::test]
+fn inline_find_searches_the_one_text(cx: &mut TestAppContext) {
+    let mut f = open(cx, KITES_OLD, KITES_NEW, Mode::Inline, false);
+    f.find("kite");
+    assert_eq!(f.found().0, 3, "the removed line's two and the added line's one");
+}

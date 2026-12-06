@@ -18,6 +18,9 @@ use std::time::Duration;
 const DEBOUNCE: Duration = Duration::from_millis(50);
 const PATH_MIN_CHARS: usize = 2;
 const BOX_W: f32 = 380.;
+/// The box over an open file, and its gap to what's at the text's right.
+pub(crate) const EDITOR_BOX_W: f32 = 419.;
+pub(crate) const EDITOR_BOX_GAP: f32 = 32.;
 
 #[derive(Debug, Clone, PartialEq)]
 struct OlderHit {
@@ -59,6 +62,8 @@ pub(crate) struct FindState {
     /// The open file's matches, and the current one.
     pub(crate) text_matches: Rc<Vec<TextMatch>>,
     pub(crate) text_index: Option<usize>,
+    /// Split's side they're on.
+    pub(crate) text_old: bool,
     flags: FindFlags,
 }
 
@@ -91,6 +96,7 @@ impl FindState {
             typing: false,
             text_matches: Rc::new(Vec::new()),
             text_index: None,
+            text_old: false,
             flags: FindFlags::default(),
         }
     }
@@ -110,6 +116,7 @@ impl FindState {
         self.typing = false;
         self.text_matches = Rc::new(Vec::new());
         self.text_index = None;
+        self.text_old = false;
     }
 
     /// `3 / 12`, `0 / 0`, or nothing without a query.
@@ -389,7 +396,7 @@ impl GitVolt {
     }
 
     /// Next or previous match; in a file, the next mark.
-    fn step_find(&mut self, by: i64, cx: &mut Context<Self>) {
+    pub(crate) fn step_find(&mut self, by: i64, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         if !tab.find.text_matches.is_empty() {
             let n = tab.find.text_matches.len() as i64;
@@ -417,16 +424,33 @@ impl GitVolt {
 
     /// Marks the query in the open file, from the middle of what's on screen.
     fn find_in_file(&mut self, cx: &mut Context<Self>) {
+        self.mark_in_file(true, cx);
+    }
+
+    /// A press on Split's other side while the box is up: the search moves there and counts that side, from the caret,
+    /// and nothing scrolls. Monaco has a widget per side; one box follows the caret instead.
+    pub(crate) fn find_follow_side(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let Some(diff) = tab.diff.as_ref() else { return };
+        if tab.find.open && diff.find_old_side() != tab.find.text_old {
+            self.mark_in_file(false, cx);
+        }
+    }
+
+    /// `reveal`: the first match from the top of what's on screen is current, and centred; else the first from the
+    /// caret's row, where it is.
+    fn mark_in_file(&mut self, reveal: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let Some(diff) = tab.diff.as_mut() else { return };
         let matches = diff.find_text(tab.find.query.trim(), tab.find.flags);
-        let from = diff.layout.row_at(diff.scroll);
+        let from = if reveal { diff.layout.row_at(diff.scroll) } else { diff.cursor };
         let index = matches.iter().position(|m| m.row >= from).or(if matches.is_empty() { None } else { Some(0) });
-        if let Some(m) = index.map(|i| matches[i]) {
+        if let Some(m) = index.map(|i| matches[i]).filter(|_| reveal) {
             diff.center_on(m.row);
             diff.cursor = m.row;
         }
         tab.find.text_index = index;
+        tab.find.text_old = diff.find_old_side();
         let matches = Rc::new(matches);
         diff.found = matches.clone();
         diff.found_at = index;
@@ -640,8 +664,8 @@ pub(crate) fn editor_find(find: &FindState, right: f32, window: &Window, cx: &mu
         .id("find-box")
         .absolute()
         .top(px(74.))
-        .right(px(32. + right))
-        .w(px(419.))
+        .right(px(EDITOR_BOX_GAP + right))
+        .w(px(EDITOR_BOX_W))
         .h(px(33.))
         .occlude()
         .flex()
