@@ -20,6 +20,7 @@ pub(crate) struct CommentableFile {
     path: String,
     old_path: String,
     too_large: bool,
+    unsent: bool,
     lines: Vec<ReviewLine>,
     old: HashMap<u32, ReviewLine>,
     new: HashMap<u32, ReviewLine>,
@@ -30,6 +31,7 @@ fn commentable_index(file: &ReviewFile) -> CommentableFile {
         path: file.path.clone(),
         old_path: file.old_path.clone(),
         too_large: file.too_large,
+        unsent: file.unsent,
         lines: file.lines.clone(),
         old: HashMap::new(),
         new: HashMap::new(),
@@ -491,7 +493,8 @@ impl GitVolt {
                 cur.error = diff_error;
                 cur.loaded = true;
                 if let Some(d) = diff {
-                    t.forge.review_refs = asked;
+                    // A file whose lines couldn't be worked out here is read again next time (a fetch may bring its commits).
+                    t.forge.review_refs = asked.filter(|_| !d.files.iter().any(|f| f.unsent));
                     cur.files = d.files.iter().map(|f| (f.path.clone(), commentable_index(f))).collect();
                     cur.diff_head = Some(d.refs.head_sha.clone());
                     cur.refs = Some(d.refs);
@@ -789,7 +792,13 @@ mod tests {
     use std::prelude::v1::test;
 
     fn file(lines: Vec<ReviewLine>) -> CommentableFile {
-        commentable_index(&ReviewFile { path: "a.rs".into(), old_path: "a.rs".into(), lines, too_large: false })
+        commentable_index(&ReviewFile {
+            path: "a.rs".into(),
+            old_path: "a.rs".into(),
+            lines,
+            too_large: false,
+            unsent: false,
+        })
     }
 
     fn l(kind: LineKind, old_line: u32, new_line: u32) -> ReviewLine {

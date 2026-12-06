@@ -15,9 +15,10 @@ import type { OpenBox } from './store';
 /** Off, or on: `stale` when the session's diff refs aren't the Compare's head (its lines aren't the
  * forge's: no gutter, no cards); `updating` with it when the MR's head is the Compare's and the
  * refs are behind (the forge hasn't caught up with a push yet: wait), else the MR moved on
- * (Compare again); `file`: the lines that take a comment, null until the MR's diff is read or
- * when the forge sent none (`tooLarge`). */
-export type ReviewModeOf = { on: false } | { on: true; stale: boolean; updating?: boolean; tooLarge: boolean; file: CommentableFile | null };
+ * (Compare again); `file`: the lines that take a comment, null until the MR's diff is read, when
+ * the forge has none (`tooLarge`), or when it sent none and the repository's own couldn't be worked
+ * out (`unsent`). */
+export type ReviewModeOf = { on: false } | { on: true; stale: boolean; updating?: boolean; tooLarge: boolean; unsent?: true; file: CommentableFile | null };
 const OFF: ReviewModeOf = { on: false };
 
 /** On when the open diff is the session's Compare (the same base and head commits, that way
@@ -29,7 +30,7 @@ export function reviewModeOf(s: ReviewSession | null, sel: Selection | null | un
   const read = s.diffHead !== null && s.diffHead === s.compare.to;
   const file = read ? s.files[target.path] : undefined;
   if (read && !file) return OFF;
-  return { on: true, stale: false, tooLarge: !!file?.tooLarge, file: file && !file.tooLarge ? file : null };
+  return { on: true, stale: false, tooLarge: !!file?.tooLarge, ...(file?.unsent && { unsent: true }), file: file && !file.tooLarge && !file.unsent ? file : null };
 }
 
 export type ReviewEntry =

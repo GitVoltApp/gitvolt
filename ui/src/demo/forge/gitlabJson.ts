@@ -528,14 +528,15 @@ export function diffRefs(v: Json): DiffRefs | null {
   return baseSha === null || startSha === null || headSha === null ? null : { baseSha, startSha, headSha };
 }
 
-/** `review_files`: the MR's `/diffs`, each file with its commentable lines. `too_large` / `collapsed`: no diff came, so no line takes a comment here. */
+/** `review_files`: the MR's `/diffs`, each file with its commentable lines. `too_large`: no diff, and no line takes a comment; `collapsed`: none sent, though it takes them (`unsent`: the core works its lines out from the repository). */
 export function reviewFiles(diffs: Json[]): ReviewFile[] {
   const out: ReviewFile[] = [];
   for (const d of diffs) {
     const path = text(d.new_path) ?? text(d.old_path);
     if (path === null) continue;
-    const tooLarge = d.too_large === true || d.collapsed === true;
-    out.push({ path, oldPath: text(d.old_path) ?? path, lines: tooLarge ? [] : commentableLines(str(d.diff) ?? ''), tooLarge });
+    const tooLarge = d.too_large === true;
+    const unsent = !tooLarge && d.collapsed === true;
+    out.push({ path, oldPath: text(d.old_path) ?? path, lines: tooLarge || unsent ? [] : commentableLines(str(d.diff) ?? ''), tooLarge, unsent });
   }
   return out;
 }

@@ -728,8 +728,15 @@ fn the_pending_review_and_its_comments_read_from_rest_and_graphql() {
     let files = json::review_files(&[
         json!({"filename": "a.md", "patch": "@@ -1 +1,2 @@\n a\n+b", "changes": 1}),
         json!({"filename": "big.json", "previous_filename": "old.json", "changes": 9000}),
+        json!({"filename": "logo.png", "changes": 0}),
     ]);
-    assert_eq!((files[0].lines.len(), files[1].too_large, files[1].old_path.as_str()), (2, true, "old.json"));
+    assert_eq!((files[0].lines.len(), files[0].unsent), (2, false));
+    // No patch: GitHub still takes comments on it, so the core works its lines out.
+    assert_eq!(
+        (files[1].lines.len(), files[1].unsent, files[1].too_large, files[1].old_path.as_str()),
+        (0, true, false, "old.json")
+    );
+    assert_eq!((files[2].unsent, files[2].too_large), (false, false), "a binary file: nothing to work out");
 }
 
 #[test]

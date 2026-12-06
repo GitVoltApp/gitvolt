@@ -24,7 +24,7 @@ const NEXT = 'n'.repeat(40);
 const COMPARE = { from: BASE, to: HEAD };
 const LINE = { kind: 'added' as const, oldLine: 2, newLine: 2 };
 const refs = (head = HEAD) => ({ baseSha: BASE, startSha: BASE, headSha: head });
-const diff = (head = HEAD) => ({ refs: refs(head), files: [{ path: 'README.md', oldPath: 'README.md', tooLarge: false, lines: [{ kind: 'context' as const, oldLine: 1, newLine: 1 }, LINE] }] });
+const diff = (head = HEAD) => ({ refs: refs(head), files: [{ path: 'README.md', oldPath: 'README.md', tooLarge: false, unsent: false, lines: [{ kind: 'context' as const, oldLine: 1, newLine: 1 }, LINE] }] });
 const draft = (id: string, body: string) => ({ id, body, replyTo: null, position: { path: 'README.md', oldPath: null, line: 2, oldLine: null, snippet: null, startLine: null, startOldLine: null, headSha: HEAD } });
 const pending = (list: ReturnType<typeof draft>[], head = HEAD) => ({ refs: refs(head), drafts: list, pendingReview: null, canDraft: true });
 const anchor = { path: 'README.md', oldPath: 'README.md', start: null, end: LINE };
@@ -55,6 +55,18 @@ describe('the review session', () => {
     const after = forgeOf('t').review!;
     expect(api.forgeReviewDiff).toHaveBeenCalledTimes(2);
     expect([after.refs?.headSha, after.diffHead, after.drafts[0]?.position?.headSha]).toEqual([NEXT, NEXT, HEAD]);
+  });
+
+  it("reads the diff again while a file's lines couldn't be worked out here (a fetch may bring its commits)", async () => {
+    const unsent = { path: 'big.json', oldPath: 'big.json', tooLarge: false, unsent: true, lines: [] };
+    api.forgeReviewDiff.mockResolvedValue({ ...diff(), files: [...diff().files, unsent] });
+    await startReview('t', 'gitlab', 12, COMPARE);
+    expect(forgeOf('t').review!.files['big.json']?.unsent).toBe(true);
+    api.forgeReviewDiff.mockResolvedValue({ ...diff(), files: [...diff().files, { ...unsent, unsent: false, lines: [LINE] }] });
+    await refreshReview('t');
+    expect(forgeOf('t').review!.files['big.json']?.new[2]).toEqual(LINE);
+    await refreshReview('t');
+    expect(api.forgeReviewDiff).toHaveBeenCalledTimes(2);
   });
 
   it('reads the diff again when any of its refs moves: the target branch changed under the same head', async () => {

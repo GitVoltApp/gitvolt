@@ -2,8 +2,8 @@
 
 use super::view::{comment_box, draft_card, thread_card};
 use super::{
-    Entry, FIRST_H, Mode, NO_DRAFTS, NOT_COMMENTABLE, OpenBox, TOO_LARGE, ZoneSlot, box_key, compare_stale, entries,
-    review_mode,
+    Entry, FIRST_H, Mode, NO_DRAFTS, NOT_COMMENTABLE, OpenBox, TOO_LARGE, UNSENT, ZoneSlot, box_key, compare_stale,
+    entries, review_mode,
 };
 use crate::app::{GitVolt, core_repo};
 use crate::diff::model::RowKind;
@@ -326,7 +326,7 @@ impl GitVolt {
             .and_then(|s| t.forge.details.get(&s.number).map(|d| &d.mr).or_else(|| t.forge.known_mr(s.number)))
             .and_then(|m| m.head_sha.as_deref());
         let mode = review_mode(session, compare, &path, diff.view == ViewKind::Diff, head);
-        let Mode::On { stale, updating, too_large, file } = mode else {
+        let Mode::On { stale, updating, too_large, unsent, file } = mode else {
             if !diff.zones.is_empty() || diff.review.is_some() {
                 let Some(d) = self.tabs.get_mut(self.active).and_then(|t| t.diff.as_mut()) else { return };
                 d.zones.clear();
@@ -383,10 +383,14 @@ impl GitVolt {
             new: file.as_ref().map_or(Default::default(), |f| f.new.keys().copied().collect()),
             icons,
             icon_starts,
-            banner: blocked.clone().or(too_large.then(|| TOO_LARGE.to_string())).or_else(|| {
-                let reason = s.error.as_deref().filter(|_| file.is_none())?;
-                Some(format!("Couldn't read {}'s changes: {reason}", mr_ref(kind, number)))
-            }),
+            banner: blocked
+                .clone()
+                .or(too_large.then(|| TOO_LARGE.to_string()))
+                .or(unsent.then(|| UNSENT.to_string()))
+                .or_else(|| {
+                    let reason = s.error.as_deref().filter(|_| file.is_none())?;
+                    Some(format!("Couldn't read {}'s changes: {reason}", mr_ref(kind, number)))
+                }),
             compare_again: stale && !updating,
             tab,
         };

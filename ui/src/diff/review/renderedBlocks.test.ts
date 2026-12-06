@@ -65,7 +65,7 @@ describe('a block\'s "+"', () => {
   const add = (o: number, n: number): ReviewLine => ({ kind: 'added', oldLine: o, newLine: n });
   const del = (o: number, n: number): ReviewLine => ({ kind: 'removed', oldLine: o, newLine: n });
   // README.md: Readme / +Second line, and further down a removed line.
-  const FILE = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, lines: [ctx(1, 1), add(2, 2), ctx(9, 10), del(10, 11)] });
+  const FILE = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, unsent: false, lines: [ctx(1, 1), add(2, 2), ctx(9, 10), del(10, 11)] });
   const el = (attrs: Record<string, string>) => { const e = document.createElement('p'); Object.assign(e.dataset, attrs); return e; };
 
   it("covers the block's new lines, clipped to the ones the forge takes", () => {
@@ -84,7 +84,7 @@ describe('a block\'s "+"', () => {
     // Ending on the removed line: the old side, old numbers throughout.
     expect(blockTarget(FILE, el({ srcId: '8', srcOld: '9-10' }))).toMatchObject({ key: '8:old', side: 'old', from: 9, to: 10, label: 'Comment on lines 9–10' });
     // Starting on removed lines: the new side's numbers start at its first line there.
-    const gone = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, lines: [ctx(4, 1), del(5, 2), del(6, 2), ctx(7, 2)] });
+    const gone = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, unsent: false, lines: [ctx(4, 1), del(5, 2), del(6, 2), ctx(7, 2)] });
     expect(blockTarget(gone, el({ srcId: '9', srcOld: '5-7' }))).toMatchObject({ side: 'new', from: 2, to: 2, label: 'Comment on line 2', anchor: { start: del(5, 2), end: ctx(7, 2) } });
   });
 

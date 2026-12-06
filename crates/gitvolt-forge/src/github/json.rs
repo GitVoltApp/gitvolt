@@ -611,19 +611,20 @@ pub fn diff_refs(pr: &Value) -> Option<DiffRefs> {
     Some(DiffRefs { start_sha: base.clone(), base_sha: base, head_sha: text(&pr["head"]["sha"])? })
 }
 
-/// `/pulls/{n}/files`, each with its commentable lines; a changed file without a `patch`
-/// (a large one) takes no comment here.
+/// `/pulls/{n}/files`, each with its commentable lines. A changed file without a `patch` (a large
+/// one) is `unsent`: GitHub still takes comments on the diff it works out for it (its "Load diff"),
+/// so the core works its lines out from the repository.
 pub fn review_files(files: &[Value]) -> Vec<ReviewFile> {
     files
         .iter()
         .filter_map(|f| {
             let path = text(&f["filename"])?;
             let patch = f["patch"].as_str();
-            let too_large = patch.is_none() && f["changes"].as_u64().unwrap_or(0) > 0;
             Some(ReviewFile {
                 old_path: text(&f["previous_filename"]).unwrap_or_else(|| path.clone()),
                 lines: patch.map(commentable_lines).unwrap_or_default(),
-                too_large,
+                too_large: false,
+                unsent: patch.is_none() && f["changes"].as_u64().unwrap_or(0) > 0,
                 path,
             })
         })

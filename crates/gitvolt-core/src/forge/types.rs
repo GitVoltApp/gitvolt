@@ -740,8 +740,6 @@ pub struct NewReviewComment {
 }
 
 /// One file of the MR's diff as the forge has it, with the lines that take a comment.
-/// `too_large`: the forge sent no diff for it (GitHub's large files, GitLab's `too_large` or
-/// `collapsed`), so none of its lines does here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -749,7 +747,14 @@ pub struct ReviewFile {
     pub path: String,
     pub old_path: String,
     pub lines: Vec<ReviewLine>,
+    /// The forge has no diff for it, so none of its lines takes a comment: GitLab's `too_large`
+    /// (past its hard limit, "cannot be retrieved"), a GitHub file past the 20,000 lines or 500 KB
+    /// of diff it loads, or one whose diff is binary.
     pub too_large: bool,
+    /// The forge sent no diff for it, though it takes comments on the one it works out (GitHub's
+    /// large files, GitLab's `collapsed`): the core works its `lines` out from the repository's own
+    /// diff of the refs (`review::work_out_unsent`). Still set when it couldn't (a commit isn't here).
+    pub unsent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

@@ -265,10 +265,13 @@ describe('gitlab::json', () => {
     expect(j.diffRefs({ diff_refs: null })).toBeNull();
     const files = j.reviewFiles([
       { old_path: 'old.md', new_path: 'README.md', diff: '@@ -1 +1,2 @@\n Readme\n+Second line\n' },
-      { old_path: 'big.bin', new_path: 'big.bin', diff: '', too_large: true },
+      { old_path: 'big.bin', new_path: 'big.bin', diff: '', too_large: true, collapsed: true },
+      { old_path: 'big.rs', new_path: 'big.rs', diff: '', too_large: false, collapsed: true },
     ]);
     expect([files[0].path, files[0].oldPath, files[0].lines.length, files[0].tooLarge]).toEqual(['README.md', 'old.md', 2, false]);
-    expect([files[1].lines.length, files[1].tooLarge]).toEqual([0, true]);
+    expect([files[1].lines.length, files[1].tooLarge, files[1].unsent]).toEqual([0, true, false]);
+    // Collapsed: "can be fetched on request", and commented on: the core works its lines out.
+    expect([files[2].lines.length, files[2].tooLarge, files[2].unsent]).toEqual([0, false, true]);
     const d = j.draft({ id: 5, note: 'Both?', discussion_id: null, position: { new_path: 'README.md', old_path: 'README.md', new_line: 2, old_line: null, head_sha: 'h', line_range: null } })!;
     expect([d.id, d.body, d.position!.line, d.position!.headSha]).toEqual(['5', 'Both?', 2, 'h']);
     expect(j.draft({ id: 6, note: 'General', position: null })!.position).toBeNull();

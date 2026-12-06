@@ -280,3 +280,174 @@ async fn github_drafts_make_one_pending_review_that_submits_with_its_event() {
     assert!(pr.review_comments.iter().any(|c| c.body == "Hubot's draft"), "someone else's pending review stays");
     assert!(!serde_json::to_string(&h.forge.requests()).unwrap().contains(GITHUB_TOKEN));
 }
+
+// --- files the forge sent no diff for ---
+/// Base and head commits on `r`: the head changes `big.json` in two places, renames `notes.txt`
+/// to `notes.md` with a change, and changes the binary `logo.bin`.
+fn large_files(r: &TestRepo) -> (String, String) {
+    let big = |changed: bool| -> String {
+        (1..=40)
+            .map(
+                |n| if changed && (n == 2 || n == 30) { format!("line {n}, changed\n") } else { format!("line {n}\n") },
+            )
+            .collect()
+    };
+    let commit = |msg: &str, paths: &[&str]| {
+        r.git(&[&["add", "--"], paths].concat());
+        r.git(&["commit", "-q", "-m", msg]);
+        r.git(&["rev-parse", "HEAD"])
+    };
+    r.write("big.json", &big(false));
+    r.write("notes.txt", "one\ntwo\nthree\nfour\nfive\nsix\n");
+    r.write_bytes("logo.bin", &[0, 1, 2, 0, 3]);
+    let base = commit("Base", &["big.json", "notes.txt", "logo.bin"]);
+    r.write("big.json", &big(true));
+    r.git(&["mv", "notes.txt", "notes.md"]);
+    r.write("notes.md", "one\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+    r.write_bytes("logo.bin", &[0, 1, 2, 0, 4]);
+    (base, commit("Head", &["big.json", "notes.md", "logo.bin"]))
+}
+
+/// What the forge works out for `paths` between `base` and `head`: the diff from its first `@@`.
+fn forge_diff(r: &TestRepo, base: &str, head: &str, paths: &[&str]) -> String {
+    let mut args = vec!["diff", "-M", base, head, "--"];
+    args.extend(paths);
+    let d = r.git(&args);
+    d.find("\n@@").map(|i| format!("{}\n", &d[i + 1..])).unwrap_or_default()
+}
+
+fn lines_of(diff: &str) -> Value {
+    serde_json::to_value(gitvolt_core::forge::review::commentable_lines(diff)).unwrap()
+}
+
+fn file<'a>(diff: &'a Value, path: &str) -> &'a Value {
+    diff["files"].as_array().unwrap().iter().find(|f| f["path"] == path).unwrap()
+}
+
+fn anchor(path: &str, old_path: &str, end: &Value) -> Value {
+    json!({"path": path, "oldPath": old_path, "start": null, "end": end})
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pr_file_without_a_patch_takes_comments_on_the_lines_worked_out_here() {
+    let h = Harness::for_tests().await;
+    let (id, r) = open_on(&h, GITHUB_HOST, "github", GITHUB_TOKEN, "https://github.com/octo-org/widget.git").await;
+    let (base, head) = large_files(&r);
+    let (big, notes) =
+        (forge_diff(&r, &base, &head, &["big.json"]), forge_diff(&r, &base, &head, &["notes.txt", "notes.md"]));
+    let mut seed = h.forge.current_seed();
+    let pr = seed.github.pulls.iter_mut().find(|p| p.number == 3).unwrap();
+    (pr.base_sha, pr.head_sha) = (base.clone(), head.clone());
+    let withheld = |name: &str, previous: Option<&str>, patch: &str| github_pulls::FakePrFile {
+        filename: name.into(),
+        previous_filename: previous.map(str::to_string),
+        patch: Some(patch.into()),
+        withheld: true,
+    };
+    pr.files = vec![
+        withheld("big.json", None, &big),
+        withheld("notes.md", Some("notes.txt"), &notes),
+        withheld("logo.bin", None, ""),
+    ];
+    h.forge.seed(seed);
+
+    let diff = on(&h, "forgeReviewDiff", id, 3, json!({})).await.unwrap();
+    // The lines GitHub's own diff has, both hunks of it, and a rename's as GitHub paired it.
+    let lines = file(&diff, "big.json")["lines"].clone();
+    assert_eq!(lines, lines_of(&big));
+    assert_eq!(lines.as_array().unwrap().iter().filter(|l| l["kind"] == "removed").count(), 2, "{lines}");
+    assert_eq!(file(&diff, "notes.md")["lines"], lines_of(&notes));
+    assert_eq!(
+        (file(&diff, "big.json")["unsent"].clone(), file(&diff, "big.json")["tooLarge"].clone()),
+        (json!(false), json!(false))
+    );
+    // A binary one has no line to comment: the note stays.
+    assert_eq!(
+        (file(&diff, "logo.bin")["tooLarge"].clone(), file(&diff, "logo.bin")["lines"].clone()),
+        (json!(true), json!([]))
+    );
+
+    // A removed line of the second hunk goes in on its old side.
+    let removed = lines.as_array().unwrap().iter().rfind(|l| l["kind"] == "removed").unwrap().clone();
+    let refs = diff["refs"].clone();
+    let c =
+        json!({"comment": {"anchor": anchor("big.json", "big.json", &removed), "body": "Why this one?", "refs": refs}});
+    on(&h, "forgeCommentNow", id, 3, c).await.unwrap();
+    let added =
+        file(&diff, "notes.md")["lines"].as_array().unwrap().iter().find(|l| l["kind"] == "added").unwrap().clone();
+    let c = json!({"comment": {"anchor": anchor("notes.md", "notes.txt", &added), "body": "Seven?", "refs": refs}});
+    on(&h, "forgeCommentNow", id, 3, c).await.unwrap();
+    let pr = h.forge.current_seed().github.pulls.into_iter().find(|p| p.number == 3).unwrap();
+    let sent = |body: &str| {
+        pr.review_comments.iter().find(|c| c.body == body).map(|c| (c.path.clone(), c.line, c.side.clone()))
+    };
+    assert_eq!(sent("Why this one?"), Some(("big.json".into(), Some(30), "LEFT".into())));
+    assert_eq!(sent("Seven?"), Some(("notes.md".into(), Some(7), "RIGHT".into())));
+
+    // Its base isn't in the repository: nothing to work the lines out from, and it says so.
+    let mut seed = h.forge.current_seed();
+    seed.github.pulls.iter_mut().find(|p| p.number == 3).unwrap().base_sha = BASE.into();
+    h.forge.seed(seed);
+    call(&h.api, json!({"method": "forgeRefresh", "params": {"repo": id}})).await.unwrap();
+    let diff = on(&h, "forgeReviewDiff", id, 3, json!({})).await.unwrap();
+    assert_eq!(
+        (file(&diff, "big.json")["unsent"].clone(), file(&diff, "big.json")["lines"].clone()),
+        (json!(true), json!([]))
+    );
+    assert!(!serde_json::to_string(&h.forge.requests()).unwrap().contains(GITHUB_TOKEN));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_collapsed_gitlab_file_takes_comments_and_a_too_large_one_keeps_its_note() {
+    let h = Harness::for_tests().await;
+    gitlab_seed(&h, "18.9.1-ee", false);
+    let (id, r) =
+        open_on(&h, GITLAB_HOST, "gitlab", GITLAB_TOKEN, "https://gitlab.example.com/group/project.git").await;
+    let (base, head) = large_files(&r);
+    let big = forge_diff(&r, &base, &head, &["big.json"]);
+    let mut seed = h.forge.current_seed();
+    let mr = seed.gitlab.merge_requests.iter_mut().find(|m| m.iid == 12).unwrap();
+    (mr.base_sha, mr.head_sha) = (base.clone(), head.clone());
+    let diff = |path: &str, text: &str, collapsed: bool, too_large: bool| gitlab_mrs::FakeDiff {
+        old_path: path.into(),
+        new_path: path.into(),
+        diff: text.into(),
+        collapsed,
+        too_large,
+    };
+    mr.diffs = vec![
+        diff("big.json", &big, true, false),
+        diff("logo.bin", "", true, false),
+        diff("notes.md", &forge_diff(&r, &base, &head, &["notes.md"]), false, true),
+    ];
+    h.forge.seed(seed);
+
+    let got = on(&h, "forgeReviewDiff", id, 12, json!({})).await.unwrap();
+    let lines = file(&got, "big.json")["lines"].clone();
+    assert_eq!(lines, lines_of(&big));
+    assert_eq!(file(&got, "logo.bin")["tooLarge"], json!(true), "binary: no line to comment");
+    assert_eq!(
+        (file(&got, "notes.md")["tooLarge"].clone(), file(&got, "notes.md")["lines"].clone()),
+        (json!(true), json!([]))
+    );
+
+    // An unchanged line of the second hunk: both its numbers, as GitLab wants them.
+    let context = lines.as_array().unwrap().iter().rfind(|l| l["kind"] == "context").unwrap().clone();
+    let refs = got["refs"].clone();
+    let c = json!({"comment": {"anchor": anchor("big.json", "big.json", &context), "body": "And here?", "refs": refs}});
+    let t = on(&h, "forgeCommentNow", id, 12, c).await.unwrap();
+    let at = &t["notes"][0]["position"];
+    assert_eq!((at["line"].clone(), at["oldLine"].clone()), (context["newLine"].clone(), context["oldLine"].clone()));
+    // GitLab takes none on a file too large to retrieve.
+    let any = json!({"kind": "added", "oldLine": 7, "newLine": 7});
+    let c = json!({"comment": {"anchor": anchor("notes.md", "notes.md", &any), "body": "Here?", "refs": refs}});
+    assert!(
+        on(&h, "forgeCommentNow", id, 12, c)
+            .await
+            .unwrap_err()
+            .message
+            .starts_with("GitLab won't take a comment on that line")
+    );
+    assert!(!serde_json::to_string(&h.forge.requests()).unwrap().contains(GITLAB_TOKEN));
+}
+// --- end files the forge sent no diff for ---

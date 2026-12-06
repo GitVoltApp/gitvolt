@@ -363,9 +363,23 @@ impl Api {
         self.forge_hub()?.resolve(&self.store, &list, number, discussion, resolved).await
     }
 
+    /// The forge's diff, and the lines of the files it sent none for worked out here: from the MR's
+    /// merge base (GitLab's `base_sha` is one; GitHub's is its base branch's tip), which the Compare
+    /// that review mode lives on has already brought into the repository. A read: nothing is fetched.
     pub(super) async fn forge_review_diff(&self, repo: u32, number: u64) -> Result<ReviewDiff, GbError> {
-        let list = self.forge_remotes_of(&*self.handle(repo)?);
-        self.forge_hub()?.review_diff(&self.store, &list, number).await
+        let (list, root, git) = {
+            let h = self.handle(repo)?;
+            (self.forge_remotes_of(&h), h.workdir.clone(), h.repo.clone())
+        };
+        let mut diff = self.forge_hub()?.review_diff(&self.store, &list, number).await?;
+        if diff.files.iter().any(|f| f.unsent) {
+            let base = super::reads::merge_base(&git.to_thread_local(), &diff.refs.base_sha, &diff.refs.head_sha);
+            if let Ok(Some(base)) = base {
+                crate::forge::review::work_out_unsent(&self.cli, &root, &base, &diff.refs.head_sha, &mut diff.files)
+                    .await;
+            }
+        }
+        Ok(diff)
     }
 
     pub(super) async fn forge_review_drafts(&self, repo: u32, number: u64) -> Result<ReviewDrafts, GbError> {

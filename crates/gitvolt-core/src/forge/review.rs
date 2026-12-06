@@ -7,8 +7,10 @@ use crate::forge::hub::ForgeHub;
 use crate::forge::mrs::MrTarget;
 use crate::forge::types::*;
 use crate::forge::version_at_least;
+use crate::git::{GitCli, GitInvocation};
 use crate::payload::RemotePayload;
 use crate::settings::SettingsStore;
+use std::path::Path;
 use std::sync::Arc;
 
 pub const DOWN_THE_DIFF: &str = "A range runs down the diff, from its first line to its last";
@@ -27,6 +29,57 @@ pub fn commentable_lines(diff: &str) -> Vec<ReviewLine> {
         .flat_map(|h| h.numbered())
         .map(|(kind, old_line, new_line)| ReviewLine { kind, old_line, new_line })
         .collect()
+}
+
+/// The most of one file's diff GitHub loads, 20,000 lines or 500 KB: past it, it shows none
+/// (https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits).
+/// GitLab collapses nothing that large (its hard limit is 500 KB at most).
+const LOADABLE_LINES: usize = 20_000;
+const LOADABLE_BYTES: u64 = 500 * 1024;
+
+/// The lines of the files the forge sent no diff for (`ReviewFile::unsent`), from the repository's
+/// own diff between `base` (the MR's merge base) and `head`, made as the forges make theirs: three
+/// lines of context, Myers, no hunks merged, the user's diff config pinned, a rename's two paths as
+/// the forge paired them. One past what GitHub loads, or binary, has none (`too_large`); one whose
+/// commits aren't here stays `unsent`. A read: nothing is written.
+pub(crate) async fn work_out_unsent(cli: &GitCli, root: &Path, base: &str, head: &str, files: &mut [ReviewFile]) {
+    for f in files.iter_mut().filter(|f| f.unsent) {
+        let mut args: Vec<String> = [
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "-U3",
+            "--inter-hunk-context=0",
+            "--diff-algorithm=myers",
+            "--indent-heuristic",
+            "--submodule=short",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ]
+        .map(String::from)
+        .into();
+        if f.old_path != f.path {
+            args.extend([format!("{base}:{}", f.old_path), format!("{head}:{}", f.path)]);
+        } else {
+            args.extend(["--no-renames", base, head, "--", &f.path].map(String::from));
+        }
+        let inv = GitInvocation::new(root, args).env("GIT_LITERAL_PATHSPECS", "1").stdout_limit(LOADABLE_BYTES + 1);
+        let out = match cli.run(inv).await {
+            Ok(out) => out.stdout,
+            Err(e) => {
+                tracing::warn!("no local diff of {} for its review comments: {}", f.path, e.message);
+                continue;
+            }
+        };
+        let lines = commentable_lines(&String::from_utf8_lossy(&out));
+        f.unsent = false;
+        if out.len() as u64 > LOADABLE_BYTES || lines.is_empty() || lines.len() > LOADABLE_LINES {
+            f.too_large = true;
+        } else {
+            f.lines = lines;
+        }
+    }
 }
 
 /// GitLab's line code for `line` of `path` (the file's new path): `<SHA1 of the path>_<old>_<new>`

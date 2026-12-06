@@ -25,7 +25,7 @@ const HEAD = 'h'.repeat(40);
 const OLD = 'o'.repeat(40);
 const pos = (over: Partial<DiffPosition>): DiffPosition => ({ path: 'README.md', oldPath: null, line: 2, oldLine: null, snippet: null, startLine: null, startOldLine: null, headSha: HEAD, ...over });
 const draft = (id: string, body: string, position: DiffPosition | null): ReviewDraft => ({ id, body, position, replyTo: null });
-const FILE = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, lines: [{ kind: 'added', oldLine: 1, newLine: 2 }] });
+const FILE = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, unsent: false, lines: [{ kind: 'added', oldLine: 1, newLine: 2 }] });
 const DRAFTS = [draft('d1', 'On the line', pos({})), draft('d2', 'A reply made on the web', null), draft('d3', 'Its line is gone', pos({ line: 9, headSha: OLD }))];
 
 beforeEach(() => {

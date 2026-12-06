@@ -295,7 +295,11 @@ export async function refreshReview(tabId: string): Promise<void> {
       }
     }
     if (repoOf(tabId) === undefined || writeEpoch(tabId) !== epoch) return;
-    if (diff && asked && forgeOf(tabId).review?.number === s.number) forgeScratch.reviewRefs.set(tabId, asked);
+    // A file whose lines couldn't be worked out here is read again next time (a fetch may bring its commits).
+    if (diff && asked && forgeOf(tabId).review?.number === s.number) {
+      if (diff.files.some((f) => f.unsent)) forgeScratch.reviewRefs.delete(tabId);
+      else forgeScratch.reviewRefs.set(tabId, asked);
+    }
     patchReview(tabId, s.number, (cur) => ({
       drafts: keepSame(cur.drafts, state.drafts), pendingReview: state.pendingReview, canDraft: state.canDraft, error: diffError, loaded: true,
       ...(diff && { refs: keepSame(cur.refs, diff.refs), files: Object.fromEntries(diff.files.map((f) => [f.path, commentableIndex(f)])), diffHead: diff.refs.headSha }),

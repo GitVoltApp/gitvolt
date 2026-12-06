@@ -30,7 +30,7 @@ const BASE = 'b'.repeat(40);
 const HEAD = 'h'.repeat(40);
 const ctx = (o: number, n: number) => ({ kind: 'context' as const, oldLine: o, newLine: n });
 const add = (o: number, n: number) => ({ kind: 'added' as const, oldLine: o, newLine: n });
-const FILE = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, lines: [ctx(1, 1), add(2, 2)] });
+const FILE = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, unsent: false, lines: [ctx(1, 1), add(2, 2)] });
 const pos = (line: number) => ({ path: 'README.md', oldPath: null, line, oldLine: null, snippet: null, startLine: null, startOldLine: null, headSha: HEAD });
 const thread = (id: string, line: number) => ({ id, resolvable: true, resolved: false, notes: [{ id: `n${id}`, author: { id: 1, username: 'grace', name: 'Grace', avatarUrl: null, webUrl: '', email: null }, body: 'Hm', createdAt: 0, system: false, position: pos(line) }] });
 
@@ -186,7 +186,7 @@ describe('the rendered diff in review mode', () => {
 
   it('the comment key with no block in view that takes a comment says so, as the source diff does', () => {
     review([], HEAD);
-    useForge.setState((s) => ({ byTab: { t: { ...s.byTab.t!, review: { ...s.byTab.t!.review!, files: { 'README.md': commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, lines: [add(8, 20)] }) } } } } }));
+    useForge.setState((s) => ({ byTab: { t: { ...s.byTab.t!, review: { ...s.byTab.t!.review!, files: { 'README.md': commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, unsent: false, lines: [add(8, 20)] }) } } } } }));
     useToast.setState({ message: null });
     show();
     act(() => blockCommenter()!());

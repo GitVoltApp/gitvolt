@@ -167,7 +167,12 @@ async fn a_multi_line_diff_note_has_its_range_and_its_lines() {
     let mut seed = f.current_seed();
     let mr = seed.gitlab.merge_requests.iter_mut().find(|m| m.iid == 12).unwrap();
     let diff = "@@ -1,3 +1,6 @@\n fn a() {}\n+fn b() {}\n+fn c() {}\n+fn d() {}\n fn e() {}\n fn f() {}\n";
-    mr.diffs.push(FakeDiff { old_path: "src/lib.rs".into(), new_path: "src/lib.rs".into(), diff: diff.into() });
+    mr.diffs.push(FakeDiff {
+        old_path: "src/lib.rs".into(),
+        new_path: "src/lib.rs".into(),
+        diff: diff.into(),
+        ..Default::default()
+    });
     let note = |id: u64, start| FakeNote {
         id,
         author: "grace".into(),

@@ -19,8 +19,10 @@ import type { ReviewSession } from '../mrStore';
 export interface CommentableFile {
   path: string;
   oldPath: string;
-  /** The forge sent no diff for it: no line takes a comment. */
+  /** The forge has no diff for it: no line takes a comment. */
   tooLarge: boolean;
+  /** The forge sent none, and the repository's own couldn't be worked out (a commit isn't here): no line takes one yet. */
+  unsent: boolean;
   /** In diff order. */
   lines: ReviewLine[];
   old: Record<number, ReviewLine>;
@@ -35,7 +37,7 @@ export const toMonacoSide = (side: DiffSide): 'original' | 'modified' => (side =
 export const fromMonacoSide = (side: 'original' | 'modified'): DiffSide => (side === 'original' ? 'old' : 'new');
 
 export function commentableIndex(file: ReviewFile): CommentableFile {
-  const out: CommentableFile = { path: file.path, oldPath: file.oldPath, tooLarge: file.tooLarge, lines: file.lines, old: {}, new: {} };
+  const out: CommentableFile = { path: file.path, oldPath: file.oldPath, tooLarge: file.tooLarge, unsent: file.unsent, lines: file.lines, old: {}, new: {} };
   for (const l of file.lines) {
     if (l.kind !== 'added') out.old[l.oldLine] = l;
     if (l.kind !== 'removed') out.new[l.newLine] = l;

@@ -14,7 +14,7 @@ const graph: GraphPayload = { rows: [], labels: [], maxLanes: 0, pinnedRefs: [],
 const BASE = 'b'.repeat(40);
 const HEAD = 'h'.repeat(40);
 const SPEC: DiffSpec = { kind: 'compare', from: BASE, to: HEAD };
-const FILE = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, lines: [{ kind: 'context', oldLine: 1, newLine: 1 }, { kind: 'added', oldLine: 2, newLine: 2 }] });
+const FILE = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, unsent: false, lines: [{ kind: 'context', oldLine: 1, newLine: 1 }, { kind: 'added', oldLine: 2, newLine: 2 }] });
 const pos = (line: number) => ({ path: 'README.md', oldPath: null, line, oldLine: null, snippet: null, startLine: null, startOldLine: null, headSha: HEAD });
 const thread = (id: string, line: number, resolved: boolean) => ({ id, resolvable: true, resolved, notes: [{ id: `n${id}`, author: { id: 1, username: 'grace', name: 'Grace', avatarUrl: null, webUrl: '', email: null }, body: 'Hm', createdAt: 0, system: false, position: pos(line) }] });
 const target = targetFor({ path: 'README.md', oldPath: null, status: 'M', additions: 1, deletions: 0, old: { kind: 'absent' }, new: { kind: 'absent' }, submodule: false } as never, SPEC);

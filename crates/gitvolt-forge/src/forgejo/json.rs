@@ -503,6 +503,7 @@ pub fn review_files(diff: &str) -> Vec<ReviewFile> {
         path: f.path,
         old_path: f.old_path,
         too_large: false,
+        unsent: false,
     };
     let mut out = Vec::new();
     let mut cur: Option<File> = None;

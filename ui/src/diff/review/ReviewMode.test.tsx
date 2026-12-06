@@ -30,7 +30,7 @@ beforeAll(() => preloadMarkdown(), 60_000);
 
 const ctx = (o: number, n: number): ReviewLine => ({ kind: 'context', oldLine: o, newLine: n });
 const add = (o: number, n: number): ReviewLine => ({ kind: 'added', oldLine: o, newLine: n });
-const FILE = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, lines: [ctx(1, 1), add(2, 2), add(2, 3)] });
+const FILE = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, unsent: false, lines: [ctx(1, 1), add(2, 2), add(2, 3)] });
 const ON = { on: true as const, stale: false, tooLarge: false, file: FILE };
 const position = { path: 'README.md', oldPath: null, line: 2, oldLine: null, snippet: null, startLine: null, startOldLine: null };
 const thread: ForgeDiscussion = { id: 'd1', resolvable: true, resolved: false, notes: [{ id: 'n1', author: user('Grace Hopper'), body: 'Why?', createdAt: 1, system: false, position }] };
@@ -97,7 +97,7 @@ describe('review mode in the source diff', () => {
   it("an old-side drag ending on an unchanged line lands on the new side: the box there, Suggest change from the new side's numbers alone", async () => {
     const del = (o: number, n: number): ReviewLine => ({ kind: 'removed', oldLine: o, newLine: n });
     // New line 1, two removed lines, then old line 7 (new line 2).
-    const gone = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, lines: [ctx(4, 1), del(5, 2), del(6, 2), ctx(7, 2)] });
+    const gone = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, unsent: false, lines: [ctx(4, 1), del(5, 2), del(6, 2), ctx(7, 2)] });
     render(<ActiveReview tabId="t" path="README.md" mode={{ ...ON, file: gone }} />);
     await waitFor(() => expect(host.setReviewGutter).toHaveBeenCalled());
     const gutter = host.setReviewGutter.mock.lastCall![0] as { onPick(side: string, a: number, b: number): void };

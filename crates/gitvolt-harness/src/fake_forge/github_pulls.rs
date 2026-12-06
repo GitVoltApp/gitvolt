@@ -161,8 +161,10 @@ pub struct FakePull {
 pub struct FakePrFile {
     pub filename: String,
     pub previous_filename: Option<String>,
-    /// `None`: GitHub sent none (a large file).
+    /// The diff GitHub works out for it (what a comment's line must be in); `None`: a binary file.
     pub patch: Option<String>,
+    /// GitHub leaves `patch` out of `/files` (a large file), though comments on it still go in.
+    pub withheld: bool,
 }
 // --- end review comments ---
 
@@ -268,6 +270,7 @@ pub fn default_pulls() -> Vec<FakePull> {
                 filename: "README.md".into(),
                 previous_filename: None,
                 patch: Some("@@ -1 +1,2 @@\n Readme\n+Second line".into()),
+                ..Default::default()
             }],
             ..pull(3, "Dev work", "dev", "monalisa", "2026-10-04")
         },
@@ -1103,9 +1106,10 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
         ("GET", ["pulls", num, "files"]) => match index(st, num) {
             Some(i) => {
                 let files: Vec<Value> = st.seed.github.pulls[i].files.iter().map(|f| {
-                    let mut v = json!({ "sha": null, "filename": f.filename, "status": if f.previous_filename.is_some() { "renamed" } else { "modified" }, "additions": 1, "deletions": 0, "changes": 1 });
+                    let changes = u32::from(f.patch.is_some() || f.withheld);
+                    let mut v = json!({ "sha": null, "filename": f.filename, "status": if f.previous_filename.is_some() { "renamed" } else { "modified" }, "additions": changes, "deletions": 0, "changes": changes });
                     if let Some(p) = &f.previous_filename { v["previous_filename"] = p.clone().into(); }
-                    if let Some(p) = &f.patch { v["patch"] = p.clone().into(); }
+                    if let Some(p) = f.patch.as_ref().filter(|_| !f.withheld) { v["patch"] = p.clone().into(); }
                     v
                 }).collect();
                 Reply::page(files, r, &here)

@@ -694,13 +694,16 @@ fn the_diff_refs_files_and_drafts_read_from_gitlabs_answers() {
     assert_eq!(json::diff_refs(&json!({"diff_refs": null})), None);
     let files = json::review_files(&[
         json!({"old_path": "old.md", "new_path": "README.md", "diff": "@@ -1 +1,2 @@\n Readme\n+Second line\n"}),
-        json!({"old_path": "big.bin", "new_path": "big.bin", "diff": "", "too_large": true}),
+        json!({"old_path": "big.bin", "new_path": "big.bin", "diff": "", "too_large": true, "collapsed": true}),
+        json!({"old_path": "big.rs", "new_path": "big.rs", "diff": "", "too_large": false, "collapsed": true}),
     ]);
     assert_eq!(
         (files[0].path.as_str(), files[0].old_path.as_str(), files[0].lines.len(), files[0].too_large),
         ("README.md", "old.md", 2, false)
     );
-    assert_eq!((files[1].lines.len(), files[1].too_large), (0, true));
+    assert_eq!((files[1].lines.len(), files[1].too_large, files[1].unsent), (0, true, false));
+    // Collapsed: "can be fetched on request", and commented on: the core works its lines out.
+    assert_eq!((files[2].lines.len(), files[2].too_large, files[2].unsent), (0, false, true));
     let d = json::draft(&json!({"id": 5, "note": "Both?", "discussion_id": null, "position": {"new_path": "README.md", "old_path": "README.md", "new_line": 2, "old_line": null, "head_sha": "h", "line_range": null}})).unwrap();
     assert_eq!(
         (

@@ -5,6 +5,14 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Fixed
+
+- **Review comments on a large file's lines.** A file whose diff GitHub or GitLab doesn't send with the others (one
+  GitHub loads only on Load diff, one GitLab collapses) said it took no line comments, though both forges take them.
+  Its lines now take comments as any other file's, worked out from the repository's own diff of the merge request's
+  commits. Only a file the forge has no diff for at all (GitLab's Too large, past GitHub's 20,000 lines) or a binary
+  one keeps the note.
+
 ## [2.0.2] - 2026-12-05
 
 ### Fixed

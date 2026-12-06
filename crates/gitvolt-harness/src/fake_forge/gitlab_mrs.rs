@@ -113,7 +113,7 @@ fn check_position(m: &FakeMergeRequest, p: &Value) -> Result<FakePosition, Reply
         return Err(refused());
     }
     let new_path = s("new_path");
-    let Some(d) = m.diffs.iter().find(|d| d.new_path == new_path) else { return Err(refused()) };
+    let Some(d) = m.diffs.iter().find(|d| d.new_path == new_path && !d.too_large) else { return Err(refused()) };
     let lines = commentable_lines(&d.diff);
     let num = |v: &Value| v.as_u64().map(|n| n as u32);
     let find =
@@ -162,8 +162,12 @@ pub struct FakeDiscussion {
 pub struct FakeDiff {
     pub old_path: String,
     pub new_path: String,
-    /// Unified diff text, from its first `@@` line.
+    /// Unified diff text, from its first `@@` line: what GitLab works out, sent or not.
     pub diff: String,
+    /// Sent without its diff, which "can be fetched on request" (GitLab 18.4+): comments still go in.
+    pub collapsed: bool,
+    /// Sent without its diff, which "cannot be retrieved": no comment goes in.
+    pub too_large: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -349,6 +353,7 @@ pub fn default_mrs() -> Vec<FakeMergeRequest> {
                 old_path: "README.md".into(),
                 new_path: "README.md".into(),
                 diff: "@@ -1,1 +1,2 @@\n Readme\n+Second line\n".into(),
+                ..Default::default()
             }],
             ..mr(12, "Dev work", "dev", "grace", "opened", "2026-10-04")
         },
@@ -766,7 +771,7 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
             None => not_found(),
         },
         ("GET", ["merge_requests", iid, "diffs"]) => match index(st, iid) {
-            Some(i) => Reply::page(st.seed.gitlab.merge_requests[i].diffs.iter().map(|d| json!({ "old_path": d.old_path, "new_path": d.new_path, "diff": d.diff, "new_file": false, "deleted_file": false, "renamed_file": d.old_path != d.new_path })).collect(), r, &here),
+            Some(i) => Reply::page(st.seed.gitlab.merge_requests[i].diffs.iter().map(|d| json!({ "old_path": d.old_path, "new_path": d.new_path, "diff": if d.collapsed || d.too_large { "" } else { d.diff.as_str() }, "collapsed": d.collapsed, "too_large": d.too_large, "new_file": false, "deleted_file": false, "renamed_file": d.old_path != d.new_path })).collect(), r, &here),
             None => not_found(),
         },
         // --- writes ---

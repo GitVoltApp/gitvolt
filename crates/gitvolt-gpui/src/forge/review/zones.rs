@@ -21,8 +21,10 @@ pub(crate) use view::{
 
 const NO_SUGGESTION: &str = "Suggestions are for the new side’s lines";
 const NO_DRAFTS: &str = "This GitLab keeps no pending comments (16.3 or later does): use Comment now";
-/// `TOO_LARGE`: the forge sent no diff for the file.
+/// `TOO_LARGE`: the forge has no diff for the file. `UNSENT`: it sent none, and the repository's own couldn't be worked out.
 const TOO_LARGE: &str = "The forge shows no diff for this file (it's too large): it takes no line comments";
+const UNSENT: &str =
+    "The forge sent no diff for this file and its commits aren't all in this repository: fetch to comment on its lines";
 const NOT_COMMENTABLE: &str =
     "No review comments here: the forge only takes them on the merge request's changed lines and the lines around them";
 const GLYPH_TIP: &str = "Comment on this line (drag for several)";
@@ -141,7 +143,7 @@ fn compare_stale(s: &ReviewSession) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Mode {
     Off,
-    On { stale: bool, updating: bool, too_large: bool, file: Option<CommentableFile> },
+    On { stale: bool, updating: bool, too_large: bool, unsent: bool, file: Option<CommentableFile> },
 }
 
 fn review_mode(
@@ -157,7 +159,13 @@ fn review_mode(
         return Mode::Off;
     }
     if compare_stale(s) {
-        return Mode::On { stale: true, updating: mr_head == Some(c.1.as_str()), too_large: false, file: None };
+        return Mode::On {
+            stale: true,
+            updating: mr_head == Some(c.1.as_str()),
+            too_large: false,
+            unsent: false,
+            file: None,
+        };
     }
     let read = s.diff_head.as_deref() == Some(c.1.as_str());
     let file = if read { s.files.get(path) } else { None };
@@ -168,7 +176,8 @@ fn review_mode(
         stale: false,
         updating: false,
         too_large: file.is_some_and(|f| f.too_large),
-        file: file.filter(|f| !f.too_large).cloned(),
+        unsent: file.is_some_and(|f| f.unsent),
+        file: file.filter(|f| !f.too_large && !f.unsent).cloned(),
     }
 }
 
@@ -278,6 +287,30 @@ mod tests {
         assert!(matches!(out[3].kind, RowKind::Zone { zone: 0 }), "under the whole removed block");
         let out = with_zones(rows, &[slot("o", false, 2)], true);
         assert!(matches!(out[2].kind, RowKind::Zone { zone: 0 }), "split: right under its line");
+    }
+
+    #[test]
+    fn a_file_the_forge_sent_no_diff_for_takes_comments_once_its_lines_are_worked_out() {
+        use gitvolt_core::forge::types::{DiffRefs, LineKind, ReviewFile, ReviewLine};
+        let (base, head) = ("b".repeat(40), "h".repeat(40));
+        let mut s = super::super::new_session(ForgeKind::GitHub, 3, Some((base.clone(), head.clone())));
+        s.refs = Some(DiffRefs { base_sha: base.clone(), start_sha: base.clone(), head_sha: head.clone() });
+        s.diff_head = Some(head.clone());
+        let line = ReviewLine { kind: LineKind::Added, old_line: 1, new_line: 1 };
+        let mut put = |path: &str, lines: Vec<ReviewLine>, too_large: bool, unsent: bool| {
+            let f = ReviewFile { path: path.into(), old_path: path.into(), lines, too_large, unsent };
+            s.files.insert(path.into(), super::super::commentable_index(&f));
+        };
+        put("worked-out.json", vec![line], false, false);
+        put("missing.json", Vec::new(), false, true);
+        put("huge.json", Vec::new(), true, false);
+        let mode = |path: &str| review_mode(Some(&s), Some((base.as_str(), head.as_str())), path, true, None);
+        let Mode::On { too_large: false, unsent: false, file: Some(f), .. } = mode("worked-out.json") else {
+            panic!("its lines take comments")
+        };
+        assert_eq!(f.lines, [line]);
+        assert!(matches!(mode("missing.json"), Mode::On { unsent: true, too_large: false, file: None, .. }));
+        assert!(matches!(mode("huge.json"), Mode::On { unsent: false, too_large: true, file: None, .. }));
     }
 
     #[test]

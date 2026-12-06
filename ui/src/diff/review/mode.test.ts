@@ -12,7 +12,7 @@ import { boxesOf, boxKey, closeBox, openBox, useReviewUi } from './store';
 
 const ctx = (o: number, n: number): ReviewLine => ({ kind: 'context', oldLine: o, newLine: n });
 const add = (o: number, n: number): ReviewLine => ({ kind: 'added', oldLine: o, newLine: n });
-const FILE = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, lines: [ctx(1, 1), add(2, 2), add(2, 3)] });
+const FILE = commentableIndex({ path: 'README.md', oldPath: 'README.md', tooLarge: false, unsent: false, lines: [ctx(1, 1), add(2, 2), add(2, 3)] });
 const BASE = 'b'.repeat(40);
 const HEAD = 'h'.repeat(40);
 const NEXT = 'n'.repeat(40);
@@ -56,8 +56,12 @@ describe('review mode', () => {
     expect(reviewModeOf(session(), COMPARE, target('README.md'), HEAD)).toEqual({ on: true, stale: false, tooLarge: false, file: FILE });
   });
 
-  it('a file the forge sent no diff for takes no comment', () => {
+  it('a file the forge has no diff for takes no comment', () => {
     expect(reviewModeOf(session({ files: { 'README.md': { ...FILE, tooLarge: true } } }), COMPARE, target('README.md'))).toEqual({ on: true, stale: false, tooLarge: true, file: null });
+  });
+
+  it("a file the forge sent no diff for, whose lines couldn't be worked out here, takes none yet", () => {
+    expect(reviewModeOf(session({ files: { 'README.md': { ...FILE, lines: [], old: {}, new: {}, unsent: true } } }), COMPARE, target('README.md'))).toEqual({ on: true, stale: false, tooLarge: false, unsent: true, file: null });
   });
 
   it('threads, drafts and open boxes become cards under their lines; only threads and drafts are stops', () => {

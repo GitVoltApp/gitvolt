@@ -81,7 +81,7 @@ pub fn diffs(repo: &Path, base: &str, head: &str) -> Result<Vec<FakeDiff>, Strin
         let new = chunk.lines().find_map(|l| l.strip_prefix("rename to ")).map(str::to_string).unwrap_or(new);
         let diff = chunk.find("\n@@").map(|i| chunk[i + 1..].to_string()).unwrap_or_default();
         let diff = if diff.is_empty() || diff.ends_with('\n') { diff } else { format!("{diff}\n") };
-        out.push(FakeDiff { old_path: old, new_path: new, diff });
+        out.push(FakeDiff { old_path: old, new_path: new, diff, ..Default::default() });
     }
     Ok(out)
 }

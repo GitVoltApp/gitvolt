@@ -11,7 +11,7 @@ const ctx = (o: number, n: number): ReviewLine => ({ kind: 'context', oldLine: o
 const add = (o: number, n: number): ReviewLine => ({ kind: 'added', oldLine: o, newLine: n });
 const del = (o: number, n: number): ReviewLine => ({ kind: 'removed', oldLine: o, newLine: n });
 // Two hunks: a / -b / +B / +C / d / e, then far below t / +u.
-const FILE = commentableIndex({ path: 'src/app.rs', oldPath: 'src/app.rs', tooLarge: false, lines: [ctx(1, 1), del(2, 2), add(3, 2), add(3, 3), ctx(3, 4), ctx(4, 5), ctx(19, 20), add(20, 21)] });
+const FILE = commentableIndex({ path: 'src/app.rs', oldPath: 'src/app.rs', tooLarge: false, unsent: false, lines: [ctx(1, 1), del(2, 2), add(3, 2), add(3, 3), ctx(3, 4), ctx(4, 5), ctx(19, 20), add(20, 21)] });
 const HEAD = 'h'.repeat(40);
 const OLD_HEAD = 'o'.repeat(40);
 const REFS = { baseSha: 'b'.repeat(40), startSha: 'b'.repeat(40), headSha: HEAD };

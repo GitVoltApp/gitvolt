@@ -640,16 +640,30 @@ pub fn diff_refs(v: &Value) -> Option<DiffRefs> {
     })
 }
 
-/// The MR's `/diffs`, each file with its commentable lines. `too_large` / `collapsed`
-/// (GitLab 18.4+): no diff came, so no line takes a comment here.
+/// The MR's `/diffs`, each file with its commentable lines. Neither `too_large` nor `collapsed`
+/// (GitLab 18.4+) comes with a diff: a `too_large` one "cannot be retrieved", so no line takes a
+/// comment; a `collapsed` one "can be fetched on request" (the web UI's Expand) and takes them, so
+/// it's `unsent` and the core works its lines out from the repository
+/// (https://docs.gitlab.com/api/merge_requests/#list-merge-request-diffs).
 pub fn review_files(diffs: &[Value]) -> Vec<ReviewFile> {
     diffs
         .iter()
         .filter_map(|d| {
             let path = text(&d["new_path"]).or_else(|| text(&d["old_path"]))?;
-            let too_large = d["too_large"].as_bool() == Some(true) || d["collapsed"].as_bool() == Some(true);
-            let lines = if too_large { Vec::new() } else { commentable_lines(d["diff"].as_str().unwrap_or_default()) };
-            Some(ReviewFile { old_path: text(&d["old_path"]).unwrap_or_else(|| path.clone()), lines, too_large, path })
+            let too_large = d["too_large"].as_bool() == Some(true);
+            let unsent = !too_large && d["collapsed"].as_bool() == Some(true);
+            let lines = if too_large || unsent {
+                Vec::new()
+            } else {
+                commentable_lines(d["diff"].as_str().unwrap_or_default())
+            };
+            Some(ReviewFile {
+                old_path: text(&d["old_path"]).unwrap_or_else(|| path.clone()),
+                lines,
+                too_large,
+                unsent,
+                path,
+            })
         })
         .collect()
 }
