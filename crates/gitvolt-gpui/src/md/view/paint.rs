@@ -584,20 +584,25 @@ impl PaintCx<'_> {
                 }
                 let first_row = std::ptr::eq(row, &l.rows[0]);
                 let color = theme::section_border();
-                // Collapsed: each line once, its colour has an alpha. Chromium's snap to whole pixels.
-                let (line_top, line_bottom) = ((ry - 0.5).round(), (ry + row.h - 0.5).round());
+                // Collapsed: each line once, its colour has an alpha. Chromium's snap to whole device pixels, a 1 px
+                // border a whole device pixel thick: snapped in logical pixels, at 120 % a line could fall between two
+                // device pixels at some scroll positions and fade out.
+                let scale = window.scale_factor();
+                let snap = |v: f32| (v * scale).round() / scale;
+                let hair = scale.floor().max(1.) / scale;
+                let (line_top, line_bottom) = (snap(ry - 0.5), snap(ry + row.h - 0.5));
                 for (k, ((cell, placed), (cx_, cw))) in rb.cells.iter().zip(&row.cells).zip(&row.boxes).enumerate() {
                     self.paint_node(&cell.content, &placed.laid, tx + placed.x, ry + placed.y, window, cx);
-                    let (bx, right) = ((tx + cx_ - 0.5).round(), (tx + cx_ + cw - 0.5).round());
+                    let (bx, right) = (snap(tx + cx_ - 0.5), snap(tx + cx_ + cw - 0.5));
                     if first_row {
-                        q(window, bx, line_top, right - bx + 1., 1., color);
+                        q(window, bx, line_top, right - bx + hair, hair, color);
                     }
-                    q(window, bx, line_bottom, right - bx + 1., 1., color);
-                    let (from, to) = (line_top + 1., line_bottom);
+                    q(window, bx, line_bottom, right - bx + hair, hair, color);
+                    let (from, to) = (line_top + hair, line_bottom);
                     if k == 0 {
-                        q(window, bx, from, 1., to - from, color);
+                        q(window, bx, from, hair, to - from, color);
                     }
-                    q(window, right, from, 1., to - from, color);
+                    q(window, right, from, hair, to - from, color);
                 }
                 if let Some(m) = rb.mark {
                     let c = mark_color(m);

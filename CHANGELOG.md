@@ -7,6 +7,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **A Markdown table keeps all its borders at any scroll position.** At a display scale like 120 % a line could fall
+  between two device pixels and fade out; each now sits on a whole device pixel, one device pixel thick.
 - **A stash in the graph shows its icon** (the paper tray, as the toolbar's and the sidebar's) inside its dotted
   square, as in 1.x; the native app drew the square empty.
 - **Review comments on a large file's lines.** A file whose diff GitHub or GitLab doesn't send with the others (one
