@@ -11,6 +11,8 @@
 .mr-pipeline-icon[data-status="running"] { color: var(--blue); }
 .mr-pipeline-icon[data-status="pending"] { color: var(--yellow); }
 .mr-pipeline-icon[data-status="canceled"], .mr-pipeline-icon[data-status="skipped"], .mr-pipeline-icon[data-status="manual"] { color: var(--text-secondary); }
+.mr-row-pipeline { flex: none; display: inline-flex; }
+.mr-row-automerge { flex: none; display: inline-flex; color: var(--text-secondary); opacity: 0.8; }
 .mr-card { display: flex; flex-direction: column; gap: 3px; max-width: 320px; }
 .mr-card-title { color: var(--text-selected); font-weight: 600; overflow-wrap: anywhere; }
 .mr-card-ref { color: var(--text-secondary); font-weight: 400; }

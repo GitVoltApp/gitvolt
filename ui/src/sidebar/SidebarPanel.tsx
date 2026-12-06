@@ -2,7 +2,7 @@ import { PendingMark } from '../pending/PendingMark';
 import { onPointerLeftWindow } from '../ui/windowLeave';
 import { usePendingAny } from '../pending/store';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDown, ArrowUp, Boxes, Check, ChevronDown, ChevronRight, Clock, Eye, EyeOff, Folder, FolderOpen, GitBranch, GitMerge, House, ListTree, Tag, TreePine } from 'lucide-react';
+import { ArrowDown, ArrowUp, Boxes, Check, ChevronDown, ChevronRight, Clock, Eye, EyeOff, Folder, FolderOpen, GitBranch, House, ListTree, Tag, TreePine } from 'lucide-react';
 import { stashLabel } from './stashLabel';
 import { memo, useCallback, useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { goToCommit } from '../app/graphNav';
@@ -25,11 +25,7 @@ import { SectionIcon } from './SectionIcon';
 import { UpstreamWarning } from '../branches/UpstreamWarning';
 import { SUBMODULE_STATUS_TEXT } from '../submodules/labels';
 import { LocalBranchBadge } from '../forge/MrBadge';
-import { MrStateIcon, PipelineIcon } from '../forge/MrIcons';
-import { pipelineText } from '../forge/mrText';
-
-/** The pipeline states an MR/PR row shows an icon for. */
-const NOTABLE_PIPELINE = new Set(['failed', 'running', 'pending']);
+import { MrRowMarks, MrStateIcon } from '../forge/MrIcons';
 import { openMrView } from '../forge/poll';
 import { MrFilterButton } from '../forge/MrFilterButton';
 import { ForgeStaleIcon } from '../forge/ForgeStale';
@@ -341,10 +337,8 @@ export const SidebarPanel = memo(function SidebarPanel({ panel, height, tabId, r
                   {it.kind === 'local' && (it.branch.ahead > 0 || it.branch.behind > 0) && <span className="sb-ab" aria-label={`${it.branch.ahead} ahead, ${it.branch.behind} behind`}><span>{it.branch.ahead}<ArrowUp size={12} strokeWidth={2.5} aria-hidden /></span><span>{it.branch.behind}<ArrowDown size={12} strokeWidth={2.5} aria-hidden /></span></span>}
                   {/* --- the branch's MR/PR badge --- */}
                   {it.kind === 'local' && <LocalBranchBadge tabId={tabId} upstream={it.branch.upstream} />}
-                  {/* --- an MR/PR row's pipeline, only when it needs a look (failed, running, pending); the hover card says the rest --- */}
-                  {it.kind === 'mr' && it.mr.pipeline && NOTABLE_PIPELINE.has(it.mr.pipeline.status) && <span className="sb-pipeline" role="img" aria-label={pipelineText(it.forge, it.mr.pipeline)}><PipelineIcon pipeline={it.mr.pipeline} size={12} /></span>}
-                  {/* Being merged (GitLab locks it for moments), or set to merge once its checks pass: subtle marks; the view says the rest. */}
-                  {it.kind === 'mr' && it.mr.autoMerge && <span className="sb-automerge" role="img" aria-label="Set to auto-merge"><GitMerge size={12} aria-hidden /></span>}
+                  {/* --- an MR/PR row's pipeline and auto-merge marks --- */}
+                  {it.kind === 'mr' && <MrRowMarks kind={it.forge} mr={it.mr} />}
                 </div>
               );
             })}

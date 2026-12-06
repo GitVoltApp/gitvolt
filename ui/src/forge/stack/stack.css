@@ -9,12 +9,21 @@
 .stack-create-note { color: var(--text-secondary); }
 /* --- the hover card's line and the MR/PR view's Stack panel --- */
 .mr-stack-line { font-size: 11px; color: var(--text-secondary); }
-.mr-stack h3 { margin: 12px 0 4px; font-size: inherit; }
-.mr-stack ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.mr-stack li { display: flex; align-items: baseline; gap: 8px; }
-.mr-stack li[aria-current='true'] .mr-stack-this { font-weight: 600; }
-.mr-stack-link { background: none; border: none; padding: 0; color: var(--text-normal); cursor: pointer; text-align: left; font: inherit; }
-.mr-stack-link:hover { text-decoration: underline; }
-.mr-stack-state { color: var(--text-secondary); margin-left: auto; }
-.mr-stack-after { margin-top: 8px; }
-.mr-stack-caption { color: var(--text-secondary); margin: 4px 0 0; }
+/* A section framed as the view's Branches card: its name as a card's, the rows as the sidebar's MR/PR rows
+   (the current one selected), the after-merge step in a footer. */
+.mr-stack { border: 1px solid var(--section-border); border-radius: 8px; background: var(--panel-bg1); overflow: hidden; }
+.mr-stack-head { margin: 0; padding: 6px 12px 2px; font-size: 11px; font-weight: 400; line-height: 22px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.04em; }
+.mr-stack-list { list-style: none; margin: 0; padding: 0 0 6px; }
+.mr-stack-row { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 12px; font-size: 12px; color: var(--text-normal); }
+button.mr-stack-row { cursor: pointer; }
+button.mr-stack-row:hover { background: var(--hover-row); }
+button.mr-stack-row:focus-visible { outline: 1px solid var(--focus-outline); outline-offset: -1px; }
+.mr-stack-list li[aria-current='true'] > .mr-stack-row { background: color-mix(in srgb, var(--selected-row) 55%, transparent); color: var(--text-selected); }
+/* The icon's box spans the row, so the line joining one icon to the next crosses the rows' edges. */
+.mr-stack-state { position: relative; flex: none; align-self: stretch; display: flex; align-items: center; justify-content: center; width: 14px; }
+.mr-stack-list li:not(:first-child) .mr-stack-state::before, .mr-stack-list li:not(:last-child) .mr-stack-state::after { content: ''; position: absolute; left: 50%; width: 1px; margin-left: -0.5px; background: var(--text-disabled); }
+.mr-stack-list li:not(:first-child) .mr-stack-state::before { top: 0; bottom: calc(50% + 9px); }
+.mr-stack-list li:not(:last-child) .mr-stack-state::after { top: calc(50% + 9px); bottom: 0; }
+.mr-stack-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mr-stack-after { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px; border-top: 1px solid var(--section-border); background: var(--panel-bg0); }
+.mr-stack-caption { flex: 1 1 160px; min-width: 0; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }

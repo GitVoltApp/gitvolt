@@ -1,12 +1,14 @@
 //! The forge's side of a stack (`ui/src/forge/stack/`): the chain through an MR/PR, what's left after its bottom merged, the Stack panel, and
 //! creating a stack's MRs/PRs. The chain is shape only and only shown; a retarget, a write, also needs a Stack table for evidence.
 
-use super::mrview::header::mr_button;
+use super::mrview::header::{fact_k, mr_button};
+use super::section::{mr_marks, state_icon};
 use super::text::{mr_noun, mr_ref};
 use crate::app::{GitVolt, Tab};
 use crate::stacks::{Stack, join_names};
 use crate::theme;
 use crate::ui::arm::Origin;
+use crate::ui::tooltip::tip;
 use gitvolt_core::forge::ForgeKind;
 use gitvolt_core::forge::stack::StackView;
 use gitvolt_core::forge::types::{ForgeMr, MrState};
@@ -436,7 +438,10 @@ fn refresh_stack_lines(t: &Tab, env: Option<&StackEnv>) {
     STACK_LINES.with_borrow_mut(|l| *l = Some((t.id, lines)));
 }
 
-/// `StackPanel`.
+/// `StackPanel`: a section framed as the view's Branches card, the chain bottom to top as the sidebar draws an MR/PR (its
+/// state's icon, the word in its tooltip, its reference and title, its marks), a line joining the icons; this one the
+/// selected row, the others opening their own view (under `mr-` anchors: Tab's ring reaches them, Enter and Space press
+/// them). After the bottom merged, its footer: the one-click retarget and rebase.
 pub(crate) fn stack_panel(
     this: &mut GitVolt,
     tab: u32,
@@ -451,35 +456,61 @@ pub(crate) fn stack_panel(
     if chain.is_none() && after.is_none() {
         return None;
     }
-    let mut col = div().flex().flex_col().child(div().mb(px(4.)).font_weight(FontWeight::BOLD).child("Stack"));
+    let mut col = div()
+        .id("mr-stack")
+        .flex()
+        .flex_col()
+        .flex_none()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme::section_border())
+        .bg(theme::panel_bg1())
+        .overflow_hidden()
+        .child(div().flex().pt(px(6.)).pb(px(2.)).px(px(12.)).child(fact_k("Stack")));
     if let Some(c) = &chain {
-        let mut list = div().flex().flex_col().gap(px(2.));
+        let last = c.mrs.len() - 1;
+        let mut list = div().flex().flex_col().pb(px(6.));
         for (i, m) in c.mrs.iter().enumerate() {
-            let text = format!("{} {}", mr_ref(kind, m.number), crate::md::emoji::emojify(&m.title));
             let number = m.number;
-            let name: AnyElement = if i == c.index {
-                div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(text).into_any_element()
+            // The icon's box spans the row, so the line joining one icon to the next crosses the rows' edges.
+            let line = || div().absolute().left(px(6.5)).w(px(1.)).h(px(4.)).bg(theme::text_disabled());
+            let state = div()
+                .relative()
+                .flex()
+                .flex_none()
+                .w(px(14.))
+                .h_full()
+                .items_center()
+                .justify_center()
+                .child(state_icon(m.state, 13.))
+                .when(i > 0, |d| d.child(line().top_0()))
+                .when(i < last, |d| d.child(line().bottom_0()));
+            let row = div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .w_full()
+                .h(px(26.))
+                .px(px(12.))
+                .text_size(px(12.))
+                .child(tip(state_word(m.state), state))
+                .child(div().flex_1().min_w_0().truncate().child(row_text(kind, m)))
+                .children(mr_marks(m, kind));
+            list = list.child(if i == c.index {
+                row.bg(theme::mix(theme::selected_row(), 0.55, transparent_black()))
+                    .text_color(theme::text_selected())
+                    .into_any_element()
             } else {
                 crate::ui::anchor(
                     format!("mr-stack:{number}"),
-                    div()
-                        .id(("mr-stack", number as usize))
-                        .min_w_0()
-                        .truncate()
+                    row.id(("mr-stack", number as usize))
                         .text_color(theme::text_normal())
                         .cursor_pointer()
-                        .hover(|d| d.underline())
-                        .child(text)
+                        .hover(|d| d.bg(theme::hover_row()))
                         .on_click(cx.listener(move |v, _, _, cx| v.forge_open_mr(tab, number, cx))),
                 )
                 .into_any_element()
-            };
-            list =
-                list.child(
-                    div().flex().items_baseline().gap(px(8.)).child(name).child(
-                        div().ml_auto().flex_none().text_color(theme::text_secondary()).child(state_word(m.state)),
-                    ),
-                );
+            });
         }
         col = col.child(list);
     }
@@ -498,13 +529,27 @@ pub(crate) fn stack_panel(
         col = col.child(
             div()
                 .flex()
-                .flex_col()
-                .mt(px(8.))
-                .child(div().flex().child(btn))
-                .children(blocked.map(|b| div().mt(px(4.)).text_color(theme::text_secondary()).child(b))),
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(12.))
+                .gap_y(px(6.))
+                .px(px(12.))
+                .py(px(8.))
+                .border_t_1()
+                .border_color(theme::section_border())
+                .bg(theme::panel_bg())
+                .child(btn)
+                .children(blocked.map(|b| {
+                    div().flex_1().min_w(px(160.)).text_size(px(12.)).text_color(theme::text_secondary()).child(b)
+                })),
         );
     }
     Some(col.into_any_element())
+}
+
+/// A row's text: `!214 Title`, its emoji shortcodes drawn.
+fn row_text(kind: ForgeKind, m: &ForgeMr) -> String {
+    format!("{} {}", mr_ref(kind, m.number), crate::md::emoji::emojify(&m.title))
 }
 
 #[cfg(test)]
@@ -544,6 +589,69 @@ mod tests {
                 }
             })
             .unwrap();
+    }
+
+    /// The view of !2 in a stack of three: each row its state's icon (the word its tooltip's), reference and title; !2's
+    /// the selected row, no control; a click on another, or Enter with Tab's ring on it, opens its view.
+    #[gpui::test]
+    fn the_stack_rows_open_the_others_by_click_and_by_enter(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let project: gitvolt_core::forge::types::ForgeProject = serde_json::from_value(serde_json::json!({
+            "kind": "gitlab", "id": 42, "host": "gitlab.example.com", "path": "g/p", "name": "p", "owner": "g", "webUrl": "",
+            "defaultBranch": "main", "cloneHttps": "", "cloneSsh": "", "forkOf": null, "updatedAt": null, "archived": false,
+        }))
+        .unwrap();
+        // No head to count from and the project's settings asked: opening one starts no work off the test's thread.
+        let mrs = [mr(1, "a", "main", "merged", true), mr(2, "b", "a", "open", true), mr(3, "c", "b", "draft", true)]
+            .map(|m| ForgeMr { head_sha: None, ..m });
+        window
+            .update(&mut vcx, |v, _, cx| {
+                let t = &mut v.tabs[0];
+                t.forge.kind = Some(ForgeKind::GitLab);
+                t.forge.remote = Some("origin".into());
+                t.forge.settings_asked.insert("origin".into(), t.forge.updated_at);
+                t.forge.project = Some(project);
+                let by_ref = std::rc::Rc::make_mut(&mut t.forge.by_ref);
+                for m in &mrs {
+                    by_ref.insert(format!("refs/remotes/origin/{}", m.source_branch), m.clone());
+                }
+                let branch = |b: &str| serde_json::json!({"name": b, "fullName": format!("refs/heads/{b}"), "target": format!("{b}-tip")});
+                t.sidebar = std::rc::Rc::new(serde_json::json!({"locals": [branch("a"), branch("b"), branch("c")], "remotes": []}));
+                t.forge.open_mr = Some(2);
+                t.mr_views.insert(2, Default::default());
+                cx.notify();
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        let anchor = |vcx: &mut VisualTestContext, key: &str| vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor(key));
+        let open = |vcx: &mut VisualTestContext| window.read_with(vcx, |v, _| v.tabs[0].forge.open_mr).unwrap();
+        let chain = window
+            .read_with(&vcx, |v, _| mr_chain(&mrs[1], &stack_env_of(&v.tabs[0]).expect("a forge target")))
+            .unwrap()
+            .expect("a stack");
+        assert_eq!(
+            chain.mrs.iter().map(|m| (state_word(m.state), row_text(ForgeKind::GitLab, m))).collect::<Vec<_>>(),
+            [("Merged", "!1 T1".into()), ("Open", "!2 T2".into()), ("Draft", "!3 T3".into())],
+        );
+        assert!(anchor(&mut vcx, "mr-stack:1").is_some() && anchor(&mut vcx, "mr-stack:3").is_some(), "the others");
+        assert!(vcx.update(|_, cx| !crate::ui::Ui::get(cx).drawn("mr-stack:2")), "this one is no control");
+        let below = anchor(&mut vcx, "mr-stack:1").unwrap();
+        let above = anchor(&mut vcx, "mr-stack:3").unwrap();
+        assert!(below.origin.y < above.origin.y, "bottom first, as the Stack table");
+        vcx.simulate_click(above.center(), Modifiers::none());
+        assert_eq!(open(&mut vcx), Some(3), "a click opens its view");
+        window
+            .update(&mut vcx, |v, _, cx| {
+                v.tabs[0].forge.open_mr = Some(2);
+                v.flyout_kb = Some("mr-stack:1".into());
+                cx.notify();
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("enter");
+        vcx.executor().advance_clock(std::time::Duration::from_millis(100));
+        vcx.run_until_parked();
+        assert_eq!(open(&mut vcx), Some(1), "so does Enter on the ring");
     }
 
     fn env(mrs: Vec<ForgeMr>, locals: &[&str], stack: Option<Vec<&str>>) -> StackEnv {

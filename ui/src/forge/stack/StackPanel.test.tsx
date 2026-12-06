@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ForgeMr } from '../../api/gen/ForgeMr';
 import type { LocalBranch } from '../../api/gen/LocalBranch';
@@ -63,15 +63,28 @@ describe('the stack in the hover card and the MR/PR view', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('the view lists the stack bottom first, marks this one, and opens the others', () => {
+  it('the view lists the stack bottom first as MR/PR rows, selects this one, and opens the others', () => {
     tab('feature/b');
+    mrs['feature/c'] = { ...mrs['feature/c'], pipeline: { status: 'failed', webUrl: null }, autoMerge: { enabledBy: null, method: null } };
     render(<StackPanel tabId="t" mr={mrs['feature/b']} />);
     const section = screen.getByRole('region', { name: 'Stack' });
-    const items = section.querySelectorAll('li');
-    expect([...items].map((li) => li.textContent)).toEqual(['!1 MR 1Merged', '!2 MR 2Open', '!3 MR 3Draft']);
+    expect(section.querySelector('h3')).toHaveTextContent('Stack');
+    const items = [...section.querySelectorAll('li')];
+    expect(items.map((li) => li.textContent)).toEqual(['!1 MR 1', '!2 MR 2', '!3 MR 3']);
+    // The state is its icon, coloured, the word its name (and its tooltip's).
+    expect(items.map((li) => li.querySelector('.mr-stack-state')?.getAttribute('aria-label'))).toEqual(['Merged', 'Open', 'Draft']);
+    expect(items.map((li) => li.querySelector('.mr-state-icon')?.getAttribute('data-state'))).toEqual(['merged', 'open', 'draft']);
+    // The sidebar row's marks: a pipeline that needs a look, a set auto-merge.
+    expect(within(items[2]).getByRole('img', { name: 'Pipeline failed' })).toBeInTheDocument();
+    expect(within(items[2]).getByRole('img', { name: 'Set to auto-merge' })).toBeInTheDocument();
+    // This one: selected, not a button; the others are, in order (Tab, Enter and Space as any button).
     expect(items[1]).toHaveAttribute('aria-current', 'true');
-    fireEvent.click(screen.getByRole('button', { name: '!3 MR 3' }));
+    expect(within(items[1]).queryByRole('button')).toBeNull();
+    expect(within(section.querySelector('ol')!).getAllByRole('button').map((b) => b.textContent)).toEqual(['!1 MR 1', '!3 MR 3']);
+    fireEvent.click(within(items[2]).getByRole('button'));
     expect(openMrView).toHaveBeenCalledWith('t', 3);
+    fireEvent.click(within(items[0]).getByRole('button', { name: 'Merged !1 MR 1' }));
+    expect(openMrView).toHaveBeenLastCalledWith('t', 1);
   });
 
   it('after the bottom merged it offers the one-click retarget and rebase, greyed until the top is checked out', () => {
@@ -99,7 +112,7 @@ describe('the stack in the hover card and the MR/PR view', () => {
     mrs['feature/b'] = { ...mr(2, 'feature/b', 'feature/a'), stacked: false };
     tab('feature/b');
     const { unmount } = render(<StackPanel tabId="t" mr={mrs['feature/b']} />);
-    expect([...screen.getByRole('region', { name: 'Stack' }).querySelectorAll('li')].map((li) => li.textContent)).toEqual(['!1 MR 1Open', '!2 MR 2Open']);
+    expect([...screen.getByRole('region', { name: 'Stack' }).querySelectorAll('li')].map((li) => li.textContent)).toEqual(['!1 MR 1', '!2 MR 2']);
     unmount();
     mrs['feature/a'] = { ...mr(1, 'feature/a', 'main', 'merged'), stacked: false };
     mrs['feature/b'] = { ...mr(2, 'feature/b', 'main'), stacked: false };
@@ -113,7 +126,7 @@ describe('the stack in the hover card and the MR/PR view', () => {
     tab('feature/b');
     mrs['feature/a'] = mr(1, 'feature/a', 'main', 'closed');
     render(<StackPanel tabId="t" mr={mrs['feature/b']} />);
-    expect(screen.getByRole('region', { name: 'Stack' }).querySelectorAll('li')[0]).toHaveTextContent('Closed');
+    expect(within(screen.getByRole('region', { name: 'Stack' }).querySelectorAll('li')[0]).getByRole('img', { name: 'Closed' })).toBeInTheDocument();
   });
 
   it('the current MR at the bottom and at the top', () => {

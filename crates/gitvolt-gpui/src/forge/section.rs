@@ -10,7 +10,7 @@ use crate::theme;
 use crate::ui::menu::{self, MenuRow};
 use crate::ui::tooltip::tip;
 use gitvolt_core::forge::ForgeKind;
-use gitvolt_core::forge::types::{ForgePipeline, MrFilter, MrState, PipelineStatus};
+use gitvolt_core::forge::types::{ForgeMr, ForgePipeline, MrFilter, MrState, PipelineStatus};
 use gpui::prelude::*;
 use gpui::*;
 use std::collections::HashMap;
@@ -151,7 +151,7 @@ pub(crate) fn row_trailing(
     kind: &ItemKind,
     tab: u32,
     forge: Option<ForgeKind>,
-    by_ref: &std::collections::BTreeMap<String, gitvolt_core::forge::types::ForgeMr>,
+    by_ref: &std::collections::BTreeMap<String, ForgeMr>,
     cx: &mut Context<GitVolt>,
 ) -> Vec<AnyElement> {
     let mut out = Vec::new();
@@ -162,26 +162,34 @@ pub(crate) fn row_trailing(
                 out.push(super::card::mr_badge(tab, forge, mr, 13., false, cx));
             }
         }
-        ItemKind::Mr { mr, forge } => {
-            if let Some(p) = mr.pipeline.as_ref().filter(|p| {
-                matches!(p.status, PipelineStatus::Failed | PipelineStatus::Running | PipelineStatus::Pending)
-            }) {
-                out.push(
-                    tip(pipeline_text(*forge, Some(p)), div().flex().flex_none().child(pipeline_icon(p, 12.)))
-                        .into_any_element(),
-                );
-            }
-            if mr.auto_merge.is_some() {
-                out.push(
-                    tip(
-                        "Set to auto-merge",
-                        div().flex().flex_none().opacity(0.8).child(icon("git-merge", 12., theme::text_secondary())),
-                    )
-                    .into_any_element(),
-                );
-            }
-        }
+        ItemKind::Mr { mr, forge } => out = mr_marks(mr, *forge),
         _ => {}
+    }
+    out
+}
+
+/// An MR/PR row's end (the sidebar's, the Stack panel's): its pipeline, only when it needs a look (failed, running,
+/// pending), and its auto-merge, subtle marks; the hover card and the view say the rest (web: `MrRowMarks`).
+pub(crate) fn mr_marks(mr: &ForgeMr, forge: ForgeKind) -> Vec<AnyElement> {
+    let mut out = Vec::new();
+    if let Some(p) = mr
+        .pipeline
+        .as_ref()
+        .filter(|p| matches!(p.status, PipelineStatus::Failed | PipelineStatus::Running | PipelineStatus::Pending))
+    {
+        out.push(
+            tip(pipeline_text(forge, Some(p)), div().flex().flex_none().child(pipeline_icon(p, 12.)))
+                .into_any_element(),
+        );
+    }
+    if mr.auto_merge.is_some() {
+        out.push(
+            tip(
+                "Set to auto-merge",
+                div().flex().flex_none().opacity(0.8).child(icon("git-merge", 12., theme::text_secondary())),
+            )
+            .into_any_element(),
+        );
     }
     out
 }
