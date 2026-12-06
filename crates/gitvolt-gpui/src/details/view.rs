@@ -103,6 +103,7 @@ pub(crate) const TREE_TIP: &str = "Files in a folder tree";
 fn split_resizer(
     panel_h: f32,
     header: f32,
+    dragging: bool,
     focus: &FocusHandle,
     cx: &mut Context<GitVolt>,
 ) -> impl IntoElement + use<> {
@@ -117,9 +118,10 @@ fn split_resizer(
             .top(px(-2.))
             .h(px(5.))
             .cursor(CursorStyle::ResizeUpDown)
-            .hover(|d| d.bg(theme::blue()))
+            .hover(|d| d.bg(theme::resize_edge()))
+            .when(dragging, |d| d.bg(theme::resize_edge()))
             .track_focus(focus)
-            .focus_visible(|d| d.bg(theme::blue()))
+            .focus_visible(|d| d.bg(theme::resize_edge()))
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
                 if this.details_split_key(&e.keystroke, panel_h, header, cx) {
                     cx.stop_propagation();
@@ -856,7 +858,7 @@ pub(crate) fn details_panel(
         .commit
         .as_ref()
         .filter(|_| tab.compare.is_none())
-        .map(|_| split_resizer(height, header, &v.edge_focus[3], cx));
+        .map(|_| split_resizer(height, header, v.split_drag.is_some(), &v.edge_focus[3], cx));
     let details_error = tab.shown_error(&tab.details_error).filter(|_| tab.commit.is_none()).cloned().map(read_error);
     // Also a merge's other parent that couldn't be read: the list stays the last one's.
     let files_error = tab
@@ -885,7 +887,12 @@ pub(crate) fn details_panel(
             .children(multi)
             .children(files)
             .children(files_error)
-            .child(details_resizer(width, &v.edge_focus[1], cx))
+            .child(details_resizer(
+                width,
+                matches!(v.side_drag, crate::sidebar::SideDrag::Details { .. }),
+                &v.edge_focus[1],
+                cx,
+            ))
             // The reduced-motion form of the web's sweep: an animation here would repaint the window while it runs.
             .when(tab.panel_slow && tab.compare.is_none(), |d| {
                 d.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(theme::blue()).opacity(0.6))
@@ -900,8 +907,13 @@ pub(crate) fn read_error(text: SharedString) -> Div {
 }
 
 /// The panel's resizer, on its left edge.
-/// Blue while it has the pointer or the keyboard (`.panel-resizer`); ←/→, Home, End and Enter resize it.
-pub(crate) fn details_resizer(width: f32, focus: &FocusHandle, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
+/// Lit while it has the pointer, the keyboard or a drag (`.panel-resizer`); ←/→, Home, End and Enter resize it.
+pub(crate) fn details_resizer(
+    width: f32,
+    dragging: bool,
+    focus: &FocusHandle,
+    cx: &mut Context<GitVolt>,
+) -> impl IntoElement + use<> {
     crate::ui::tooltip::resize_tip(
         div()
             .id("details-resize")
@@ -911,9 +923,10 @@ pub(crate) fn details_resizer(width: f32, focus: &FocusHandle, cx: &mut Context<
             .left(px(-2.))
             .w(px(4.))
             .cursor(CursorStyle::ResizeLeftRight)
-            .hover(|d| d.bg(theme::blue()))
+            .hover(|d| d.bg(theme::resize_edge()))
+            .when(dragging, |d| d.bg(theme::resize_edge()))
             .track_focus(focus)
-            .focus_visible(|d| d.bg(theme::blue()))
+            .focus_visible(|d| d.bg(theme::resize_edge()))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 if this.edge_key(crate::sidebar::Edge::Details, &e.keystroke, cx) {
                     cx.stop_propagation();

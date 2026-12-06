@@ -20,6 +20,7 @@
 .flyout-body > * { flex-shrink: 0; }
 .flyout-foot { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--section-border); }
 .flyout-resize { position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; cursor: col-resize; }
+.flyout-resize:hover { background: var(--blue); }
 .flyout-resize:focus-visible { outline: 2px solid var(--focus-outline); }
 .flyout-host[hidden] { display: none; }
 /* Docked (a dockable flyout, `useFlyoutDock`): a pane between the sidebar and the graph, which

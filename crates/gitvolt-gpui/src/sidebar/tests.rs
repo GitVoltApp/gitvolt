@@ -330,6 +330,32 @@ fn row_at(key: &str, cx: &mut gpui::VisualTestContext) -> gpui::Point<gpui::Pixe
     })
 }
 
+/// While a divider's dragged, the rows the pointer crosses, in its sections or another, show no card: the drag holds the
+/// pointer, as the web's pointer capture. Released, a row's card comes back.
+#[gpui::test]
+fn a_dividers_drag_opens_no_card_under_the_pointer(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let (window, mut cx, _rt) = with_sidebar(cx);
+    let first = window.read_with(&cx, |v, _| v.tabs[0].side.panels[0].kind).unwrap();
+    assert_eq!(first, SectionKind::Local);
+    let divider = cx.debug_bounds("side-divider-0").expect("the branches' divider").center();
+    let (dev, sub) = (row_at("refs/heads/dev", &mut cx), row_at("submodule:lib/vendored", &mut cx));
+    let card = |cx: &mut gpui::VisualTestContext| {
+        cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|_, cx| crate::ui::Ui::get(cx).tips.text().map(|t| t.to_string()))
+    };
+    cx.simulate_mouse_down(divider, MouseButton::Left, Modifiers::none());
+    for at in [dev, sub, point(dev.x + px(4.), dev.y)] {
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        assert_eq!(card(&mut cx), None, "{at:?}");
+    }
+    cx.simulate_mouse_up(dev, MouseButton::Left, Modifiers::none());
+    let sub = row_at("submodule:lib/vendored", &mut cx);
+    cx.simulate_mouse_move(sub, None, Modifiers::none());
+    assert_eq!(card(&mut cx).as_deref(), Some("side:submodule:lib/vendored"), "released: a row's card");
+}
+
 #[gpui::test]
 fn alt_click_hides_without_selecting_and_a_submodule_click_only_selects(cx: &mut gpui::TestAppContext) {
     use gpui::Modifiers;

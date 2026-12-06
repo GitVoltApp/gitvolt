@@ -18,6 +18,11 @@ it('the checked-out row is green (a token), not the blue selection colour; the c
   expect(css).toMatch(/\.sb-list:focus \.sb-row\[data-active="true"\]\s*\{\s*outline:\s*1px solid var\(--blue\)/);
 });
 
+it('every resize edge lights in the one --blue: no dimmer divider', () => {
+  expect(css).toMatch(/\.sb-divider:hover, \.sb-divider:focus-visible\s*\{\s*background:\s*var\(--blue\);\s*outline:\s*none;\s*\}/);
+  expect(css).toMatch(/\.sb-resize:hover, \.sb-resize:focus-visible\s*\{\s*background:\s*var\(--blue\)/);
+});
+
 it('counts are bold light blue (a token): the stack never scrolls itself', () => {
   expect(tokens).toMatch(/--count-blue:\s*#6d9deb/);
   expect(css).toMatch(/\.sb-count\s*\{[^}]*font-weight:\s*700;[^}]*var\(--count-blue\)/);

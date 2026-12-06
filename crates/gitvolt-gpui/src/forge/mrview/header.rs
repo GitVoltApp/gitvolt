@@ -643,7 +643,7 @@ impl GitVolt {
         let room = (self.window_width.max(window.viewport_size().width.as_f32()) - self.sidebar_w).max(0.);
         let w = match self.mr_dock_width(room) {
             Some(w) => w,
-            None => super::flyout_width(self.profile["flyoutWidth"].as_f64().map(|w| w as f32), room),
+            None => super::flyout_width(self.flyout_pref(), room),
         };
         (w - 25.).max(100.)
     }

@@ -218,7 +218,7 @@ pub(crate) struct FileHistory {
     list: ListState,
     pub(crate) list_w: f32,
     /// A resize under way: where the pointer pressed, and the width then.
-    resizing: Option<(f32, f32)>,
+    pub(crate) resizing: Option<(f32, f32)>,
     /// The file that was open, for when this closes.
     pub(crate) saved: Option<DiffState>,
     /// A blame click looking for its commit, and the pages it may still read.
@@ -709,7 +709,15 @@ impl GitVolt {
         }
     }
 
-    fn end_list_resize(&mut self) {
+    pub(crate) fn on_list_resize(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let resizing = self.tabs.get(self.active).and_then(|t| t.history.as_ref()).and_then(|h| h.resizing);
+        if let (Some((from, w)), Some(MouseButton::Left)) = (resizing, e.pressed_button) {
+            self.with_history(|h| h.list_w = (w + e.position.x.as_f32() - from).clamp(LIST_MIN, LIST_MAX).round());
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn end_list_resize(&mut self) {
         let mut was = false;
         self.with_history(|h| was = h.resizing.take().is_some());
         if was {

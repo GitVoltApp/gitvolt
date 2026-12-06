@@ -381,9 +381,11 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
         if let Some(j) = targets[p] {
             let (up_h, low_h) = (heights[p], heights[j]);
             let shown = shown.clone();
+            let dragged = matches!(this.side_drag, SideDrag::Divider { upper, .. } if upper == p);
             dividers.push(crate::ui::tooltip::resize_tip(
                 div()
                     .id(("side-divider", p))
+                    .debug_selector(move || format!("side-divider-{p}"))
                     .absolute()
                     .left_0()
                     .right_0()
@@ -391,7 +393,8 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                     .h(px(6.))
                     .block_mouse_except_scroll()
                     .cursor(CursorStyle::ResizeUpDown)
-                    .hover(|d| d.bg(Hsla { a: 0.5, ..theme::blue() }))
+                    .hover(|d| d.bg(theme::resize_edge()))
+                    .when(dragged, |d| d.bg(theme::resize_edge()))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -428,7 +431,10 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
             .right(px(-3.))
             .w(px(6.))
             .cursor(CursorStyle::ResizeLeftRight)
+            .hover(|d| d.bg(theme::resize_edge()))
+            .when(matches!(this.side_drag, SideDrag::Width { .. }), |d| d.bg(theme::resize_edge()))
             .track_focus(&this.edge_focus[0])
+            .focus_visible(|d| d.bg(theme::resize_edge()))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 if this.edge_key(crate::sidebar::Edge::Sidebar, &e.keystroke, cx) {
                     cx.stop_propagation();

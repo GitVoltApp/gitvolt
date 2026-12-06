@@ -357,7 +357,7 @@ pub(crate) fn create_flyout(
     if t.diff.is_some() || t.history.is_some() {
         return None;
     }
-    let width = crate::forge::mrview::flyout_width(this.profile["flyoutWidth"].as_f64().map(|w| w as f32), room);
+    let width = crate::forge::mrview::flyout_width(this.flyout_pref(), room);
 
     let close = tip(
         "Close (Esc)",

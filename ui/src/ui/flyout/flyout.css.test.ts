@@ -16,3 +16,7 @@ it('a wrapping flyout title wraps instead of ending in an ellipsis', () => {
   expect(rule('.flyout-head.wrap .flyout-title')).toMatch(/white-space:\s*normal/);
   expect(rule('.flyout-head.wrap .flyout-title')).toMatch(/overflow:\s*visible/);
 });
+
+it('its edge lights in --blue under the pointer, as every resize edge does', () => {
+  expect(rule('.flyout-resize:hover')).toMatch(/background:\s*var\(--blue\)/);
+});

@@ -43,6 +43,17 @@ fn can_dock(room: f32) -> bool {
     room - DOCK_KEEP >= FLYOUT_MIN
 }
 
+/// A flyout's edge being dragged: where it started, the width then, docked, the room it fits in, and the width it has now,
+/// kept once on release (`FlyoutHost`'s `startResize`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FlyoutDrag {
+    pub(crate) x: f32,
+    pub(crate) w: f32,
+    pub(crate) docked: bool,
+    pub(crate) room: f32,
+    pub(crate) live: f32,
+}
+
 /// `dockWidth`.
 fn dock_width(preferred: Option<f32>, room: f32) -> f32 {
     let want = preferred.unwrap_or(DOCK_DEFAULT).clamp(FLYOUT_MIN, FLYOUT_MAX);
@@ -479,7 +490,14 @@ impl GitVolt {
         if self.prefs["flyoutDock"]["docked"].as_bool() != Some(true) || !can_dock(room) || t.history.is_some() {
             return None;
         }
-        Some(dock_width(self.prefs["flyoutDock"]["width"].as_f64().map(|w| w as f32), room))
+        let live = self.mr_drag.filter(|d| d.docked).map(|d| d.live);
+        Some(dock_width(live.or_else(|| self.prefs["flyoutDock"]["width"].as_f64().map(|w| w as f32)), room))
+    }
+
+    /// The floating flyout's preferred width: a drag's as it goes, else the profile's.
+    pub(crate) fn flyout_pref(&self) -> Option<f32> {
+        let live = self.mr_drag.filter(|d| !d.docked).map(|d| d.live);
+        live.or_else(|| self.profile["flyoutWidth"].as_f64().map(|w| w as f32))
     }
 
     fn mr_toggle_dock(&mut self, cx: &mut Context<Self>) {
@@ -523,11 +541,8 @@ pub(crate) fn mr_flyout(
     let error = t.forge.detail_errors.get(&number).cloned();
     let stale = super::store::stale_text(&t.forge, super::poll::now_ms());
     let refreshing = t.forge.refreshing.contains(&Refreshing::Mr(number));
-    let width = if docked {
-        this.mr_dock_width(room).unwrap_or(DOCK_DEFAULT)
-    } else {
-        flyout_width(this.profile["flyoutWidth"].as_f64().map(|w| w as f32), room)
-    };
+    let width =
+        if docked { this.mr_dock_width(room).unwrap_or(DOCK_DEFAULT) } else { flyout_width(this.flyout_pref(), room) };
     let dockable = can_dock(room);
     let web_url = mr.as_ref().map(|m| m.web_url.clone());
     let title = mr.as_ref().map(|m| m.title.clone()).unwrap_or_default();
@@ -749,6 +764,8 @@ pub(crate) fn flyout_resizer(
         .right(px(-3.))
         .w(px(6.))
         .cursor(CursorStyle::ResizeLeftRight)
+        .hover(|d| d.bg(theme::resize_edge()))
+        .when(this.mr_drag.is_some(), |d| d.bg(theme::resize_edge()))
         .track_focus(&this.edge_focus[2])
         .focus_visible(|d| d.border_2().border_color(theme::focus_outline()))
         .on_key_down(cx.listener(move |v, e: &KeyDownEvent, _, cx| {
@@ -775,7 +792,8 @@ pub(crate) fn flyout_resizer(
                     v.mr_set_width(None, docked, cx);
                     return;
                 }
-                v.mr_drag = Some((e.position.x.as_f32(), width, docked, room));
+                v.mr_drag = Some(FlyoutDrag { x: e.position.x.as_f32(), w: width, docked, room, live: width });
+                cx.notify();
             }),
         )
 }
@@ -1009,6 +1027,53 @@ mod tests {
         assert_eq!(copied(&mut vcx, "cmd-c").as_deref(), Some("charlie"), "Cmd+C is");
         vcx.simulate_keystrokes("cmd-a");
         assert_eq!(copied(&mut vcx, "cmd-c").as_deref(), Some("Alpha bravo charlie"), "Cmd+A selects all");
+    }
+
+    /// The edge's drag shrinks the view as it grows it, the pointer over the view (which blocks the mouse) or past it,
+    /// within its bounds; the width's kept once, on release.
+    #[gpui::test]
+    fn the_edges_drag_shrinks_and_grows_the_view_within_its_bounds(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut vcx, |v, _, cx| {
+                v.profile = serde_json::json!({});
+                let t = &mut v.tabs[0];
+                t.forge.kind = Some(ForgeKind::GitHub);
+                t.forge.open_mr = Some(7);
+                t.mr_views.insert(7, Default::default());
+                cx.notify();
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        let key = format!("{}mr", crate::ui::toast::FLYOUT_HEAD);
+        let right = |vcx: &mut VisualTestContext| {
+            vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor(&key)).expect("the view's head").right()
+        };
+        let edge = right(&mut vcx);
+        let y = px(300.);
+        let to = |vcx: &mut VisualTestContext, dx: f32| {
+            vcx.simulate_mouse_move(point(edge + px(dx), y), MouseButton::Left, Modifiers::none());
+            right(vcx) - edge
+        };
+        vcx.simulate_mouse_down(point(edge, y), MouseButton::Left, Modifiers::none());
+        let FlyoutDrag { w: start, room, .. } = window.read_with(&vcx, |v, _| v.mr_drag.expect("dragging")).unwrap();
+        assert_eq!(to(&mut vcx, -150.), px(-150.), "over the view: narrower");
+        assert_eq!(to(&mut vcx, -1000.), px(FLYOUT_MIN - start), "no narrower than its least");
+        assert_eq!(to(&mut vcx, 100.), px(100.), "past it: wider");
+        let widest = flyout_width(Some(start + 1000.), room);
+        assert!(widest <= FLYOUT_MAX);
+        assert_eq!(to(&mut vcx, 1000.), px(widest - start), "no wider than its most");
+        assert_eq!(
+            window.read_with(&vcx, |v, _| v.profile.get("flyoutWidth").cloned()).unwrap(),
+            None,
+            "kept on release"
+        );
+        to(&mut vcx, -60.);
+        vcx.simulate_mouse_up(point(edge - px(60.), y), MouseButton::Left, Modifiers::none());
+        let (drag, kept) = window.read_with(&vcx, |v, _| (v.mr_drag, v.profile["flyoutWidth"].as_f64())).unwrap();
+        assert_eq!((drag, kept), (None, Some(f64::from(start - 60.))));
+        vcx.simulate_mouse_move(point(edge - px(200.), y), None, Modifiers::none());
+        assert_eq!(right(&mut vcx) - edge, px(-60.), "released, the pointer moves nothing");
     }
 
     #[test]

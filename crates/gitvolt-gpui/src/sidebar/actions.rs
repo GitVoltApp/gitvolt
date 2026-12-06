@@ -318,13 +318,12 @@ impl GitVolt {
     }
 
     pub(crate) fn on_side_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if let Some((x, w, docked, room)) = self.mr_drag {
+        if let Some(d) = self.mr_drag.as_mut() {
             if e.pressed_button != Some(MouseButton::Left) {
-                self.mr_drag = None;
-            } else {
-                let next = crate::forge::mrview::fitted_width(w + e.position.x.as_f32() - x, docked, room);
-                self.mr_set_width(Some(next), docked, cx);
+                return self.end_resize_drag(cx);
             }
+            d.live = crate::forge::mrview::fitted_width(d.w + e.position.x.as_f32() - d.x, d.docked, d.room);
+            cx.notify();
             return;
         }
         match self.side_drag {
@@ -416,6 +415,50 @@ impl GitVolt {
         self.save_layout();
         cx.notify();
         true
+    }
+
+    /// The cursor of the edge being dragged, while one is: the sidebar's, a panel's, a split's, a column's, the flyout's.
+    pub(crate) fn resizing(&self) -> Option<CursorStyle> {
+        let history = self.tabs.get(self.active).and_then(|t| t.history.as_ref()).is_some_and(|h| h.resizing.is_some());
+        if history {
+            Some(CursorStyle::ResizeColumn)
+        } else if self.mr_drag.is_some()
+            || self.column_drag.is_some()
+            || matches!(self.side_drag, SideDrag::Width { .. } | SideDrag::Details { .. })
+        {
+            Some(CursorStyle::ResizeLeftRight)
+        } else if self.split_drag.is_some()
+            || matches!(self.side_drag, SideDrag::WipSplit { .. } | SideDrag::Divider { .. })
+        {
+            Some(CursorStyle::ResizeUpDown)
+        } else {
+            None
+        }
+    }
+
+    /// A move during any edge's drag.
+    pub(crate) fn on_resize_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        self.on_split_drag(e, cx);
+        self.on_side_drag(e, cx);
+        self.on_column_drag(e, cx);
+        self.on_list_resize(e, cx);
+    }
+
+    /// The release that ends any edge's drag, which keeps where it got to.
+    pub(crate) fn end_resize_drag(&mut self, cx: &mut Context<Self>) {
+        let was = self.resizing().is_some();
+        self.end_split_drag();
+        self.end_side_drag(cx);
+        self.end_column_drag(cx);
+        self.end_list_resize();
+        if let Some(d) = self.mr_drag.take()
+            && d.live != d.w
+        {
+            self.mr_set_width(Some(d.live), d.docked, cx);
+        }
+        if was {
+            cx.notify();
+        }
     }
 
     pub(crate) fn end_side_drag(&mut self, cx: &mut Context<Self>) {

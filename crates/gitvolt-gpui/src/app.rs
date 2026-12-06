@@ -26,7 +26,7 @@ mod tab;
 #[cfg(test)]
 use bars::resizable_edges;
 pub(crate) use bars::{hamburger, icon, repo_menu};
-use bars::{resize_handles, status_bar, tab_bar, text_drag_listener, toolbar};
+use bars::{resize_cover, resize_handles, status_bar, tab_bar, text_drag_listener, toolbar};
 pub(crate) use lifecycle::same_file;
 pub(crate) use tab::{HeadWatch, OpenAs, Tab, worktree_label};
 
@@ -280,8 +280,8 @@ pub(crate) struct GitVolt {
     pub(crate) after_stack_push: Option<crate::stacks::AfterPush>,
     /// The control Tab is on in a flyout.
     pub(crate) flyout_kb: Option<String>,
-    /// The MR/PR view's edge being dragged: where it started, the width then, docked, and the room it fits in.
-    pub(crate) mr_drag: Option<(f32, f32, bool, f32)>,
+    /// The MR/PR view's edge being dragged.
+    pub(crate) mr_drag: Option<crate::forge::mrview::FlyoutDrag>,
     /// A Markdown field on its own, for a script: the forge views will hold theirs.
     pub(crate) field_demo: Option<Entity<crate::md::field::MarkdownField>>,
     /// The window, for what an answer from the core has to ask or open.
@@ -1007,10 +1007,8 @@ impl Render for GitVolt {
             }))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
                 this.on_merge_drag(e, window, cx);
-                this.on_split_drag(e, cx);
                 this.on_rebase_drag(e, cx);
-                this.on_side_drag(e, cx);
-                this.on_column_drag(e, cx);
+                this.on_resize_drag(e, cx);
                 this.on_strip_move(e, cx);
                 this.on_branch_drag(e, cx);
             }))
@@ -1019,10 +1017,8 @@ impl Render for GitVolt {
                 cx.listener(|this, _, window, cx| {
                     this.publish_selection(cx);
                     this.end_merge_drag(cx);
-                    this.end_split_drag();
                     this.end_rebase_drag(cx);
-                    this.end_side_drag(cx);
-                    this.end_column_drag(cx);
+                    this.end_resize_drag(cx);
                     this.on_strip_release(cx);
                     this.end_branch_drag(window, cx);
                     if this.hold.is_some_and(|h| !h.1) {
@@ -1050,10 +1046,8 @@ impl Render for GitVolt {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
                     this.end_merge_drag(cx);
-                    this.end_split_drag();
                     this.end_rebase_drag(cx);
-                    this.end_side_drag(cx);
-                    this.end_column_drag(cx);
+                    this.end_resize_drag(cx);
                     this.on_strip_release(cx);
                     this.end_branch_drag(window, cx);
                     this.hold = None;
@@ -1095,6 +1089,7 @@ impl Render for GitVolt {
             .children(font_picker)
             .children(submit_popover)
             .children(self.flyout_ring(cx))
+            .children(resize_cover(self, cx))
             .child(text_drag_listener(cx))
             .children(overlays)
             .children(crate::feedback::perf::overlay(self, cx))

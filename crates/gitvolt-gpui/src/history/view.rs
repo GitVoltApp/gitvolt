@@ -1,7 +1,7 @@
 //! The File History panel: the commit list, its end, the File / Changes switch and the header.
 
 use super::blame::{BlameState, blame_strip};
-use super::{FileHistory, HISTORY_H, HistoryRow, HistoryView, LIST_MAX, LIST_MIN, LIST_W, ROW_H};
+use super::{FileHistory, HISTORY_H, HistoryRow, HistoryView, LIST_W, ROW_H};
 use crate::app::{GitVolt, KeyArea, Tab, icon};
 use crate::details::{avatar, segment, segmented};
 use crate::diff::view::{ToolbarKind, diff_body, toolbar};
@@ -299,9 +299,10 @@ pub(crate) fn history_panel(
             .left(px(list_w - 2.))
             .w(px(4.))
             .cursor(CursorStyle::ResizeColumn)
-            .hover(|d| d.bg(theme::blue()))
+            .hover(|d| d.bg(theme::resize_edge()))
+            .when(h.resizing.is_some(), |d| d.bg(theme::resize_edge()))
             .track_focus(edge)
-            .focus_visible(|d| d.bg(theme::blue()))
+            .focus_visible(|d| d.bg(theme::resize_edge()))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 if this.edge_key(crate::sidebar::Edge::History, &e.keystroke, cx) {
                     cx.stop_propagation();
@@ -333,28 +334,7 @@ pub(crate) fn history_panel(
             .min_h_0()
             .bg(theme::app_bg())
             .child(header)
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
-                        let resizing =
-                            this.tabs.get(this.active).and_then(|t| t.history.as_ref()).and_then(|h| h.resizing);
-                        if let (Some((from, w)), Some(MouseButton::Left)) = (resizing, e.pressed_button) {
-                            this.with_history(|h| {
-                                h.list_w = (w + e.position.x.as_f32() - from).clamp(LIST_MIN, LIST_MAX).round()
-                            });
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.end_list_resize()))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.end_list_resize()))
-                    .child(left)
-                    .child(right)
-                    .child(resizer),
-            )
+            .child(div().relative().flex().flex_1().min_h_0().child(left).child(right).child(resizer))
             .into_any_element(),
     )
 }

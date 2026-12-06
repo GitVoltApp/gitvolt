@@ -649,6 +649,12 @@ pub(crate) fn filter_match() -> Hsla {
     Hsla { a: 0.35, ..blue() }
 }
 
+/// `--blue`: every resize edge's, lit while the pointer's on it, it has the keyboard or it's dragged (`.panel-resizer:hover`,
+/// `.sb-divider:hover`, `.col-resizer:hover::after`, `.flyout-resize:hover`).
+pub(crate) fn resize_edge() -> Hsla {
+    blue()
+}
+
 /// Chromium's range input, by `color-scheme` (the web UI leaves it unstyled).
 pub(crate) fn range_fill() -> Hsla {
     if is_light_theme() { c(0x0075ff) } else { c(0x99c8ff) }

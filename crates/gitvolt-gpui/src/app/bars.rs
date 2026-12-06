@@ -996,6 +996,42 @@ pub(super) fn resizable_edges(tiling: Tiling, maximized: bool, fullscreen: bool)
     tiling
 }
 
+/// While an edge's drag runs, a layer over the window takes the pointer, as the web's pointer capture: its cursor stays,
+/// and nothing under it shows a hover, a tooltip or a card. The drag follows the pointer wherever it goes, over what blocks
+/// the mouse (the MR/PR view, a divider itself) and past the window's edge, where no hitbox is hovered.
+pub(super) fn resize_cover(this: &GitVolt, cx: &mut Context<GitVolt>) -> Option<impl IntoElement + use<>> {
+    let cursor = this.resizing()?;
+    let weak = cx.weak_entity();
+    Some(
+        div().id("resize-cover").absolute().top_0().left_0().size_full().occlude().cursor(cursor).child(
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let moved = weak.clone();
+                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture {
+                            moved.update(cx, |this, cx| this.on_resize_drag(e, cx)).ok();
+                        }
+                    });
+                    let released = weak.clone();
+                    window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                            released
+                                .update(cx, |this, cx| {
+                                    this.end_resize_drag(cx);
+                                    cx.notify();
+                                })
+                                .ok();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0(),
+        ),
+    )
+}
+
 pub(super) fn resize_handles(window: &Window) -> Option<impl IntoElement + use<>> {
     let Decorations::Client { tiling } = window.window_decorations() else { return None };
     let tiled = resizable_edges(tiling, window.is_maximized(), window.is_fullscreen());

@@ -114,9 +114,11 @@ export function FlyoutHost({ tab }: TabSlotProps) {
     if (docked) setDockPrefs({ width: null });
     else updateProfile((p) => ({ ...p, flyoutWidth: null }));
   };
-  // The drag writes the width straight to the element and commits it once, on release.
+  // The drag writes the width straight to the element and commits it once, on release. The edge captures the pointer, as
+  // the other edges do: it stays lit, and nothing it crosses shows a hover, a tooltip or a card.
   const startResize = (e: ReactPointerEvent) => {
     e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     const el = hostRef.current;
     if (!el) return;
     const x0 = e.clientX;

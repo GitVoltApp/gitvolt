@@ -954,7 +954,8 @@ pub(crate) fn wip_panel(
         cx,
     );
     let split_focus = v.edge_focus[4].clone();
-    let keyed = split_focus.is_focused(window) && window.last_input_was_keyboard();
+    let lit = split_focus.is_focused(window) && window.last_input_was_keyboard()
+        || matches!(v.side_drag, crate::sidebar::SideDrag::WipSplit { .. });
     let resizer = both.then(|| {
         crate::ui::tooltip::resize_tip(
             div()
@@ -1002,8 +1003,8 @@ pub(crate) fn wip_panel(
                         .top(px(2.))
                         .h(px(1.))
                         .bg(theme::section_border())
-                        .when(keyed, |d| d.top(px(1.)).h(px(3.)).bg(theme::blue()))
-                        .group_hover("wip-split-resizer", |d| d.top(px(1.)).h(px(3.)).bg(theme::blue())),
+                        .when(lit, |d| d.top(px(1.)).h(px(3.)).bg(theme::resize_edge()))
+                        .group_hover("wip-split-resizer", |d| d.top(px(1.)).h(px(3.)).bg(theme::resize_edge())),
                 ),
         )
     });
@@ -1040,6 +1041,11 @@ pub(crate) fn wip_panel(
                 .child(split),
         )
         .child(commit_box)
-        .child(crate::details::details_resizer(width, &v.edge_focus[1], cx))
+        .child(crate::details::details_resizer(
+            width,
+            matches!(v.side_drag, crate::sidebar::SideDrag::Details { .. }),
+            &v.edge_focus[1],
+            cx,
+        ))
         .into_any_element()
 }

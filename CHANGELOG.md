@@ -20,6 +20,13 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   request's description, a comment or What's new wasn't copied: only the right-click menu's Copy worked. Ctrl+A
   (Cmd+A) there now selects all of its text, and on Linux a selection there is the primary selection, pasted with a
   middle click, as the file preview's already was.
+- **The merge request panel narrows again.** In the native app its edge could widen it but not narrow it; it now
+  goes down to its least width, and lights up under the pointer like the other edges.
+- **Resizing is smooth, with no tooltips on the way.** While an edge or a sidebar section's divider is dragged, the
+  rows and buttons the pointer crosses no longer show their tooltips, cards or hover, and the native app's sidebar
+  dividers no longer stutter on the way.
+- **Every resize edge lights up in the same blue.** The sidebar's section dividers were dimmer than the others; the
+  sidebar's own edge now lights up too, and every edge stays lit while it's dragged.
 
 ## [2.0.2] - 2026-12-05
 

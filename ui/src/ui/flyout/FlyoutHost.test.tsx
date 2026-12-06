@@ -260,6 +260,16 @@ describe('FlyoutHost', () => {
     });
   });
 
+  it('its edge captures the pointer for the drag, so nothing it crosses hovers', () => {
+    show();
+    act(() => openFlyout('t', 'demo', { text: 'a' }));
+    const edge = screen.getByRole('separator', { name: 'Resize the panel' });
+    const capture = vi.fn();
+    edge.setPointerCapture = capture;
+    fireEvent.pointerDown(edge, { clientX: 10 });
+    expect(capture).toHaveBeenCalled();
+  });
+
   it('drops its drag listeners when it unmounts mid-drag', () => {
     const rm = vi.spyOn(window, 'removeEventListener');
     const { unmount } = show();

@@ -124,7 +124,16 @@ pub(super) fn head_cell(
                 });
             }),
         )
-        .child(div().absolute().top(px(4.)).bottom(px(4.)).left(px(3.)).w(px(2.)).hover(|d| d.bg(theme::blue())));
+        .child(
+            div()
+                .absolute()
+                .top(px(4.))
+                .bottom(px(4.))
+                .left(px(3.))
+                .w(px(2.))
+                .group_hover("col-resizer", |d| d.bg(theme::resize_edge()))
+                .when(head.dragging == Some(col), |d| d.bg(theme::resize_edge())),
+        );
     let label: AnyElement = if is_collapsed(col, width) {
         tip(name, icon(glyph, 13., theme::text_secondary())).into_any_element()
     } else {

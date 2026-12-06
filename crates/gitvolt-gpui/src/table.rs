@@ -88,6 +88,8 @@ struct HeadContext {
     cols: Columns,
     available: f32,
     graph_max: f32,
+    /// The column whose edge is being dragged.
+    dragging: Option<Col>,
 }
 
 pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
@@ -130,7 +132,12 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     let available = width - gutter;
     let cols = allocate_columns(&tab.column_prefs, available, &tab.hidden_columns, graph.max_lanes);
     let hidden = tab.hidden_columns.clone();
-    let head = HeadContext { cols, available, graph_max: crate::model::auto_graph_width(graph.max_lanes) };
+    let head = HeadContext {
+        cols,
+        available,
+        graph_max: crate::model::auto_graph_width(graph.max_lanes),
+        dragging: this.column_drag.as_ref().map(|d| d.col),
+    };
     let shown = |c: Col| !hidden.contains(&c);
     let weak = cx.weak_entity();
     let compact = cols.graph < PIN_FULL_MIN;
