@@ -12,6 +12,10 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   Its lines now take comments as any other file's, worked out from the repository's own diff of the merge request's
   commits. Only a file the forge has no diff for at all (GitLab's Too large, past GitHub's 20,000 lines) or a binary
   one keeps the note.
+- **Ctrl+C (Cmd+C on macOS) copies text selected in rendered Markdown.** In the native app, a selection in a merge
+  request's description, a comment or What's new wasn't copied: only the right-click menu's Copy worked. Ctrl+A
+  (Cmd+A) there now selects all of its text, and on Linux a selection there is the primary selection, pasted with a
+  middle click, as the file preview's already was.
 
 ## [2.0.2] - 2026-12-05
 

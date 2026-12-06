@@ -212,6 +212,24 @@ impl MdState {
         hit
     }
 
+    /// A point on the stream's byte `at`, found by the hit test, as a test presses there.
+    #[cfg(test)]
+    pub(crate) fn spot(&self, at: usize) -> Option<Point<Pixels>> {
+        let b = self.bounds;
+        let mut y = b.origin.y + px(1.);
+        while y < b.origin.y + b.size.height {
+            let mut x = b.origin.x;
+            while x < b.origin.x + b.size.width {
+                if self.hit(point(x, y)).offset == Some(at) {
+                    return Some(point(x + px(2.), y));
+                }
+                x += px(1.);
+            }
+            y += px(2.);
+        }
+        None
+    }
+
     /// A double click's word or a triple click's paragraph (a block, a line of a `pre`, a `br`'s line) around `at`.
     pub(super) fn unit_at(&self, unit: u8, at: usize) -> (usize, usize) {
         let Some(d) = self.doc.as_ref() else { return (at, at) };

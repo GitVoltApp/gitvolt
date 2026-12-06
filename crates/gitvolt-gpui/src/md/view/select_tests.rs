@@ -50,22 +50,7 @@ fn rendered(cx: &mut TestAppContext, text: &str) -> (Entity<MdView>, VisualTestC
 
 /// A point on the stream's byte `at`, found by the view's own hit test.
 fn spot(view: &Entity<MdView>, at: usize, cx: &VisualTestContext) -> Point<Pixels> {
-    view.read_with(cx, |v, _| {
-        let st = v.state.borrow();
-        let b = st.bounds;
-        let mut y = b.origin.y + px(1.);
-        while y < b.origin.y + b.size.height {
-            let mut x = b.origin.x;
-            while x < b.origin.x + b.size.width {
-                if st.hit(point(x, y)).offset == Some(at) {
-                    return point(x + px(2.), y);
-                }
-                x += px(1.);
-            }
-            y += px(2.);
-        }
-        panic!("byte {at} not on screen");
-    })
+    view.read_with(cx, |v, _| v.state.borrow().spot(at)).unwrap_or_else(|| panic!("byte {at} not on screen"))
 }
 
 fn sel(view: &Entity<MdView>, cx: &VisualTestContext) -> Option<(usize, usize)> {

@@ -190,6 +190,8 @@ impl Render for MdView {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_up))
             .on_scroll(cx.listener(Self::on_wheel))
             .on_key_down(cx.listener(Self::on_key))
+            .on_action(cx.listener(Self::on_copy))
+            .on_action(cx.listener(Self::on_select_all))
             .child(MdElement { view: cx.entity(), state: self.state.clone() })
             .children(self.heads(window, cx))
             .children(self.videos(cx))

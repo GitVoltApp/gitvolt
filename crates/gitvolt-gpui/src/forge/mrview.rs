@@ -921,6 +921,96 @@ mod tests {
         assert_eq!(close(&mut vcx, false), (false, true), "focus outside stays");
     }
 
+    /// A drag over rendered text then Ctrl+C (Cmd+C on a Mac) copies it, in the description and in a comment alike; the
+    /// drag sets Linux's primary selection, and Ctrl+A (Cmd+A) selects all of the view that has the keyboard.
+    #[gpui::test]
+    fn ctrl_c_copies_what_a_drag_selected_in_the_description_or_a_comment(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let detail: ForgeMrDetail = serde_json::from_value(serde_json::json!({
+            "mr": {
+                "number": 7, "title": "T", "state": "open", "sourceBranch": "x", "targetBranch": "main", "sourceProject": "g/p", "targetProject": "g/p",
+                "author": {"id": 1, "username": "ada", "name": "Ada"},
+                "webUrl": "", "updatedAt": 0, "createdAt": 0, "labels": [], "labelColors": {}, "headSha": "abc",
+                "review": {"decision": "none", "approvals": 0, "approvalsRequired": null, "reviews": []}, "pipeline": null, "conflicts": null,
+            },
+            "description": "Alpha bravo charlie", "reviewers": [], "assignees": [],
+            "mergeStatus": {"kind": "mergeable"}, "squash": null, "deleteSourceBranch": null,
+        }))
+        .unwrap();
+        let thread: gitvolt_core::forge::types::ForgeDiscussion = serde_json::from_value(serde_json::json!({
+            "id": "d1", "resolvable": false, "resolved": false,
+            "notes": [{"id": "n1", "author": {"id": 2, "username": "bo", "name": "Bo"}, "body": "Delta echo foxtrot", "createdAt": 0, "system": false, "position": null}],
+        }))
+        .unwrap();
+        window
+            .update(&mut vcx, |v, _, cx| {
+                let t = &mut v.tabs[0];
+                t.forge.kind = Some(ForgeKind::GitHub);
+                std::rc::Rc::make_mut(&mut t.forge.details).insert(7, detail);
+                std::rc::Rc::make_mut(&mut t.forge.discussions).insert(7, vec![thread]);
+                t.forge.open_mr = Some(7);
+                t.mr_views.insert(7, Default::default());
+                cx.notify();
+            })
+            .unwrap();
+        let body = |vcx: &mut VisualTestContext, key: &str| {
+            for _ in 0..50 {
+                vcx.run_until_parked();
+                let view =
+                    window.update(vcx, |v, _, _| v.tabs[0].mr_views[&7].bodies.get(key).map(|b| b.1.clone())).unwrap();
+                if let Some(view) = view.filter(|b| b.read_with(vcx, |b, _| b.state.borrow().spot(0).is_some())) {
+                    return view;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                window.update(vcx, |_, _, cx| cx.notify()).unwrap();
+            }
+            panic!("{key} not rendered");
+        };
+        let drag = |vcx: &mut VisualTestContext, view: &Entity<MdView>, from: usize, to: usize| {
+            let at = |b: usize| view.read_with(vcx, |v, _| v.state.borrow().spot(b)).expect("on screen");
+            let (a, b) = (at(from), at(to));
+            vcx.simulate_mouse_down(a, MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_move(b, MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_up(b, MouseButton::Left, Modifiers::none());
+            vcx.run_until_parked();
+        };
+        let copied = |vcx: &mut VisualTestContext, keys: &str| {
+            vcx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+            vcx.simulate_keystrokes(keys);
+            vcx.read_from_clipboard().and_then(|i| i.text())
+        };
+        let description = body(&mut vcx, "description");
+        drag(&mut vcx, &description, 6, 11);
+        assert_eq!(copied(&mut vcx, "ctrl-c").as_deref(), Some("bravo"), "the description's");
+        let primary = |vcx: &mut VisualTestContext| vcx.update(|_, cx| crate::ui::written_primary(cx));
+        assert_eq!(primary(&mut vcx).as_deref(), Some("bravo"), "the primary selection too");
+        let comment = body(&mut vcx, "n1");
+        drag(&mut vcx, &comment, 0, 10);
+        assert_eq!(copied(&mut vcx, "ctrl-c").as_deref(), Some("Delta echo"), "a comment's");
+        assert_eq!(
+            primary(&mut vcx).as_deref(),
+            Some("Delta echo"),
+            "the description's, released outside, says nothing"
+        );
+        let selected = |vcx: &mut VisualTestContext, view: &Entity<MdView>| {
+            view.read_with(vcx, |v, _| v.state.borrow().selected_text())
+        };
+        vcx.simulate_keystrokes("ctrl-a");
+        assert_eq!(selected(&mut vcx, &comment).as_deref(), Some("Delta echo foxtrot"), "Ctrl+A: the comment's all");
+        assert_eq!(selected(&mut vcx, &description).as_deref(), Some("bravo"), "and only the comment's");
+        assert_eq!(primary(&mut vcx).as_deref(), Some("Delta echo foxtrot"));
+        assert_eq!(copied(&mut vcx, "ctrl-c").as_deref(), Some("Delta echo foxtrot"));
+        vcx.update(|_, cx| {
+            cx.clear_key_bindings();
+            crate::app::bind_keys_on(cx, true);
+        });
+        drag(&mut vcx, &description, 12, 19);
+        assert_eq!(copied(&mut vcx, "ctrl-c").as_deref(), Some("before"), "Ctrl+C isn't Copy on a Mac");
+        assert_eq!(copied(&mut vcx, "cmd-c").as_deref(), Some("charlie"), "Cmd+C is");
+        vcx.simulate_keystrokes("cmd-a");
+        assert_eq!(copied(&mut vcx, "cmd-c").as_deref(), Some("Alpha bravo charlie"), "Cmd+A selects all");
+    }
+
     #[test]
     fn leaving_edit_puts_the_scroll_back() {
         let mut ui = MrUi::default();

@@ -331,8 +331,28 @@ pub(crate) fn read_primary(cx: &App) -> Option<String> {
 pub(crate) fn write_primary(text: String, cx: &App) {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     cx.write_to_primary(ClipboardItem::new_string(text));
+    #[cfg(all(test, not(any(target_os = "linux", target_os = "freebsd"))))]
+    TEST_PRIMARY.with(|p| *p.borrow_mut() = Some(text.clone()));
     #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
     let _ = (text, cx);
+}
+
+#[cfg(all(test, not(any(target_os = "linux", target_os = "freebsd"))))]
+thread_local! {
+    static TEST_PRIMARY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What was last written to the primary selection, for a test on any system: the platform's on Linux, else a stand-in
+/// that `read_primary` doesn't paste from.
+#[cfg(test)]
+pub(crate) fn written_primary(cx: &App) -> Option<String> {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    return read_primary(cx);
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    {
+        let _ = cx;
+        TEST_PRIMARY.with(|p| p.borrow().clone())
+    }
 }
 
 /// The UI font's family, for what's sized before it's laid out.

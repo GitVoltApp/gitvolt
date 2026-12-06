@@ -83,13 +83,18 @@ impl MdView {
     }
 
     pub(super) fn on_up(&mut self, e: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let (hit, moved, collapsed) = {
+        let (hit, moved, collapsed, selected) = {
             let mut st = self.state.borrow_mut();
+            // Only this view's own press: every view hears a release outside it.
+            let selected = matches!(st.drag, Drag::Text).then(|| st.selected_text()).flatten();
             st.drag = Drag::None;
             let moved = (e.position.x - st.press_at.x).abs() > px(3.) || (e.position.y - st.press_at.y).abs() > px(3.);
             let collapsed = st.selection.is_none_or(|(a, b)| a == b);
-            (st.press_hit.take(), moved, collapsed)
+            (st.press_hit.take(), moved, collapsed, selected)
         };
+        if let Some(text) = selected {
+            crate::ui::write_primary(text, cx);
+        }
         let Some(hit) = hit else {
             cx.notify();
             return;
@@ -397,6 +402,26 @@ impl MdView {
             }
             _ => {}
         }
+    }
+
+    /// Ctrl+C (Cmd+C): the selection here, as a page's copy; the root's Copy knows only the file preview's and a diff's.
+    pub(super) fn on_copy(&mut self, _: &crate::app::Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.state.borrow().selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    /// Ctrl+A (Cmd+A): all of this view's text, which Linux's primary selection takes as a page's does.
+    pub(super) fn on_select_all(&mut self, _: &crate::app::SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        let text = {
+            let mut st = self.state.borrow_mut();
+            st.select_all();
+            st.selected_text()
+        };
+        if let Some(text) = text {
+            crate::ui::write_primary(text, cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn on_right(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
