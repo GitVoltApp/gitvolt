@@ -17,9 +17,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   into it. Its count, its matches and Enter's steps are that side's, and the box sits over it.
 - **A merge request's Stack is a section like the view's others.** Framed as its Branches card, it lists the stack
   from its bottom as the sidebar lists merge requests: each with its state's icon (the state in its tooltip), its
-  number and title, and its pipeline when it needs a look, a line joining the icons. This one is the selected row;
-  any other row opens its merge request, from a click or from the keyboard. The retarget-and-rebase step after a
-  merge sits in its footer.
+  number and title, and its pipeline when it needs a look and its auto-merge, as its sidebar row shows them, a line
+  joining the icons. This one is the selected row; any other row opens its merge request, from a click or from the
+  keyboard. The retarget-and-rebase step after a merge sits in its footer.
 
 ### Fixed
 

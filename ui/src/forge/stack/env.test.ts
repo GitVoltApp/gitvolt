@@ -34,6 +34,19 @@ describe("the stack predicates' tab inputs", () => {
     expect(mrForLabel(forgeOf('e'), { local: null, remotes: [{ fullName: 'refs/remotes/origin/feature/a' }] })).toBeNull();
   });
 
+  it("a badge has no pipeline: a stack MR's marks are the MR list's, as the sidebar's row", () => {
+    const badge = mrOf(3, { sourceBranch: 'feature/b', targetBranch: 'develop' });
+    const pipeline = { status: 'failed' as const, webUrl: null };
+    const autoMerge = { enabledBy: null, method: null };
+    patchForge('e', {
+      byRef: { 'refs/remotes/origin/feature/b': badge, 'refs/remotes/origin/develop': mrOf(1, { sourceBranch: 'develop' }) },
+      list: { kind: 'gitlab', remote: 'origin', project, filter: 'all', mrs: [{ ...badge, pipeline, autoMerge }], fetchedAt: 0, pollIntervalSecs: null },
+    });
+    const of = branchMrs('e');
+    expect(of('feature/b')).toEqual({ ...badge, pipeline, autoMerge });
+    expect(of('develop')?.pipeline).toBeNull();
+  });
+
   it("reads the project's default branch, the local branches and their tips", () => {
     const env = stackEnvOf('e')!;
     expect([env.defaultBranch, env.locals.has('feature/b'), env.tipOf('develop'), env.tipOf('gone')]).toEqual(['main', true, 'd2', null]);

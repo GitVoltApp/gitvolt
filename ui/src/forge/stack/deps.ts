@@ -46,11 +46,17 @@ export function branchMrs(tabId: string): (branch: string) => ForgeMr | null {
   const locals = new Map((sb?.locals ?? []).map((l) => [l.name, l.fullName]));
   const remotes = new Map<string, { fullName: string }[]>();
   for (const g of sb?.remotes ?? []) for (const b of g.branches) remotes.set(b.name, [...(remotes.get(b.name) ?? []), b]);
+  // The badges come from the forge's open list without pipelines (no request per MR/PR): a row's marks are the MR list's, as the sidebar's row for it.
+  const listed = new Map((tab.list?.mrs ?? []).map((m) => [m.number, m]));
+  const marks = (mr: ForgeMr | null): ForgeMr | null => {
+    const l = mr && listed.get(mr.number);
+    return l && l.targetProject === mr.targetProject ? { ...mr, pipeline: l.pipeline, autoMerge: l.autoMerge } : mr;
+  };
   const memo = new Map<string, ForgeMr | null>();
   return (branch) => {
     const hit = memo.get(branch);
     if (hit !== undefined) return hit;
-    const mr = mrForLabel(f, { local: locals.get(branch) ?? null, remotes: remotes.get(branch) ?? [] })?.mr ?? (f.remote ? f.byRef[`refs/remotes/${f.remote}/${branch}`] : undefined) ?? null;
+    const mr = marks(mrForLabel(f, { local: locals.get(branch) ?? null, remotes: remotes.get(branch) ?? [] })?.mr ?? (f.remote ? f.byRef[`refs/remotes/${f.remote}/${branch}`] : undefined) ?? null);
     memo.set(branch, mr);
     return mr;
   };

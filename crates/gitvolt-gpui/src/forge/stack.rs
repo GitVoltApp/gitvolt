@@ -11,7 +11,7 @@ use crate::ui::arm::Origin;
 use crate::ui::tooltip::tip;
 use gitvolt_core::forge::ForgeKind;
 use gitvolt_core::forge::stack::StackView;
-use gitvolt_core::forge::types::{ForgeMr, MrState};
+use gitvolt_core::forge::types::{AutoMerge, ForgeMr, ForgePipeline, MrState};
 use gpui::prelude::*;
 use gpui::*;
 use std::cell::RefCell;
@@ -355,20 +355,35 @@ fn stack_env_of(t: &Tab) -> Option<StackEnv> {
             remotes.entry(b.0.clone()).or_default().push(format!("refs/remotes/{g}/{}", b.0));
         }
     }
+    // The badges come from the forge's open list without pipelines (no request per MR/PR): a row's marks are the MR
+    // list's, as the sidebar's row for it.
+    let marks: HashMap<u64, (String, Option<ForgePipeline>, Option<AutoMerge>)> = f
+        .list
+        .iter()
+        .flat_map(|l| l.mrs.iter())
+        .map(|m| (m.number, (m.target_project.clone(), m.pipeline.clone(), m.auto_merge.clone())))
+        .collect();
     let local_set = locals.clone();
     let r2 = remote.clone();
     let mr_of = Box::new(move |branch: &str| -> Option<ForgeMr> {
-        for full in remotes.get(branch).into_iter().flatten() {
-            if let Some(m) = by_ref.get(full) {
-                return Some(m.clone());
-            }
+        let found = remotes
+            .get(branch)
+            .into_iter()
+            .flatten()
+            .find_map(|full| by_ref.get(full))
+            .or_else(|| {
+                local_set
+                    .contains(branch)
+                    .then(|| upstreams.get(&format!("refs/heads/{branch}")).and_then(|u| by_ref.get(u)))
+                    .flatten()
+            })
+            .or_else(|| by_ref.get(&format!("refs/remotes/{r2}/{branch}")))?;
+        let mut m = found.clone();
+        if let Some((_, pipeline, auto_merge)) = marks.get(&m.number).filter(|(p, _, _)| *p == m.target_project) {
+            m.pipeline = pipeline.clone();
+            m.auto_merge = auto_merge.clone();
         }
-        if local_set.contains(branch)
-            && let Some(m) = upstreams.get(&format!("refs/heads/{branch}")).and_then(|u| by_ref.get(u))
-        {
-            return Some(m.clone());
-        }
-        by_ref.get(&format!("refs/remotes/{r2}/{branch}")).cloned()
+        Some(m)
     });
     let stacks: Vec<Stack> = t.all_stacks();
     let head = t.head_branch();
@@ -591,38 +606,81 @@ mod tests {
             .unwrap();
     }
 
+    fn project() -> gitvolt_core::forge::types::ForgeProject {
+        serde_json::from_value(serde_json::json!({
+            "kind": "gitlab", "id": 42, "host": "gitlab.example.com", "path": "g/p", "name": "p", "owner": "g", "webUrl": "",
+            "defaultBranch": "main", "cloneHttps": "", "cloneSsh": "", "forkOf": null, "updatedAt": null, "archived": false,
+        }))
+        .unwrap()
+    }
+
+    /// !1 merged, !2 open and !3 a draft on it, each a local branch's, their badges as the forge's open list has them.
+    fn stack_tab(t: &mut Tab) -> [ForgeMr; 3] {
+        // No head to count from and the project's settings asked: opening one starts no work off the test's thread.
+        let mrs = [mr(1, "a", "main", "merged", true), mr(2, "b", "a", "open", true), mr(3, "c", "b", "draft", true)]
+            .map(|m| ForgeMr { head_sha: None, ..m });
+        t.forge.kind = Some(ForgeKind::GitLab);
+        t.forge.remote = Some("origin".into());
+        t.forge.settings_asked.insert("origin".into(), t.forge.updated_at);
+        t.forge.project = Some(project());
+        let by_ref = std::rc::Rc::make_mut(&mut t.forge.by_ref);
+        for m in &mrs {
+            by_ref.insert(format!("refs/remotes/origin/{}", m.source_branch), m.clone());
+        }
+        let branch = |b: &str| serde_json::json!({"name": b, "fullName": format!("refs/heads/{b}"), "target": format!("{b}-tip")});
+        t.sidebar =
+            std::rc::Rc::new(serde_json::json!({"locals": [branch("a"), branch("b"), branch("c")], "remotes": []}));
+        mrs
+    }
+
+    /// The badges come without pipelines: !3's row has the failed pipeline and the auto-merge the MR list has for it, as
+    /// the sidebar's row.
+    #[gpui::test]
+    fn a_stack_row_has_the_marks_the_mr_list_has(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let failed: ForgePipeline =
+            serde_json::from_value(serde_json::json!({"status": "failed", "webUrl": null})).unwrap();
+        let chain = window
+            .update(&mut vcx, |v, _, _| {
+                let t = &mut v.tabs[0];
+                let mrs = stack_tab(t);
+                let listed = ForgeMr {
+                    pipeline: Some(failed.clone()),
+                    auto_merge: Some(AutoMerge { enabled_by: None, method: None }),
+                    ..mrs[2].clone()
+                };
+                t.forge.list = serde_json::from_value(serde_json::json!({
+                    "kind": "gitlab", "remote": "origin", "project": project(), "filter": "all",
+                    "mrs": [mrs[1], listed], "fetchedAt": 0, "pollIntervalSecs": null,
+                }))
+                .unwrap();
+                mr_chain(&mrs[1], &stack_env_of(t).expect("a forge target"))
+            })
+            .unwrap()
+            .expect("a stack");
+        let top = &chain.mrs[2];
+        assert_eq!((top.number, top.pipeline.as_ref(), top.auto_merge.is_some()), (3, Some(&failed), true));
+        assert_eq!(mr_marks(top, ForgeKind::GitLab).len(), 2, "its pipeline's mark and auto-merge's");
+        assert!(mr_marks(&chain.mrs[0], ForgeKind::GitLab).is_empty(), "!1 isn't in the list: no marks");
+    }
+
     /// The view of !2 in a stack of three: each row its state's icon (the word its tooltip's), reference and title; !2's
     /// the selected row, no control; a click on another, or Enter with Tab's ring on it, opens its view.
     #[gpui::test]
     fn the_stack_rows_open_the_others_by_click_and_by_enter(cx: &mut gpui::TestAppContext) {
         let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
-        let project: gitvolt_core::forge::types::ForgeProject = serde_json::from_value(serde_json::json!({
-            "kind": "gitlab", "id": 42, "host": "gitlab.example.com", "path": "g/p", "name": "p", "owner": "g", "webUrl": "",
-            "defaultBranch": "main", "cloneHttps": "", "cloneSsh": "", "forkOf": null, "updatedAt": null, "archived": false,
-        }))
-        .unwrap();
-        // No head to count from and the project's settings asked: opening one starts no work off the test's thread.
-        let mrs = [mr(1, "a", "main", "merged", true), mr(2, "b", "a", "open", true), mr(3, "c", "b", "draft", true)]
-            .map(|m| ForgeMr { head_sha: None, ..m });
+        let mut mrs = None;
         window
             .update(&mut vcx, |v, _, cx| {
                 let t = &mut v.tabs[0];
-                t.forge.kind = Some(ForgeKind::GitLab);
-                t.forge.remote = Some("origin".into());
-                t.forge.settings_asked.insert("origin".into(), t.forge.updated_at);
-                t.forge.project = Some(project);
-                let by_ref = std::rc::Rc::make_mut(&mut t.forge.by_ref);
-                for m in &mrs {
-                    by_ref.insert(format!("refs/remotes/origin/{}", m.source_branch), m.clone());
-                }
-                let branch = |b: &str| serde_json::json!({"name": b, "fullName": format!("refs/heads/{b}"), "target": format!("{b}-tip")});
-                t.sidebar = std::rc::Rc::new(serde_json::json!({"locals": [branch("a"), branch("b"), branch("c")], "remotes": []}));
+                mrs = Some(stack_tab(t));
                 t.forge.open_mr = Some(2);
                 t.mr_views.insert(2, Default::default());
                 cx.notify();
             })
             .unwrap();
         vcx.run_until_parked();
+        let mrs = mrs.unwrap();
         let anchor = |vcx: &mut VisualTestContext, key: &str| vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor(key));
         let open = |vcx: &mut VisualTestContext| window.read_with(vcx, |v, _| v.tabs[0].forge.open_mr).unwrap();
         let chain = window
