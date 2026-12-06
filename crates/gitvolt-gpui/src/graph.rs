@@ -11,6 +11,8 @@ const DASH: f32 = 3.;
 /// Left of the collapse zone, how wide its shade fades.
 const SHADE_W: f32 = 12.;
 const DOT_EVERY: f32 = 2. * LINE_W;
+/// The share of a stash node's square its icon fills (web: `STASH_ICON_FILL`).
+const STASH_ICON_FILL: f32 = 0.8;
 
 #[derive(Clone, Copy)]
 pub(crate) struct RowGeometry {
@@ -139,6 +141,15 @@ fn paint_node(
         NodeKind::Stash => {
             let s = crate::metrics::node_r() * 0.95 + LINE_W / 2.;
             window.paint_quad(quad(circle(s), px(0.), theme::node_fill(), px(LINE_W), dim(color), BorderStyle::Dashed));
+            // The stash (paper tray) icon in the lane colour, the toolbar's and the sidebar's (web: `traceStashIcon`,
+            // 80 % of the square): unlike the WIP's dotted ring, it reads as a stash at a glance. On whole device
+            // pixels, so it stays crisp at 120 %.
+            let scale = window.scale_factor();
+            let side = ((2. * crate::metrics::node_r() * 0.95 * STASH_ICON_FILL) * scale).round() / scale;
+            let snap = |v: f32| (v * scale).round() / scale;
+            let at = point(px(snap(c.x.as_f32() - side / 2.)), px(snap(c.y.as_f32() - side / 2.)));
+            let icon = Bounds::new(at, size(px(side), px(side)));
+            window.paint_svg(icon, "icons/archive.svg".into(), None, TransformationMatrix::unit(), dim(color), cx).ok();
         }
         NodeKind::Wip => window.paint_quad(quad(
             circle(crate::metrics::node_r() + LINE_W / 2.),

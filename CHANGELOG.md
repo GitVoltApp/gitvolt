@@ -7,6 +7,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **A stash in the graph shows its icon** (the paper tray, as the toolbar's and the sidebar's) inside its dotted
+  square, as in 1.x; the native app drew the square empty.
 - **Review comments on a large file's lines.** A file whose diff GitHub or GitLab doesn't send with the others (one
   GitHub loads only on Load diff, one GitLab collapses) said it took no line comments, though both forges take them.
   Its lines now take comments as any other file's, worked out from the repository's own diff of the merge request's
