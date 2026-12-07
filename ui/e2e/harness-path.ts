@@ -12,4 +12,5 @@ const repoRoot = join(here, '..', '..');
 const targetDir = process.env.CARGO_TARGET_DIR
   ? (isAbsolute(process.env.CARGO_TARGET_DIR) ? process.env.CARGO_TARGET_DIR : join(repoRoot, process.env.CARGO_TARGET_DIR))
   : join(repoRoot, 'target');
-export const HARNESS_BIN = join(targetDir, 'debug', 'gitvolt-harness');
+// `.exe` on Windows: the binary is spawned by path (execFileSync), which adds no extension.
+export const HARNESS_BIN = join(targetDir, 'debug', process.platform === 'win32' ? 'gitvolt-harness.exe' : 'gitvolt-harness');
