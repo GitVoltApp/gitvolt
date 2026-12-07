@@ -421,16 +421,22 @@ pub(crate) fn right_aligned(text: &str, size: f32, cx: &App) -> Div {
     div().flex().flex_wrap().justify_end().gap_x(px(space)).text_size(px(size)).children(words)
 }
 
+/// The floating layers' paint priority: above every deferred element the views use.
+const OVERLAY_PRIORITY: usize = 100;
+
 pub(crate) fn overlays(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    // A menu and a tooltip or card go above every deferred layer of the app (the reveal panel, review zones, threads,
+    // inline pickers - priorities up to 5): in the tree's order, a menu opened from one of those drew behind it.
+    let above = |el: AnyElement| deferred(el).with_priority(OVERLAY_PRIORITY).into_any_element();
     let mut out = Vec::new();
     out.extend(toast::element(window, cx));
     out.extend(modal::elements(window, cx));
     out.extend(popover::element(window, cx));
     out.extend(picker::element(window, cx));
     out.extend(colour::element(window, cx));
-    out.extend(menu::element(window, cx));
+    out.extend(menu::element(window, cx).map(above));
     out.extend(crate::lightbox::element(window, cx));
-    out.extend(tooltip::element(window, cx));
+    out.extend(tooltip::element(window, cx).map(above));
     out.extend(arm::element(window, cx));
     out.push(
         canvas(|_, _, _| {}, |_, _, window, _| listen(window)).absolute().top_0().left_0().size_0().into_any_element(),

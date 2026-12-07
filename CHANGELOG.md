@@ -25,6 +25,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **A menu or a tooltip opened over a floating panel shows on top of it.** A right-click on a collapsed branch's
+  hidden commits (and a menu or tooltip from a review zone or a thread) drew behind the panel it came from.
 - **A Markdown table keeps all its borders at any scroll position.** At a display scale like 120 % a line could fall
   between two device pixels and fade out; each now sits on a whole device pixel, one device pixel thick.
 - **A stash in the graph shows its icon** (the paper tray, as the toolbar's and the sidebar's) inside its dotted
