@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-07
+
 ### Added
 
 - **The word under the caret and its other occurrences are highlighted** in the native app's diffs, File View and
