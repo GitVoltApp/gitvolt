@@ -40,7 +40,7 @@ drives. A user-facing change lands in both, each with its own tests ([AGENTS.md]
 | `just e2e-site` | The website's Playwright checks |
 | `just site-shots` | Retakes the website's screenshots from the demo build (on demand; commit the result) |
 | `just site-pages` | Builds the website as GitHub Pages serves it into `site/dist` (the page, the demo, the 404 page) and checks it: links, no third-party requests, sizes; see [docs/website.md](docs/website.md) |
-| `just e2e [args]` | The Playwright suite: the web UI against the test harness; arguments go to Playwright (`just e2e e2e/diff.spec.ts`) |
+| `just e2e [args]` | The Playwright smoke suite: the web UI against the test harness; arguments go to Playwright (`just e2e e2e/smoke.spec.ts`) |
 | `just lint` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `tsc --noEmit` in `ui/` and `site/` |
 | `just licenses` | The app's third-party notices into `target/licenses`; fails on a license outside the allow-list ([docs/licensing.md](docs/licensing.md)) |
 | `just package` | The Linux packages (`.deb`, Arch, RPM); `just package-windows` and `just package-macos` on those systems ([docs/releasing.md](docs/releasing.md)) |
@@ -61,21 +61,24 @@ version, and every test (and `gitvolt-harness fixture`) gets a copy of it. Set
 test. In the native UI, pure logic gets a unit test, a view or its input a GPUI test
 (`TestAppContext`), and a write a `#[tokio::test]` through a real `Api` on a throwaway repository
 (`crates/gitvolt-gpui/README.md`). In the web UI, a component's logic or rendering gets a vitest
-test, and a Playwright test is for a real flow through the UI and the backend together. Each
-Playwright test boots the app, so it costs far more than a unit test.
+test. Playwright is for what only a browser over the real core can show, and the e2e suite is a
+smoke set, not where a feature's behaviour is tested.
 
 **vitest runs `.ts` tests in plain Node and `.tsx` tests in happy-dom.** Node starts several times
 faster, so keep logic in `.ts` tests. A `.ts` test that needs a DOM (`document`, `localStorage`, a
 store that touches them) says so on its first line: `// @vitest-environment happy-dom`. A test
 that needs something only jsdom does says `// @vitest-environment jsdom` instead.
 
-**Keep the e2e suite fast.** It runs on one worker, so every test adds to the total. Keep new specs lean: reuse an app boot where you can, and
-move cases that don't need the whole stack down to vitest or Rust. Tests that assert a latency
-budget are tagged `@budget`; they run last, in their own project.
+**The e2e suite is a smoke set, kept small.** A few tests on Chromium, under a minute on one
+worker: one path through the app (open a repository, a commit and its diff, stage and commit, a
+merge request on the fake forge) and the Content Security Policy (`ui/e2e/csp.spec.ts`). Add to it
+only what nothing else can show, as a `test.step` of an existing test rather than a new page load;
+a feature's cases go to vitest, the core's Rust tests (the harness's `tests/it/` against the fake
+forge) or the native UI's.
 
 If your change touches a type that crosses the Rust/TypeScript boundary, run `just gen-types` and
 commit the regenerated files. Before you open a pull request, run `just lint` and `just test`,
-plus the e2e specs for the areas you changed.
+and `just e2e` when you changed the web UI (`ui/`).
 
 ## Ground rules for tests
 

@@ -7,13 +7,6 @@ import { drawGraph, graphLayout } from './draw';
 import type { Metrics } from './geometry';
 import { useDevicePixelRatio } from './pixels';
 
-declare global {
-  /** Test builds only: set to `[]` and each drawGraph's duration (ms) is pushed onto it (the
-   * graph scroll perf probe, e2e/graph-scroll-perf.spec.ts). */
-  interface Window { __gbGraphDraws?: number[] }
-}
-const PROBE = import.meta.env.DEV || import.meta.env.MODE === 'e2e';
-
 /** GraphView's handle: `sync()` on every scroll event (they come once per frame, before it
  * paints, so a band redraw lands in the frame whose scroll needed it; only a comparison while
  * the band still covers the viewport), and right after it sets the scroll offset itself (a
@@ -103,10 +96,8 @@ export const GraphCanvas = memo(function GraphCanvas({ rows, scroller, width, he
       if (!ctx) return;
       const first = Math.max(0, Math.floor(band.top / metrics.rowH));
       const last = Math.min(rows.length, Math.ceil((band.top + band.height) / metrics.rowH) + 1);
-      const t0 = PROBE ? performance.now() : 0;
       // `scrollTop` is the content y at the canvas's top edge: the band's.
       drawGraph(ctx, { rows, first, last, scrollTop: band.top, width, height: band.height, metrics, colors: colors.graph, nodeFill: colors.nodeFill, avatarBackdrop: colors.avatarBackdrop, laneText: colors.laneText, nodeText: colors.nodeText, fontFamily, stripColor: colors.collapseStrip, labeledRows, dpr, avatar, clipped, scrollX, selected, alsoSelected, headRow, foldOpen });
-      if (PROBE) window.__gbGraphDraws?.push(performance.now() - t0);
     };
     syncBand(l, scroller, true);
   }, [rows, width, height, metrics, labeledRows, dpr, avatar, avatarVersion, clipped, scrollX, selected, alsoSelected, headRow, foldOpen, colors, fontFamily, scroller]);

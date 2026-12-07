@@ -144,8 +144,8 @@ describe('ImageDiff', () => {
     fireEvent.doubleClick(screen.getByRole('slider', { name: 'Zoom' }));
     expect(screen.getByTestId('zoom-label')).toHaveTextContent('100%');
     // Fit is a button, always present, distinct from the slider/value. jsdom has no real
-    // layout (the box measures 0), so `fitScale` degrades to 1×; the real percentage is an e2e
-    // concern (image.spec.ts) — this just proves the wiring runs without throwing.
+    // layout (the box measures 0), so `fitScale` degrades to 1×; this just proves the wiring runs
+    // without throwing.
     expect(screen.getByRole('button', { name: 'Fit' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Fit' }));
     expect(screen.getByTestId('zoom-label')).toHaveTextContent('100%');

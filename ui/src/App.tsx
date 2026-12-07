@@ -7,14 +7,13 @@ import { type ActivityEntry, useOps } from './app/ops';
 import { openPathInTab } from './app/runtime';
 import { forgetPreviousPage } from './app/watch';
 import { useGitCheck } from './errors/gitCheck';
-import { commonDirOfTab, setScopes, type FileScope } from './fileColours/store';
 import { flushSaves, useAppState } from './app/state';
 import './graph/graph.css';
 
 declare global {
-  /** A test hook (harmless in production): e2e flushes the debounced saves before a reload, and
-   * reads the activity log (background fetches show nowhere else). */
-  interface Window { __gb?: { flush: () => Promise<void>; setSettings: (patch: object) => void; activity: () => ActivityEntry[]; setFileScopes: (scopes: FileScope[]) => void } }
+  /** A test hook (harmless in production): e2e flushes the debounced saves before a page closes,
+   * and a developer reads the activity log from the console (background fetches show nowhere else). */
+  interface Window { __gb?: { flush: () => Promise<void>; activity: () => ActivityEntry[] } }
 }
 
 let booted: Promise<void> | null = null;
@@ -32,7 +31,7 @@ function boot(): Promise<void> {
     installOpenRequests();
     // Test hook for the e2e harness (the dev server, or the `--mode e2e` build the suite serves);
     // compiled out of the release bundle.
-    if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') window.__gb = { flush: flushSaves, setSettings: (patch) => useAppState.getState().setSettings(patch), activity: () => useOps.getState().activity, setFileScopes: (scopes) => { const dir = commonDirOfTab(useAppState.getState().profile.activeTab); if (dir) setScopes(dir, scopes); } };
+    if (import.meta.env.DEV || import.meta.env.MODE === 'e2e') window.__gb = { flush: flushSaves, activity: () => useOps.getState().activity };
     window.addEventListener('pagehide', () => { void flushSaves(); });
     await forgetPreviousPage();
     await useAppState.getState().load();

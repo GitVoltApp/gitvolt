@@ -14,8 +14,9 @@ packages keep its names, so a package manager, or 1.x's own updater, upgrades it
 
 - **main must be green.** The release workflow builds and checks the packages, but it doesn't run
   the test suite, and CI (`ci.yml`) checks only the Rust formatting and the web UI's types. Run
-  `just lint`, `just test` and `just e2e` on the commit you're releasing; for a change that only
-  macOS or Windows can show, the `macOS and Windows` workflow too
+  `just lint` and `just test` on the commit you're releasing; `just e2e` (the web UI's smoke
+  suite) when `ui/` changed since the last release, since the website's demo is built from it;
+  for a change that only macOS or Windows can show, the `macOS and Windows` workflow too
   ([docs/dev-setup.md](dev-setup.md#macos)).
 - **CHANGELOG.md's `## [Unreleased]` section lists the release's changes.** Its contents become
   the release notes. `just release` refuses an empty section. The dated sections are also the

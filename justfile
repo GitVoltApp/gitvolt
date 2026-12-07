@@ -164,9 +164,8 @@ test-site:
 site-pages:
     scripts/site-pages.sh
 
-# The Playwright suites (Chromium, its @budget latency tests, then WebKit; one worker) against a
-# production build of the UI, rebuilt only when ui/src changes. Arguments go to Playwright:
-# `just e2e --project=chromium --project=chromium-budget`, `just e2e e2e/diff.spec.ts`.
+# The Playwright smoke suite (Chromium, one worker; under a minute) against a production build of
+# the UI, rebuilt only when ui/src changes. Arguments go to Playwright: `just e2e e2e/csp.spec.ts`.
 # GITVOLT_E2E_TRACE=1 keeps a trace of each failure (off by default:
 # recording them doubles the CPU time); GITVOLT_E2E_DEV=1 tests the Vite dev server instead. Set
 # GITVOLT_E2E_PORT_BASE (e.g. `GITVOLT_E2E_PORT_BASE=7600 just e2e`) to run this from several
@@ -191,12 +190,6 @@ playground dir="~/gitvolt-playground":
 demo-data:
     cargo build -p gitvolt-harness
     node ui/build/demoBundles.ts "${CARGO_TARGET_DIR:-target}/debug/gitvolt-harness" site/demo-data
-
-# The theme and zoom pixel baselines (Chromium, recorded on the dev machine): opt-in, since fonts
-# and antialiasing differ between machines. Add `-- --update-snapshots` to re-record them.
-e2e-shots *args:
-    cargo build -p gitvolt-harness
-    cd ui && GITVOLT_E2E_SHOTS=1 npx playwright test --project=chromium e2e/themes.spec.ts e2e/zoom.spec.ts {{args}}
 
 # The README's screenshot, docs/images/screenshot.webp: the made-up repos of scripts/showcase-repo.sh
 # in seven tabs in three groups (Web collapsed); driftwood on the harness's fake GitHub with three open PRs, a

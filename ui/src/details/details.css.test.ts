@@ -3,8 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-// jsdom doesn't load CSS (see graph.css.test.ts): this pins the rules; details.spec.ts checks
-// the rendered result.
+// jsdom doesn't load CSS (see graph.css.test.ts): this pins the rules.
 const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'details.css'), 'utf8');
 const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
 

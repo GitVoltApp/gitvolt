@@ -31,8 +31,6 @@ const uiServer = devServer
 // rerun the failing spec with it.
 const trace = process.env.GITVOLT_E2E_TRACE ? 'retain-on-failure' : 'off';
 
-const chromium = { ...devices['Desktop Chrome'], permissions: ['clipboard-read', 'clipboard-write'] };
-
 export default defineConfig({
   testDir: './e2e',
   timeout: 30_000,
@@ -40,19 +38,9 @@ export default defineConfig({
   workers: 1,
   globalSetup: './e2e/global-setup.ts',
   use: { baseURL: `http://localhost:${vitePort}`, trace, screenshot: 'only-on-failure' },
-  projects: [
-    // Chromium first: the primary target.
-    // Its timing budgets (tests tagged @budget: "< 100 ms, best of 3", the menu and tab-switch
-    // latencies) are a project of their own, run after the rest, so a loaded run doesn't trip
-    // them. Same browser, same budgets.
-    { name: 'chromium', grepInvert: /@budget/, use: chromium },
-    { name: 'chromium-budget', grep: /@budget/, use: chromium },
-    // WebKit stands in for engine portability, not for macOS: GitVolt ships on Linux, where its
-    // shortcuts (and Monaco's) are Ctrl ones. The Desktop Safari device's Mac user agent made
-    // Monaco take Cmd keybindings, so a test's Ctrl+Home/Ctrl+F fell through to the hidden
-    // textarea. Same engine, the user agent's platform Linux.
-    { name: 'webkit', use: { ...devices['Desktop Safari'], userAgent: devices['Desktop Safari'].userAgent.replace(/\(Macintosh;[^)]*\)/, '(X11; Linux x86_64)') } },
-  ],
+  // Chromium only: a smoke test of the web UI over the real core, not of browser engines (a
+  // WebKit project ran everything again, and its CSP violation reports were flaky).
+  projects: [{ name: 'chromium', use: devices['Desktop Chrome'] }],
   webServer: [
     { command: `${HARNESS_BIN} serve --port ${harnessPort}`, url: `http://127.0.0.1:${harnessPort}/health`, reuseExistingServer: false, timeout: 60_000 },
     {

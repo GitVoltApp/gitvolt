@@ -32,7 +32,7 @@ export const BAND_MAX_DEVICE_H = 8192;
  * viewport, and the main thread can fall a quarter viewport behind a compositor scroll before the
  * band's edge shows. Half, not a whole viewport: a redraw changes every pixel of the canvas, and
  * what that costs the compositor (rasterizing and uploading it) grows with its area. At a whole
- * viewport (3x) each redraw dropped a frame in the perf probe (e2e/graph-scroll-perf.spec.ts, a
+ * viewport (3x) each redraw dropped a frame in a scroll perf probe (Chromium, a
  * 1315 px viewport at dpr 2: a 1012x7894 backing store); at half (2x, 1012x5318) none did, with
  * twice as many (still rare) redraws. Cut back to fit BAND_MAX_DEVICE_H, and never under two
  * rows (a fresh band must always cover the viewport).

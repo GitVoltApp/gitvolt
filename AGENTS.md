@@ -17,7 +17,7 @@ substantial:
 
 - **The native UI is the desktop app** (2.0 on). Its packages are built from `crates/gitvolt-gpui`.
 - **The web UI stays.** It is the website's live demo (`ui/src/demo`, `just demo-build`) and what
-  the harness's e2e suite drives (`ui/e2e/`), so it keeps working, and keeps being tested.
+  the harness's e2e smoke suite drives (`ui/e2e/`), so it keeps working, and keeps being tested.
 - **A user-facing change lands in both,** with the same behaviour, text, tooltips and keys, each
   with its own tests. Where one can't follow the other, say why in the decisions doc: "Differences
   from the web UI", or "Better than the web UI, on purpose" for a deliberate improvement.
@@ -28,9 +28,10 @@ substantial:
 
 - **Match the surrounding code.** Its naming, idioms and comment density. Keep comments for the
   non-obvious "why".
-- **Prove it with the cheapest test layer.** Unit tests (vitest, nextest) first. Add an e2e test
-  only when nothing else can show the behaviour, and fit it into an existing spec as a
-  `test.step` rather than a new page load, so the suite stays fast.
+- **Prove it with the cheapest test layer.** Unit tests (vitest, nextest) first. The e2e suite
+  is a smoke set (a few Chromium tests, under a minute): add to it only what nothing else can
+  show, as a `test.step` of an existing test rather than a new page load. Run `just e2e` when
+  `ui/` changed.
 - **Run the narrow checks while iterating, the full ones before you finish:**
   - `just test-ui-changed`, `cargo nextest run -p <crate>`;
   - then `cargo fmt --all`, `just test`, `cargo clippy --workspace --all-targets -- -D warnings`, and

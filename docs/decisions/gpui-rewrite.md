@@ -999,7 +999,7 @@ A diff's time runs from the click's input process returning, so it starts up to 
 The table below is the first slice's, kept for its frame times:
 
 Same machine, repository and run for both: 24 threads, RTX 2080 SUPER, KDE on Wayland, about 144 Hz;
-a generated repository of 4000 commits and 22 branches (`ui/e2e/perfRepo.ts`) with 2000 commits
+a generated repository of 4000 commits and 22 branches (`ui/e2e/perfRepo.ts`, since removed with the web UI's perf probes) with 2000 commits
 loaded; a 1600×900 window at scale 1. Settle 5 s, idle 20 s, then 8 s of scrolling 16 px per frame.
 Both are optimized builds without LTO. The CEF build has debug assertions on in `gitvolt-app` and
 `gitvolt-core`, since that's what opens its DevTools port.

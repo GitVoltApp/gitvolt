@@ -32,6 +32,7 @@ const key = hash.digest('hex');
 if (!process.env.GITVOLT_E2E_REBUILD && existsSync(stamp) && readFileSync(stamp, 'utf8') === key) {
   console.log('e2e UI build is up to date (dist-e2e)');
 } else {
-  execFileSync('npx', ['vite', 'build', '--mode', 'e2e', '--outDir', 'dist-e2e', '--emptyOutDir', '--logLevel', 'warn'], { cwd: ui, stdio: 'inherit' });
+  // Vite's own script under this Node, not `npx`: Windows has only npx.cmd, which Node won't spawn without a shell.
+  execFileSync(process.execPath, [join(ui, 'node_modules', 'vite', 'bin', 'vite.js'), 'build', '--mode', 'e2e', '--outDir', 'dist-e2e', '--emptyOutDir', '--logLevel', 'warn'], { cwd: ui, stdio: 'inherit' });
   writeFileSync(stamp, key);
 }

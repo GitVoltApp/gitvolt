@@ -102,11 +102,8 @@ Pillow.
 
 ## Running `just e2e`
 
-`just e2e` builds the harness, then runs the Playwright projects on one worker: `chromium`, then
-`chromium-budget` (the tests tagged `@budget`, which assert a latency budget, run last so a
-loaded run doesn't trip them), then `webkit`. Arguments go to Playwright:
-`just e2e --project=chromium --project=chromium-budget`, `just e2e e2e/diff.spec.ts`,
-`just e2e -g '<part of a test title>'`.
+`just e2e` builds the harness, then runs the Playwright smoke suite in Chromium on one worker.
+Arguments go to Playwright: `just e2e e2e/csp.spec.ts`, `just e2e -g '<part of a test title>'`.
 
 - **The UI is a production build**, not the Vite dev server: `vite build --mode e2e` into
   `ui/dist-e2e`, served by `vite preview`. The build is redone only when its inputs change
@@ -117,8 +114,8 @@ loaded run doesn't trip them), then `webkit`. Arguments go to Playwright:
 - **Traces are off.** Recording one for every test (to keep the failures') took about half the
   run's CPU time. A failure still leaves a screenshot under `ui/test-results/`. To get its trace,
   rerun the spec with `GITVOLT_E2E_TRACE=1` and open it with `npx playwright show-trace`.
-- **Fixtures** are built once per run by `gitvolt-harness fixture` and copied for each test that
-  asks for a fresh one (`freshFixture` in `ui/e2e/fixtures.ts`): `cp -a`, the copy's absolute
+- **Fixtures** are built once per run by `gitvolt-harness fixture`, when a test first asks for
+  one, and copied for each test that does (`freshFixture` in `ui/e2e/fixtures.ts`): `cp -a`, the copy's absolute
   paths repointed, its index refreshed.
 - `expect.poll` (from `ui/e2e/test.ts`) retries every 100 ms instead of Playwright's back-off to
   once a second.
@@ -531,9 +528,6 @@ echo "$GITVOLT_PID"; GITVOLT_PID=$GITVOLT_PID just bench
   workers (PDFs and diagrams, videos), which are its children and count with it
   (`scripts/proc-tree.sh`). Start the instance yourself (`just run-app`, with any throwaway XDG
   dirs you like), open the tabs to measure, and leave the window focused and idle for the 60 s.
-- The other performance budgets (latencies) are asserted by `just e2e` (`menu-perf.spec`, the
-  `tabs.spec` switch) and the opt-in, read-only `real-repo.spec` timings, on the web UI. These are
-  single timings: there's no repo generator and no statistics.
 
 ## Windows
 

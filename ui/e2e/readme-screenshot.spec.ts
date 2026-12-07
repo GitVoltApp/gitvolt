@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import type { APIRequestContext } from '@playwright/test';
-import { addForgeAccount, E2E_GITHUB_TOKEN, fixtures, forgeSeed, git, setForgeSeed } from './fixtures';
+import { addForgeAccount, E2E_GITHUB_TOKEN, fixtureRoot, forgeSeed, git, setForgeSeed } from './fixtures';
 import { expect, test, type Page } from './test';
 
 // The README's screenshot (docs/images/screenshot.webp): opt-in, not part of the suite. Run it with
@@ -15,7 +15,7 @@ test.use({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1, timezo
 
 test('README screenshot', async ({ page, request }) => {
   test.setTimeout(120_000);
-  const root = mkdtempSync(join(fixtures.notRepo, 'showcase-'));
+  const root = mkdtempSync(join(fixtureRoot, 'showcase-'));
   execFileSync('bash', [join(import.meta.dirname, '..', '..', 'scripts', 'showcase-repo.sh'), root], { stdio: 'ignore' });
   await connectGitHub(request, join(root, 'driftwood'));
   // In the strip's order, then grouped: App (driftwood, shown), Web (collapsed), Ops.

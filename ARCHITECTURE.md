@@ -643,8 +643,9 @@ Tests live in layers. Use the cheapest one that proves the behavior.
   (`GITVOLT_SCRIPT`, `tools/flows/`) are for what a test can't show; the crate's README has them.
 - **Web UI unit tests** (vitest, `just test-ui`): components and logic, next to the source
   as `*.test.ts(x)`.
-- **End to end** (Playwright, `just e2e`, `ui/e2e/`): the web UI against the real core through
-  the harness.
+- **End to end** (Playwright, `just e2e`, `ui/e2e/`): a smoke set, the web UI against the real
+  core through the harness: one path through the app, a merge request on the fake forge, and the
+  Content Security Policy.
 
 `testdata/` holds JSON test vectors that both the Rust and the TypeScript tests check, so the two
 sides of a shared rule can't drift.
@@ -670,11 +671,9 @@ connector points the real providers at it and can reach no other host, and its t
 in the temp dir, never the system keyring.
 
 **Fixtures** are made once per e2e run with `gitvolt-harness fixture` (a copy from the fixture
-cache) and copied for each test
-that needs a fresh one (`freshFixture` in `ui/e2e/fixtures.ts`).
+cache), the first time a test asks for one, and copied for each test that does
+(`freshFixture` in `ui/e2e/fixtures.ts`).
 
 **Playwright** runs on one worker against a production build of the UI (`vite build --mode e2e`,
-rebuilt only when its inputs change), with three projects: `chromium` (the main target),
-`chromium-budget` (tests tagged `@budget` that assert latency budgets, run last), and
-`webkit` for engine portability. `docs/dev-setup.md` covers the options: running one spec, traces,
-the dev server, and ports for running from several worktrees at once.
+rebuilt only when its inputs change), in Chromium. `docs/dev-setup.md` covers the options:
+running one spec, traces, the dev server, and ports for running from several worktrees at once.
