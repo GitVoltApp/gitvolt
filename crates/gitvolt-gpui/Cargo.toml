@@ -14,12 +14,13 @@ gitvolt-core.workspace = true
 gitvolt-forge.workspace = true
 gitvolt-graph.workspace = true
 regex = "1"
-# Zed v1.27.0 plus three patches (layout at 1/64 device px; variable fonts at the weight asked for; colour emoji), from the
+# Zed v1.27.0 plus GitVolt's patches (layout at 1/64 device px; variable fonts at the weight asked for; colour emoji; a
+# line's baseline; an idle X11 window; tests' assets and scene), from the
 # `gitvolt/v1.27.0` branch of the GitVoltApp/zed fork: docs/decisions/gpui-rewrite.md, "Dependency". crates.io's gpui
 # is a year behind; Zed's advice is to pin a revision until its automated releases land (zed-industries/zed#66275).
-gpui = { git = "https://github.com/GitVoltApp/zed", rev = "074773c04040d84222bc9c1e206f89eeaad774da" }
+gpui = { git = "https://github.com/GitVoltApp/zed", rev = "c05c80733e047d7628d4573a78de6c130df16182" }
 # `font-kit`: macOS' text system (Core Text); without it GPUI draws no text there.
-gpui_platform = { git = "https://github.com/GitVoltApp/zed", rev = "074773c04040d84222bc9c1e206f89eeaad774da", features = ["wayland", "x11", "font-kit"] }
+gpui_platform = { git = "https://github.com/GitVoltApp/zed", rev = "c05c80733e047d7628d4573a78de6c130df16182", features = ["wayland", "x11", "font-kit"] }
 base64.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 flate2 = "1"
@@ -96,8 +97,9 @@ libc.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
-gpui = { git = "https://github.com/GitVoltApp/zed", rev = "074773c04040d84222bc9c1e206f89eeaad774da", features = ["test-support"] }
+gpui = { git = "https://github.com/GitVoltApp/zed", rev = "c05c80733e047d7628d4573a78de6c130df16182", features = ["test-support"] }
 
-# A text system without the system's fonts (`glyphs.rs`'s tests). Already in the lockfile through gpui_platform on Linux.
+# A text system without the system's fonts (`glyphs.rs`'s tests), and the headless renderer the pixel tier draws with
+# (`src/visual/pixels.rs`). Already in the lockfile through gpui_platform on Linux.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui_wgpu = { git = "https://github.com/GitVoltApp/zed", rev = "074773c04040d84222bc9c1e206f89eeaad774da" }
+gpui_wgpu = { git = "https://github.com/GitVoltApp/zed", rev = "c05c80733e047d7628d4573a78de6c130df16182", features = ["test-support"] }

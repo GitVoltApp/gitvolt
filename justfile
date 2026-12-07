@@ -333,6 +333,12 @@ uninstall-desktop:
     [ -d "$icons" ] && command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t "$icons" || true
     echo "Removed GitVolt's desktop entry and icons from $data"
 
+# The native app's pixel tier (CONTRIBUTING.md, "Pixel goldens"): key screens drawn by GPUI's wgpu renderer on Mesa's
+# lavapipe in a pinned container, compared with crates/gitvolt-gpui/tests/goldens. `GITVOLT_UPDATE_GOLDENS=1 just visual`
+# rewrites them. Linux, with docker or podman; not part of `just test`.
+visual:
+    crates/gitvolt-gpui/tools/visual/run.sh
+
 lint:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings

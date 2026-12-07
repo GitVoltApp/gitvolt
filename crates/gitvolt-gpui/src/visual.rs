@@ -3,9 +3,17 @@
 //! under a floating panel, the same mark 1 or 2 device px by where it falls, a hairline that rounds to nothing.
 
 use gpui::prelude::*;
-use gpui::{App, Bounds, Hsla, Pixels, Quad, TestAppContext, VisualTestContext, Window, canvas, div};
+use gpui::{
+    App, AssetSource, Bounds, Hsla, MonochromeSprite, Pixels, Quad, SharedString, TestAppContext, VisualTestContext,
+    Window, canvas, div,
+};
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+#[cfg(target_os = "linux")]
+pub(crate) mod pixels;
 
 /// A rectangle in device pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,7 +40,7 @@ impl Rect {
         self.b - self.t
     }
 
-    fn of(b: Bounds<gpui::ScaledPixels>) -> Self {
+    pub(crate) fn of(b: Bounds<gpui::ScaledPixels>) -> Self {
         Rect { l: b.origin.x.0, t: b.origin.y.0, r: b.origin.x.0 + b.size.width.0, b: b.origin.y.0 + b.size.height.0 }
     }
 
@@ -41,7 +49,7 @@ impl Rect {
     }
 
     /// Within `o`, give or take a device pixel of snapping.
-    fn inside(&self, o: &Rect) -> bool {
+    pub(crate) fn inside(&self, o: &Rect) -> bool {
         self.l >= o.l - 1. && self.t >= o.t - 1. && self.r <= o.r + 1. && self.b <= o.b + 1.
     }
 
@@ -97,6 +105,8 @@ pub(crate) struct Frame {
     pub(crate) scale: f32,
     pub(crate) offset: f32,
     pub(crate) quads: Vec<Quad>,
+    /// Glyphs and icons: drawn only by a test app with the text system and assets (`with_icons`).
+    pub(crate) sprites: Vec<MonochromeSprite>,
 }
 
 impl Frame {
@@ -120,11 +130,12 @@ pub(crate) fn at_scales(
         for &offset in offsets {
             set(offset, cx);
             cx.run_until_parked();
-            let quads = cx.update(|window, _| {
+            let (quads, sprites) = cx.update(|window, _| {
                 assert_eq!(window.scale_factor(), scale);
-                window.painted_quads()
+                let scene = window.rendered_scene();
+                (scene.quads.clone(), scene.monochrome_sprites.clone())
             });
-            check(&Frame { scale, offset, quads });
+            check(&Frame { scale, offset, quads, sprites });
         }
     }
 }
@@ -186,4 +197,37 @@ pub(crate) fn painted(
         cx.update(|window, _| window.refresh());
     };
     (VisualTestContext::from_window(window.into(), cx), set)
+}
+
+/// The app's icons as its assets (`main`'s `Assets`), noting each one loaded.
+#[derive(Clone, Default)]
+pub(crate) struct Icons(Arc<Mutex<Vec<String>>>);
+
+impl Icons {
+    pub(crate) fn loaded(&self, path: &str) -> bool {
+        self.0.lock().unwrap().iter().any(|p| p == path)
+    }
+}
+
+impl AssetSource for Icons {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        self.0.lock().unwrap().push(path.to_string());
+        Ok(crate::icons::load(path).map(Cow::Borrowed))
+    }
+
+    fn list(&self, _: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(Vec::new())
+    }
+}
+
+/// Runs `test` in a test app whose frames draw the app's SVG icons (the test context's have no assets), on `cx`'s
+/// scheduler. Text is still the test platform's, unmeasured and undrawn.
+pub(crate) fn with_icons(cx: &TestAppContext, test: impl FnOnce(&mut TestAppContext, &Icons)) {
+    let icons = Icons::default();
+    let text = Arc::new(gpui::NoopTextSystem);
+    let mut app = TestAppContext::build_with_assets(cx.dispatcher.clone(), None, text, Arc::new(icons.clone()), None);
+    test(&mut app, &icons);
+    app.run_until_parked();
+    app.quit();
+    app.run_until_parked();
 }

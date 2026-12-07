@@ -578,8 +578,24 @@ window draws at 2x; `visual::at_scales` draws a view again at 1, 1.2, 1.25 and 1
 mark on each fraction of a device pixel. Checked so far, each test failing with its fix reverted: a row's menu drawn over
 the reveal panel (a42cf05c, `a_rows_menu_is_drawn_over_the_panel`), the graph's dotted lines' dots one size (c64283ad),
 Show whitespace's dots one size (69192d74), a Markdown table's borders one device pixel thick and all there (e8d04f2a).
-Not yet: icons and glyphs, which test frames don't draw (the test context has no assets and the scene's sprites aren't
-readable: they need a test-only hook in the fork), and pixels (the atlas's bleed at an image's edge).
+Icons too, through the fork's test hooks (below): `visual::with_icons` runs a test in an app with the app's icons as its
+assets, and the frame's sprites are read with its quads; a stash node's square holds the archive icon in its lane
+colour (1ea48a0b, `a_stash_nodes_square_holds_the_archive_icon_in_its_lane_colour`, failing without the icon). Glyphs
+aren't drawn there (the test platform's text system), and what pixels show is the pixel tier's.
+
+The pixel tier, `just visual` (CONTRIBUTING.md), is opt-in, for a change to how something's drawn and before a release.
+`src/visual/pixels.rs` runs a test app with the fork's `build_with_assets`: the bundled JetBrains Mono for all text (no
+system font read: there's no OFL UI font in the repository, so the goldens' UI is monospaced), the app's icons, and
+`gpui_wgpu`'s headless renderer, the one the Linux app draws with, on Mesa 26.0.3's lavapipe pinned in
+`tools/visual/Containerfile` with one rasterizer thread. Each key screen is drawn at 125 % in the 1600×900 test window
+and a region of it compared with `crates/gitvolt-gpui/tests/goldens/<name>.png`, ±2 per channel on all but 8 pixels; a
+mismatch writes `target/visual-report/<name>.html` (golden, drawn, difference). The screens: the graph with chips, tags
+and a stash (`graph`), a split diff with Show whitespace and the caret word's occurrences (`split-diff`), an MR view with
+its Stack section and a Markdown table (`mr-stack`), a row's menu over the reveal panel (`reveal-menu`). One pixel probe,
+exact and golden-free: a bordered picture drawn larger at 125 % keeps its colour to its edge beside another in the atlas
+(d174b4f2, 05b7de9f), with unbordered ones in the same scene showing the bleed it would catch. With the stash icon taken
+out, `graph` failed on 200 pixels. A run after the first build takes about 6 s of tests (8 minutes to build cold at 3
+jobs). Not on Windows or macOS: Windows has no headless renderer in GPUI, and macOS' Metal one isn't lavapipe's pixels.
 
 ## Compared by eye with CEF
 
@@ -847,9 +863,9 @@ binary links on Linux is under an allowed license, checked by `cargo about gener
 
 Every Zed crate comes from the `gitvolt/v1.27.0` branch of the
 [GitVoltApp/zed](https://github.com/GitVoltApp/zed/tree/gitvolt/v1.27.0) fork, at
-[`074773c`](https://github.com/GitVoltApp/zed/commit/074773c04040d84222bc9c1e206f89eeaad774da), one revision for all of
+[`c05c807`](https://github.com/GitVoltApp/zed/commit/c05c80733e047d7628d4573a78de6c130df16182), one revision for all of
 them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of any. The branch is Zed's `v1.27.0`
-(`c84af5b`) and five commits, each written to go upstream as it is:
+(`c84af5b`) and six commits, each written to go upstream as it is:
 
 - [`9cd1dd5`](https://github.com/GitVoltApp/zed/commit/9cd1dd55dcb24e194e44e2399bb77884f96e2a84) `gpui`: layout at
   1/64 device px. GPUI rounds every authored length and measured text box to whole device pixels before layout, then
@@ -885,6 +901,12 @@ them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of an
   visible, waking the main thread about 65 times a second with nothing to draw; after a few ticks that asked for no
   frame it now parks, as Wayland's frame loop does, and `schedule_frame` wakes it. Measured in the verify container
   (Xvfb, the `churn` fixture, 30 s idle): see "Fixed, idle work behind an ignored file" above.
+- [`c05c807`](https://github.com/GitVoltApp/zed/commit/c05c80733e047d7628d4573a78de6c130df16182) `gpui`: tests draw
+  icons and read the whole scene. A `TestAppContext` had the `()` asset source, so an SVG icon painted from its path
+  never reached a test frame, and only the quads and underlines of a frame were readable (`painted_quads`).
+  `TestAppContext::build_with_assets` takes a text system, an asset source and an optional headless renderer (as
+  `HeadlessAppContext::with_platform` does, keeping the test context's API), and `Window::rendered_scene` returns the
+  last frame's scene, its sprites included. Test-only; nothing in the app changes ("What a frame paints, tested").
 
 To move to a newer Zed: rebase the branch (or a new `gitvolt/<tag>` one) onto the tag, push it, and point every Zed
 entry in `crates/gitvolt-gpui/Cargo.toml` at the new commit. A patch that Zed has taken upstream drops out of the

@@ -181,3 +181,28 @@ fn typing_clears_them_until_the_caret_moves(cx: &mut TestAppContext) {
     f.wait();
     assert_eq!(f.words(), [(1, 6, 12)], "`alzpha`, moved into");
 }
+
+/// A split diff with whitespace shown, the caret's word marked on both sides and a selection's occurrences.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+#[ignore = "pixels: just visual"]
+fn golden_a_split_diff_with_whitespace_and_occurrences(cx: &mut TestAppContext) {
+    use crate::visual::pixels::{assert_golden, at_scale, region, shot, with_renderer};
+    with_renderer(cx, |cx| {
+        let old = "fn fuel(tank: u32) -> u32 {\n    let level = tank / 2;\n\tlevel  \n}\n";
+        let new = "fn fuel(tank: u32) -> u32 {\n    let level = tank / 4;\n    level + level\n}\n";
+        crate::metrics::set_editor_style(crate::metrics::EditorStyle {
+            whitespace: "all".into(),
+            ..crate::metrics::editor_style()
+        });
+        let mut f = open(cx, old, new, Mode::Split, false);
+        at_scale(&mut f.cx);
+        let r = f.row(false, 1);
+        f.caret(r, 9, false);
+        f.wait();
+        let body = f.diff(|d| d.body.get());
+        let (x, y) = (body.origin.x.as_f32(), body.origin.y.as_f32());
+        let h = crate::metrics::line_h() * 6.;
+        assert_golden("split-diff", &region(&shot(&mut f.cx), (x, y, body.size.width.as_f32().min(1100.), h)));
+    });
+}

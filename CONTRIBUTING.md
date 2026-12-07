@@ -41,6 +41,7 @@ drives. A user-facing change lands in both, each with its own tests ([AGENTS.md]
 | `just site-shots` | Retakes the website's screenshots from the demo build (on demand; commit the result) |
 | `just site-pages` | Builds the website as GitHub Pages serves it into `site/dist` (the page, the demo, the 404 page) and checks it: links, no third-party requests, sizes; see [docs/website.md](docs/website.md) |
 | `just e2e [args]` | The Playwright smoke suite: the web UI against the test harness; arguments go to Playwright (`just e2e e2e/smoke.spec.ts`) |
+| `just visual` | The native app's pixel goldens and probes, in a pinned container (below); `GITVOLT_UPDATE_GOLDENS=1 just visual` rewrites the goldens |
 | `just lint` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `tsc --noEmit` in `ui/` and `site/` |
 | `just licenses` | The app's third-party notices into `target/licenses`; fails on a license outside the allow-list ([docs/licensing.md](docs/licensing.md)) |
 | `just package` | The Linux packages (`.deb`, Arch, RPM); `just package-windows` and `just package-macos` on those systems ([docs/releasing.md](docs/releasing.md)) |
@@ -75,6 +76,19 @@ merge request on the fake forge) and the Content Security Policy (`ui/e2e/csp.sp
 only what nothing else can show, as a `test.step` of an existing test rather than a new page load;
 a feature's cases go to vitest, the core's Rust tests (the harness's `tests/it/` against the fake
 forge) or the native UI's.
+
+**What a frame paints is tested in two tiers.** Scene checks run with the rest (`crates/gitvolt-gpui/src/visual.rs`):
+a test reads the frame's quads and sprites in device pixels, at 1, 1.2, 1.25 and 1.5x and several scroll offsets, and
+asserts what a paint bug breaks (a menu drawn over a panel, repeated marks one size, a 1 px line one device pixel thick,
+an icon inside its box). Prefer one of these for a paint fix. **Pixel goldens** (`just visual`, `src/visual/pixels.rs`)
+cover what only pixels show: a few key screens at 125 % (the graph, a split diff, an MR view, a menu over the reveal
+panel) compared with PNGs in `crates/gitvolt-gpui/tests/goldens` (±2 per channel, a handful of pixels), and exact
+probes such as an image's edge against the atlas's next one. They run GPUI's wgpu renderer on Mesa's lavapipe in a
+container pinned to one Mesa (`tools/visual/Containerfile`), with the bundled font only, so they're Linux only and not
+part of `just test`. Run `just visual` when you change how something is drawn; a mismatch prints a `file://` page with
+the golden, what was drawn and their difference side by side. When the change is meant, rewrite the goldens with
+`GITVOLT_UPDATE_GOLDENS=1 just visual`, look at the new PNGs, and commit them with the change. A new key screen is a
+`golden_`-named test marked `#[ignore = "pixels: just visual"]` next to its view's tests.
 
 If your change touches a type that crosses the Rust/TypeScript boundary, run `just gen-types` and
 commit the regenerated files. Before you open a pull request, run `just lint` and `just test`,

@@ -313,4 +313,75 @@ mod tests {
             assert_same_size(&dots, &format!("the dots at {}x, {} down", f.scale, f.offset));
         });
     }
+
+    #[gpui::test]
+    fn a_stash_nodes_square_holds_the_archive_icon_in_its_lane_colour(cx: &mut TestAppContext) {
+        use crate::visual::{Rect, SCALES, at_scales, with_icons};
+        with_icons(cx, |cx, icons| {
+            let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 5);
+            window
+                .update(&mut cx, |v, _, cx| {
+                    let g = std::rc::Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+                    g.rows[2].kind = NodeKind::Stash;
+                    g.rows[2].color = 3;
+                    cx.notify();
+                })
+                .unwrap();
+            let colour = theme::lane(3);
+            at_scales(
+                &mut cx,
+                &SCALES,
+                &[0.],
+                |_, _| {},
+                |f| {
+                    let squares: Vec<Rect> = f
+                        .quads
+                        .iter()
+                        .filter(|q| q.border_color == colour && q.background.as_solid() != Some(colour))
+                        .map(|q| Rect::of(q.bounds))
+                        .collect();
+                    let [square] = squares[..] else { panic!("one stash square at {}x: {squares:?}", f.scale) };
+                    let icons: Vec<Rect> = f
+                        .sprites
+                        .iter()
+                        .filter(|s| s.color == colour)
+                        .map(|s| Rect::of(s.bounds))
+                        .filter(|s| s.inside(&square))
+                        .collect();
+                    assert_eq!(icons.len(), 1, "the icon inside the square {square:?} at {}x", f.scale);
+                    assert!(icons[0].w() >= square.w() * 0.5, "it fills most of it: {:?} in {square:?}", icons[0]);
+                },
+            );
+            assert!(icons.loaded("icons/archive.svg"));
+        });
+    }
+
+    /// The graph's rows with a merge, two lanes, local, remote and tag chips, avatars and a stash.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    #[ignore = "pixels: just visual"]
+    fn golden_the_graph_with_chips_and_a_stash(cx: &mut TestAppContext) {
+        use crate::visual::pixels::{assert_golden, at_scale, region, shot, with_renderer};
+        with_renderer(cx, |cx| {
+            let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
+            window
+                .update(&mut cx, |v, _, cx| {
+                    let mut rows = crate::table::preview_rows();
+                    rows[2].kind = NodeKind::Stash;
+                    rows[2].summary = "On main: fuel gauge experiment".into();
+                    rows[3].chips = vec![Chip { name: "v0.3.0".into(), tag: true, ..Default::default() }];
+                    let g = std::rc::Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+                    g.by_sha = rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
+                    g.rows = rows;
+                    g.max_lanes = 2;
+                    cx.notify();
+                })
+                .unwrap();
+            at_scale(&mut cx);
+            let list = window.read_with(&cx, |v, _| v.tabs[0].list.0.borrow().base_handle.bounds()).unwrap();
+            let (x, y) = (list.origin.x.as_f32(), list.origin.y.as_f32());
+            let h = crate::metrics::row_h() * 5.;
+            assert_golden("graph", &region(&shot(&mut cx), (x, y, list.size.width.as_f32().min(1000.), h)));
+        });
+    }
 }

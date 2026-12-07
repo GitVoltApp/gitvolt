@@ -710,6 +710,47 @@ mod tests {
         assert_eq!(open(&mut vcx), Some(1), "so does Enter on the ring");
     }
 
+    /// !2's view in its stack, the Stack section with its rows and a description with a Markdown table.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    #[ignore = "pixels: just visual"]
+    fn golden_an_mr_view_with_its_stack_and_a_table(cx: &mut gpui::TestAppContext) {
+        use crate::visual::pixels::{assert_golden, at_scale, region, shot, with_renderer};
+        with_renderer(cx, |cx| {
+            let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+            // Two hours ago, whenever it runs: "updated 2 hours ago" stays the same pixels.
+            let when = crate::format::now() as i64 - 7200;
+            window
+                .update(&mut vcx, |v, _, cx| {
+                    let t = &mut v.tabs[0];
+                    let mrs = stack_tab(t).map(|m| ForgeMr { updated_at: when, ..m });
+                    let mut detail: gitvolt_core::forge::types::ForgeMrDetail =
+                        serde_json::from_value(serde_json::json!({
+                            "mr": mrs[1], "description": "", "reviewers": [], "assignees": [],
+                            "mergeStatus": {"kind": "mergeable"}, "squash": null, "deleteSourceBranch": null,
+                        }))
+                        .unwrap();
+                    detail.description = "Fuel readings per tank.\n\n| Tank | Level | State |\n|---|---:|---|\n\
+                        | Port | 40 | low |\n| Starboard | 85 | full |\n"
+                        .into();
+                    std::rc::Rc::make_mut(&mut t.forge.details).insert(2, detail);
+                    t.forge.open_mr = Some(2);
+                    t.mr_views.insert(2, Default::default());
+                    cx.notify();
+                })
+                .unwrap();
+            // The description is parsed off the UI thread.
+            for _ in 0..25 {
+                vcx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                window.update(&mut vcx, |_, _, cx| cx.notify()).unwrap();
+            }
+            at_scale(&mut vcx);
+            // The MR view's column: its header, facts, Stack section and the description's table.
+            assert_golden("mr-stack", &region(&shot(&mut vcx), (240., 110., 560., 770.)));
+        });
+    }
+
     fn env(mrs: Vec<ForgeMr>, locals: &[&str], stack: Option<Vec<&str>>) -> StackEnv {
         let by: HashMap<String, ForgeMr> = mrs.into_iter().map(|m| (m.source_branch.clone(), m)).collect();
         let s = stack.map(|b| Stack {

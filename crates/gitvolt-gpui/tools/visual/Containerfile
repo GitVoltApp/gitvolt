@@ -1,0 +1,17 @@
+# The pixel tier's machine (`just visual`, src/visual/pixels.rs): GPUI's wgpu renderer on Mesa's lavapipe, a Vulkan
+# driver on the CPU, at one pinned version, so the goldens are the same pixels on any host. No GPU, no display, no
+# system fonts read (the tests load the bundled one). The Rust toolchain is the host's, mounted (`run.sh`).
+FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+# The build's dependencies (docs/dev-setup.md), git for the fixtures, and Mesa 26.0.3 from 26.04's release pocket,
+# which never changes; -updates would move it.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      build-essential pkg-config ca-certificates git \
+      libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev \
+      mesa-vulkan-drivers=26.0.3-1ubuntu1 mesa-libgallium=26.0.3-1ubuntu1 libvulkan1=1.4.341.0-1 \
+ && rm -rf /var/lib/apt/lists/*
+# One rasterizer thread: lavapipe splits a frame into tiles across threads, and the order they finish in can change a
+# blend's last bit.
+ENV LP_NUM_THREADS=1 \
+    VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+    WGPU_BACKEND=vulkan
