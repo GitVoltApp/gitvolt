@@ -188,11 +188,14 @@ impl GitVolt {
         });
     }
 
-    /// A press anywhere but the open panel and its row closes it, pinned or not (`RevealPanel.tsx`'s `away`).
-    pub(crate) fn reveal_press_away(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+    /// A press anywhere but the open panel and its row closes it, pinned or not (`RevealPanel.tsx`'s `away`): on a menu
+    /// over it too, so picking from a panel row's menu with the pointer closes it, as there.
+    fn reveal_press_away(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(r) = tab.reveal.as_ref() else { return };
-        if crate::ui::Ui::get(cx).anchor(REVEAL_ANCHOR).is_some_and(|b| b.contains(&at)) {
+        if !crate::ui::menu::contains(at, cx)
+            && crate::ui::Ui::get(cx).anchor(REVEAL_ANCHOR).is_some_and(|b| b.contains(&at))
+        {
             return;
         }
         let handle = tab.list.0.borrow().base_handle.clone();
@@ -203,6 +206,33 @@ impl GitVolt {
         if !on_row {
             self.close_reveal(cx);
         }
+    }
+
+    /// A panel row's commit menu, the graph's (`RevealPanel.tsx`'s `onMenu`), and its row's key. The panel pins: it stays
+    /// while the pointer's on the menu.
+    fn reveal_menu(&mut self, ix: usize, cx: &mut Context<Self>) -> Option<(String, Vec<crate::ui::menu::MenuRow>)> {
+        let weak = cx.weak_entity();
+        let r = self.tabs.get_mut(self.active)?.reveal.as_mut()?;
+        let rows = r.rows.clone();
+        let row = rows.get(ix).filter(|row| row.kind != gitvolt_graph::NodeKind::Collapsed)?;
+        r.pinned = true;
+        let menu = self.commit_rows_of(row, None, &weak);
+        (!menu.is_empty()).then(|| (crate::menus::row_target(&row.id), menu))
+    }
+
+    /// The menu key or Shift+F10 with a panel's row selected: its menu, under the row.
+    pub(crate) fn reveal_menu_key(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.tabs.get(self.active) else { return false };
+        let (Some(id), Some(r)) = (tab.revealed.as_deref(), tab.reveal.as_ref()) else { return false };
+        let Some(ix) = r.rows.iter().position(|row| row.id.as_ref() == id) else { return false };
+        let handle = r.list.0.borrow().base_handle.clone();
+        let (list, row_h) = (handle.bounds(), px(crate::metrics::row_h()));
+        let at = Bounds::new(
+            point(list.origin.x, list.origin.y + handle.offset().y + row_h * ix as f32),
+            size(list.size.width, row_h),
+        );
+        let Some((key, rows)) = self.reveal_menu(ix, cx) else { return false };
+        crate::menus::open_for_row(key, rows, at, px(0.), window, cx)
     }
 
     /// A reveal panel's row: selected in the graph if it shows there, else in the details panel alone.
@@ -495,6 +525,7 @@ pub(crate) fn reveal_panel(
                             .child(div().truncate().child(text))
                     };
                     let id = row.id.to_string();
+                    let outlined = crate::ui::menu::is_target(&crate::menus::row_target(&id), cx);
                     let badges = tags.iter().filter(|t| t.0 as usize == ix).map(|t| {
                         div()
                             .flex_none()
@@ -521,6 +552,16 @@ pub(crate) fn reveal_panel(
                             cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.select_revealed(id.clone(), cx);
+                            }),
+                        )
+                        // Its commit's menu, as the graph's rows; it doesn't select.
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                if let Some((key, rows)) = this.reveal_menu(ix, cx) {
+                                    crate::ui::menu::open_context_for(key, rows, e.position, window, cx);
+                                }
                             }),
                         )
                         .child(
@@ -555,6 +596,11 @@ pub(crate) fn reveal_panel(
                             )
                         })
                         .child(div().flex_1().h(px(crate::metrics::row_h())).when(on, |d| d.bg(theme::selected_row())))
+                        .when(outlined, |d| {
+                            d.child(
+                                div().absolute().top_0().left_0().size_full().border_1().border_color(theme::blue()),
+                            )
+                        })
                         .into_any_element()
                 })
                 .collect()
@@ -563,10 +609,26 @@ pub(crate) fn reveal_panel(
     .track_scroll(&r.list)
     .one_axis()
     .h(px(list_h));
+    // A press anywhere, overlays and menus included, as the web's window listener; only while a panel is open.
+    let weak = cx.weak_entity();
+    let away = canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let weak = weak.clone();
+            window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture {
+                    weak.update(cx, |v, cx| v.reveal_press_away(e.position, cx)).ok();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0();
     deferred(crate::ui::anchor(
         REVEAL_ANCHOR,
         div()
             .id("reveal-panel")
+            .child(away)
             .absolute()
             .left_0()
             .right_0()
@@ -759,5 +821,106 @@ mod tests {
         let (open, selected) =
             window.read_with(&cx, |v, _| (v.tabs[0].reveal.is_some(), v.tabs[0].revealed.clone())).unwrap();
         assert!(open && selected.is_none(), "a press on the SHA neither closes the panel nor selects its row");
+    }
+
+    fn commit(i: usize) -> crate::model::RowView {
+        let mut r = crate::app::tests::row(i);
+        r.kind = gitvolt_graph::NodeKind::Commit;
+        r
+    }
+
+    /// A panel under row 3, not pinned, its rows `rows`.
+    fn opened_with(window: &WindowHandle<GitVolt>, rows: Vec<crate::model::RowView>, cx: &mut VisualTestContext) {
+        window
+            .update(cx, |v, _, cx| {
+                opened(v, 3, cx);
+                let r = v.tabs[0].reveal.as_mut().unwrap();
+                r.pinned = false;
+                r.rows = Rc::new(rows);
+            })
+            .unwrap();
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_right_click_on_a_panel_row_opens_its_commits_menu_and_a_pick_acts_on_it(cx: &mut TestAppContext) {
+        use crate::ui::menu;
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 30);
+        opened_with(&window, vec![commit(40)], &mut cx);
+        let list = window.read_with(&cx, |v, _| v.tabs[0].list.0.borrow().base_handle.bounds()).unwrap();
+        // Opened below row 3: its first row is the graph's fifth.
+        let at = point(list.origin.x + px(1000.), list.origin.y + px(crate::metrics::row_h() * 4.5));
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        let id = format!("{:040}", 40);
+        let shown: Vec<String> = cx.update(|_, cx| {
+            assert!(menu::is_open(cx) && menu::is_target(&crate::menus::row_target(&id), cx), "its row outlined");
+            menu::shown(cx)[0].iter().map(|l| l.trim_start_matches('*').to_string()).collect()
+        });
+        let expected = window
+            .update(&mut cx, |v, _, cx| menu::labels(&v.commit_rows_of(&commit(40), None, &cx.weak_entity())))
+            .unwrap();
+        // `labels` adds a disabled row's reason.
+        let expected: Vec<&str> = expected.iter().map(|l| l.split(" [").next().unwrap_or(l)).collect();
+        assert!(
+            expected.contains(&"Create branch here") && expected.iter().all(|l| shown.iter().any(|s| s == l)),
+            "the graph's menu {expected:?}: {shown:?}"
+        );
+        let (pinned, revealed, selected) = window
+            .read_with(&cx, |v, _| {
+                (v.tabs[0].reveal.as_ref().unwrap().pinned, v.tabs[0].revealed.clone(), v.tabs[0].selected)
+            })
+            .unwrap();
+        assert!(pinned, "the panel stays while the pointer's on the menu");
+        assert!(revealed.is_none() && selected.is_none(), "a right-click doesn't select");
+
+        // The panel's rows again, one more on top: the outline stays on the commit.
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.tabs[0].reveal.as_mut().unwrap().rows = Rc::new(vec![commit(39), commit(40)]);
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!(menu::is_target(&crate::menus::row_target(&id), cx));
+            assert!(!menu::is_target(&crate::menus::row_target(&format!("{:040}", 39)), cx));
+        });
+
+        // A pick with the pointer: on that commit, and the panel closes, as a press anywhere but on it does.
+        let copy = cx.update(|_, cx| menu::row_point("Copy SHA", cx)).expect("Copy SHA");
+        cx.simulate_click(copy, Modifiers::none());
+        cx.run_until_parked();
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+        assert_eq!(copied.as_deref(), Some(id.as_str()));
+        assert!(!cx.update(|_, cx| menu::is_open(cx)));
+        assert!(window.read_with(&cx, |v, _| v.tabs[0].reveal.is_none()).unwrap());
+    }
+
+    #[gpui::test]
+    fn the_menu_key_on_a_selected_panel_row_opens_its_menu_under_it(cx: &mut TestAppContext) {
+        use crate::ui::menu;
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 30);
+        opened_with(&window, vec![commit(40), commit(41)], &mut cx);
+        let id = format!("{:040}", 41);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.tabs[0].revealed = Some(id.clone());
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let list = window.read_with(&cx, |v, _| v.tabs[0].list.0.borrow().base_handle.bounds()).unwrap();
+        let row_h = px(crate::metrics::row_h());
+        // The panel's second row is the graph's sixth: its bottom, the seventh's top.
+        let bottom = list.origin.y + row_h * 6.;
+        for key in ["shift-f10", "menu"] {
+            cx.simulate_keystrokes(key);
+            assert!(cx.update(|_, cx| menu::is_target(&crate::menus::row_target(&id), cx)), "{key}: the row's menu");
+            let at = cx.update(|_, cx| menu::last_origin(cx));
+            assert!(at.y >= bottom - px(1.) && at.y < bottom + row_h, "{key}: under the row, {at:?}");
+            cx.simulate_keystrokes("escape");
+            assert!(!cx.update(|_, cx| menu::is_open(cx)));
+        }
     }
 }

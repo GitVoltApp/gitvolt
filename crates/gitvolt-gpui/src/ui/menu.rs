@@ -374,6 +374,11 @@ pub(crate) fn is_open_on(key: &str, cx: &App) -> bool {
     Ui::get(cx).menu.as_ref().is_some_and(|m| m.anchor.as_ref().is_some_and(|a| a.as_ref() == key))
 }
 
+/// Whether `at` is on the open menu, any of its levels.
+pub(crate) fn contains(at: Point<Pixels>, cx: &App) -> bool {
+    Ui::get(cx).menu.as_ref().is_some_and(|m| m.hit((at.x.as_f32(), at.y.as_f32()), cx).is_some())
+}
+
 /// Whether the menu open now is for the row `key` (a right-click's outline).
 pub(crate) fn is_target(key: &str, cx: &App) -> bool {
     Ui::get(cx).menu.as_ref().is_some_and(|m| m.target.as_ref().is_some_and(|t| t.as_ref() == key))

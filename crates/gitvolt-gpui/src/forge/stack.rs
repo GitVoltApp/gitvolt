@@ -512,9 +512,7 @@ pub(crate) fn stack_panel(
                 .child(div().flex_1().min_w_0().truncate().child(row_text(kind, m)))
                 .children(mr_marks(m, kind));
             list = list.child(if i == c.index {
-                row.bg(theme::selected_row())
-                    .text_color(theme::text_selected())
-                    .into_any_element()
+                row.bg(theme::selected_row()).text_color(theme::text_selected()).into_any_element()
             } else {
                 crate::ui::anchor(
                     format!("mr-stack:{number}"),

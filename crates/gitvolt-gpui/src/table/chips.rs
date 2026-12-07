@@ -353,7 +353,7 @@ fn chip_presses(
             } else {
                 this.commit_rows(ix, Some(&menu_chip), &weak)
             };
-            menu::open_context_for(format!("row:{ix}"), rows, e.position, window, cx);
+            menu::open_context_for(crate::menus::row_target(&menu_sha), rows, e.position, window, cx);
             if floating {
                 this.hold_chip_float(e.position);
             }

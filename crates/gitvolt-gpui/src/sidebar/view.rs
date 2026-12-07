@@ -731,10 +731,7 @@ fn side_row(
                 crate::forge::section::row_trailing(&item.kind, tab_id, marks.main_remote.2, marks.by_ref, cx);
             let body = outline(base)
                 .pl(px(row_indent(*depth)))
-                .when(selected_mr, |d| {
-                    d.bg(theme::selected_row())
-                        .text_color(theme::text_selected())
-                })
+                .when(selected_mr, |d| d.bg(theme::selected_row()).text_color(theme::text_selected()))
                 .when(head, |d| {
                     d.bg(theme::checked_out_row()).text_color(theme::text_selected()).font_weight(FontWeight::SEMIBOLD)
                 })

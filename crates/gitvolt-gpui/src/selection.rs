@@ -268,7 +268,7 @@ impl GitVolt {
                 self.open_file(first, cx);
             }
             "menu" | "f10" if crate::menus::is_menu_key(k) => {
-                let Some(ix) = tab.selected else { return false };
+                let Some(ix) = tab.selected else { return self.reveal_menu_key(window, cx) };
                 let Some(row) = g.rows.get(ix) else { return false };
                 if matches!(row.kind, NodeKind::Wip | NodeKind::Collapsed) {
                     return false;
@@ -282,7 +282,7 @@ impl GitVolt {
                 );
                 let weak = cx.weak_entity();
                 let rows = self.row_menu(ix, &weak);
-                crate::menus::open_for_row(format!("row:{ix}"), rows, at, px(0.), window, cx);
+                crate::menus::open_for_row(crate::menus::row_target(&row.id), rows, at, px(0.), window, cx);
             }
             _ => return false,
         }

@@ -909,8 +909,7 @@ impl Render for GitVolt {
             .child(crate::ui::first_listeners())
             // A press anywhere takes the keyboard from a panel edge (one on the edge gives it back), as a click
             // elsewhere blurs it in the web UI: a press on a row may stop before the window's own focus.
-            .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                this.reveal_press_away(e.position, cx);
+            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, window, cx| {
                 // A press elsewhere takes the keyboard from the strip and the sidebar; a tab's, a chip's or a row's own click
                 // gives it back.
                 this.strip_keys_off();

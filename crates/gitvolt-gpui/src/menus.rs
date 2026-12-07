@@ -22,6 +22,12 @@ pub(crate) fn is_menu_key(k: &Keystroke) -> bool {
     !m.control && !m.alt && !m.platform && (k.key == "menu" || (k.key == "f10" && m.shift))
 }
 
+/// A commit row's key while its menu is open (`menu::is_target`): by its commit, so the outline follows it to another
+/// row when the graph reloads, and a reveal panel's row and the graph's for the same commit share it (web: `contextRow`).
+pub(crate) fn row_target(id: &str) -> String {
+    format!("row:{id}")
+}
+
 /// The menu key's menu for a list's active row (`row`, its bounds on screen): at the row's left (`indent` in) and
 /// under it, as the web's lists hand `openContextMenu` the row's rect. `target` is the row's key: it's outlined
 /// while the menu's open, as a right-click's is.
@@ -209,9 +215,19 @@ fn primary_chip(row: &RowView) -> Option<&Chip> {
 impl GitVolt {
     /// A commit's menu (a graph row, a branch chip, a sidebar branch).
     pub(crate) fn commit_rows(&self, row_ix: usize, chip: Option<&Chip>, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+        let row = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).and_then(|g| g.rows.get(row_ix));
+        row.map_or_else(Vec::new, |row| self.commit_rows_of(row, chip, this))
+    }
+
+    /// A commit's menu from its row, the graph's or a reveal panel's (a commit the graph hides).
+    pub(crate) fn commit_rows_of(
+        &self,
+        row: &RowView,
+        chip: Option<&Chip>,
+        this: &WeakEntity<GitVolt>,
+    ) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let Some(graph) = tab.graph.as_ref() else { return Vec::new() };
-        let Some(row) = graph.rows.get(row_ix) else { return Vec::new() };
         if row.kind == NodeKind::Wip {
             return self.wip_rows(this, row);
         }

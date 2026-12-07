@@ -409,7 +409,8 @@ mod tests {
         // Its right-click is that label's menu, on the row it's in.
         cx.simulate_mouse_down(mid(rows[2]), MouseButton::Right, Modifiers::none());
         cx.simulate_mouse_up(mid(rows[2]), MouseButton::Right, Modifiers::none());
-        assert!(cx.update(|_, cx| crate::ui::menu::is_open(cx) && crate::ui::menu::is_target("row:1", cx)));
+        assert!(cx.update(|_, cx| crate::ui::menu::is_open(cx)
+            && crate::ui::menu::is_target(&crate::menus::row_target(&format!("{:040}", 1)), cx)));
         let menu = cx.update(|_, cx| crate::ui::menu::shown(cx)).concat().join("|");
         assert!(menu.contains(NAMES[2]) && !menu.contains(NAMES[0]), "{menu}");
         cx.run_until_parked();

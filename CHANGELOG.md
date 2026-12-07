@@ -75,6 +75,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **A collapsed branch's hidden commits behave as the graph's rows.** In the panel that shows them, a row has the
   pointer cursor, its author shows their email on hover and its date the other form (as the Date column shows
   author or commit time), its message shows in full on a rest of the pointer, and a click on its SHA copies the hash.
+  A right-click opens its commit's menu, as in the graph, and so do the menu key and Shift+F10 on the selected one.
+- **A right-clicked commit keeps its outline when the graph reloads.** With its menu open, a new commit above it (a
+  cherry-pick, say) left the outline where the row had been, on another commit; it now moves down with it.
 
 ## [2.0.0] - 2026-12-04
 

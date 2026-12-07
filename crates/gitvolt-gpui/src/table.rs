@@ -456,7 +456,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                                 .size(px(2. * crate::metrics::node_r())),
                         )
                     });
-                    let outlined = menu::is_target(&format!("row:{ix}"), cx);
+                    let menu_key = crate::menus::row_target(&row.id);
+                    let outlined = menu::is_target(&menu_key, cx);
                     let off = |c: Col| hidden.contains(&c);
                     let menu_weak = weak.clone();
                     let rebasing = rebasing_branch.as_deref().filter(|_| head_sha.as_deref() == Some(row.id.as_ref()));
@@ -521,7 +522,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                             cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                                 let rows = this.row_menu(ix, &menu_weak);
                                 if !rows.is_empty() {
-                                    menu::open_context_for(format!("row:{ix}"), rows, e.position, window, cx);
+                                    menu::open_context_for(menu_key.clone(), rows, e.position, window, cx);
                                 }
                             }),
                         )
@@ -869,7 +870,51 @@ mod tests {
         let at = point(px(1100.), px(30. + 34. + 44. + 25. + crate::metrics::row_h() * 1.5));
         cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
         cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
-        assert!(cx.update(|_, cx| menu::is_open(cx) && menu::is_target("row:1", cx)));
+        assert!(
+            cx.update(
+                |_, cx| menu::is_open(cx) && menu::is_target(&crate::menus::row_target(&format!("{:040}", 1)), cx)
+            )
+        );
         window.read_with(&cx, |v, _| assert_eq!(v.tabs[0].selected, None)).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_menus_outline_follows_its_commit_when_a_commit_comes_in_above(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = with_rows(cx, 5);
+        window
+            .update(&mut cx, |v, _, _| {
+                let g = Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+                g.rows.iter_mut().for_each(|r| r.kind = NodeKind::Commit);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let at = point(px(1100.), px(30. + 34. + 44. + 25. + crate::metrics::row_h() * 1.5));
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        let clicked = format!("{:040}", 1);
+        // A cherry-pick's new commit on top: the right-clicked one is now row 2.
+        window
+            .update(&mut cx, |v, _, cx| {
+                let g = Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+                let mut new = crate::app::tests::row(99);
+                new.kind = NodeKind::Commit;
+                g.rows.insert(0, new);
+                g.by_sha = g.rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let (under, now) = window
+            .read_with(&cx, |v, _| {
+                let g = v.tabs[0].graph.as_ref().unwrap();
+                (g.rows[1].id.to_string(), g.rows[2].id.to_string())
+            })
+            .unwrap();
+        assert_eq!(now, clicked);
+        cx.update(|_, cx| {
+            assert!(menu::is_open(cx), "the menu stays");
+            assert!(menu::is_target(&crate::menus::row_target(&now), cx), "the outline is on its commit, a row lower");
+            assert!(!menu::is_target(&crate::menus::row_target(&under), cx), "not on the row it was drawn at");
+        });
     }
 }
