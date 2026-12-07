@@ -898,6 +898,22 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_rows_menu_is_drawn_over_the_panel(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 30);
+        opened_with(&window, vec![commit(40)], &mut cx);
+        let list = window.read_with(&cx, |v, _| v.tabs[0].list.0.borrow().base_handle.bounds()).unwrap();
+        let at = point(list.origin.x + px(1000.), list.origin.y + px(crate::metrics::row_h() * 4.5));
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        let menu = cx.debug_bounds("menu-level-0").expect("the menu drawn");
+        let panel = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(REVEAL_ANCHOR)).expect("the panel drawn");
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        use crate::visual::{Rect, assert_drawn_over};
+        assert_drawn_over(&quads, Rect::device(menu, scale), Rect::device(panel, scale), "the commit's menu");
+    }
+
+    #[gpui::test]
     fn the_menu_key_on_a_selected_panel_row_opens_its_menu_under_it(cx: &mut TestAppContext) {
         use crate::ui::menu;
         let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 30);

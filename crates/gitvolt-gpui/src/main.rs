@@ -67,6 +67,8 @@ mod tabs;
 mod theme;
 mod ui;
 mod updates;
+#[cfg(test)]
+mod visual;
 mod whats_new;
 mod wip;
 mod worker;

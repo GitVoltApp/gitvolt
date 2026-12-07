@@ -30,6 +30,8 @@ mod images;
 mod input;
 mod mermaid;
 mod paint;
+#[cfg(test)]
+mod paint_tests;
 mod reflow;
 mod scroll;
 #[cfg(test)]

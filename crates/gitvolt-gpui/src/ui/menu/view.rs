@@ -19,6 +19,7 @@ pub(in crate::ui) fn element(window: &mut Window, cx: &mut App) -> Option<AnyEle
     for (depth, lv) in m.levels.iter().enumerate() {
         let mut level = div()
             .id(("menu-level", depth))
+            .debug_selector(move || format!("menu-level-{depth}"))
             .role(Role::Menu)
             .absolute()
             .left(px(lv.left))

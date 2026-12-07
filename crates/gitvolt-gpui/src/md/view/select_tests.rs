@@ -4,18 +4,29 @@
 use super::*;
 use gitvolt_core::git::GitCli;
 use gitvolt_core::log::CommandLog;
+use std::cell::Cell;
 use std::prelude::v1::test;
 
 struct Host {
     view: Entity<MdView>,
+    top: Rc<Cell<f32>>,
 }
 impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().w(px(600.)).h(px(400.)).text_size(px(13.)).child(self.view.clone())
+        div().w(px(600.)).h(px(400.)).pt(px(self.top.get())).text_size(px(13.)).child(self.view.clone())
     }
 }
 
 fn rendered(cx: &mut TestAppContext, text: &str) -> (Entity<MdView>, VisualTestContext, tokio::runtime::Runtime) {
+    rendered_at(cx, text, Rc::default())
+}
+
+/// The document `top` px down its window.
+pub(super) fn rendered_at(
+    cx: &mut TestAppContext,
+    text: &str,
+    top: Rc<Cell<f32>>,
+) -> (Entity<MdView>, VisualTestContext, tokio::runtime::Runtime) {
     cx.update(crate::ui::init);
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
     let handle = runtime.handle().clone();
@@ -31,7 +42,7 @@ fn rendered(cx: &mut TestAppContext, text: &str) -> (Entity<MdView>, VisualTestC
                     v.set_content(Content::Text(text), false, cx);
                     v
                 });
-                cx.new(|_| Host { view })
+                cx.new(|_| Host { view, top })
             })
         })
         .unwrap();

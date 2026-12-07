@@ -864,6 +864,41 @@ fn whitespace_in_a_selection_shows_over_it_on_each_selected_row(cx: &mut TestApp
     );
 }
 
+#[gpui::test]
+fn whitespace_dots_are_one_size_at_every_scale_and_scroll(cx: &mut TestAppContext) {
+    use crate::visual::{OFFSETS, SCALES, assert_same_size, at_scales};
+    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+    let text: String = (0..200).map(|i| format!("let x{i} = a  +   b {i};\n")).collect();
+    window
+        .update(&mut cx, |v, _, cx| {
+            let mut d = DiffState::new(change());
+            d.view = ViewKind::File;
+            d.set_data(Arc::new(DiffData::build(Some(&text), Some(&text), false, SharedString::default(), None)));
+            v.tabs[0].diff = Some(d);
+            crate::metrics::set_editor_style(crate::metrics::EditorStyle {
+                whitespace: "all".into(),
+                ..crate::metrics::editor_style()
+            });
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let scroll = move |o: f32, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |v, _, cx| {
+                v.tabs[0].diff.as_mut().unwrap().scroll = 200. + o;
+                cx.notify();
+            })
+            .unwrap();
+    };
+    let colour = crate::theme::editor().whitespace;
+    at_scales(&mut cx, &SCALES, &OFFSETS, scroll, |f| {
+        let dots = f.filled(colour);
+        assert!(dots.len() > 100, "{} dots at {}x", dots.len(), f.scale);
+        assert_same_size(&dots, &format!("the dots at {}x, scrolled {}", f.scale, f.offset));
+    });
+}
+
 #[test]
 fn a_tabs_arrow_spans_it_on_whole_device_pixels() {
     use super::paint::tab_arrow;

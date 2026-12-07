@@ -294,4 +294,23 @@ mod tests {
         row.kind = NodeKind::Commit;
         assert!(!stroke_of(seg(0, 0, HALF_TOP), row).dotted);
     }
+
+    #[gpui::test]
+    fn a_dotted_lines_dots_are_one_size_at_every_scale_and_scroll(cx: &mut TestAppContext) {
+        use crate::visual::{OFFSETS, SCALES, assert_same_size, at_scales, painted};
+        let colour = theme::lane(2);
+        let seg = Seg { from: 1, to: 1, half: HALF_FULL, color: 2, dashed: false, dotted: true };
+        let row_h = crate::metrics::row_h();
+        let (mut cx, set) = painted(cx, move |y, window, _| {
+            for i in 0..6 {
+                let content_y = i as f32 * row_h;
+                paint_segment(window, seg, point(px(10.3), px(y + content_y)), content_y, colour);
+            }
+        });
+        at_scales(&mut cx, &SCALES, &OFFSETS, set, |f| {
+            let dots = f.filled(colour);
+            assert!(dots.len() >= 6 * (row_h / DOT_EVERY) as usize, "{} dots", dots.len());
+            assert_same_size(&dots, &format!("the dots at {}x, {} down", f.scale, f.offset));
+        });
+    }
 }
