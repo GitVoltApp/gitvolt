@@ -343,8 +343,9 @@ fn all_on(mac: bool) -> Vec<Command> {
         .run(|v, _, cx| v.reopen_tab(cx)),
         Command::new("file.settings", "Settings", File, "settings", "App, profile and repository settings", &["Mod+,"])
             .run(|v, window, cx| v.show_settings(None, window, cx)),
-        Command::new("file.quit", "Quit", File, "log-out", "Quit GitVolt", &[])
-            .run(|this, _, cx| this.close_window(cx)),
+        Command::new("file.quit", "Quit", File, "log-out", "Quit GitVolt", if mac { &["Mod+Q"] } else { &[] })
+            .once()
+            .run(|this, _, cx| this.quit_app(cx)),
         Command::new(
             "view.nextTab",
             "Next tab",
@@ -678,13 +679,15 @@ impl GitVolt {
         if k.key == "escape" && !k.modifiers.modified() && self.cancel_drag(cx) {
             return true;
         }
+        let Some(combo) = combo_of(k) else { return false };
+        // Quit (⌘Q) goes past every owner of the keys below: it quits from wherever the focus is.
+        let quit = table().iter().any(|c| c.id == "file.quit" && c.shortcuts.iter().any(|s| resolve_chord(s) == combo));
         // The floating theme editor's own controls keep their keys (Alt+← moves it, not back).
-        if self.float_has_keys(window) {
+        if !quit && self.float_has_keys(window) {
             return false;
         }
-        let Some(combo) = combo_of(k) else { return false };
-        // Settings owns the keys while it's open, not while it's the floating editor.
-        if self.settings_ui.open && !self.settings_ui.floating {
+        // Settings owns the keys while it's open, except for Quit.
+        if !quit && self.settings_ui.open && !self.settings_ui.floating {
             return self.settings_chord(&combo, window, cx);
         }
         let typing = crate::ui::input::is_typing(window);
@@ -908,9 +911,11 @@ mod tests {
         assert_eq!(keys(true, "nav.forward"), ["Cmd+]", "Alt+Right", "Mouse forward"]);
         assert_eq!(keys(true, "view.nextTab"), ["Ctrl+Tab", "Ctrl+PageDown", "Cmd+Shift+]"]);
         assert_eq!(keys(true, "view.prevTab"), ["Ctrl+Shift+Tab", "Ctrl+PageUp", "Cmd+Shift+["]);
+        assert_eq!(keys(true, "file.quit"), ["Cmd+Q"]);
         assert_eq!(keys(true, "view.focusSidebar"), ["Ctrl+1"]);
         assert_eq!(keys(true, "view.focusDiff"), ["Ctrl+4"]);
         assert_eq!(keys(false, "nav.back"), ["Alt+Left", "Mouse back"]);
+        assert!(keys(false, "file.quit").is_empty());
         assert_eq!(keys(false, "view.nextTab"), ["Ctrl+Tab", "Ctrl+PageDown"]);
         assert_eq!(keys(false, "view.focusSidebar"), ["Alt+1"]);
         // As macOS' GPUI gives them: Cmd+Shift+] is Cmd+} with no Shift.
@@ -924,6 +929,21 @@ mod tests {
         // Cmd+Shift+3 is macOS' screenshot: the web's keys too (`diff/keyActions.ts`).
         assert_eq!(keys(true, "diff.mode.split"), ["Cmd+Alt+3"]);
         assert_eq!(keys(false, "diff.mode.split"), ["Ctrl+Shift+3"]);
+    }
+
+    /// Settings owns the keys while it's open, but ⌘Q still quits.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn cmd_q_quits_while_settings_has_the_keys(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, window, cx| {
+                v.settings_ui.open = true;
+                assert!(v.app_key(&key("cmd-q"), window, cx));
+                let quit = v.sent.borrow().iter().any(|b| b["method"] == "quit");
+                assert!(quit, "it quits");
+            })
+            .unwrap();
     }
 
     /// Ctrl+Shift+D's label says what it does to the open file's list (`stage/keyActions.ts`).

@@ -1154,6 +1154,28 @@ pub(crate) mod tests {
         }
     }
 
+    /// An open file with typing in it that's not saved.
+    pub(crate) fn unsaved_file(cx: &mut App) -> crate::diff::view::DiffState {
+        let file = crate::details::FileChange {
+            path: "notes.txt".into(),
+            old_path: None,
+            status: 'M',
+            additions: None,
+            deletions: None,
+            old: serde_json::Value::Null,
+            new: serde_json::json!({ "kind": "worktree", "worktree": "/w" }),
+            conflict: None,
+            submodule: None,
+            origin: crate::details::Origin::Wip { worktree: "/w".into(), staged: false },
+        };
+        let mut d = crate::diff::view::DiffState::new(file);
+        let mut e = crate::diff::edit::EditState::new("a\n", None, "h".into(), "/w".into(), cx);
+        e.buffer.replace(None, "b", crate::ui::input::EditKind::Other);
+        d.edit = Some(e);
+        assert!(d.editing_dirty());
+        d
+    }
+
     pub(crate) fn with_rows(
         cx: &mut TestAppContext,
         count: usize,

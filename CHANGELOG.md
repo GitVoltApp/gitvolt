@@ -5,6 +5,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Fixed
+
+- **⌘Q quits GitVolt on macOS,** from wherever the keyboard is, Settings included; it and File › Quit ask about
+  unsaved edits first and save the settings, profile and tabs before the app goes.
+
 ## [2.0.4] - 2026-12-08
 
 ### Added

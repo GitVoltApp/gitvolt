@@ -226,6 +226,11 @@ impl GitVolt {
         self.confirm_discard_unsaved(Some(anchor), move |v, cx| v.restart_now(req, cx), cx);
     }
 
+    /// File › Quit, and ⌘Q on macOS: unsaved edits ask first; the settings, tabs and drafts are saved before it goes.
+    pub(crate) fn quit_app(&mut self, cx: &mut Context<Self>) {
+        self.confirm_discard_unsaved(None, |v, cx| v.save_and_quit(None, cx), cx);
+    }
+
     pub(crate) fn restart_now(&mut self, req: fn() -> Request, cx: &mut Context<Self>) {
         self.save_and_quit(Some(req), cx);
     }
@@ -1001,6 +1006,43 @@ mod tests {
                 assert!(!crate::ui::Ui::get(cx).popover.is_some(), "nothing unsaved: no question");
             })
             .unwrap();
+    }
+
+    /// Quit with nothing unsaved saves the settings and the profile (its tabs), then quits.
+    #[gpui::test]
+    fn quit_saves_the_settings_and_tabs_then_quits(cx: &mut TestAppContext) {
+        let (handle, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        handle
+            .update(&mut vcx, |v, _, cx| {
+                v.quit_app(cx);
+                let sent = v.sent.borrow();
+                let methods: Vec<&str> = sent.iter().filter_map(|b| b["method"].as_str()).collect();
+                assert!(methods.ends_with(&["saveSettings", "saveProfile", "quit"]), "{methods:?}");
+            })
+            .unwrap();
+    }
+
+    /// Quit with an unsaved edit asks, and sends nothing until it's discarded.
+    #[gpui::test]
+    fn quit_with_unsaved_edits_asks_first(cx: &mut TestAppContext) {
+        let (handle, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let quits = |v: &GitVolt| v.sent.borrow().iter().filter(|b| b["method"] == "quit").count();
+        handle
+            .update(&mut vcx, |v, _, cx| {
+                v.tabs[0].diff = Some(crate::app::tests::unsaved_file(cx));
+                v.quit_app(cx);
+                assert_eq!(quits(v), 0);
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        assert!(vcx.update(|_, cx| crate::ui::popover::is_open(cx)), "it asks");
+        for _ in 0..2 {
+            vcx.update(|_, cx| crate::ui::popover::age_for_test(cx));
+            let discard = vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor("popover:discard")).expect("Discard edits");
+            vcx.simulate_click(discard.center(), Modifiers::none());
+            vcx.run_until_parked();
+        }
+        assert_eq!(handle.read_with(&vcx, |v, _| quits(v)).unwrap(), 1, "discarded, it quits");
     }
 
     #[test]
