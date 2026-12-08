@@ -12,6 +12,7 @@ use gitvolt_core::error::GbError;
 use gpui::prelude::*;
 use gpui::*;
 use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -104,7 +105,9 @@ impl GitVolt {
         let (old_side, new_side) = crate::diff::edit::sides_for(&file, diff.view);
         let api = self.api.clone();
         let svg = crate::svg::Svg;
-        let (unaligned_tx, unaligned_rx) = futures::channel::oneshot::channel();
+        let (unaligned_tx, unaligned_rx) = futures::channel::oneshot::channel::<(Arc<DiffData>, Texts)>();
+        // Coloured from the text shown while its lines were compared: the read's own text, so it isn't coloured again.
+        let coloured_early = Rc::new(Cell::new(false));
         let read = self.rt.spawn(async move {
             let (old, new) = (serde_json::from_value(old_side.clone()), serde_json::from_value(new_side.clone()));
             let (Ok(old), Ok(new)) = (old, new) else { return Err(GbError::other("This file's sides can't be read")) };
@@ -167,8 +170,8 @@ impl GitVolt {
                     (Read::Binary(Binary::Hex(Arc::new(HexData::of_contents(&hex, &c.v)))), wip_hunks, editable)
                 }
                 None => {
-                    let unaligned = |d| {
-                        let _ = unaligned_tx.send(d);
+                    let unaligned = |d, texts| {
+                        let _ = unaligned_tx.send((d, texts));
                     };
                     (contents(&path, old_md, &c, ignore, history_file, defer, &svg, unaligned), wip_hunks, editable)
                 }
@@ -178,9 +181,11 @@ impl GitVolt {
             .map_err(|e| GbError::other(e.to_string()))
         });
         // A long file's text, while its lines are compared: only on a file that shows nothing yet, and not one coming back to
-        // a place of its own (Back/Forward), which its plain lines would clamp.
+        // a place of its own (Back/Forward), which its plain lines would clamp. Its colours start with it: they don't
+        // need its lines compared, which can take a while longer.
+        let early = coloured_early.clone();
         cx.spawn(async move |this, cx| {
-            let Ok(data) = unaligned_rx.await else { return };
+            let Ok((data, texts)) = unaligned_rx.await else { return };
             this.update(cx, |this, cx| {
                 let Some(diff) =
                     this.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.diff.as_mut()).filter(|d| {
@@ -192,7 +197,12 @@ impl GitVolt {
                 else {
                     return;
                 };
-                diff.set_unaligned(data);
+                diff.set_unaligned(data.clone());
+                diff.stop_colours.store(true, Ordering::Relaxed);
+                diff.stop_colours = Arc::default();
+                let stop = diff.stop_colours.clone();
+                early.set(true);
+                this.color(repo, generation, data, texts, stop, cx);
                 cx.notify();
             })
             .ok();
@@ -243,10 +253,12 @@ impl GitVolt {
                     Ok(Ok(Read::Text(data, texts))) => {
                         diff.set_data(data.clone());
                         diff.sync_selection();
-                        diff.stop_colours.store(true, Ordering::Relaxed);
-                        diff.stop_colours = Arc::default();
-                        let stop = diff.stop_colours.clone();
-                        this.color(repo, generation, data, texts, stop, cx);
+                        if !coloured_early.get() {
+                            diff.stop_colours.store(true, Ordering::Relaxed);
+                            diff.stop_colours = Arc::default();
+                            let stop = diff.stop_colours.clone();
+                            this.color(repo, generation, data, texts, stop, cx);
+                        }
                         this.sync_markdown(cx);
                     }
                     Ok(Ok(Read::Binary(Binary::Hex(data)))) => diff.set_hex(data),

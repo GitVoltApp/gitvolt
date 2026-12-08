@@ -21,6 +21,8 @@ mod data;
 #[cfg(test)]
 mod keys_tests;
 mod layout;
+#[cfg(test)]
+mod lopsided_tests;
 mod mouse;
 mod occurrences;
 #[cfg(test)]

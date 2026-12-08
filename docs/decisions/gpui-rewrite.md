@@ -656,7 +656,7 @@ Not side by side: the fork notice, the Stack panel and Create stack MRs (the ref
 
 Known, in the area that's there:
 
-- **The diff's lines:** what changed is worked out as Monaco 0.57's `DefaultLinesDiffComputer` (the web's `advanced`) does it, ported whole (`diff/lines.rs`): lines compared without the whitespace at their ends, by its weighted LCS under 1,700 lines and by its own Myers past it (one pass from the start, its `FastInt32Array`'s quirks included: they decide between equally short ways), its shifting and joining heuristics, then each change, and each equal line whose whitespace changed, compared character by character; the lines those characters are on are the change, and the characters are its marks, drawn as Monaco decorates them. On 210 file pairs from consecutive commits of public repositories and this one's (150 past 1,700 lines: lock files, generated CSS and JS, CSV, long source files, changelogs), the port gives Monaco's changes, lines and characters alike, for all 60 short pairs and 148 of the 150 long ones; the two left are where Monaco itself gave up at its 5 s timeout. Past 1,700 lines what ships lines up by anchors instead (`diff/anchors.rs`, the lines found once on each side whose neighbours are equal lines too, in the same order on both) with Monaco's Myers between them, so a keystroke compares again only around it (`diff/kept.rs`): 143 of the 150 long pairs are Monaco's, lines and characters; in the other five Monaco's one pass over the whole file takes another, equally short, way (a block reformatted around a line it kept, two lines swapped), which only a pass over the whole file, too slow for a keystroke, would find. Not here: the legacy algorithm the web takes above 80,000 changed characters (12 of the 210 pairs, 7 of them drawn otherwise by it), and Monaco's 5 s timeout (GPUI's line diff stops at 3 s and shows the file as one change). An empty text is no lines here, one empty line to Monaco. `the_changes_are_monacos` pins the diff to Monaco's output on generated fictional texts (`testdata/monaco-diffs.json.gz`, written by `assets/monaco-diffs.mjs`), and `ui/src/diff/monacoDiffs.test.ts` that file to Monaco itself.
+- **The diff's lines:** what changed is worked out as Monaco 0.57's `DefaultLinesDiffComputer` (the web's `advanced`) does it, ported whole (`diff/lines.rs`): lines compared without the whitespace at their ends, by its weighted LCS under 1,700 lines and by its own Myers past it (one pass from the start, its `FastInt32Array`'s quirks included: they decide between equally short ways), its shifting and joining heuristics, then each change, and each equal line whose whitespace changed, compared character by character; the lines those characters are on are the change, and the characters are its marks, drawn as Monaco decorates them. On 210 file pairs from consecutive commits of public repositories and this one's (150 past 1,700 lines: lock files, generated CSS and JS, CSV, long source files, changelogs), the port gives Monaco's changes, lines and characters alike, for all 60 short pairs and 148 of the 150 long ones; the two left are where Monaco itself gave up at its 5 s timeout. Past 1,700 lines what ships lines up by anchors instead (`diff/anchors.rs`, the lines found once on each side whose neighbours are equal lines too, in the same order on both) with Monaco's Myers between them, so a keystroke compares again only around it (`diff/kept.rs`): 143 of the 150 long pairs are Monaco's, lines and characters; in the other five Monaco's one pass over the whole file takes another, equally short, way (a block reformatted around a line it kept, two lines swapped), which only a pass over the whole file, too slow for a keystroke, would find. Not here: the legacy algorithm the web takes above 80,000 changed characters (12 of the 210 pairs, 7 of them drawn otherwise by it), and Monaco's 5 s timeout (GPUI's line diff stops at 3 s and shows the file as one change). A change that's mostly one side's text (a long file cut down to a few lines) isn't compared character by character past about 0.1 s of Myers' steps, a bound worked out before it starts (`MYERS_MAX_STEPS`): its characters are all changed past those both sides start with, where Monaco takes seconds and, past its 5 s, the same without that start ("A long file cut down to a few lines", below). An empty text is no lines here, one empty line to Monaco. `the_changes_are_monacos` pins the diff to Monaco's output on generated fictional texts (`testdata/monaco-diffs.json.gz`, written by `assets/monaco-diffs.mjs`), and `ui/src/diff/monacoDiffs.test.ts` that file to Monaco itself.
 - **Occurrences** (`diff/view/occurrences.rs`): the caret in a word marks its whole-word, case-sensitive occurrences 50 ms after it stops, and a selection on one line its text's others, by Find's Match case and Whole word, as the web's Monaco does (its word highlighter's textual provider and its selection highlighter, its word pattern and separators, its 999 matches and 20 MB / 300,000-line ceilings); the word's show in File View's minimap and scrollbar and in the strip beside Inline's and Hunk's ruler. Not here: Split has no strip beside each pane, so its sides' marks show only in the text; and F7 / Shift+F7 don't step through them, as they're the app's Next and Previous change.
 - **Tooltips:** whole at once, with no 150 ms fade-in: the maintainer read the fade as a delay. One at a time, the innermost
   target's winning (an icon's over its chip's), as main's e7c11981; in a chip's hover stack they go beside the stack, at
@@ -1154,3 +1154,33 @@ lines too, so a lone unique line among lines moved about doesn't pin how they li
 release, medians of 30: 3.77–3.97 ms with the rebuild, an undo 3.88–4.00 ms (3 runs). Typing inside one very large
 changed block (a reformatted file) compares that block's characters again at each keystroke, as the web does at each
 edit.
+
+### A long file cut down to a few lines
+
+A controller of about 2,000 lines of TypeScript split into files of its own, its commit leaving 18 lines (2,035 removed,
+16 added): the diff showed its text uncoloured for about 3 s at a full core, then the whole file as one change. Two
+causes. The one change of most of the file against the new lines was compared character by character by Myers, whose
+steps grow with the square of the characters only one side has (about 60,000 here): it ran into `LINE_DIFF_LIMIT`, and
+the diff gave up. And the colours waited for the diff: they started with the read's result, after the comparison, though
+they need only the text. Now a change whose Myers would take more than about 0.1 s, a bound worked out from its length
+and its characters before it starts (`MYERS_MAX_STEPS`), has its characters all changed past those both sides start with;
+and the colours start with the text shown while the lines are compared (`build_showing`'s), and aren't made again when
+the diff comes. Monaco takes 13 s on the same pair untimed (Node, the machine's capped CPU), past its 5 s limit, where it
+keeps the lines lined up and gives the same one change without that start. `bench_a_long_file_cut_to_a_few_lines`, a
+fictional controller of the same shape (2,028 lines, 79 KB, against 17), release, on the Windows PC:
+
+| | Before | After |
+|---|---|---|
+| Both sides' lines | 0.36 ms | 0.36 ms |
+| Line diff, all of it | 2,542 ms | 2.6 ms |
+| of it, the big change's characters | 2,536 ms | 0.41 ms |
+| Marks | 0.02 ms | 0.01 ms |
+| Colours, the first 128 lines (the grammar loaded) | 23.6 ms, after the line diff | 23.3 ms, with the text |
+| Colours, the rest of the old side | 133 ms | 136 ms |
+| Rows and layout, each mode | under 0.1 ms | under 0.1 ms |
+
+On the dev machine's capped CPU the comparison is about twice as slow, so it reached the 3 s limit; with the bound it
+stays in milliseconds there too. `a_long_file_cut_to_a_few_lines_compares_in_a_moment` holds the line diff of that shape
+under 1.5 s in a debug build and its two changes as they are, and `colours_made_before_the_diff_are_the_diffs` the early
+colours to the diff's. Left: colours still run from the file's top, at about 70–90 µs a line of TypeScript, so a first
+change deep in a long file waits for the lines above it (above, "The diff, against Monaco").

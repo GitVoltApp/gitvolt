@@ -195,7 +195,7 @@ fn a_slow_diff_shows_its_text_first_then_what_build_makes() {
     assert!(!called, "a quick one shows its diff at once");
 }
 
-fn change() -> FileChange {
+pub(super) fn change() -> FileChange {
     FileChange {
         path: "a.rs".into(),
         old_path: None,
@@ -632,7 +632,7 @@ fn a_raw_side_reaches_its_view_as_the_bytes_blob_bytes_read() {
         old: None,
         new: Some(Arc::new(b"%PDF".to_vec())),
     };
-    match contents("a.pdf", false, &c, false, false, false, &svg, |_| {}) {
+    match contents("a.pdf", false, &c, false, false, false, &svg, |_, _| {}) {
         Read::Binary(crate::diff::view::state::Binary::Pdf { old: None, new: Some((bytes, 4)), .. }) => {
             assert_eq!(bytes.as_slice(), b"%PDF")
         }
@@ -647,7 +647,7 @@ fn a_raw_side_reaches_its_view_as_the_bytes_blob_bytes_read() {
 #[test]
 fn what_a_sides_read_says_decides_what_shows() {
     let svg = crate::svg::Svg;
-    let notice = |v: Value| match contents("a.rs", false, &Contents::json(v), false, false, false, &svg, |_| {}) {
+    let notice = |v: Value| match contents("a.rs", false, &Contents::json(v), false, false, false, &svg, |_, _| {}) {
         Read::Notice(n) => Some(n),
         Read::Text(..) | Read::Binary(_) => None,
     };
@@ -681,7 +681,7 @@ fn a_rendered_view_or_a_table_builds_its_source_diff_only_when_asked() {
         false,
         defer,
         &svg,
-        |_| {},
+        |_, _| {},
     ) {
         Read::Text(data, texts) => (data, texts),
         _ => panic!("{path} is text"),
@@ -714,7 +714,7 @@ fn a_rendered_view_or_a_table_builds_its_source_diff_only_when_asked() {
     // An added file's absent side stays absent.
     let added = serde_json::json!({"new": {"text": "a,b\n1,2\n"}});
     let Read::Text(waiting, _) =
-        contents("data/new.csv", false, &Contents::json(added), false, false, true, &svg, |_| {})
+        contents("data/new.csv", false, &Contents::json(added), false, false, true, &svg, |_, _| {})
     else {
         panic!()
     };
@@ -729,7 +729,7 @@ fn a_rendered_view_or_a_table_builds_its_source_diff_only_when_asked() {
 fn an_eol_only_change_names_both_sides_and_code_shows_for_the_zoom_keys() {
     let svg = crate::svg::Svg;
     let v = serde_json::json!({"eolOnly": true, "old": {"text": "a\n", "eol": "lf"}, "new": {"text": "a\r\n", "eol": "crlf"}});
-    match contents("a.rs", false, &Contents::json(v), false, false, false, &svg, |_| {}) {
+    match contents("a.rs", false, &Contents::json(v), false, false, false, &svg, |_, _| {}) {
         Read::Text(d, _) => assert_eq!(d.eol_only, Some(("LF", "CRLF"))),
         _ => panic!("a text"),
     }

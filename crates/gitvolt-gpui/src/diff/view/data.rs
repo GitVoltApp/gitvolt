@@ -517,7 +517,7 @@ fn side_bytes(c: &Contents, key: &str) -> Option<(Arc<Vec<u8>>, u64)> {
 }
 
 /// `defer`: a rendered view or a table will show instead of the source, which waits (`DiffData::waiting`). `unaligned`: a long
-/// file's text to show while its lines are compared (`DiffData::build_showing`).
+/// file's text to show while its lines are compared (`DiffData::build_showing`), with its texts to colour meanwhile.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn contents(
     path: &str,
@@ -527,7 +527,7 @@ pub(super) fn contents(
     history_file: bool,
     defer: bool,
     svg: &crate::svg::Svg,
-    unaligned: impl FnOnce(Arc<DiffData>),
+    unaligned: impl FnOnce(Arc<DiffData>, Texts),
 ) -> Read {
     let v = &c.v;
     if v["tooLarge"].as_bool() == Some(true) {
@@ -585,7 +585,7 @@ pub(super) fn contents(
             encoding.into(),
             eol_only,
             ALIGN_WAIT,
-            |d| unaligned(Arc::new(d)),
+            |d| unaligned(Arc::new(d), Texts { path: path.to_string(), old: old.clone(), new: new.clone() }),
         )
     };
     if rendered {

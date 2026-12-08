@@ -13,6 +13,13 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **The native app's code font covers Cyrillic, Greek, Latin Extended and Vietnamese,** as the web UI's: it bundles
   JetBrains Mono's full release instead of its Latin letters only, at the same size and spacing.
 
+### Fixed
+
+- **A long file cut down to a few lines opens coloured at once** in the native app's diff. Its text showed uncoloured
+  for about 3 s while a core compared its characters one by one, then gave up and drew the whole file as one change.
+  The colours no longer wait for the comparison, and a change that is mostly one side's text is no longer compared
+  character by character: its lines show what was removed and what was added, in a few milliseconds.
+
 ## [2.0.3] - 2026-12-07
 
 ### Added

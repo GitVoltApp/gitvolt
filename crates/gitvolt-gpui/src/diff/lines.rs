@@ -19,6 +19,11 @@ use std::time::Instant;
 pub(super) const DP_MAX_LINES: usize = 1700;
 /// Characters (both sides) under which a change's characters are compared by the dynamic programming, not Myers.
 const DP_MAX_CHARS: usize = 500;
+/// Myers' steps past which a change's characters aren't compared one by one: about 0.1 s of them. They grow with the
+/// square of the characters one side has more of than the other, so a long file cut down to a few lines would pin a
+/// core for seconds, then give up at `LINE_DIFF_LIMIT` (Monaco runs into its own 5 s limit on one). Such a change's
+/// characters are all changed past those both start with, where Myers' first step goes.
+const MYERS_MAX_STEPS: u64 = 30_000_000;
 
 /// A run of elements (lines, or a slice's UTF-16 units), Monaco's `OffsetRange`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,6 +240,22 @@ pub(crate) fn myers<T: PartialEq>(x: &[T], y: &[T], deadline: Instant) -> Option
     }
     out.reverse();
     Some(out)
+}
+
+/// At least how many diagonals `myers` visits on `x` and `y`: each character one has more of than the other is an edit,
+/// and edit `d` visits about half of `min(d, len)` of each side's.
+fn myers_steps(x: &[u16], y: &[u16]) -> u64 {
+    let below = |d: u64, len: u64| if d <= len { d * (d + 1) / 2 } else { len * (len + 1) / 2 + (d - len) * len };
+    let (n, m) = (x.len() as u64, y.len() as u64);
+    let steps = |d: u64| (below(d, n) + below(d, m)) / 2;
+    let least = steps(n.abs_diff(m));
+    if least > MYERS_MAX_STEPS || steps(n + m) <= MYERS_MAX_STEPS {
+        return least;
+    }
+    let mut count = vec![0i32; 1 << 16];
+    x.iter().for_each(|&u| count[usize::from(u)] += 1);
+    y.iter().for_each(|&u| count[usize::from(u)] -= 1);
+    steps(count.iter().map(|c| u64::from(c.unsigned_abs())).sum())
 }
 
 /// The longest common subsequence by dynamic programming, an equal pair worth `score` (1 without), walked back from the
@@ -1040,6 +1061,9 @@ impl Texts<'_> {
         let (s1, s2) = (Slice::new(self.old, r1, ws), Slice::new(self.new, r2, ws));
         let diffs = if s1.len() + s2.len() < DP_MAX_CHARS {
             dynamic(&s1.units, &s2.units, None, deadline)
+        } else if myers_steps(&s1.units, &s2.units) > MYERS_MAX_STEPS {
+            let same = s1.units.iter().zip(&s2.units).take_while(|(a, b)| a == b).count();
+            Some(vec![SeqDiff::new(Span::new(same, s1.len()), Span::new(same, s2.len()))])
         } else {
             myers(&s1.units, &s2.units, deadline)
         };
