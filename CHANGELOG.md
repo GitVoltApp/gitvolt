@@ -5,16 +5,15 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
-### Fixed
-
-- **⌘Q quits GitVolt on macOS,** from wherever the keyboard is, Settings included; it and File › Quit ask about
-  unsaved edits first and save the settings, profile and tabs before the app goes.
 ### Changed
+
 - **Ctrl+F in a file fills the find box** as the web UI's editor does: with the selection when it's on one line,
   else with the word at the caret, and searches for it at once.
 
 ### Fixed
 
+- **⌘Q quits GitVolt on macOS,** from wherever the keyboard is, Settings included; it and File › Quit ask about
+  unsaved edits first and save the settings, profile and tabs before the app goes.
 - **A forge note that couldn't refresh clears with what failed, and says what it was**, in both apps. When only the
   branches' MR/PR badges failed, the MR/PR section said "Couldn't refresh: …. Last updated just now" (the list had
   refreshed); it now says "Couldn't refresh the branches' merge requests: …" until the badges answer. An open MR/PR
