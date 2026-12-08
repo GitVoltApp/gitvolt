@@ -2,7 +2,7 @@
 
 use super::data::{DiffData, Highlight, ViewKind};
 use super::layout::Layout;
-use super::mouse::{content_width, on_mouse_down, on_mouse_move, on_text_menu, selection_settled};
+use super::mouse::{on_mouse_down, on_mouse_move, on_text_menu, selection_settled};
 use super::state::{DiffState, Drag, MONACO_WHEEL, Selection, TextPos};
 use super::{COLOUR_CHUNK, FOLD_W, FONT, SCROLLBAR_W, SIGN_W, SPLIT_LEFT_MARGIN, edit_keys_of, message};
 use crate::app::GitVolt;
@@ -79,7 +79,8 @@ struct Painter {
     highlight: Arc<Highlight>,
     view: ViewKind,
     split: bool,
-    hscroll: f32,
+    /// How far each side's pane shows scrolled sideways, old and new: Inline's are the same.
+    hscroll: (f32, f32),
     selection: Option<Selection>,
     cursor: usize,
     font: Font,
@@ -100,6 +101,12 @@ struct Painter {
     focused: bool,
     /// The caret while the text has the keyboard, and its side in Split (the editor's is the new side's).
     caret: Rc<Cell<Option<Caret>>>,
+}
+
+impl Painter {
+    fn hscroll(&self, old_side: bool) -> Pixels {
+        px(if old_side { self.hscroll.0 } else { self.hscroll.1 })
+    }
 }
 
 fn shape(line: &Line, spans: &[Span], font: &Font, window: &Window) -> ShapedLine {
@@ -283,6 +290,8 @@ pub(super) enum Painted {
     Occurrence(usize, usize, usize, bool),
     /// The minimap's mark of a row's occurrence, and its bytes.
     MinimapMark(usize, usize, usize),
+    /// A pane's horizontal scrollbar thumb: Split's old pane's (`true`), or the new or only one's.
+    HThumb(bool, Bounds<Pixels>),
 }
 
 #[cfg(test)]
@@ -315,7 +324,7 @@ fn paint_text(
             let from = if part == 0 { 0 } else { breaks[part - 1] as usize };
             let to = breaks.get(part).map_or(text.len(), |b| *b as usize);
             let y = y + px(part as f32 * crate::metrics::line_h());
-            let start = x - px(p.hscroll) + if part == 0 { px(0.) } else { px(indent) };
+            let start = x - p.hscroll(old_side) + if part == 0 { px(0.) } else { px(indent) };
             let shaped = super::timed("rows/shape", || {
                 if breaks.is_empty() {
                     shape(line, spans, &p.font, window)
@@ -328,7 +337,7 @@ fn paint_text(
             let xs = |i: usize| shaped.x_for_index(i - from) + inlays.lead(i);
             let xe = |i: usize| shaped.x_for_index(i - from) + inlays.trail(i);
             for level in 1..=line.guides {
-                let gx = x - px(p.hscroll)
+                let gx = x - p.hscroll(old_side)
                     + px(crate::metrics::advance() * ((usize::from(level) - 1) * crate::metrics::tab_size()) as f32);
                 window.paint_quad(fill(
                     Bounds::new(point(gx, y), size(px(1.), px(crate::metrics::line_h()))),
@@ -349,7 +358,7 @@ fn paint_text(
                 line.to_end.filter(|_| p.view != ViewKind::File).map(|a| (a as usize).max(from)).filter(|a| *a <= to)
             {
                 // Inline, Monaco draws a removed line in a zone of its own, whose tint ends with the text.
-                let left = if a == 0 { x - px(p.hscroll) } else { start + xs(a) };
+                let left = if a == 0 { x - p.hscroll(old_side) } else { start + xs(a) };
                 let right = if old_side && !p.split { start + xe(to) } else { clip.right() };
                 if right > left {
                     window.paint_quad(fill(
@@ -633,7 +642,8 @@ fn paint_inline(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut
             };
             paint_text(ix, n, line, spans, old_side, mark, at, y, clip, p, window, cx);
             if folded {
-                let x = at - px(p.hscroll) + px(line.text.chars().count() as f32 * crate::metrics::advance() + 6.);
+                let x =
+                    at - p.hscroll(old_side) + px(line.text.chars().count() as f32 * crate::metrics::advance() + 6.);
                 window.paint_quad(quad(
                     Bounds::new(point(x, y + px(3.)), size(px(22.), px(12.))),
                     px(2.),
@@ -798,7 +808,7 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
         highlight: diff.highlight.clone(),
         view: diff.view,
         split,
-        hscroll: if diff.wrap { 0. } else { diff.hscroll },
+        hscroll: (0., 0.),
         selection: diff.selection,
         cursor: diff.cursor,
         font: mono(),
@@ -822,8 +832,14 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
     let body_cell = diff.body.clone();
     let has_zones = !diff.zones.is_empty();
     let scroll = diff.scroll;
-    let (gutter, wrap) = (diff.gutter(), diff.wrap);
-    let (hscroll, hbar_held) = (diff.hscroll, diff.drag == Drag::Horizontal);
+    let (gutter, wrap, widest) = (diff.gutter(), diff.wrap, data.widest);
+    let (hscroll, hbar_held) = (
+        diff.hscroll,
+        match diff.drag {
+            Drag::Horizontal(side) => Some(side),
+            _ => None,
+        },
+    );
     let entity = cx.entity().downgrade();
     let body = div().id("diff-body");
     let body = match diff.edit.as_ref() {
@@ -864,6 +880,10 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                     if body_cell.replace(bounds).size.width != bounds.size.width && has_zones {
                         window.refresh();
                     }
+                    let pane =
+                        |old_side| super::state::hpane(split, gutter, widest, bounds.size.width.as_f32(), old_side);
+                    let shown = |old_side| if wrap { 0. } else { hscroll.min(pane(old_side).reach()) };
+                    let p = Painter { hscroll: (shown(true), shown(false)), ..p };
                     let typing = editor.as_ref().is_some_and(|f| f.is_focused(window));
                     caret_cell.set(if typing { caret_at.map(|c| (c, Some(false))) } else { read_only_caret });
                     if let Some(focus) = &editor {
@@ -924,20 +944,37 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                         );
                         super::timed("ruler", || super::occurrences::paint_ruler_marks(rows, &p.layout, strip, window));
                     }
-                    let pane = if p.split { bounds.size.width.as_f32() / 2. } else { bounds.size.width.as_f32() };
-                    let content = content_width(&p.data);
-                    let max_h = (content - (pane - gutter)).max(0.);
-                    // As Monaco's: only while the pointer is over the text, or it's scrolled.
-                    if !wrap && max_h > 0. && (hscroll > 0. || hbar_held || bounds.contains(&window.mouse_position())) {
-                        let track = pane - gutter;
-                        let thumb = (track * (track / content)).max(24.);
-                        let x = bounds.origin.x + px(gutter + (track - thumb) * (hscroll / max_h));
-                        let at = Bounds::new(
-                            point(x, bounds.origin.y + bounds.size.height - px(SCROLLBAR_W)),
-                            size(px(thumb), px(SCROLLBAR_W)),
+                    // Each pane's own, at its bottom, sized by its widest line: Split's two are Monaco's two editors'.
+                    for &old_side in if split { &[true, false][..] } else { &[false][..] } {
+                        let (h, held) = (pane(old_side), hbar_held == Some(old_side));
+                        let over = if split {
+                            let half = bounds.size.width / 2.;
+                            let left = if old_side { bounds.origin.x } else { bounds.origin.x + half };
+                            Bounds::new(point(left, bounds.origin.y), size(half, bounds.size.height))
+                        } else {
+                            bounds
+                        };
+                        let at = p.hscroll(old_side).as_f32();
+                        // As Monaco's: only while the pointer is over its text, or it's scrolled.
+                        if wrap || h.max() <= 0. || !(at > 0. || held || over.contains(&window.mouse_position())) {
+                            continue;
+                        }
+                        let (len, start) = h.thumb(at);
+                        let bottom = bounds.origin.y + bounds.size.height - px(SCROLLBAR_W);
+                        let thumb = Bounds::new(
+                            point(bounds.origin.x + px(h.left + start), bottom),
+                            size(px(len), px(SCROLLBAR_W)),
                         );
-                        let colour = thumb_colour(pointer_on(at, window), hbar_held);
-                        window.paint_quad(fill(at, colour));
+                        // Over the bar, or holding it, the pointer is the arrow, as over the app's other scrollbars.
+                        let track =
+                            Bounds::new(point(bounds.origin.x + px(h.left), bottom), size(px(h.room), px(SCROLLBAR_W)));
+                        if held || track.contains(&window.mouse_position()) {
+                            window.set_window_cursor_style(CursorStyle::Arrow);
+                        }
+                        #[cfg(test)]
+                        PAINTED.with_borrow_mut(|p| p.push(Painted::HThumb(old_side, thumb)));
+                        let colour = thumb_colour(pointer_on(thumb, window), held);
+                        window.paint_quad(fill(thumb, colour));
                     }
                     let entity = entity.clone();
                     window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
@@ -954,12 +991,14 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                             return;
                         }
                         let (dx, dy) = (delta.x * MONACO_WHEEL, delta.y * MONACO_WHEEL);
+                        // Sideways, the pane under the pointer scrolls from where it shows, and the other follows.
+                        let old_side = split && e.position.x < bounds.origin.x + bounds.size.width / 2.;
                         entity
                             .update(cx, |this, cx| {
                                 this.with_diff(cx, |d| {
                                     d.scroll_by(-dy.as_f32());
-                                    if !d.wrap {
-                                        d.hscroll = (d.hscroll - dx.as_f32()).clamp(0., max_h);
+                                    if !d.wrap && dx != px(0.) {
+                                        d.set_hscroll(old_side, d.hscroll_of(old_side) - dx.as_f32());
                                     }
                                 });
                             })

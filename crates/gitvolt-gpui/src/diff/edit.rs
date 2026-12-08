@@ -795,7 +795,10 @@ impl EntityInputHandler for GitVolt {
         let y = diff.layout.offsets.get(at.row).copied().unwrap_or(0.) - diff.scroll;
         Some(Bounds::new(
             bounds.origin
-                + point(px(diff.gutter_w() + at.byte as f32 * crate::metrics::advance() - diff.hscroll), px(y)),
+                + point(
+                    px(diff.gutter_w() + at.byte as f32 * crate::metrics::advance() - diff.hscroll_of(false)),
+                    px(y),
+                ),
             size(px(1.), px(crate::metrics::line_h())),
         ))
     }

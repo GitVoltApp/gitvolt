@@ -222,7 +222,10 @@ impl DiffState {
         }
         self.scroll = self.scroll.clamp(0., self.layout.max_scroll());
         let editor = if std::mem::take(&mut self.reveal_caret) { self.caret } else { None };
-        if let Some(at) = self.reveal_pos.take().or(editor) {
+        // The editor's caret is the new side's; a read-only one is in the selection's pane.
+        let old_side = self.selection.is_some_and(|s| s.old_side);
+        let revealed = self.reveal_pos.take().map(|at| (at, old_side)).or(editor.map(|at| (at, false)));
+        if let Some((at, old_side)) = revealed {
             let (top, end) = (
                 self.layout.offsets.get(at.row).copied().unwrap_or(0.),
                 self.layout.offsets.get(at.row + 1).copied().unwrap_or(0.),
@@ -232,17 +235,9 @@ impl DiffState {
             } else if end > self.scroll + height {
                 self.scroll = (end - height).clamp(0., self.layout.max_scroll());
             }
-            // Sideways too: the caret's column stays in the text's room.
-            if !self.wrap {
-                let room = (if self.split() { width / 2. - num_w() - SIGN_W } else { width - self.gutter() })
-                    .max(crate::metrics::advance());
-                let x = at.byte as f32 * crate::metrics::advance();
-                if x < self.hscroll {
-                    self.hscroll = x;
-                } else if x > self.hscroll + room - crate::metrics::advance() {
-                    self.hscroll = x - room + crate::metrics::advance();
-                }
-            }
+            // Sideways too: the caret's column stays in its pane's room.
+            let x = at.byte as f32 * crate::metrics::advance();
+            self.reveal_x(width, old_side, x, x);
         }
     }
 

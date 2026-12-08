@@ -1,6 +1,6 @@
 //! The text under the pointer, and the mouse on the text: press, drag-select, the context menu and the drag's auto-scroll.
 
-use super::data::{DiffData, ViewKind, row_line};
+use super::data::{ViewKind, row_line};
 use super::paint::{Inlays, mono, num_w, shape_part};
 use super::state::{DiffState, Drag, Selection, TextPos};
 use super::{FOLD_W, SCROLLBAR_W, SIGN_W};
@@ -30,7 +30,7 @@ fn pos_on(diff: &DiffState, position: Point<Pixels>, side: Option<bool>, window:
     } else {
         (r.new.is_none(), px(diff.gutter()))
     };
-    let x = (position.x - b.origin.x - gutter + px(diff.hscroll)).max(px(0.));
+    let x = (position.x - b.origin.x - gutter + px(diff.hscroll_of(old_side))).max(px(0.));
     let Some(line) = row_line(data, r, split, old_side) else { return Some((TextPos { row, byte: 0 }, old_side)) };
     let n = if old_side { r.old } else { r.new }.or(r.old).unwrap_or(0);
     let breaks = diff.layout.breaks(old_side, n);
@@ -132,11 +132,6 @@ impl DiffState {
     }
 }
 
-/// The widest line in px, as far as a pane scrolls sideways.
-pub(super) fn content_width(data: &DiffData) -> f32 {
-    data.widest as f32 * crate::metrics::advance()
-}
-
 pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<GitVolt>) {
     super::caret::hide_read_only_hint(cx);
     let Some(tab) = this.tabs.get_mut(this.active) else { return };
@@ -148,16 +143,21 @@ pub(super) fn on_mouse_down(this: &mut GitVolt, e: &MouseDownEvent, window: &mut
     let y = (e.position.y - b.origin.y).as_f32() + diff.scroll;
     let x = (e.position.x - b.origin.x).as_f32();
     let row = diff.layout.row_at(y.max(0.));
-    // The horizontal scrollbar, along the bottom.
-    let (pane, gutter) = (if diff.split() { b.size.width.as_f32() / 2. } else { b.size.width.as_f32() }, diff.gutter());
-    let max_h = (content_width(&data) - (pane - gutter)).max(0.);
-    if max_h > 0.
+    // A pane's horizontal scrollbar, along its bottom.
+    let side = diff.split() && x < b.size.width.as_f32() / 2.;
+    let pane = diff.hpane(b.size.width.as_f32(), side);
+    if pane.max() > 0.
         && !diff.wrap
         && (e.position.y - b.origin.y).as_f32() >= b.size.height.as_f32() - SCROLLBAR_W
-        && x >= gutter
+        && x >= pane.left
     {
-        diff.hscroll = ((x - gutter) / (pane - gutter)).clamp(0., 1.) * max_h;
-        diff.drag = Drag::Horizontal;
+        // Taken where it was pressed, as the app's other scrollbars; a press on the track centres the thumb there
+        // first, as Monaco's (`scrollByPage` off).
+        let along = x - pane.left;
+        let (len, start) = pane.thumb(diff.hscroll_of(side));
+        diff.hgrab = if (start..start + len).contains(&along) { along - start } else { len / 2. };
+        diff.set_hscroll(side, pane.scroll_for(along - diff.hgrab));
+        diff.drag = Drag::Horizontal(side);
         cx.notify();
         return;
     }
@@ -328,7 +328,7 @@ pub(super) fn caret_point(diff: &DiffState, window: &Window) -> Option<(TextPos,
         x = shaped.x_for_index(at.byte.clamp(from, to) - from);
     }
     let y = top + (part as f32 + 1.) * crate::metrics::line_h();
-    Some((at, old_side, point(b.origin.x + gutter + x - px(diff.hscroll), b.origin.y + px(y))))
+    Some((at, old_side, point(b.origin.x + gutter + x - px(diff.hscroll_of(old_side)), b.origin.y + px(y))))
 }
 
 /// Shift+F10 or the menu key in the text: its menu, at the caret (`hostBase.ts`'s `addCommand`).
@@ -406,13 +406,10 @@ pub(super) fn on_mouse_move(this: &mut GitVolt, e: &MouseMoveEvent, window: &mut
                 cx.notify();
             }
         }
-        Drag::Horizontal if pressed => {
-            let Some(data) = diff.data.clone() else { return };
-            let (pane, gutter) =
-                (if diff.split() { b.size.width.as_f32() / 2. } else { b.size.width.as_f32() }, diff.gutter());
-            let x = (e.position.x - b.origin.x).as_f32();
-            diff.hscroll =
-                ((x - gutter) / (pane - gutter)).clamp(0., 1.) * (content_width(&data) - (pane - gutter)).max(0.);
+        Drag::Horizontal(side) if pressed => {
+            let pane = diff.hpane(b.size.width.as_f32(), side);
+            let along = (e.position.x - b.origin.x).as_f32() - pane.left;
+            diff.set_hscroll(side, pane.scroll_for(along - diff.hgrab));
             cx.notify();
         }
         _ => {
@@ -518,7 +515,7 @@ pub(super) fn selection_settled(this: &mut GitVolt, _: &MouseUpEvent, _: &mut Wi
     let dragging = drag == Some(Drag::Text);
     this.with_diff_quiet(|d| d.drag = Drag::None);
     // The sideways thumb let go: its held colour goes.
-    if drag == Some(Drag::Horizontal) {
+    if matches!(drag, Some(Drag::Horizontal(_))) {
         cx.notify();
     }
     // A click on a removed line (no drag: the selection's empty) copies it; with Shift, its block.

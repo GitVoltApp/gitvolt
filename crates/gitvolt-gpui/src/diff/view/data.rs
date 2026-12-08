@@ -69,8 +69,8 @@ pub(crate) struct DiffData {
     pub(super) ops: Vec<DiffOp>,
     pub(crate) encoding: SharedString,
     pub(crate) eol_only: EolOnly,
-    /// The widest line, in characters: how far text can scroll sideways.
-    pub(super) widest: usize,
+    /// Each side's widest line, in characters: how far its text can scroll sideways.
+    pub(super) widest: (usize, usize),
     /// A Markdown file's two texts, for its rendered views.
     pub(crate) raw: Option<(Arc<str>, Arc<str>)>,
     /// The rendered view or the table shows, so nothing's aligned yet: `raw` waits for Source (`source`). Whether each side
@@ -145,7 +145,7 @@ impl DiffData {
         let ops = change_ops(&changes, old_raw.len(), new_raw.len());
         let (mut a, mut b) = (Side::new(old), Side::new(new));
         mark_changes(&changes, &old_raw, &new_raw, &mut a, &mut b);
-        let widest = a.lines.iter().chain(&b.lines).map(|l| l.text.len()).max().unwrap_or(0);
+        let widest = (widest_of(&a), widest_of(&b));
         Self {
             old: a,
             new: b,
@@ -185,7 +185,7 @@ impl DiffData {
             let ops = match done {
                 Some(ops) => ops,
                 None => {
-                    let widest = a.lines.iter().chain(&b.lines).map(|l| l.text.len()).max().unwrap_or(0);
+                    let widest = (widest_of(&a), widest_of(&b));
                     unaligned(Self {
                         old: a.clone(),
                         new: b.clone(),
@@ -206,7 +206,7 @@ impl DiffData {
         });
         let ops = change_ops(&changes, old_raw.len(), new_raw.len());
         mark_changes(&changes, &old_raw, &new_raw, &mut a, &mut b);
-        let widest = a.lines.iter().chain(&b.lines).map(|l| l.text.len()).max().unwrap_or(0);
+        let widest = (widest_of(&a), widest_of(&b));
         Self {
             old: a,
             new: b,
@@ -231,7 +231,7 @@ impl DiffData {
             ops: Vec::new(),
             encoding,
             eol_only,
-            widest: 0,
+            widest: (0, 0),
             raw: Some((old.unwrap_or("").into(), new.unwrap_or("").into())),
             waiting: Some((old.is_some(), new.is_some())),
             unaligned: false,
@@ -320,17 +320,22 @@ impl DiffData {
         self
     }
 
-    /// The new side's lines `from..to` made anew from `raw`, and the widest line again: looked for over every line only
+    /// The new side's lines `from..to` made anew from `raw`, and its widest line again: looked for over every line only
     /// when one that went was the widest.
     fn splice_widest(&mut self, from: usize, to: usize, raw: &[&str]) {
-        let widest = self.new.lines[from..to].iter().any(|l| l.text.len() >= self.widest);
+        let widest = self.new.lines[from..to].iter().any(|l| l.text.len() >= self.widest.1);
         self.new.splice(from, to, raw);
-        self.widest = if widest {
-            self.old.lines.iter().chain(&self.new.lines).map(|l| l.text.len()).max().unwrap_or(0)
+        self.widest.1 = if widest {
+            widest_of(&self.new)
         } else {
-            self.new.lines[from..from + raw.len()].iter().map(|l| l.text.len()).fold(self.widest, usize::max)
+            self.new.lines[from..from + raw.len()].iter().map(|l| l.text.len()).fold(self.widest.1, usize::max)
         };
     }
+}
+
+/// A side's widest line, in characters.
+fn widest_of(side: &Side) -> usize {
+    side.lines.iter().map(|l| l.text.len()).max().unwrap_or(0)
 }
 
 /// A rope's lines, as `Lines` reads them: without their `\r`.

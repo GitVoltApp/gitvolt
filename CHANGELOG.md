@@ -25,6 +25,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **Split's two panes each have a horizontal scrollbar** in the native app, as the web UI's: the right pane had none.
+  Each sits along its own pane's bottom, sized by that side's widest line, and the panes scroll sideways together,
+  by either bar, the wheel over either, the caret or find; a narrower side stops at its own end.
 - **About's Check for updates opens no second About behind the first.** It opened another About over the one it
   was in, with a second dimmed backdrop; a dialog that's already open now takes its own place, on top.
 - **⌘Q quits GitVolt on macOS,** from wherever the keyboard is, Settings included; it and File › Quit ask about

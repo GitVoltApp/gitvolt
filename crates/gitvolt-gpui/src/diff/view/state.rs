@@ -90,7 +90,58 @@ pub(crate) enum Drag {
     None,
     Text,
     Ruler,
-    Horizontal,
+    /// A pane's horizontal scrollbar: Split's old one (`true`), or the new or only one.
+    Horizontal(bool),
+}
+
+/// A pane's sideways scroll, in px from the body's left: where its text starts, the text's room, and its widest line.
+/// Split's panes are Monaco's two editors, each with its own scroll width and scrollbar; their scrollLeft is synced
+/// (`diffEditorViewZones.ts`), each editor clamping it to its own range. One shared `hscroll`, each pane showing it as
+/// far as it reaches, is that.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct HPane {
+    pub(super) left: f32,
+    pub(super) room: f32,
+    pub(super) content: f32,
+}
+
+impl HPane {
+    /// How far the wheel and the bar scroll it.
+    pub(super) fn max(&self) -> f32 {
+        (self.content - self.room).max(0.)
+    }
+
+    /// How far it shows scrolled: a caret revealed at its widest line's end takes a column more.
+    pub(super) fn reach(&self) -> f32 {
+        (self.content + crate::metrics::advance() - self.room).max(0.)
+    }
+
+    /// Its thumb's length and its start along the track (from `left`) at a scroll of `at`: the thumb and the text
+    /// move together, so a drag moves the thumb exactly as far as the pointer.
+    pub(super) fn thumb(&self, at: f32) -> (f32, f32) {
+        let len = (self.room * self.room / self.content.max(1.)).max(24.).min(self.room);
+        (len, (self.room - len) * (at / self.max().max(1.)).clamp(0., 1.))
+    }
+
+    /// The scroll that puts the thumb's start at `start` along the track.
+    pub(super) fn scroll_for(&self, start: f32) -> f32 {
+        let len = self.thumb(0.).0;
+        (start / (self.room - len).max(1.) * self.max()).clamp(0., self.max())
+    }
+}
+
+/// The pane of a side in a body `width` wide (`DiffState::hpane`): Split's old (`true`) or new, else the one pane.
+pub(super) fn hpane(split: bool, gutter: f32, widest: (usize, usize), width: f32, old_side: bool) -> HPane {
+    let px_of = |n: usize| n as f32 * crate::metrics::advance();
+    if !split {
+        return HPane { left: gutter, room: width - gutter, content: px_of(widest.0.max(widest.1)) };
+    }
+    let half = width / 2.;
+    if old_side {
+        HPane { left: gutter, room: half - gutter, content: px_of(widest.0) }
+    } else {
+        HPane { left: half + num_w() + SIGN_W, room: half - num_w() - SIGN_W, content: px_of(widest.1) }
+    }
 }
 
 /// The open file of a tab.
@@ -196,6 +247,8 @@ pub(crate) struct DiffState {
     pub(crate) found_at: Option<usize>,
     pub(crate) cursor: usize,
     pub(crate) drag: Drag,
+    /// Where in a horizontal thumb it was taken, while `Drag::Horizontal`.
+    pub(super) hgrab: f32,
     /// The text area, as last painted, for the mouse.
     pub(crate) body: Rc<Cell<Bounds<Pixels>>>,
     /// A newer read replaces what an older one was going to show.
@@ -321,6 +374,7 @@ impl DiffState {
             strip_held: None,
             cursor: 0,
             drag: Drag::None,
+            hgrab: 0.,
             body: Rc::new(Cell::new(Bounds::default())),
             generation: 0,
             history_file: false,
@@ -425,6 +479,43 @@ impl DiffState {
             (_, true) => SPLIT_LEFT_MARGIN + num_w() + SIGN_W,
             (_, false) => 2. * num_w() + SIGN_W,
         }
+    }
+
+    /// A side's pane in a body `width` wide; outside Split, the one pane whatever the side.
+    pub(super) fn hpane(&self, width: f32, old_side: bool) -> HPane {
+        let widest = self.data.as_ref().map_or((0, 0), |d| d.widest);
+        hpane(self.split(), self.gutter(), widest, width, old_side)
+    }
+
+    /// How far a side's pane shows scrolled sideways.
+    pub(crate) fn hscroll_of(&self, old_side: bool) -> f32 {
+        if self.wrap { 0. } else { self.hscroll.min(self.hpane(self.body.get().size.width.as_f32(), old_side).reach()) }
+    }
+
+    /// A side's pane scrolled sideways to `x`, within its own range, as Monaco's `setScrollLeft` on that editor: the other
+    /// pane follows.
+    pub(super) fn set_hscroll(&mut self, old_side: bool, x: f32) {
+        self.hscroll = x.clamp(0., self.hpane(self.body.get().size.width.as_f32(), old_side).max());
+    }
+
+    /// The px `from..to` of a side's line into its pane's room sideways, from where it shows scrolled (`width`: the body's).
+    pub(super) fn reveal_x(&mut self, width: f32, old_side: bool, from: f32, to: f32) {
+        if self.wrap {
+            return;
+        }
+        let pane = self.hpane(width, old_side);
+        let (room, at) = (pane.room.max(crate::metrics::advance()), self.hscroll.min(pane.reach()));
+        if from < at {
+            self.hscroll = from;
+        } else if to > at + room - crate::metrics::advance() {
+            self.hscroll = (to - room + crate::metrics::advance()).min(from);
+        }
+    }
+
+    /// Find's match `from..to` (bytes) of a side's line into view sideways, as Monaco reveals one: both panes go.
+    pub(crate) fn reveal_match(&mut self, old_side: bool, from: usize, to: usize) {
+        let advance = crate::metrics::advance();
+        self.reveal_x(self.body.get().size.width.as_f32(), old_side, from as f32 * advance, to as f32 * advance);
     }
 
     pub(crate) fn split_shown(&self) -> bool {

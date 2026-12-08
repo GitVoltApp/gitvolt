@@ -417,6 +417,7 @@ impl GitVolt {
             let m = tab.find.text_matches[i];
             if let Some(diff) = tab.diff.as_mut() {
                 diff.center_on(m.row);
+                diff.reveal_match(m.old_side, m.from, m.to);
                 diff.cursor = m.row;
                 diff.found_at = Some(i);
             }
@@ -459,6 +460,7 @@ impl GitVolt {
         let index = matches.iter().position(|m| m.row >= from).or(if matches.is_empty() { None } else { Some(0) });
         if let Some(m) = index.map(|i| matches[i]).filter(|_| reveal) {
             diff.center_on(m.row);
+            diff.reveal_match(m.old_side, m.from, m.to);
             diff.cursor = m.row;
         }
         tab.find.text_index = index;

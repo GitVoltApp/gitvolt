@@ -20,6 +20,8 @@ mod bands;
 mod caret;
 mod data;
 #[cfg(test)]
+mod hscroll_tests;
+#[cfg(test)]
 mod keys_tests;
 mod layout;
 #[cfg(test)]
