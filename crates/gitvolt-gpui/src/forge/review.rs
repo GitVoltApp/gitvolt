@@ -424,24 +424,14 @@ impl GitVolt {
 
     /// The user's drafts every time, the diff's refs and commentable lines once per set of refs. A failure is the session's `error`, what's shown stays. An answer that may predate a write's is dropped (web: `refreshReview`).
     pub(crate) fn review_refresh(&mut self, tab: u32, cx: &mut Context<Self>) {
-        self.review_refresh_then(tab, cx, |_, _| {});
-    }
-
-    /// `review_refresh`, then `then`, whatever the answer.
-    pub(crate) fn review_refresh_then(
-        &mut self,
-        tab: u32,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut GitVolt, &mut Context<GitVolt>) + 'static,
-    ) {
         let asking = self.tabs.iter().find(|t| t.id == tab).and_then(|t| {
             t.forge.review.as_ref().map(|s| (s.number, t.forge.write_epoch, t.forge.review_refs.clone()))
         });
-        let Some((number, epoch, seen)) = asking else { return then(self, cx) };
+        let Some((number, epoch, seen)) = asking else { return };
         let (api, rt, repo) = (self.api.clone(), self.rt.clone(), core_repo(tab));
         let weak = cx.weak_entity();
         if cfg!(test) {
-            return then(self, cx);
+            return;
         }
         cx.spawn(async move |_, cx| {
             let state =
@@ -453,16 +443,14 @@ impl GitVolt {
                 .map(|r| format!("{number} {} {} {}", r.base_sha, r.start_sha, r.head_sha));
             let (mut diff, mut diff_error) = (None, None);
             if asked.is_some() && asked != seen {
-                match super::ask::<ReviewDiff>(api, rt, Request::ForgeReviewDiff { repo, number }).await {
+                // With the refs, the core works the lines out itself: the forge's diff isn't read.
+                let refs = state.as_ref().ok().and_then(|s| s.refs.clone());
+                match super::ask::<ReviewDiff>(api, rt, Request::ForgeReviewDiff { repo, number, refs }).await {
                     Ok(d) => diff = Some(d),
                     Err(e) => diff_error = Some(e),
                 }
             }
-            weak.update(cx, |v, cx| {
-                v.review_refreshed(tab, number, epoch, asked, state, diff, diff_error, cx);
-                then(v, cx);
-            })
-            .ok();
+            weak.update(cx, |v, cx| v.review_refreshed(tab, number, epoch, asked, state, diff, diff_error, cx)).ok();
         })
         .detach();
     }

@@ -92,7 +92,8 @@ export const forgeWriteHandlers: Pick<HandlerTable, 'forgeReply' | 'forgeApprove
     return t.p.resolve(t.project, number, discussion, resolved);
   },
   // --- review comments (the core's forge/review.rs) ---
-  // The core works out an `unsent` file's lines from the repository; the demo's forge sends every diff whole.
+  // The core works the lines out from the repository when given the refs (or an `unsent` file's); the demo's forge
+  // sends every diff whole, and is its repository's.
   forgeReviewDiff: async ({ repo, number }, ctx) => {
     const t = await target(ctx, repo, number);
     return t.p.reviewDiff(t.project, number);

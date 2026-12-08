@@ -1,4 +1,5 @@
 import type { BlobSource } from './gen/BlobSource';
+import type { DiffRefs } from './gen/DiffRefs';
 import type { DiffSpec } from './gen/DiffSpec';
 import type { GitflowConfig } from './gen/GitflowConfig';
 import type { GraphPayload } from './gen/GraphPayload';
@@ -469,8 +470,9 @@ export const api = {
   forgeResolve: (repo: number, number: number, discussion: string, resolved: boolean) => call('forgeResolve', { repo, number, discussion, resolved }),
   // --- end comment actions ---
   // --- review comments ---
-  /** The MR/PR's diff as the forge has it, with each file's commentable lines. */
-  forgeReviewDiff: (repo: number, number: number) => call('forgeReviewDiff', { repo, number }),
+  /** The MR/PR's files with each one's commentable lines: worked out in the repository when `refs`
+   * (the drafts' read has them) are given and their commits are there, else the forge's diff. */
+  forgeReviewDiff: (repo: number, number: number, refs?: DiffRefs | null) => call('forgeReviewDiff', { repo, number, ...(refs ? { refs } : {}) }),
   /** The user's pending review: its drafts and the diff refs. */
   forgeReviewDrafts: (repo: number, number: number) => call('forgeReviewDrafts', { repo, number }),
   forgeAddDraft: (repo: number, number: number, comment: NewReviewComment) => call('forgeAddDraft', { repo, number, comment }),

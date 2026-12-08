@@ -6,7 +6,7 @@ use crate::app::{GitVolt, core_repo};
 use crate::write::{Write, call};
 use gitvolt_core::api::Request;
 use gitvolt_core::forge::ForgeKind;
-use gitvolt_core::forge::types::{ForgeMr, ForgeMrDetail, MrState};
+use gitvolt_core::forge::types::{DiffRefs, ForgeMr, ForgeMrDetail, MrState, ReviewDrafts};
 use gpui::*;
 use serde_json::json;
 
@@ -28,17 +28,27 @@ impl GitVolt {
         cx: &mut Context<Self>,
     ) {
         // The tab's review of this MR: its diff refs, read again now, can be newer than the cached detail, so Compare
-        // again lands on the head the forge reports (web: `compareMr`).
+        // again lands on the head the forge reports. Only the refs: the review's lines come after the diff shows
+        // (`review_start`) (web: `compareMr`).
         let reviewing = self
             .tabs
             .iter()
             .find(|t| t.id == tab)
             .and_then(|t| t.forge.review.as_ref())
-            .is_some_and(|r| r.number == mr.number);
-        if reviewing {
-            return self.review_refresh_then(tab, cx, move |v, cx| v.mr_compare_now(tab, kind, mr, detail, cx));
+            .filter(|r| r.number == mr.number)
+            .map(|r| r.refs.clone());
+        if let Some(kept) = reviewing {
+            let number = mr.number;
+            return self.forge_ask::<ReviewDrafts>(
+                Request::ForgeReviewDrafts { repo: core_repo(tab), number },
+                cx,
+                move |v, answer, cx| {
+                    let refs = answer.ok().and_then(|s| s.refs).or(kept);
+                    v.mr_compare_now(tab, kind, mr, detail, refs, cx);
+                },
+            );
         }
-        self.mr_compare_now(tab, kind, mr, detail, cx);
+        self.mr_compare_now(tab, kind, mr, detail, None, cx);
     }
 
     fn mr_compare_now(
@@ -47,11 +57,11 @@ impl GitVolt {
         kind: ForgeKind,
         mr: ForgeMr,
         detail: Option<ForgeMrDetail>,
+        session_refs: Option<DiffRefs>,
         cx: &mut Context<Self>,
     ) {
         let noun = mr_name(kind).to_lowercase();
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
-        let session_refs = t.forge.review.as_ref().filter(|r| r.number == mr.number).and_then(|r| r.refs.clone());
         let head = session_refs
             .as_ref()
             .map(|r| r.head_sha.clone())

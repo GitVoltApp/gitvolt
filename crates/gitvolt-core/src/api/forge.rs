@@ -363,15 +363,48 @@ impl Api {
         self.forge_hub()?.resolve(&self.store, &list, number, discussion, resolved).await
     }
 
-    /// The forge's diff, and the lines of the files it sent none for worked out here: from the MR's
-    /// merge base (GitLab's `base_sha` is one; GitHub's is its base branch's tip), which the Compare
-    /// that review mode lives on has already brought into the repository. A read: nothing is fetched.
-    pub(super) async fn forge_review_diff(&self, repo: u32, number: u64) -> Result<ReviewDiff, GbError> {
+    /// The MR's files and the lines each takes a comment on. With its diff `refs` (the drafts' read
+    /// has them) and their commits here, worked out from the repository's own diff of its merge
+    /// base and head, as GitLab and GitHub work theirs out: the forge's diff isn't read, unless a
+    /// GitLab file is big enough that only the forge knows whether it has a diff for it. Else the
+    /// forge's diff, and the lines of the files it sent none for worked out here. The merge base
+    /// is GitLab's `base_sha`, GitHub's base branch's tip and the head's; the Compare that review
+    /// mode lives on has already brought them in. A read: nothing is fetched.
+    pub(super) async fn forge_review_diff(
+        &self,
+        repo: u32,
+        number: u64,
+        refs: Option<crate::forge::DiffRefs>,
+    ) -> Result<ReviewDiff, GbError> {
         let (list, root, git) = {
             let h = self.handle(repo)?;
             (self.forge_remotes_of(&h), h.workdir.clone(), h.repo.clone())
         };
-        let mut diff = self.forge_hub()?.review_diff(&self.store, &list, number).await?;
+        let hub = self.forge_hub()?;
+        if let Some(refs) = refs
+            && let Some(kind) = hub.review_lines_here(&self.store, &list).await
+            && let Ok(Some(base)) = super::reads::merge_base(&git.to_thread_local(), &refs.base_sha, &refs.head_sha)
+            && let Some(here) = crate::forge::review::files_here(&self.cli, &root, &base, &refs.head_sha).await
+        {
+            let unsure = kind == crate::forge::ForgeKind::GitLab
+                && here.iter().any(|f| !f.file.too_large && f.bytes > crate::forge::review::GITLAB_PATCH_BYTES);
+            let mut files: Vec<_> = here.into_iter().map(|f| f.file).collect();
+            if unsure {
+                match hub.review_diff(&self.store, &list, number).await {
+                    Ok(forge) if forge.refs.head_sha == refs.head_sha => {
+                        for f in
+                            files.iter_mut().filter(|f| forge.files.iter().any(|g| g.path == f.path && g.too_large))
+                        {
+                            (f.too_large, f.lines) = (true, Vec::new());
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!("GitLab's say on its large files of !{number}: {}", e.message),
+                }
+            }
+            return Ok(ReviewDiff { refs, files });
+        }
+        let mut diff = hub.review_diff(&self.store, &list, number).await?;
         if diff.files.iter().any(|f| f.unsent) {
             let base = super::reads::merge_base(&git.to_thread_local(), &diff.refs.base_sha, &diff.refs.head_sha);
             if let Ok(Some(base)) = base {

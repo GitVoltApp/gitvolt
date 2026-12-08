@@ -451,3 +451,310 @@ async fn a_collapsed_gitlab_file_takes_comments_and_a_too_large_one_keeps_its_no
     assert!(!serde_json::to_string(&h.forge.requests()).unwrap().contains(GITLAB_TOKEN));
 }
 // --- end files the forge sent no diff for ---
+
+// --- commentable lines worked out here ---
+/// The diff a forge works out, git's defaults (renames found): `git diff -M`, from its first `@@`,
+/// as GitLab's `/diffs` and GitHub's `patch` send it. Untrimmed: a blank context line ends some.
+fn forge_patch(r: &TestRepo, base: &str, head: &str, paths: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .current_dir(r.path())
+        .args(["diff", "-M", base, head, "--"])
+        .args(paths)
+        .envs(gitvolt_core::testing::isolated_git_env())
+        .output()
+        .unwrap();
+    let d = String::from_utf8(out.stdout).unwrap();
+    d.find("\n@@").map(|i| d[i + 1..].to_string()).unwrap_or_default()
+}
+
+/// An MR's files as the parity test has them: (path, old path, the forge's diff, collapsed).
+type MrFiles = Vec<(&'static str, &'static str, String, bool)>;
+
+/// A branch off a base with every kind of change a review meets, and the target moved on since (the
+/// MR's diff is from the merge base): `(target tip, merge base, head, files)`. `big.json` is one the
+/// forges send without its diff; `logo.bin` is binary.
+fn every_kind_of_change(r: &TestRepo) -> (String, String, String, MrFiles) {
+    let numbered = |n: usize, edits: &[usize]| -> String {
+        (1..=n)
+            .map(
+                |i| if edits.contains(&i) { format!("  \"key{i}\": {i}0,\n") } else { format!("  \"key{i}\": {i},\n") },
+            )
+            .collect()
+    };
+    let lines = |n: usize, edit: usize| -> String {
+        (1..=n)
+            .map(|i| if i == edit { format!("fn edited_{i}() {{}}\n") } else { format!("fn f{i}() {{}}\n") })
+            .collect()
+    };
+    r.write("plain.txt", &lines(30, 0));
+    r.write("gone.txt", "bye\nfor\nnow\n");
+    r.write("old-name.rs", &lines(20, 0));
+    r.write("spaces.txt", "a\n  b\n\nc\nd\n");
+    r.write("crlf.txt", "one\r\ntwo\r\nthree\r\n");
+    r.write("no-eol.txt", "first\nlast");
+    r.write("big.json", &numbered(3000, &[]));
+    r.write_bytes("logo.bin", &[0, 1, 2, 0, 3]);
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-q", "-m", "Base"]);
+    let base = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["switch", "-q", "-c", "feature"]);
+    r.write("plain.txt", &lines(30, 3).replace("fn f25() {}", "fn twenty_five() {}"));
+    r.write("added.txt", "hello\nworld\n");
+    r.git(&["rm", "-q", "gone.txt"]);
+    r.git(&["mv", "old-name.rs", "new-name.rs"]);
+    r.write("new-name.rs", &lines(20, 10));
+    r.write("spaces.txt", "a\n    b\n\nc \nd\n");
+    r.write("crlf.txt", "one\r\n2\r\nthree\r\n");
+    r.write("no-eol.txt", "first\nlast, edited");
+    r.write("big.json", &numbered(3000, &[10, 1500, 2990]));
+    r.write_bytes("logo.bin", &[0, 1, 2, 0, 4]);
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-q", "-m", "Head"]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    r.git(&["switch", "-q", "-"]);
+    r.write("target-only.txt", "the target moved on\n");
+    r.git(&["add", "-A"]);
+    r.git(&["commit", "-q", "-m", "Target"]);
+    let target = r.git(&["rev-parse", "HEAD"]);
+    let d = |paths: &[&str]| forge_patch(r, &base, &head, paths);
+    let files = vec![
+        ("added.txt", "added.txt", d(&["added.txt"]), false),
+        ("big.json", "big.json", d(&["big.json"]), true),
+        ("crlf.txt", "crlf.txt", d(&["crlf.txt"]), false),
+        ("gone.txt", "gone.txt", d(&["gone.txt"]), false),
+        ("logo.bin", "logo.bin", String::new(), false),
+        ("new-name.rs", "old-name.rs", d(&["old-name.rs", "new-name.rs"]), false),
+        ("no-eol.txt", "no-eol.txt", d(&["no-eol.txt"]), false),
+        ("plain.txt", "plain.txt", d(&["plain.txt"]), false),
+        ("spaces.txt", "spaces.txt", d(&["spaces.txt"]), false),
+    ];
+    (target, base, head, files)
+}
+
+/// Puts `files` on GitHub's PR 3 (`/files`: a collapsed one without its patch, a binary one with none).
+fn seed_github(h: &Harness, target: &str, head: &str, files: &MrFiles) {
+    let mut seed = h.forge.current_seed();
+    let pr = seed.github.pulls.iter_mut().find(|p| p.number == 3).unwrap();
+    (pr.base_sha, pr.head_sha) = (target.into(), head.into());
+    pr.files = files
+        .iter()
+        .map(|(path, old, diff, collapsed)| github_pulls::FakePrFile {
+            filename: path.to_string(),
+            previous_filename: (path != old).then(|| old.to_string()),
+            patch: (!diff.is_empty()).then(|| diff.clone()),
+            withheld: *collapsed,
+        })
+        .collect();
+    h.forge.seed(seed);
+}
+
+/// Puts `files` on GitLab's MR 12, its diff refs the merge base and the head.
+fn seed_gitlab(h: &Harness, base: &str, head: &str, files: &MrFiles) {
+    let mut seed = h.forge.current_seed();
+    seed.gitlab.version = "18.9.1-ee".into();
+    let mr = seed.gitlab.merge_requests.iter_mut().find(|m| m.iid == 12).unwrap();
+    (mr.base_sha, mr.head_sha) = (base.into(), head.into());
+    mr.diffs = files
+        .iter()
+        .map(|(path, old, diff, collapsed)| gitlab_mrs::FakeDiff {
+            old_path: old.to_string(),
+            new_path: path.to_string(),
+            diff: diff.clone(),
+            collapsed: *collapsed,
+            too_large: false,
+        })
+        .collect();
+    h.forge.seed(seed);
+}
+
+/// The review layer's requests to the forge's diff, since `clear_requests`.
+fn diff_requests(h: &Harness) -> Vec<String> {
+    h.forge
+        .requests()
+        .into_iter()
+        .filter(|q| q.path.ends_with("/diffs") || q.path.ends_with("/files"))
+        .map(|q| q.path)
+        .collect()
+}
+
+/// `(path, old path, lines)` of each file a review diff has, by path.
+fn by_path(diff: &Value) -> Vec<(String, String, Value)> {
+    let mut out: Vec<_> = diff["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (f["path"].as_str().unwrap().to_string(), f["oldPath"].as_str().unwrap().to_string(), f["lines"].clone())
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lines_worked_out_here_are_the_forges_and_take_its_comments() {
+    for (host, kind, token, url, number) in [
+        (GITHUB_HOST, "github", GITHUB_TOKEN, "https://github.com/octo-org/widget.git", 3),
+        (GITLAB_HOST, "gitlab", GITLAB_TOKEN, "https://gitlab.example.com/group/project.git", 12),
+    ] {
+        let h = Harness::for_tests().await;
+        let (id, r) = open_on(&h, host, kind, token, url).await;
+        let (target, base, head, files) = every_kind_of_change(&r);
+        if kind == "github" {
+            seed_github(&h, &target, &head, &files);
+        } else {
+            seed_gitlab(&h, &base, &head, &files);
+        }
+        let refs = on(&h, "forgeReviewDrafts", id, number, json!({})).await.unwrap()["refs"].clone();
+        assert_eq!(refs["headSha"], json!(head), "{kind}");
+        h.forge.clear_requests();
+        let here = on(&h, "forgeReviewDiff", id, number, json!({"refs": refs})).await.unwrap();
+        assert_eq!(diff_requests(&h), Vec::<String>::new(), "{kind}: the forge's diff isn't asked for");
+        assert_eq!(here["refs"], refs, "{kind}");
+
+        // Every file's lines, exactly as the forge's diff numbers them.
+        let expected: Vec<(String, String, Value)> =
+            files.iter().map(|(p, o, d, _)| (p.to_string(), o.to_string(), lines_of(d))).collect();
+        assert_eq!(by_path(&here), expected, "{kind}");
+        for f in here["files"].as_array().unwrap() {
+            let binary = f["path"] == "logo.bin";
+            assert_eq!((f["tooLarge"].clone(), f["unsent"].clone()), (json!(binary), json!(false)), "{kind}: {f}");
+        }
+        // The forge's own diff, asked for without the refs, says the same of each file it sent.
+        let forge = on(&h, "forgeReviewDiff", id, number, json!({})).await.unwrap();
+        assert_eq!(by_path(&forge), expected, "{kind}");
+
+        // A comment on a line of each file, the last removed one if any (its old side), goes in where it was put.
+        for (path, old, diff, _) in files.iter().filter(|f| !f.2.is_empty()) {
+            let list = lines_of(diff);
+            let list = list.as_array().unwrap();
+            let line = list.iter().rfind(|l| l["kind"] == "removed").unwrap_or(list.last().unwrap()).clone();
+            let body = format!("On {path}");
+            let c = json!({"comment": {"anchor": anchor(path, old, &line), "body": body, "refs": refs}});
+            let t = on(&h, "forgeCommentNow", id, number, c)
+                .await
+                .unwrap_or_else(|e| panic!("{kind} {path}: {}", e.message));
+            let removed = line["kind"] == "removed";
+            if kind == "github" {
+                let pr = h.forge.current_seed().github.pulls.into_iter().find(|p| p.number == 3).unwrap();
+                let c = pr.review_comments.iter().find(|c| c.body == body).unwrap();
+                let n = if removed { &line["oldLine"] } else { &line["newLine"] };
+                assert_eq!(
+                    (json!(c.line), c.side.as_str()),
+                    (n.clone(), if removed { "LEFT" } else { "RIGHT" }),
+                    "{path}"
+                );
+            } else {
+                let at = &t["notes"][0]["position"];
+                let want = match line["kind"].as_str() {
+                    Some("removed") => (Value::Null, line["oldLine"].clone()),
+                    Some("added") => (line["newLine"].clone(), Value::Null),
+                    _ => (line["newLine"].clone(), line["oldLine"].clone()),
+                };
+                assert_eq!((at["line"].clone(), at["oldLine"].clone()), want, "{path}: {t}");
+            }
+        }
+        assert!(!serde_json::to_string(&h.forge.requests()).unwrap().contains(token));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_gitlab_knows_whether_it_keeps_a_large_files_diff() {
+    for (host, kind, token, url, number) in [
+        (GITHUB_HOST, "github", GITHUB_TOKEN, "https://github.com/octo-org/widget.git", 3),
+        (GITLAB_HOST, "gitlab", GITLAB_TOKEN, "https://gitlab.example.com/group/project.git", 12),
+    ] {
+        let h = Harness::for_tests().await;
+        let (id, r) = open_on(&h, host, kind, token, url).await;
+        r.write("small.txt", "one\n");
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-q", "-m", "Base"]);
+        let base = r.git(&["rev-parse", "HEAD"]);
+        // Some 240 KB of diff: past GitLab's default 200 KB, within what GitHub loads.
+        let rows: String = (1..=6000).map(|n| format!("{{\"row\": {n}, \"value\": \"{n:0>20}\"}},\n")).collect();
+        r.write("data.json", &rows);
+        r.write("small.txt", "one\ntwo\n");
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-q", "-m", "Head"]);
+        let head = r.git(&["rev-parse", "HEAD"]);
+        let files: MrFiles = vec![
+            ("data.json", "data.json", String::new(), false),
+            ("small.txt", "small.txt", forge_patch(&r, &base, &head, &["small.txt"]), false),
+        ];
+        if kind == "github" {
+            seed_github(&h, &base, &head, &files);
+        } else {
+            seed_gitlab(&h, &base, &head, &files);
+            let mut seed = h.forge.current_seed();
+            let mr = seed.gitlab.merge_requests.iter_mut().find(|m| m.iid == 12).unwrap();
+            mr.diffs[0].too_large = true;
+            h.forge.seed(seed);
+        }
+        let refs = on(&h, "forgeReviewDrafts", id, number, json!({})).await.unwrap()["refs"].clone();
+        h.forge.clear_requests();
+        let diff = on(&h, "forgeReviewDiff", id, number, json!({"refs": refs})).await.unwrap();
+        let data = file(&diff, "data.json");
+        assert_eq!(file(&diff, "small.txt")["lines"].as_array().unwrap().len(), 2, "{kind}");
+        if kind == "github" {
+            assert_eq!(data["lines"].as_array().unwrap().len(), 6000);
+            assert_eq!(diff_requests(&h), Vec::<String>::new());
+        } else {
+            // GitLab has no diff for it: no comment goes in, and the note says so.
+            assert_eq!((data["tooLarge"].clone(), data["lines"].clone()), (json!(true), json!([])));
+            let asked = diff_requests(&h);
+            assert!(asked.len() == 1 && asked[0].ends_with("/merge_requests/12/diffs"), "{asked:?}");
+        }
+    }
+}
+
+/// The review layer with the forge's diff 2 s away: the file's own diff never waits for it, and
+/// the commentable lines, worked out here, don't either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_forge_diff_holds_up_neither_the_diff_nor_its_review_lines() {
+    for (host, kind, token, url, number, endpoint) in [
+        (GITHUB_HOST, "github", GITHUB_TOKEN, "https://github.com/octo-org/widget.git", 3, "/files"),
+        (GITLAB_HOST, "gitlab", GITLAB_TOKEN, "https://gitlab.example.com/group/project.git", 12, "/diffs"),
+    ] {
+        let h = Harness::for_tests().await;
+        let (id, r) = open_on(&h, host, kind, token, url).await;
+        let (target, base, head, files) = every_kind_of_change(&r);
+        if kind == "github" {
+            seed_github(&h, &target, &head, &files);
+        } else {
+            seed_gitlab(&h, &base, &head, &files);
+        }
+        let refs = on(&h, "forgeReviewDrafts", id, number, json!({})).await.unwrap()["refs"].clone();
+        h.forge.set_path_delay_ms(endpoint, 2000);
+        let start = std::time::Instant::now();
+        let review = async {
+            let d = on(&h, "forgeReviewDiff", id, number, json!({"refs": refs})).await.unwrap();
+            (d, start.elapsed())
+        };
+        let text = async {
+            let spec = json!({"kind": "compare", "from": base, "to": head});
+            let list = call(&h.api, json!({"method": "fileList", "params": {"repo": id, "spec": spec}})).await.unwrap();
+            let f = list["files"].as_array().unwrap().iter().find(|f| f["path"] == "big.json").unwrap().clone();
+            let p = json!({"repo": id, "path": "big.json", "old": f["old"], "new": f["new"], "force": false});
+            let c = call(&h.api, json!({"method": "diffContents", "params": p})).await.unwrap();
+            assert!(c["new"]["text"].as_str().unwrap().contains("\"key1500\": 15000"));
+            start.elapsed()
+        };
+        let ((diff, review_at), text_at) = tokio::join!(review, text);
+        // As before: the forge's diff, read without the refs.
+        let start = std::time::Instant::now();
+        let forge = on(&h, "forgeReviewDiff", id, number, json!({})).await.unwrap();
+        let forge_at = start.elapsed();
+        eprintln!(
+            "{kind}: the diff's text in {text_at:?}, its review lines in {review_at:?} (from the forge's diff: {forge_at:?})"
+        );
+        assert_eq!(file(&diff, "big.json")["lines"], file(&forge, "big.json")["lines"], "{kind}");
+        assert!(file(&diff, "big.json")["lines"].as_array().is_some_and(|l| !l.is_empty()), "{kind}");
+        assert!(text_at < std::time::Duration::from_millis(1500), "{kind}: the text waited: {text_at:?}");
+        assert!(review_at < std::time::Duration::from_millis(1500), "{kind}: the lines waited: {review_at:?}");
+        assert!(
+            forge_at >= std::time::Duration::from_millis(2000),
+            "{kind}: the forge's diff wasn't slow: {forge_at:?}"
+        );
+    }
+}
+// --- end commentable lines worked out here ---

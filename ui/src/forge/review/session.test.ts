@@ -13,7 +13,7 @@ const graph = vi.hoisted(() => ({ store: null as unknown as StoreApi<{ selection
 vi.mock('../../app/tabStores', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../app/tabStores')>()), tabStore: () => graph.store }));
 
 const { addToReview, commentNow, discardReview, resumeReview, startReview, submitReview } = await import('./session');
-const { refreshReview } = await import('../poll');
+const { refreshReview, reviewRefsNow } = await import('../poll');
 const { dropForge, forgeOf, forgeScratch, patchForge, useForge } = await import('../mrStore');
 const { useRuntime } = await import('../../app/runtime');
 const { detailOf, mrOf } = await import('../testMrs');
@@ -67,6 +67,22 @@ describe('the review session', () => {
     expect(forgeOf('t').review!.files['big.json']?.new[2]).toEqual(LINE);
     await refreshReview('t');
     expect(api.forgeReviewDiff).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks for the lines with the drafts' refs, which the core works them out from without the forge's diff", async () => {
+    await startReview('t', 'gitlab', 12, COMPARE);
+    expect(api.forgeReviewDiff).toHaveBeenCalledExactlyOnceWith(4, 12, refs());
+  });
+
+  it("Compare again's refs: the drafts' read alone, the session's own when it fails, none without a session", async () => {
+    expect(await reviewRefsNow('t')).toBeNull();
+    await startReview('t', 'gitlab', 12, COMPARE);
+    vi.clearAllMocks();
+    api.forgeReviewDrafts.mockResolvedValueOnce(pending([], NEXT));
+    expect(await reviewRefsNow('t')).toEqual(refs(NEXT));
+    api.forgeReviewDrafts.mockRejectedValueOnce({ kind: 'Network', message: 'gitlab.example.com timed out' });
+    expect(await reviewRefsNow('t')).toEqual(refs());
+    expect(api.forgeReviewDiff).not.toHaveBeenCalled();
   });
 
   it('reads the diff again when any of its refs moves: the target branch changed under the same head', async () => {

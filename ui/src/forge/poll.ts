@@ -1,4 +1,5 @@
 import { api, errorMessage } from '../api/client';
+import type { DiffRefs } from '../api/gen/DiffRefs';
 import type { ForgeMr } from '../api/gen/ForgeMr';
 import type { ForgeMrDetail } from '../api/gen/ForgeMrDetail';
 import type { ForgePipeline } from '../api/gen/ForgePipeline';
@@ -289,7 +290,8 @@ export async function refreshReview(tabId: string): Promise<void> {
     let diffError: string | null = null;
     if (asked && asked !== forgeScratch.reviewRefs.get(tabId)) {
       try {
-        diff = await api.forgeReviewDiff(repo, s.number);
+        // With the refs, the core works the lines out itself: the forge's diff isn't read.
+        diff = await api.forgeReviewDiff(repo, s.number, state.refs);
       } catch (e) {
         diffError = errorMessage(e);
       }
@@ -308,6 +310,20 @@ export async function refreshReview(tabId: string): Promise<void> {
     patchReview(tabId, s.number, () => ({ error: errorMessage(e) }));
   }
   settleReview(tabId);
+}
+
+/** The review session's diff refs as the forge has them now (its drafts' read), the session's own
+ * when that fails: Compare again lands on them without waiting for the lines (`startReview` reads
+ * those after). Null with no session. */
+export async function reviewRefsNow(tabId: string): Promise<DiffRefs | null> {
+  const repo = repoOf(tabId);
+  const s = forgeOf(tabId).review;
+  if (repo === undefined || !s) return null;
+  try {
+    return (await api.forgeReviewDrafts(repo, s.number)).refs ?? s.refs;
+  } catch {
+    return s.refs;
+  }
 }
 
 /** Refreshes under way, `<tab>:list` or `<tab>:<number>`: another click, key or caller joins one. */

@@ -212,6 +212,8 @@ pub struct ForgeState {
     pub served: u64,
     /// Each request waits this long before it's answered (a slow forge: the in-flight peak shows).
     pub delay_ms: u64,
+    /// Requests whose path ends with one of these wait its time too (one slow endpoint).
+    pub path_delays: Vec<(String, u64)>,
     /// Requests being answered now, and the most there were at once since the last reset.
     pub in_flight: usize,
     pub peak_in_flight: usize,
@@ -521,6 +523,7 @@ impl FakeForge {
             requests: Vec::new(),
             served: 0,
             delay_ms: 0,
+            path_delays: Vec::new(),
             in_flight: 0,
             peak_in_flight: 0,
             gitlab_etags_off: false,
@@ -619,6 +622,7 @@ impl FakeForge {
         st.requests.clear();
         st.served = 0;
         st.delay_ms = 0;
+        st.path_delays.clear();
         st.peak_in_flight = st.in_flight;
         st.gitlab_etags_off = false;
         st.rate = None;
@@ -657,6 +661,11 @@ impl FakeForge {
         self.lock().delay_ms = ms;
     }
 
+    /// Requests whose path ends with `suffix` (`/diffs`, `/files`) wait `ms` before they're answered.
+    pub fn set_path_delay_ms(&self, suffix: &str, ms: u64) {
+        self.lock().path_delays.push((suffix.to_string(), ms));
+    }
+
     /// The most requests answered at once since the last reset or `clear_requests`.
     pub fn peak_in_flight(&self) -> usize {
         self.lock().peak_in_flight
@@ -667,11 +676,12 @@ impl FakeForge {
 struct InFlight(Arc<Mutex<ForgeState>>);
 
 impl InFlight {
-    fn start(state: &Arc<Mutex<ForgeState>>) -> (Self, u64) {
+    fn start(state: &Arc<Mutex<ForgeState>>, path: &str) -> (Self, u64) {
         let mut st = state.lock().expect("fake forge poisoned");
         st.in_flight += 1;
         st.peak_in_flight = st.peak_in_flight.max(st.in_flight);
-        (Self(state.clone()), st.delay_ms)
+        let slow: u64 = st.path_delays.iter().filter(|(p, _)| path.ends_with(p.as_str())).map(|(_, ms)| ms).sum();
+        (Self(state.clone()), st.delay_ms + slow)
     }
 }
 
@@ -704,7 +714,7 @@ async fn handle(State(s): State<Shared>, method: Method, uri: Uri, headers: Head
         return StatusCode::NOT_FOUND.into_response();
     };
     let header = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    let (_in_flight, delay) = InFlight::start(&s.state);
+    let (_in_flight, delay) = InFlight::start(&s.state, &path);
     if delay > 0 {
         tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
     }

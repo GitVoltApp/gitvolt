@@ -14,7 +14,7 @@ vi.mock('../../app/tabStores', async (importOriginal) => ({
 }));
 const review = vi.hoisted(() => ({ startReview: vi.fn(async () => {}) }));
 vi.mock('../review/session', () => review);
-const poll = vi.hoisted(() => ({ refreshReview: vi.fn(async (_tabId: string) => {}) }));
+const poll = vi.hoisted(() => ({ reviewRefsNow: vi.fn(async (_tabId: string): Promise<import('../../api/gen/DiffRefs').DiffRefs | null> => null) }));
 vi.mock('../poll', () => poll);
 const reviewMode = vi.hoisted(() => ({ preloadReviewMode: vi.fn(async () => ({})) }));
 vi.mock('../../diff/review/ReviewMode', () => reviewMode);
@@ -100,10 +100,12 @@ describe("the branch card's Compare", () => {
     const REVIEW_BASE = 'r'.repeat(40);
     graph.store.setState({ indexById: new Map([[head, 0], [NEW, 1], [BASE, 5]]) });
     patchForge('t', { review: { number: 12, kind: 'gitlab', compare: { from: BASE, to: head }, refs: { baseSha: BASE, startSha: BASE, headSha: head }, files: {}, diffHead: head, drafts: [], pendingReview: null, canDraft: true, closed: false, error: null, loaded: true } });
-    // The forge, read now: the author pushed.
-    poll.refreshReview.mockImplementationOnce(async () => patchForge('t', (f) => ({ review: { ...f.review!, refs: { baseSha: REVIEW_BASE, startSha: REVIEW_BASE, headSha: NEW }, diffHead: NEW } })));
+    // The forge, read now: the author pushed. Only the refs: the review's lines (`startReview`, which
+    // never answers here) come after the Compare shows.
+    poll.reviewRefsNow.mockResolvedValueOnce({ baseSha: REVIEW_BASE, startSha: REVIEW_BASE, headSha: NEW });
+    review.startReview.mockImplementationOnce(() => new Promise(() => {}));
     expect(await compareMr('t', 'gitlab', mr, detailOf(mr, { baseSha: FORGE_BASE }))).toBe(true);
-    expect(poll.refreshReview).toHaveBeenCalledWith('t');
+    expect(poll.reviewRefsNow).toHaveBeenCalledWith('t');
     expect(api.mergeBase).toHaveBeenCalledWith(4, REVIEW_BASE, NEW);
     expect(compareCommits).toHaveBeenCalledWith(BASE, NEW);
     expect(review.startReview).toHaveBeenCalledWith('t', 'gitlab', 12, { from: BASE, to: NEW });
@@ -113,7 +115,7 @@ describe("the branch card's Compare", () => {
     graph.store.setState({ indexById: new Map([[other.headSha!, 0], [BASE, 5]]) });
     expect(await compareMr('t', 'gitlab', other, detailOf(other))).toBe(true);
     expect(compareCommits).toHaveBeenCalledWith(BASE, other.headSha);
-    expect(poll.refreshReview).not.toHaveBeenCalled();
+    expect(poll.reviewRefsNow).not.toHaveBeenCalled();
   });
 
   describe('a merged one: the commit it landed as, against its first parent, never a ref of its own', () => {

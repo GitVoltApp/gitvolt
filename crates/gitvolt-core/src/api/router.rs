@@ -198,7 +198,7 @@ routes! { self, req;
     ForgeResolve { repo, number, discussion, resolved } -> ThreadState => self.forge_resolve(repo, number, discussion, resolved).await,
     // --- end comment actions ---
     // --- review comments ---
-    ForgeReviewDiff { repo, number } -> ReviewDiff => self.forge_review_diff(repo, number).await,
+    ForgeReviewDiff { repo, number, refs } -> ReviewDiff => self.forge_review_diff(repo, number, refs).await,
     ForgeReviewDrafts { repo, number } -> ReviewDrafts => self.forge_review_drafts(repo, number).await,
     ForgeAddDraft { repo, number, comment } -> ReviewDraft => self.forge_add_draft(repo, number, comment).await,
     ForgeEditDraft { repo, number, id, body } -> ReviewDraft => self.forge_edit_draft(repo, number, id, body).await,

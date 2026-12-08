@@ -11,7 +11,7 @@ import type { RepoViewStore } from '../../repo/store';
 import { useToast } from '../../ui/toastStore';
 import { mrName } from '../labels';
 import { forgeOf } from '../mrStore';
-import { refreshReview } from '../poll';
+import { reviewRefsNow } from '../poll';
 import { startReview } from '../review/session';
 import { preloadReviewMode } from '../../diff/review/ReviewMode';
 import { holdCompareRef, releaseCompareRef } from './compareRef';
@@ -90,9 +90,9 @@ export async function compareMr(tabId: string, kind: ForgeKind, mr: ForgeMr, det
   // The tab's review of this MR: its diff refs, read again now, are the forge's own for its
   // positions, and can be newer than the cached detail. Compared there, the Compare is the
   // review's (Compare again lands on the head the forge reports, not on the stale one again).
-  if (forgeOf(tabId).review?.number === mr.number) await refreshReview(tabId);
+  // Only the refs: the review's lines come after the diff shows (`startReview`).
+  const refs = forgeOf(tabId).review?.number === mr.number ? await reviewRefsNow(tabId) : null;
   const f = forgeOf(tabId);
-  const refs = f.review?.number === mr.number ? f.review.refs : null;
   const head = refs?.headSha ?? detail?.mr.headSha ?? mr.headSha;
   const merged = (detail?.mr.state ?? mr.state) === 'merged';
   const landed = merged ? (detail?.mergedSha ?? null) : null;

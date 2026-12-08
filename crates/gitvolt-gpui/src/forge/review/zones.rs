@@ -314,6 +314,14 @@ mod tests {
     }
 
     #[test]
+    fn until_its_lines_are_read_a_file_shows_its_plain_diff_without_a_note() {
+        let (base, head) = ("b".repeat(40), "h".repeat(40));
+        let s = super::super::new_session(ForgeKind::GitLab, 12, Some((base.clone(), head.clone())));
+        let mode = review_mode(Some(&s), Some((base.as_str(), head.as_str())), "src/lib.rs", true, None);
+        assert_eq!(mode, Mode::On { stale: false, updating: false, too_large: false, unsent: false, file: None });
+    }
+
+    #[test]
     fn a_suggestion_says_what_each_forge_replaces() {
         let lines = vec!["a".to_string(), "b".to_string()];
         assert_eq!(suggestion_block(ForgeKind::GitHub, &lines), "```suggestion\na\nb\n```");

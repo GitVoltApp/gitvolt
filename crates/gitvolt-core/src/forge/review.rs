@@ -37,28 +37,29 @@ pub fn commentable_lines(diff: &str) -> Vec<ReviewLine> {
 const LOADABLE_LINES: usize = 20_000;
 const LOADABLE_BYTES: u64 = 500 * 1024;
 
+/// `git diff` as the forges run it: three lines of context, Myers, no hunks merged, the user's diff
+/// config pinned (no external diff, textconv or colour; the indent heuristic, git's default).
+const FORGE_DIFF: [&str; 11] = [
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "-U3",
+    "--inter-hunk-context=0",
+    "--diff-algorithm=myers",
+    "--indent-heuristic",
+    "--submodule=short",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+];
+
 /// The lines of the files the forge sent no diff for (`ReviewFile::unsent`), from the repository's
-/// own diff between `base` (the MR's merge base) and `head`, made as the forges make theirs: three
-/// lines of context, Myers, no hunks merged, the user's diff config pinned, a rename's two paths as
+/// own diff between `base` (the MR's merge base) and `head` (`FORGE_DIFF`), a rename's two paths as
 /// the forge paired them. One past what GitHub loads, or binary, has none (`too_large`); one whose
 /// commits aren't here stays `unsent`. A read: nothing is written.
 pub(crate) async fn work_out_unsent(cli: &GitCli, root: &Path, base: &str, head: &str, files: &mut [ReviewFile]) {
     for f in files.iter_mut().filter(|f| f.unsent) {
-        let mut args: Vec<String> = [
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "-U3",
-            "--inter-hunk-context=0",
-            "--diff-algorithm=myers",
-            "--indent-heuristic",
-            "--submodule=short",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-        ]
-        .map(String::from)
-        .into();
+        let mut args: Vec<String> = FORGE_DIFF.map(String::from).into();
         if f.old_path != f.path {
             args.extend([format!("{base}:{}", f.old_path), format!("{head}:{}", f.path)]);
         } else {
@@ -80,6 +81,85 @@ pub(crate) async fn work_out_unsent(cli: &GitCli, root: &Path, base: &str, head:
             f.lines = lines;
         }
     }
+}
+
+/// GitLab's default most of one file's diff (`diff_max_patch_bytes`): past it the forge may have
+/// no diff for the file (`too_large`), which only it knows, its limit being the instance's.
+pub(crate) const GITLAB_PATCH_BYTES: usize = 200 * 1024;
+/// The most of an MR's whole diff worked out here; past it, the forge's is read instead.
+const LOCAL_DIFF_BYTES: u64 = 64 * 1024 * 1024;
+
+/// One file of the MR's diff worked out here, and its diff's size (`GITLAB_PATCH_BYTES`).
+pub(crate) struct FileHere {
+    pub file: ReviewFile,
+    pub bytes: usize,
+}
+
+/// Every file of the MR's diff from `base` (its merge base) to `head`, and the lines each takes a
+/// comment on, from the repository's own diff made as the forges make theirs (`FORGE_DIFF`, renames
+/// found as git's default does), so the forge's diff needn't be read. Binary, or past what GitHub
+/// loads: `too_large`, as `work_out_unsent` has it. `None` when it can't be: a commit isn't here, a
+/// path changed type (git shows it as two files), or the diff is past `LOCAL_DIFF_BYTES`. A read.
+pub(crate) async fn files_here(cli: &GitCli, root: &Path, base: &str, head: &str) -> Option<Vec<FileHere>> {
+    // One run: the list (`-z`: NUL-ended records), a NUL, then the patch (`-U3` implies it).
+    let mut args: Vec<String> = FORGE_DIFF.map(String::from).into();
+    args.extend(["-z", "--raw", "--numstat", "--no-abbrev", "--find-renames", base, head].map(String::from));
+    let out = match cli.run(GitInvocation::new(root, args).stdout_limit(LOCAL_DIFF_BYTES + 1)).await {
+        Ok(out) if out.stdout.len() as u64 <= LOCAL_DIFF_BYTES => out.stdout,
+        Ok(_) => return None,
+        Err(e) => {
+            tracing::debug!("the MR's diff isn't worked out here: {}", e.message);
+            return None;
+        }
+    };
+    if out.is_empty() {
+        return Some(Vec::new());
+    }
+    // No record holds an empty field, so the first two NULs in a row end the list.
+    let split = out.windows(2).position(|w| w == b"\0\0")?;
+    let (list, patch) = (&out[..=split], &out[split + 2..]);
+    let changes = crate::diff::parse_raw_numstat(list).ok()?;
+    if changes.iter().any(|c| !matches!(c.status, 'A' | 'D' | 'M' | 'R')) {
+        return None;
+    }
+    // A section per file, in the list's order: a hunk's lines start with ' ', '+', '-' or '\\'.
+    let mut starts = Vec::new();
+    let mut at = 0;
+    for line in patch.split_inclusive(|b| *b == b'\n') {
+        if line.starts_with(b"diff --git ") {
+            starts.push(at);
+        }
+        at += line.len();
+    }
+    let sections: Vec<&[u8]> =
+        starts.iter().enumerate().map(|(k, &s)| &patch[s..starts.get(k + 1).copied().unwrap_or(patch.len())]).collect();
+    if sections.len() != changes.len() {
+        tracing::warn!(
+            "the MR's diff has {} sections for {} files: the forge's is read",
+            sections.len(),
+            changes.len()
+        );
+        return None;
+    }
+    Some(
+        changes
+            .into_iter()
+            .zip(sections)
+            .map(|(c, section)| {
+                let lines = commentable_lines(&String::from_utf8_lossy(section));
+                let too_large =
+                    c.additions.is_none() || section.len() as u64 > LOADABLE_BYTES || lines.len() > LOADABLE_LINES;
+                let file = ReviewFile {
+                    old_path: c.old_path.unwrap_or_else(|| c.path.clone()),
+                    lines: if too_large { Vec::new() } else { lines },
+                    too_large,
+                    unsent: false,
+                    path: c.path,
+                };
+                FileHere { file, bytes: section.len() }
+            })
+            .collect(),
+    )
 }
 
 /// GitLab's line code for `line` of `path` (the file's new path): `<SHA1 of the path>_<old>_<new>`
@@ -148,6 +228,13 @@ impl ForgeHub {
         let version = crate::forge::hub::account_by_key(&store.profile_accounts().forge_accounts, &t.key)
             .and_then(|a| a.version.clone());
         version.is_none_or(|v| version_at_least(&v, GITLAB_DRAFT_POSITIONS.0, GITLAB_DRAFT_POSITIONS.1))
+    }
+
+    /// The repository's MRs' forge, when the lines their comments take are worked out here
+    /// (`files_here`): GitLab's and GitHub's are git's own diff. `None` for another forge, or none.
+    pub async fn review_lines_here(&self, store: &Arc<SettingsStore>, remotes: &[RemotePayload]) -> Option<ForgeKind> {
+        let kind = self.mr_target(store, remotes).await.ok()?.project.kind;
+        matches!(kind, ForgeKind::GitLab | ForgeKind::GitHub).then_some(kind)
     }
 
     pub async fn review_diff(
@@ -314,6 +401,50 @@ mod tests {
         // https://docs.gitlab.com/api/discussions/ "Line code": `<SHA>_<old>_<new>`, SHA the SHA1 of the filename.
         assert_eq!(line_code("README.md", &add(2, 2)), "8ec9a00bfd09b3190ac6b22251dbb1aa95a0579d_2_2");
         assert_eq!(line_code("src/app.rs", &del(7, 6)), "a841ae12f0c6bcc9fffab1c77aa87ed0e21a0708_7_6");
+    }
+
+    #[tokio::test]
+    async fn the_mrs_files_are_worked_out_here_a_type_change_or_a_missing_commit_leaves_it_to_the_forge() {
+        use crate::testing::{TestRepo, isolated_git_env};
+        let r = TestRepo::new();
+        r.write("a.txt", "one\ntwo\nthree\n");
+        r.write("old.rs", &(1..=12).map(|n| format!("fn f{n}() {{}}\n")).collect::<String>());
+        r.write_bytes("logo.bin", &[0, 1, 0, 2]);
+        r.write("link", "a.txt\n");
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-q", "-m", "Base"]);
+        let base = r.git(&["rev-parse", "HEAD"]);
+        r.write("a.txt", "one\n2\nthree\n");
+        r.git(&["mv", "old.rs", "new.rs"]);
+        r.write(
+            "new.rs",
+            &(1..=12).map(|n| format!("fn f{n}() {{}}\n")).collect::<String>().replace("f1()", "first()"),
+        );
+        r.write_bytes("logo.bin", &[0, 1, 0, 3]);
+        r.git(&["add", "-A"]);
+        r.git(&["commit", "-q", "-m", "Head"]);
+        let head = r.git(&["rev-parse", "HEAD"]);
+        let cli = GitCli::new(Arc::new(crate::log::CommandLog::new(10))).with_env(isolated_git_env());
+        let files = files_here(&cli, r.path(), &base, &head).await.expect("worked out here");
+        let got: Vec<_> = files
+            .iter()
+            .map(|f| (f.file.path.as_str(), f.file.old_path.as_str(), f.file.lines.len(), f.file.too_large))
+            .collect();
+        assert_eq!(
+            got,
+            [("a.txt", "a.txt", 4, false), ("logo.bin", "logo.bin", 0, true), ("new.rs", "old.rs", 5, false)]
+        );
+        assert!(files_here(&cli, r.path(), &"0".repeat(40), &head).await.is_none(), "a commit that isn't here");
+        // A file that became a symlink is two sections of the diff to git.
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(r.path().join("link")).unwrap();
+            std::os::unix::fs::symlink("a.txt", r.path().join("link")).unwrap();
+            r.git(&["add", "-A"]);
+            r.git(&["commit", "-q", "-m", "Link"]);
+            let link = r.git(&["rev-parse", "HEAD"]);
+            assert!(files_here(&cli, r.path(), &head, &link).await.is_none());
+        }
     }
 
     fn comment(start: Option<ReviewLine>, end: ReviewLine, body: &str) -> NewReviewComment {

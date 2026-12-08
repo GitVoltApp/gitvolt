@@ -34,6 +34,13 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   forge's host name is resolved once and kept for its next requests (looked up again in the background each minute),
   so one slow DNS answer no longer fails a request, nor every request to that forge for a minute after; the lookup
   may take 10 s instead of 5 (glibc asks again only after 5 s).
+- **Review mode's comment lines no longer wait for the forge**, in both apps. The lines a comment can go on are worked
+  out from the repository's own diff of the MR/PR's merge base and head, made as GitLab and GitHub make theirs, so
+  the forge's whole diff (GitLab's `/diffs`, GitHub's `/files`, every page) isn't read when those commits are here. It
+  still is when they aren't (the note says to fetch when neither works), and for a GitLab file with over 200 KB of
+  diff, which only that GitLab knows whether it keeps. Compare again on the MR under review waits only for its refs,
+  no longer for its lines, so its diff shows at once. With the forge's diff 2 s away, the lines came in 2.0 s and now
+  in under 10 ms; the file's diff itself never waited.
 - **A clicked word's occurrences show beside every diff view** in the native app, as the web UI's: in Split at the right
   edge of the side clicked, as well as beside Inline's and Hunk's ruler and in File View's scrollbar. File View's
   minimap marks their lines across its width, and the caret's line in the selection's colour, as Monaco's does.

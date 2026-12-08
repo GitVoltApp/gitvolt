@@ -1467,11 +1467,15 @@ pub enum Request {
     },
     // --- end comment actions ---
     // --- review comments ---
-    /// The MR's diff as the forge has it, with each file's commentable lines: `ReviewDiff`.
+    /// The MR's files with each one's commentable lines: `ReviewDiff`. With the diff refs (the
+    /// drafts' `refs`) and their commits here, worked out here without the forge's diff.
     ForgeReviewDiff {
         repo: u32,
         #[ts(type = "number")]
         number: u64,
+        #[serde(default)]
+        #[ts(optional)]
+        refs: Option<crate::forge::DiffRefs>,
     },
     /// The user's pending review (its drafts, the diff refs): `ReviewDrafts`.
     ForgeReviewDrafts {
