@@ -163,8 +163,8 @@ fn remote_glyph(remote: &str, color: Hsla, owned: bool) -> AnyElement {
     let kind = crate::forge::card::chip_remote_kind(remote);
     if owned
         && kind.is_some()
-        && let Some(picture) =
-            crate::forge::card::chip_remote_owner(remote).and_then(|u| crate::avatars::image_for_url(&u))
+        && let Some(picture) = crate::forge::card::chip_remote_owner(remote)
+            .and_then(|u| crate::avatars::image_for_url(&u, crate::avatars::device_px(12.)))
     {
         return div()
             .flex_none()

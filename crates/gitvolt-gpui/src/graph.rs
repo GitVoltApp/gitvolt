@@ -116,6 +116,19 @@ fn paint_segment(window: &mut Window, seg: Seg, origin: Point<Pixels>, content_y
     }
 }
 
+/// A commit node's ring at `scale`, in device pixels: its diameter and its border's width, rounded as GPUI rounds them
+/// (half toward zero), so it keeps them when it snaps the quad again.
+fn node_ring(scale: f32) -> (f32, f32) {
+    let device = |v: f32| (v * scale - 0.5).ceil().max(1.);
+    (device(2. * (crate::metrics::node_r() + LINE_W / 2.)), device(LINE_W))
+}
+
+/// The side, in device pixels, of a commit node's picture this frame: what it's resampled to.
+pub(crate) fn avatar_px() -> u32 {
+    let (d, border) = node_ring(crate::avatars::scale());
+    (d - 2. * border).max(1.) as u32
+}
+
 fn paint_node(
     window: &mut Window,
     cx: &mut App,
@@ -160,27 +173,36 @@ fn paint_node(
             BorderStyle::Dashed,
         )),
         NodeKind::Commit => {
-            let r = crate::metrics::node_r() + LINE_W / 2.;
+            // On whole device pixels, and the picture inside at the size it was resampled to (`avatar_px`): drawn 1:1,
+            // it's sharp and centred in the ring.
+            let scale = window.scale_factor();
+            let (d, border) = node_ring(scale);
+            let corner = |v: Pixels| px((v.as_f32() * scale - d / 2.).round() / scale);
+            let ring = Bounds::new(point(corner(c.x), corner(c.y)), size(px(d / scale), px(d / scale)));
             window.paint_quad(quad(
-                circle(r),
-                px(r),
+                ring,
+                px(d / scale / 2.),
                 dim(theme::lane(row.avatar)),
-                px(LINE_W),
+                px(border / scale),
                 dim(color),
                 BorderStyle::default(),
             ));
             if let Some(picture) = picture.filter(|_| !packed) {
+                let inner = (d - 2. * border) / scale;
+                let disc = Bounds::new(
+                    ring.origin + point(px(border / scale), px(border / scale)),
+                    size(px(inner), px(inner)),
+                );
                 // A transparent picture shows on the backdrop, not on the lane's colour.
-                let inner = crate::metrics::node_r() - LINE_W / 2.;
                 window.paint_quad(quad(
-                    circle(inner),
-                    px(inner),
+                    disc,
+                    px(inner / 2.),
                     theme::avatar_backdrop(),
                     px(0.),
                     transparent_black(),
                     BorderStyle::default(),
                 ));
-                window.paint_image(circle(inner), circle(inner), Corners::all(px(inner)), picture, 0, false).ok();
+                window.paint_image(disc, disc, Corners::all(px(inner / 2.)), picture, 0, false).ok();
                 return;
             }
             let size_px = px((crate::metrics::row_h() * 0.32).round());
@@ -315,6 +337,39 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_commit_nodes_picture_is_drawn_one_to_one_on_whole_device_pixels_centred_in_its_ring(cx: &mut TestAppContext) {
+        use crate::visual::{OFFSETS, Rect, at_scales, painted};
+        crate::avatars::tests::put(
+            "ada@example.com",
+            image::RgbaImage::from_pixel(200, 200, image::Rgba([9, 99, 199, 255])),
+        );
+        let mut row = crate::table::preview_rows().swap_remove(0);
+        row.kind = NodeKind::Commit;
+        let ring_colour = theme::lane(row.color as usize);
+        let (mut cx, set) = painted(cx, move |y, window, cx| {
+            crate::avatars::frame_start(window);
+            let picture = crate::avatars::image_for_row("ada@example.com", "Ada", avatar_px());
+            assert!(picture.is_some(), "the picture's here");
+            paint_node(window, cx, &row, point(px(20.3 + y), px(11.6 + y)), false, picture);
+        });
+        at_scales(&mut cx, &[1.0, 1.25, 1.5], &OFFSETS, set, |f| {
+            let at = format!("at {}x, {} down", f.scale, f.offset);
+            let [image] = &f.images[..] else { panic!("one picture {at}: {}", f.images.len()) };
+            let b = Rect::of(image.bounds);
+            for v in [b.l, b.t, b.r, b.b] {
+                assert!((v - v.round()).abs() < 0.01, "on whole device pixels {at}: {b:?}");
+            }
+            let tile = image.tile.bounds.size;
+            assert_eq!((b.w().round() as i32, b.h().round() as i32), (tile.width.0, tile.height.0), "1:1 {at}");
+            let rings: Vec<Rect> =
+                f.quads.iter().filter(|q| q.border_color == ring_colour).map(|q| Rect::of(q.bounds)).collect();
+            let [ring] = rings[..] else { panic!("one ring {at}: {rings:?}") };
+            assert!((b.l - ring.l - (ring.r - b.r)).abs() < 0.01, "centred across {at}: {b:?} in {ring:?}");
+            assert!((b.t - ring.t - (ring.b - b.b)).abs() < 0.01, "centred down {at}: {b:?} in {ring:?}");
+        });
+    }
+
+    #[gpui::test]
     fn a_stash_nodes_square_holds_the_archive_icon_in_its_lane_colour(cx: &mut TestAppContext) {
         use crate::visual::{Rect, SCALES, at_scales, with_icons};
         with_icons(cx, |cx, icons| {
@@ -356,12 +411,21 @@ mod tests {
         });
     }
 
-    /// The graph's rows with a merge, two lanes, local, remote and tag chips, avatars and a stash.
+    /// The graph's rows with a merge, two lanes, local, remote and tag chips, avatars (a picture, initials) and a stash.
     #[cfg(target_os = "linux")]
     #[gpui::test]
     #[ignore = "pixels: just visual"]
     fn golden_the_graph_with_chips_and_a_stash(cx: &mut TestAppContext) {
         use crate::visual::pixels::{assert_golden, at_scale, region, shot, with_renderer};
+        // A forge's 460 px picture of rings, finer outwards: drawn from it unfiltered, a node's shimmered.
+        crate::avatars::tests::put(
+            "tobin@example.com",
+            image::RgbaImage::from_fn(460, 460, |x, y| {
+                let (dx, dy) = (x as f32 - 230., y as f32 - 230.);
+                let ring = ((dx * dx + dy * dy) / 2500.) as u32 % 2 == 0;
+                image::Rgba(if ring { [236, 180, 60, 255] } else { [40, 90, 160, 255] })
+            }),
+        );
         with_renderer(cx, |cx| {
             let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
             window

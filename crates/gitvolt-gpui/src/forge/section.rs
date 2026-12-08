@@ -95,7 +95,7 @@ pub(crate) fn remote_kinds(tab: &Tab, overrides: &serde_json::Value) -> HashMap<
 /// The project owner's picture once it's loaded, else the forge's mark, else a cloud (web: `RemoteIcon`).
 pub(crate) fn remote_icon(_remote: &str, kind: Option<ForgeKind>, owner: Option<&str>, size: f32) -> AnyElement {
     if let (Some(url), Some(_)) = (owner, kind)
-        && let Some(picture) = crate::avatars::image_for_url(url)
+        && let Some(picture) = crate::avatars::image_for_url(url, crate::avatars::device_px(size))
     {
         return div()
             .flex_none()

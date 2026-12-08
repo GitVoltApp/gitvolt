@@ -4,8 +4,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    App, AssetSource, Bounds, Hsla, MonochromeSprite, Pixels, Quad, SharedString, TestAppContext, VisualTestContext,
-    Window, canvas, div,
+    App, AssetSource, Bounds, Hsla, MonochromeSprite, Pixels, PolychromeSprite, Quad, SharedString, TestAppContext,
+    VisualTestContext, Window, canvas, div,
 };
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -107,6 +107,8 @@ pub(crate) struct Frame {
     pub(crate) quads: Vec<Quad>,
     /// Glyphs and icons: drawn only by a test app with the text system and assets (`with_icons`).
     pub(crate) sprites: Vec<MonochromeSprite>,
+    /// Pictures.
+    pub(crate) images: Vec<PolychromeSprite>,
 }
 
 impl Frame {
@@ -130,12 +132,12 @@ pub(crate) fn at_scales(
         for &offset in offsets {
             set(offset, cx);
             cx.run_until_parked();
-            let (quads, sprites) = cx.update(|window, _| {
+            let (quads, sprites, images) = cx.update(|window, _| {
                 assert_eq!(window.scale_factor(), scale);
                 let scene = window.rendered_scene();
-                (scene.quads.clone(), scene.monochrome_sprites.clone())
+                (scene.quads.clone(), scene.monochrome_sprites.clone(), scene.polychrome_sprites.clone())
             });
-            check(&Frame { scale, offset, quads, sprites });
+            check(&Frame { scale, offset, quads, sprites, images });
         }
     }
 }

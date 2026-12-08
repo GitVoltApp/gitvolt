@@ -522,7 +522,7 @@ pub(crate) fn person_label(name: &str, email: &str) -> String {
 }
 
 pub(crate) fn avatar(name: &SharedString, email: &str, size: f32) -> Div {
-    if let Some(picture) = crate::avatars::image_for(email, name) {
+    if let Some(picture) = crate::avatars::image_for(email, name, crate::avatars::device_px(size)) {
         return div()
             .flex_none()
             .size(px(size))

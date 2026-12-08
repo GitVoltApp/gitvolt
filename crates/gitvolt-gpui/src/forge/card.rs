@@ -100,7 +100,7 @@ pub(super) fn forge_avatar(user: &ForgeUser, size: f32) -> Div {
     let Some(url) = user.avatar_url.as_deref().map(str::trim).filter(|u| !u.is_empty()) else {
         return crate::details::avatar(&name, email, size);
     };
-    match crate::avatars::image_for_url(url) {
+    match crate::avatars::image_for_url(url, crate::avatars::device_px(size)) {
         Some(picture) => div()
             .flex_none()
             .size(px(size))

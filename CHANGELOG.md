@@ -25,6 +25,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **People's pictures are smooth** in the native app: the graph's, the panels', the cards' and the remotes' were
+  drawn from the forge's full-size picture, scaled down by the GPU without filtering, and looked jagged. Each is now
+  resampled once to the pixels it's drawn at, and the graph's sits on whole pixels, centred in its ring.
 - **Split's two panes each have a horizontal scrollbar** in the native app, as the web UI's: the right pane had none.
   Each sits along its own pane's bottom, sized by that side's widest line, and the panes scroll sideways together,
   by either bar, the wheel over either, the caret or find; a narrower side stops at its own end.

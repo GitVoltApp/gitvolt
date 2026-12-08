@@ -692,6 +692,7 @@ impl Render for GitVolt {
             window.focus(&handle, cx);
         }
         crate::zoom::frame_start();
+        crate::avatars::frame_start(window);
         crate::media::install::frame_start();
         crate::ui::begin_frame(window, cx);
         self.preset_menu_when_drawn(window, cx);
