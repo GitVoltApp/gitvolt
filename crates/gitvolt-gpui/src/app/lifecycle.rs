@@ -864,28 +864,6 @@ mod tests {
             .unwrap();
     }
 
-    /// An open file with typing in it that's not saved.
-    fn unsaved_file(cx: &mut App) -> crate::diff::view::DiffState {
-        let file = crate::details::FileChange {
-            path: "notes.txt".into(),
-            old_path: None,
-            status: 'M',
-            additions: None,
-            deletions: None,
-            old: serde_json::Value::Null,
-            new: serde_json::json!({ "kind": "worktree", "worktree": "/w" }),
-            conflict: None,
-            submodule: None,
-            origin: crate::details::Origin::Wip { worktree: "/w".into(), staged: false },
-        };
-        let mut d = crate::diff::view::DiffState::new(file);
-        let mut e = crate::diff::edit::EditState::new("a\n", None, "h".into(), "/w".into(), cx);
-        e.buffer.replace(None, "b", crate::ui::input::EditKind::Other);
-        d.edit = Some(e);
-        assert!(d.editing_dirty());
-        d
-    }
-
     /// Closing a tab in the background whose open file isn't saved shows it and asks, as the active one does; Cancel
     /// closes nothing, and Close others closes every one once it's discarded, back on the tab it was kept for.
     #[gpui::test]
@@ -896,7 +874,7 @@ mod tests {
                 for n in [2, 3] {
                     v.tabs.push(Tab::new(n, format!("tab {n}").into(), cx));
                 }
-                v.tabs[1].diff = Some(unsaved_file(cx));
+                v.tabs[1].diff = Some(crate::app::tests::unsaved_file(cx));
                 v.close_tab(1, cx);
             })
             .unwrap();

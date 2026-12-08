@@ -664,6 +664,8 @@ Known, in the area that's there:
 - **Space:** a button (`controls::tabbable`) acts as Space comes up, as a browser's, and not if the keyboard went on
   meanwhile; a switch, a theme card or a settings radio still acts as it goes down, where a browser's checkbox waits
   for the key's release too.
+- **Quit on macOS:** ⌘Q runs the app's Quit action, including its unsaved-changes check; settings and profile saves are
+  awaited before it exits. The browser UI cannot quit its host application, so it has no equivalent.
 - **The UI font** is `system-ui` as Chromium has it: GTK's `gtk-font-name` (GNOME's `font-name`, or `settings.ini`),
   fontconfig's `system-ui` only without one. Chromium draws it with the desktop's subpixel (LCD) antialiasing and slight
   hinting; GPUI's Linux renderer draws grayscale and unhinted, which reads heavier, and has no setting for either.
