@@ -155,6 +155,10 @@ button.mr-button.mr-merge-go.cancel { color: var(--text-normal); }
 .mr-commits li { display: flex; gap: 8px; align-items: baseline; color: var(--text-normal); }
 .mr-sha, .mr-code { font-family: var(--font-mono); font-size: 11px; padding: 0 5px; border-radius: 3px; }
 .mr-sha { color: var(--link); background: color-mix(in srgb, var(--link) 8%, transparent); flex: none; }
+/* A system note's references: markdown.css's link look, which may not have loaded yet (it comes with the first comment rendered). */
+.mr-ev-line .md-link { color: var(--link); cursor: pointer; }
+.mr-ev-line .md-link:hover { text-decoration: underline; }
+.mr-ev-line .md-link:focus-visible { outline: 1px solid var(--focus-outline); outline-offset: 1px; border-radius: 2px; }
 .mr-code { color: var(--text-normal); background: var(--control-bg); }
 .mr-ev del { color: var(--red); text-decoration: line-through; opacity: 0.85; }
 .mr-ev ins { color: var(--green); text-decoration: none; }

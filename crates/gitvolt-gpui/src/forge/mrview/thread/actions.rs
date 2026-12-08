@@ -4,6 +4,7 @@ use super::{GITHUB_REACTIONS, PickerAt, STATE_SEARCH, append_note, note_line, qu
 use crate::app::{GitVolt, core_repo};
 use crate::forge::mrview::FieldKey;
 use crate::forge::text::mr_ref;
+use crate::md::links::LinkTarget;
 use crate::ui::arm::{self, ArmRequest, Origin};
 use gitvolt_core::api::Request;
 use gitvolt_core::forge::ForgeKind;
@@ -22,6 +23,17 @@ pub(crate) struct ReactWrite {
 }
 
 impl GitVolt {
+    /// A system note's reference, clicked (`openLinkTarget`): an MR/PR's view (`#n` on GitHub and Forgejo when it's a PR),
+    /// a loaded commit in the graph, else the forge's page in the browser.
+    pub(crate) fn mr_open_ref(&mut self, target: LinkTarget, cx: &mut Context<Self>) {
+        match target {
+            LinkTarget::Mr { number, web_url } => self.forge_open_or_browse(number, web_url, cx),
+            LinkTarget::Commit { sha, web_url: None } => self.go_to_sha_place(&sha, cx),
+            LinkTarget::Commit { web_url: Some(url), .. } | LinkTarget::External { url } => self.forge_open_url(url),
+            LinkTarget::File { .. } | LinkTarget::Anchor { .. } | LinkTarget::Inert => {}
+        }
+    }
+
     /// A file of the shown compare, at a note's line; or as soon as its files are read.
     pub(crate) fn open_compare_file_at(
         &mut self,

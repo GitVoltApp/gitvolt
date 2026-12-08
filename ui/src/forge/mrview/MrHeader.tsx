@@ -56,7 +56,7 @@ export function MrHeader({ tabId, kind, mr, detail, actions, review, editLabels,
         none={none}
         recheck={open ? recheck : undefined}
         jump={jump}
-        compare={(detail?.mr.headSha ?? mr.headSha) ? { busy: comparing, run: () => { setComparing(true); void compareMr(tabId, kind, mr, detail).finally(() => setComparing(false)); } } : undefined}
+        compare={(detail?.mr.headSha ?? mr.headSha) ? { busy: comparing, kind, run: () => { setComparing(true); void compareMr(tabId, kind, mr, detail).finally(() => setComparing(false)); } } : undefined}
       />
       {!editing && <div className="mr-facts">
         <div className="mr-fact" data-fact="pipeline">

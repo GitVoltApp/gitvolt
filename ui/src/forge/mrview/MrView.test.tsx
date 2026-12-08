@@ -256,6 +256,31 @@ describe('the MR/PR view', () => {
     expect(order).toEqual(['thread', 'commits', 'mention', 'merged']);
   });
 
+  it("links a system note's references as a comment's: an issue to the browser, an MR to its view, by click or Enter", () => {
+    const sys = (id: string, body: string, at: number): ForgeDiscussion => ({ id, resolvable: false, resolved: false, notes: [{ id, author: grace, body, createdAt: at, system: true, position: null }] });
+    patchForge('t', { project: projectOf(), discussions: { 12: [
+      sys('s1', 'mentioned in issue #1234', 1_791_100_100),
+      sys('s2', 'mentioned in merge request [!56](/group/project/-/merge_requests/56)', 1_791_100_200),
+      sys('s3', 'mentioned in issue platform/tools#12', 1_791_100_300),
+      sys('s4', 'added 1 commit <ul><li>9a4c1e07 - Fix the callback</li></ul>', 1_791_100_400),
+    ] } });
+    show();
+    const events = [...document.querySelectorAll<HTMLElement>('.mr-system')];
+    expect(events[0]).toHaveTextContent('mentioned in issue #1234');
+    const issue = within(events[0]!).getByRole('link', { name: '#1234' });
+    expect(issue).toHaveAttribute('tabindex', '0');
+    fireEvent.click(issue);
+    expect(api.openUrl).toHaveBeenLastCalledWith('https://gitlab.example.com/group/project/-/issues/1234');
+    fireEvent.keyDown(within(events[1]!).getByRole('link', { name: '!56' }), { key: 'Enter' });
+    expect(poll.openMrView).toHaveBeenCalledWith('t', 56);
+    fireEvent.click(within(events[2]!).getByRole('link', { name: 'platform/tools#12' }));
+    expect(api.openUrl).toHaveBeenLastCalledWith('https://gitlab.example.com/platform/tools/-/issues/12');
+    // Not loaded in the graph: the forge's commit page.
+    fireEvent.click(within(events[3]!).getByRole('link', { name: '9a4c1e07' }));
+    expect(api.openUrl).toHaveBeenLastCalledWith('https://gitlab.example.com/group/project/-/commit/9a4c1e07');
+    expect(events[3]).toHaveTextContent('9a4c1e07Fix the callback');
+  });
+
   it('keeps the tab bar while loading', () => {
     patchForge('t', { discussions: {} });
     show();

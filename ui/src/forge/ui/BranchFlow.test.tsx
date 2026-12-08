@@ -43,25 +43,42 @@ describe('BranchFlow', () => {
     expect(within(bar).queryAllByRole('button')).toEqual([]);
   });
 
-  it("Compare sits at the bar's right end, past a divider, and its click doesn't toggle the list", () => {
+  it("Compare and review is the bar's right part, past a divider, its own Tab stop after the toggle; its click doesn't toggle the list", () => {
     const run = vi.fn();
-    const { rerender } = render(<BranchFlow from={{ branch: 'dev', sub: 'o' }} into={{ branch: 'main', sub: 'o' }} stats={ready([{ sha: 'a1f3c9e00', summary: 'One' }])} compare={{ run, busy: false }} />);
+    const { rerender } = render(<BranchFlow from={{ branch: 'dev', sub: 'o' }} into={{ branch: 'main', sub: 'o' }} stats={ready([{ sha: 'a1f3c9e00', summary: 'One' }])} compare={{ run, busy: false, kind: 'gitlab' }} />);
     const card = screen.getByRole('region', { name: 'Branches' });
-    const compare = within(card).getByRole('button', { name: 'Compare' });
-    expect(compare.previousElementSibling).toHaveClass('flow-divider');
+    const compare = within(card).getByRole('button', { name: 'Compare and review' });
+    expect(compare).toHaveTextContent('Compare and review');
+    expect(compare.closest('.flow-bar')).toHaveClass('split');
+    expect(compare.closest('.flow-compare-cell')!.previousElementSibling).toHaveClass('flow-divider');
     expect(compare.closest('.flow-toggle')).toBeNull();
+    const toggle = within(card).getByRole('button', { name: /Show commits/ });
+    expect(toggle.compareDocumentPosition(compare) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.mouseEnter(compare);
-    expect(screen.getByRole('tooltip')).toHaveTextContent("Compare the MR's changes in the diff view");
+    expect(screen.getByRole('tooltip')).toHaveTextContent("Open the merge request's changes in the diff view, where you can add inline comments on any line and send them together as a review");
+    fireEvent.mouseLeave(compare);
     fireEvent.click(compare);
     expect(run).toHaveBeenCalledTimes(1);
-    expect(within(card).getByRole('button', { name: /Show commits/ })).toHaveAttribute('aria-expanded', 'false');
-    // Fetching the head: a spinner in the icon, and no second click.
-    rerender(<BranchFlow from={{ branch: 'dev', sub: 'o' }} into={{ branch: 'main', sub: 'o' }} stats={{ status: 'none' }} none="Its commits aren't fetched into this repository" compare={{ run, busy: true }} />);
-    const busy = within(card).getByRole('button', { name: 'Compare' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // Fetching the head: the spinner for the icon, the label kept, and no second click; with no commits to
+    // list, the plain counts take the left part.
+    rerender(<BranchFlow from={{ branch: 'dev', sub: 'o' }} into={{ branch: 'main', sub: 'o' }} stats={{ status: 'none' }} none="Its commits aren't fetched into this repository" compare={{ run, busy: true, kind: 'github' }} />);
+    const busy = within(card).getByRole('button', { name: 'Compare and review' });
     expect(busy).toHaveAttribute('aria-busy', 'true');
     expect(busy.querySelector('.spin')).toBeTruthy();
+    expect(busy).toHaveTextContent('Compare and review');
+    expect(busy.closest('.flow-compare-cell')!.parentElement!.firstElementChild).toHaveClass('flow-meta');
     fireEvent.click(busy);
     expect(run).toHaveBeenCalledTimes(1);
+    fireEvent.mouseEnter(busy);
+    expect(screen.getByRole('tooltip')).toHaveTextContent("Open the pull request's changes");
+  });
+
+  it('without Compare (Create), the counts take the whole bar', () => {
+    render(flow(ready([{ sha: 'a1f3c9e00', summary: 'One' }])));
+    const bar = screen.getByRole('button', { name: /Show commits/ }).closest('.flow-bar')!;
+    expect(bar).not.toHaveClass('split');
+    expect(bar.querySelector('.flow-compare-cell')).toBeNull();
   });
 
   it('says Counting… while it loads, a fallback count or the note when the repository lacks the commits', () => {

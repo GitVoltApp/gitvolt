@@ -981,6 +981,26 @@ fn references(list: Vec<Node>, flavor: Flavor) -> Vec<Node> {
     })
 }
 
+/// A run of plain text, or a reference in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Run {
+    Text(String),
+    Ref(RefNode),
+}
+
+/// Plain text's references, between its runs of text: `references` over the one text node (a forge's system note, which
+/// isn't Markdown to render).
+pub(crate) fn references_in(text: &str, flavor: Flavor) -> Vec<Run> {
+    references(vec![Node::text(text)], flavor)
+        .into_iter()
+        .filter_map(|n| match n.kind {
+            Kind::Reference(r) => Some(Run::Ref(r)),
+            Kind::Text(t) => Some(Run::Text(t)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// `github-slugger`: the slugs of a document, unique.
 #[derive(Default)]
 pub(crate) struct Slugger {

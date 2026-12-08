@@ -5,7 +5,7 @@ use super::{Mode, MrUi, RangeState};
 use crate::app::{GitVolt, Tab, core_repo, icon};
 use crate::forge::card::{forge_avatar, state_chip};
 use crate::forge::section::pipeline_icon;
-use crate::forge::text::{owner_of, pipeline_word, review_text};
+use crate::forge::text::{mr_long_noun, owner_of, pipeline_word, review_text};
 use crate::theme;
 use crate::ui::tooltip::tip;
 use gitvolt_core::api::Request;
@@ -258,6 +258,23 @@ pub(crate) fn commits_between<'a>(
     )
 }
 
+/// The branch card's button that opens the MR's changes in review mode, and what its tooltip says (web: `compareTip`).
+pub(crate) const COMPARE: &str = "Compare and review";
+
+pub(crate) fn compare_tip(kind: ForgeKind) -> String {
+    format!(
+        "Open the {}'s changes in the diff view, where you can add inline comments on any line and send them together as a review",
+        mr_long_noun(kind)
+    )
+}
+
+/// Below a 400px bar, its 45% can't hold the label whole (icon, gap, label, padding and border: 158px in a 12px-padded
+/// cell, so 379px, and a margin for wider fonts): the button's the icon alone and the counts get the room back (web:
+/// `forgeUi.css`'s container query).
+pub(crate) fn compare_labelled(bar: f32) -> bool {
+    bar >= 400.
+}
+
 /// `BranchFlow`, without Create's parts (`create.rs` draws its own ends).
 fn flow_ends(from: (String, String), into: (String, String)) -> Div {
     let end = |caption: &'static str, name: String, sub: String| {
@@ -300,6 +317,7 @@ fn flow_ends(from: (String, String), into: (String, String)) -> Div {
         .child(end("Into", into.0, into.1))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn branch_card(
     this: &mut GitVolt,
     tab: u32,
@@ -307,6 +325,7 @@ fn branch_card(
     mr: &ForgeMr,
     detail: Option<&ForgeMrDetail>,
     ui: &MrUi,
+    width: f32,
     cx: &mut Context<GitVolt>,
 ) -> Stateful<Div> {
     let open = matches!(mr.state, MrState::Open | MrState::Draft);
@@ -319,12 +338,13 @@ fn branch_card(
     };
     let in_graph = this.tabs.iter().find(|t| t.id == tab).and_then(|t| t.graph.clone());
     let counts = |d: Div| match &ui.stats {
-        RangeState::Loading => d.child(div().text_color(theme::text_disabled()).child("Counting…")),
-        RangeState::None => d.child(div().text_color(theme::text_disabled()).child(none.clone())),
+        RangeState::Loading => d.child(div().min_w_0().text_color(theme::text_disabled()).child("Counting…")),
+        RangeState::None => d.child(div().min_w_0().text_color(theme::text_disabled()).child(none.clone())),
         RangeState::Ready { commits, files, added, deleted } => {
             let bold = |n: String, word: &str| {
                 div()
                     .flex()
+                    .flex_none()
                     .gap(px(3.))
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text_normal()).child(n))
                     .child(word.to_string())
@@ -333,17 +353,18 @@ fn branch_card(
                 d.child(bold(c.len().to_string(), if c.len() == 1 { "commit" } else { "commits" }))
             })
             .child(bold(files.to_string(), if *files == 1 { "file" } else { "files" }))
-            .child(div().text_color(theme::green()).child(format!("+{added}")))
-            .child(div().text_color(theme::red()).child(format!("−{deleted}")))
+            .child(div().flex_none().text_color(theme::green()).child(format!("+{added}")))
+            .child(div().flex_none().text_color(theme::red()).child(format!("−{deleted}")))
         }
     };
     let has_commits = matches!(&ui.stats, RangeState::Ready { commits: Some(c), .. } if !c.is_empty());
+    let has_head = detail.and_then(|d| d.mr.head_sha.as_ref()).or(mr.head_sha.as_ref()).is_some();
     let meta = div()
         .flex()
         .flex_1()
         .min_w_0()
         .items_center()
-        .gap(px(12.))
+        .gap(px(if has_head { 10. } else { 12. }))
         .min_h(px(31.))
         .px(px(12.))
         .py(px(6.))
@@ -353,13 +374,19 @@ fn branch_card(
     let meta_el: AnyElement = if has_commits {
         let toggle = counts(meta)
             .child(
+                // Squeezed, its words give way first; the chevron stays.
                 div()
                     .flex()
+                    .min_w_0()
                     .ml_auto()
                     .items_center()
                     .gap(px(4.))
                     .text_color(theme::text_secondary())
-                    .child(if ui.commits_open { "Hide commits" } else { "Show commits" })
+                    .child(div().min_w_0().truncate().child(if ui.commits_open {
+                        "Hide commits"
+                    } else {
+                        "Show commits"
+                    }))
                     .child(icon(
                         if ui.commits_open { "chevron-up" } else { "chevron-down" },
                         12.,
@@ -400,41 +427,43 @@ fn branch_card(
     } else {
         counts(meta).into_any_element()
     };
-    let has_head = detail.and_then(|d| d.mr.head_sha.as_ref()).or(mr.head_sha.as_ref()).is_some();
     let comparing = ui.comparing;
+    let labelled = compare_labelled(width - 2.);
     let (m2, d2) = (mr.clone(), detail.cloned());
+    // The bar's right 45%, past a divider; the label kept while it fetches, so it keeps its width.
     let compare = has_head.then(|| {
         let glyph: AnyElement = if comparing {
-            crate::commit_box::spinner("mr-compare-spin", 14., theme::text_secondary()).into_any_element()
+            crate::commit_box::spinner("mr-compare-spin", 14., theme::text_normal()).into_any_element()
         } else {
-            icon("git-compare-arrows", 14., theme::text_secondary()).into_any_element()
+            icon("git-compare-arrows", 14., theme::text_normal()).into_any_element()
         };
-        tip(
-            "Compare the MR's changes in the diff view",
-            crate::ui::anchor(
-                "mr-compare",
-                div()
-                    .id("mr-compare")
-                    .flex()
-                    .flex_none()
-                    .w(px(34.))
-                    .items_center()
-                    .justify_center()
-                    .border_l_1()
-                    .border_color(theme::section_border())
-                    .cursor_pointer()
-                    .hover(|d| d.bg(theme::control_hover_bg()))
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        if v.mr_ui(tab, number).is_some_and(|u| u.comparing) {
-                            return;
-                        }
-                        v.mr_comparing(tab, number, true);
-                        v.mr_compare(tab, kind, m2.clone(), d2.clone(), cx);
-                        cx.notify();
-                    }))
-                    .child(glyph),
-            ),
-        )
+        let button = mr_button_unhovered("mr-compare", true)
+            .justify_center()
+            .h(px(24.))
+            .py(px(0.))
+            .when(labelled, |d| d.flex_1().min_w_0())
+            .when(!labelled, |d| d.px(px(8.)))
+            .hover(|d| d.bg(theme::control_hover_bg()))
+            .on_click(cx.listener(move |v, _, _, cx| {
+                if v.mr_ui(tab, number).is_some_and(|u| u.comparing) {
+                    return;
+                }
+                v.mr_comparing(tab, number, true);
+                v.mr_compare(tab, kind, m2.clone(), d2.clone(), cx);
+                cx.notify();
+            }))
+            .child(glyph)
+            .when(labelled, |d| d.child(div().min_w_0().truncate().child(COMPARE)));
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .when(labelled, |d| d.w(relative(0.45)))
+            .px(px(6.))
+            .py(px(3.))
+            .border_l_1()
+            .border_color(theme::section_border())
+            .child(tip(compare_tip(kind), crate::ui::anchor("mr-compare", button)))
     });
     let commit_list = (ui.commits_open).then(|| {
         let commits = if let RangeState::Ready { commits: Some(c), .. } = &ui.stats { c.clone() } else { Vec::new() };
@@ -551,7 +580,8 @@ pub(crate) fn mr_header(
         return div().into_any_element();
     };
     let mode = ui.mode;
-    let flow = branch_card(this, tab, kind, mr, detail, &ui, cx);
+    let width = this.mr_body_width(window);
+    let flow = branch_card(this, tab, kind, mr, detail, &ui, width, cx);
     if let Some(t) = this.tabs.iter_mut().find(|t| t.id == tab) {
         t.mr_views.insert(number, ui);
     }
@@ -631,7 +661,6 @@ pub(crate) fn mr_header(
             .child(fact_v(conflict_color).child(div().min_w_0().child(conflict_text)));
         let mut cards = vec![pipeline.into_any_element(), reviews.into_any_element(), conflicts.into_any_element()];
         cards.extend(super::people::people_cards(this, tab, kind, mr, detail, cx));
-        let width = this.mr_body_width(window);
         out = out.child(card_grid(width, cards));
     }
     out.into_any_element()
@@ -685,5 +714,87 @@ mod tests {
         let rows: &[(&str, &[&str])] =
             &[("n", &["b"]), ("t", &["g"]), ("g", &["f", "b"]), ("b", &["o"]), ("f", &["o"]), ("o", &["z"])];
         assert_eq!(between(rows, "t", "b").unwrap(), ["f", "g", "t"]);
+    }
+}
+
+#[cfg(test)]
+mod compare_tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn its_tooltip_says_review_in_the_forges_words_and_the_label_goes_below_a_400px_bar() {
+        assert_eq!(
+            compare_tip(ForgeKind::GitLab),
+            "Open the merge request's changes in the diff view, where you can add inline comments on any line and send them together as a review"
+        );
+        assert!(compare_tip(ForgeKind::GitHub).starts_with("Open the pull request's changes"));
+        assert!(compare_labelled(533.), "the flyout's default");
+        assert!(compare_labelled(400.));
+        assert!(!compare_labelled(399.), "the narrowest flyout: the icon alone");
+    }
+
+    /// Compare and review takes the bar's right part, after the counts (here "not fetched", Check again's button) in
+    /// Tab's ring; Enter on it starts it, and its spinner keeps its place and width (web: `BranchFlow.test.tsx`). No
+    /// remote: nothing's counted off the test's thread.
+    #[gpui::test]
+    fn compare_and_review_is_the_bars_right_part_and_tabs_stop_after_the_counts(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let detail: ForgeMrDetail = serde_json::from_value(serde_json::json!({
+            "mr": {
+                "number": 7, "title": "T", "state": "open", "sourceBranch": "x", "targetBranch": "main", "sourceProject": "g/p", "targetProject": "g/p",
+                "author": {"id": 1, "username": "ada", "name": "Ada"},
+                "webUrl": "", "updatedAt": 0, "createdAt": 0, "labels": [], "labelColors": {}, "headSha": "abc",
+                "review": {"decision": "none", "approvals": 0, "approvalsRequired": null, "reviews": []}, "pipeline": null, "conflicts": null,
+            },
+            "description": "", "reviewers": [], "assignees": [],
+            "mergeStatus": {"kind": "mergeable"}, "squash": null, "deleteSourceBranch": null,
+        }))
+        .unwrap();
+        window
+            .update(&mut vcx, |v, _, cx| {
+                let t = &mut v.tabs[0];
+                t.forge.kind = Some(ForgeKind::GitLab);
+                std::rc::Rc::make_mut(&mut t.forge.details).insert(7, detail);
+                t.forge.open_mr = Some(7);
+                t.mr_views.insert(7, Default::default());
+                cx.notify();
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        let at = |vcx: &mut VisualTestContext, key: &str| {
+            vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor(key)).unwrap_or_else(|| panic!("{key} drawn"))
+        };
+        let (counts, compare) = (at(&mut vcx, "mr-flow-recheck"), at(&mut vcx, "mr-compare"));
+        let half = counts.left() + (compare.right() - counts.left()) / 2.;
+        assert!(counts.right() <= compare.left() && compare.left() > half, "{counts:?} then {compare:?}");
+        assert!(compare.size.width > px(150.), "the label shows: {compare:?}");
+        let key = |vcx: &mut VisualTestContext, k: &'static str| {
+            let k = Keystroke::parse(k).unwrap();
+            window
+                .update(vcx, |v, window, cx| {
+                    v.flyout_key(&k, window, cx);
+                    v.flyout_kb.clone()
+                })
+                .unwrap()
+        };
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            let Some(k) = key(&mut vcx, "tab") else { break };
+            if seen.contains(&k) {
+                break;
+            }
+            seen.push(k);
+        }
+        let pos = |k: &str| seen.iter().position(|s| s == k).unwrap_or_else(|| panic!("{k} in {seen:?}"));
+        assert_eq!(pos("mr-compare"), pos("mr-flow-recheck") + 1, "{seen:?}");
+        window.update(&mut vcx, |v, _, _| v.flyout_kb = Some("mr-compare".into())).unwrap();
+        key(&mut vcx, "enter");
+        for _ in 0..4 {
+            vcx.executor().advance_clock(std::time::Duration::from_millis(20));
+            vcx.run_until_parked();
+        }
+        assert!(window.update(&mut vcx, |v, _, _| v.tabs[0].mr_views[&7].comparing).unwrap(), "Enter starts it");
+        assert_eq!(at(&mut vcx, "mr-compare"), compare, "busy, it keeps its place and width");
     }
 }

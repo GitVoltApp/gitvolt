@@ -3,6 +3,8 @@
 //! HTML. Unknown tags are dropped (their text stays); a link is kept only when it resolves to http(s). Every scan is bounded by the
 //! body's cap and the token limits, so no input costs more than linear time.
 
+use crate::md::ast::{Flavor, RefKind, RefNode, Run, references_in};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NoteCommit {
     pub(crate) sha: String,
@@ -460,9 +462,46 @@ pub(crate) fn parse_system_note(raw: &str, base: &str) -> SystemNote {
     SystemNote { kind: classify(&lead), parts }
 }
 
+/// A note's text with its references (`#12`, `!3`, `group/project#4`, `group/project!5`, a commit) found as a comment's
+/// are, by the same pass (`noteRuns`); `@user` stays text.
+pub(crate) fn note_runs(text: &str, flavor: Flavor) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::new();
+    for r in references_in(text, flavor) {
+        let plain = match r {
+            Run::Ref(r) if r.kind == RefKind::Mention => r.value,
+            Run::Ref(r) => {
+                out.push(Run::Ref(r));
+                continue;
+            }
+            Run::Text(t) => t,
+        };
+        match out.last_mut() {
+            Some(Run::Text(t)) => t.push_str(&plain),
+            _ if !plain.is_empty() => out.push(Run::Text(plain)),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A commit list's id as a reference, when it's one commit's (not a `sha…sha` range).
+pub(crate) fn commit_ref(sha: &str) -> Option<RefNode> {
+    ((7..=40).contains(&sha.len()) && sha.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))).then(
+        || RefNode {
+            kind: RefKind::Commit,
+            project: None,
+            number: None,
+            sha: Some(sha.to_string()),
+            user: None,
+            value: sha.to_string(),
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::md::links::{ForgeKind, LinkEnv, LinkTarget, Project, target_of_reference};
     use std::prelude::v1::test;
 
     const BASE: &str = "https://gitlab.example.com/g/p/-/merge_requests/1";
@@ -548,5 +587,112 @@ mod tests {
         assert_eq!(classify("marked this merge request as ready"), SystemKind::Draft);
         assert_eq!(classify("added ~bug label"), SystemKind::Label);
         assert_eq!(classify("assigned to @ada"), SystemKind::Other);
+    }
+
+    /// The runs, each reference as its text and where a click goes (`systemNote.test.ts`).
+    fn links(text: &str, kind: ForgeKind, path: &str, web: &str) -> Vec<Result<(String, LinkTarget), String>> {
+        let env = LinkEnv {
+            users: None,
+            kind: Some(kind),
+            project: Some(Project {
+                path: path.into(),
+                web_url: web.into(),
+                host: "example".into(),
+                default_branch: Some("main".into()),
+                id: None,
+            }),
+            full_sha: Some(std::rc::Rc::new(|p: &str| Some(LOADED).filter(|s| s.starts_with(p)).map(str::to_string))),
+        };
+        let flavor = if kind == ForgeKind::Gitlab { Flavor::Gitlab } else { Flavor::Github };
+        note_runs(text, flavor)
+            .into_iter()
+            .map(|r| match r {
+                Run::Text(t) => Err(t),
+                Run::Ref(r) => Ok((r.value.clone(), target_of_reference(&env, &r))),
+            })
+            .collect()
+    }
+
+    const LOADED: &str = "4f2a9c1e07b3d5a8c6e9f0b1d2c3e4f5a6b7c8d9";
+
+    fn gitlab(text: &str) -> Vec<Result<(String, LinkTarget), String>> {
+        links(text, ForgeKind::Gitlab, "Acme/shop", "https://gitlab.example.com/Acme/shop")
+    }
+
+    fn to(r: &str, t: LinkTarget) -> Result<(String, LinkTarget), String> {
+        Ok((r.into(), t))
+    }
+
+    fn ext(url: &str) -> LinkTarget {
+        LinkTarget::External { url: url.into() }
+    }
+
+    #[test]
+    fn an_issue_opens_its_page_and_an_mr_here_its_view_one_elsewhere_the_browser() {
+        let text = |t: &str| Err(t.to_string());
+        assert_eq!(
+            gitlab("mentioned in issue #1234"),
+            [text("mentioned in issue "), to("#1234", ext("https://gitlab.example.com/Acme/shop/-/issues/1234"))]
+        );
+        let mr56 =
+            LinkTarget::Mr { number: 56, web_url: "https://gitlab.example.com/Acme/shop/-/merge_requests/56".into() };
+        assert_eq!(gitlab("mentioned in merge request !56"), [text("mentioned in merge request "), to("!56", mr56)]);
+        assert_eq!(
+            gitlab("mentioned in issue platform/tools#12")[1],
+            to("platform/tools#12", ext("https://gitlab.example.com/platform/tools/-/issues/12"))
+        );
+        assert_eq!(
+            gitlab("mentioned in merge request platform/tools!3")[1],
+            to("platform/tools!3", ext("https://gitlab.example.com/platform/tools/-/merge_requests/3"))
+        );
+        let mr7 =
+            LinkTarget::Mr { number: 7, web_url: "https://gitlab.example.com/Acme/shop/-/merge_requests/7".into() };
+        assert_eq!(gitlab("mentioned in merge request Acme/shop!7")[1], to("Acme/shop!7", mr7));
+    }
+
+    #[test]
+    fn a_commit_selects_it_when_loaded_else_opens_the_forges_page() {
+        assert_eq!(
+            gitlab("mentioned in commit 4f2a9c1e")[1],
+            to("4f2a9c1e", LinkTarget::Commit { sha: LOADED.into(), web_url: None })
+        );
+        assert_eq!(
+            gitlab("mentioned in commit 9b8a7c6d")[1],
+            to(
+                "9b8a7c6d",
+                LinkTarget::Commit {
+                    sha: "9b8a7c6d".into(),
+                    web_url: Some("https://gitlab.example.com/Acme/shop/-/commit/9b8a7c6d".into())
+                }
+            )
+        );
+        assert_eq!(commit_ref("9a4c1e07").map(|r| (r.kind, r.value)), Some((RefKind::Commit, "9a4c1e07".into())));
+        assert_eq!(commit_ref("7e2b41c9…d03f58aa"), None);
+    }
+
+    #[test]
+    fn githubs_hash_n_is_the_prs_view_when_theres_one_else_its_issues_page() {
+        let gh = |t: &str| links(t, ForgeKind::Github, "octo-org/widget", "https://github.com/octo-org/widget");
+        let pr = LinkTarget::Mr { number: 12, web_url: "https://github.com/octo-org/widget/issues/12".into() };
+        assert_eq!(gh("mentioned this in #12")[1], to("#12", pr));
+        assert_eq!(
+            gh("mentioned this in octo-org/tools#4")[1],
+            to("octo-org/tools#4", ext("https://github.com/octo-org/tools/issues/4"))
+        );
+        assert_eq!(gh("see !5"), [Err("see !5".to_string())], "only GitLab has !n");
+    }
+
+    #[test]
+    fn the_text_around_stays_and_a_mention_is_text() {
+        assert_eq!(gitlab("changed the description"), [Err("changed the description".to_string())]);
+        assert_eq!(
+            gitlab("assigned to @ada and closed #3 via a#4."),
+            [
+                Err("assigned to @ada and closed ".to_string()),
+                to("#3", ext("https://gitlab.example.com/Acme/shop/-/issues/3")),
+                Err(" via a#4.".to_string()),
+            ]
+        );
+        assert!(gitlab("").is_empty());
     }
 }

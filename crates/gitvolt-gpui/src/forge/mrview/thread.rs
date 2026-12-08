@@ -359,4 +359,91 @@ mod tests {
         assert!(deletable_note(ForgeKind::Forgejo, &d("issue-1")));
         assert!(!deletable_note(ForgeKind::Forgejo, &d("thread-1")));
     }
+
+    /// A system note's `!56`, `#1234` and a loaded commit's id are links Tab's ring stops on: the commit's selects it in
+    /// the graph, the MR's opens !56's view (the issue's would open the browser: not pressed here).
+    #[gpui::test]
+    fn a_system_notes_references_are_links_the_keyboard_reaches(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 3);
+        let sha = format!("{:040}", 2);
+        let detail: gitvolt_core::forge::types::ForgeMrDetail = serde_json::from_value(serde_json::json!({
+            "mr": {
+                "number": 7, "title": "T", "state": "open", "sourceBranch": "x", "targetBranch": "main", "sourceProject": "g/p", "targetProject": "g/p",
+                "author": {"id": 1, "username": "ada", "name": "Ada"},
+                "webUrl": "https://gitlab.example.com/g/p/-/merge_requests/7", "updatedAt": 0, "createdAt": 0, "labels": [], "labelColors": {},
+                "headSha": null, "review": {"decision": "none", "approvals": 0, "approvalsRequired": null, "reviews": []}, "pipeline": null, "conflicts": null,
+            },
+            "description": "", "reviewers": [], "assignees": [],
+            "mergeStatus": {"kind": "mergeable"}, "squash": null, "deleteSourceBranch": null,
+        }))
+        .unwrap();
+        let project: gitvolt_core::forge::types::ForgeProject = serde_json::from_value(serde_json::json!({
+            "kind": "gitlab", "id": 42, "host": "gitlab.example.com", "path": "g/p", "name": "p", "owner": "g",
+            "webUrl": "https://gitlab.example.com/g/p", "defaultBranch": "main", "cloneHttps": "", "cloneSsh": "", "forkOf": null,
+            "updatedAt": null, "archived": false,
+        }))
+        .unwrap();
+        let sys = |id: &str, body: &str| -> ForgeDiscussion {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "resolvable": false, "resolved": false,
+                "notes": [{ "id": id, "author": { "id": 2, "username": "bo", "name": "Bo" }, "body": body, "createdAt": 0,
+                            "system": true, "position": null }],
+            }))
+            .unwrap()
+        };
+        let notes = vec![
+            sys("s1", "mentioned in merge request !56"),
+            sys("s2", "mentioned in issue #1234"),
+            sys("s3", &format!("added 1 commit <ul><li>{sha} - Fix the callback</li></ul>")),
+        ];
+        window
+            .update(&mut vcx, |v, _, cx| {
+                let t = &mut v.tabs[0];
+                t.forge.kind = Some(ForgeKind::GitLab);
+                t.forge.remote = Some("origin".into());
+                t.forge.settings_asked.insert("origin".into(), t.forge.updated_at);
+                t.forge.project = Some(project);
+                std::rc::Rc::make_mut(&mut t.forge.details).insert(7, detail);
+                std::rc::Rc::make_mut(&mut t.forge.discussions).insert(7, notes);
+                t.forge.open_mr = Some(7);
+                t.mr_views.insert(7, Default::default());
+                cx.notify();
+            })
+            .unwrap();
+        let (mr, issue, commit) = ("mr-sys:s1:ref:0:1", "mr-sys:s2:ref:0:1", "mr-sys:s3:sha:1:0");
+        let at = |vcx: &mut VisualTestContext, key: &str| vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor(key));
+        for _ in 0..50 {
+            vcx.run_until_parked();
+            if at(&mut vcx, commit).is_some() {
+                break;
+            }
+            window.update(&mut vcx, |_, _, cx| cx.notify()).unwrap();
+        }
+        for key in [mr, issue, commit] {
+            let found = window
+                .update(&mut vcx, |v, window, cx| {
+                    let tab = gpui::Keystroke::parse("tab").unwrap();
+                    (0..40).any(|_| v.flyout_key(&tab, window, cx) && v.flyout_kb.as_deref() == Some(key))
+                })
+                .unwrap();
+            assert!(found, "{key}: a stop of Tab's ring");
+        }
+        let press = |vcx: &mut VisualTestContext, key: &str| {
+            let c = at(vcx, key).expect(key).center();
+            vcx.simulate_mouse_down(c, MouseButton::Left, Modifiers::none());
+            vcx.simulate_mouse_up(c, MouseButton::Left, Modifiers::none());
+            vcx.run_until_parked();
+        };
+        press(&mut vcx, commit);
+        assert_eq!(window.update(&mut vcx, |v, _, _| v.tabs[0].selected).unwrap(), Some(2), "selected in the graph");
+        window
+            .update(&mut vcx, |v, _, cx| {
+                v.tabs[0].forge.open_mr = Some(7);
+                cx.notify();
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        press(&mut vcx, mr);
+        assert_eq!(window.update(&mut vcx, |v, _, _| v.tabs[0].forge.open_mr).unwrap(), Some(56), "!56's view");
+    }
 }

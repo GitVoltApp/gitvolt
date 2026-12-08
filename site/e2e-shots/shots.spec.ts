@@ -509,7 +509,7 @@ const SCENES: Scene[] = [
     },
   },
   // A pending comment with a suggested change on three lines of !182's station screen, dragged
-  // from the gutter's +, its source diff in review mode (the MR's Compare), the lines high enough
+  // from the gutter's +, its source diff in review mode (the MR's Compare and review), the lines high enough
   // for the card and the lines after it, a new range being dragged above it, the pointer on the +.
   {
     id: 'review',
@@ -519,7 +519,7 @@ const SCENES: Scene[] = [
       await expect(mrs).toBeVisible({ timeout: 30_000 });
       await mrs.getByRole('treeitem', { name: /^!182 / }).click();
       const view = page.getByRole('dialog', { name: 'Merge request !182' });
-      await view.getByRole('region', { name: 'Branches' }).getByRole('button', { name: 'Compare' }).click();
+      await view.getByRole('region', { name: 'Branches' }).getByRole('button', { name: 'Compare and review' }).click();
       const file = 'crates/orbital-game/src/station_ui.rs';
       await page.locator(`[role="option"][data-path="${file}"], [role="treeitem"][data-path="${file}"]`).first().click();
       const panel = page.locator('.diff-panel');

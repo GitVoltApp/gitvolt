@@ -1,6 +1,8 @@
 import { ArrowRight, ChevronDown, ChevronUp, GitCompareArrows, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import { HoverTooltip } from '../../ui/HoverTooltip';
+import type { ForgeKind } from '../../api/gen/ForgeKind';
+import { mrLongNoun } from '../labels';
 import type { CommitJump } from './commitJump';
 import type { RangeState } from './rangeStats';
 import './forgeUi.css';
@@ -33,8 +35,8 @@ export function BranchFlow({ from, into, stats, count = null, none, recheck, str
   /** Makes the `none` footer a button that asks again (the commits may have been fetched since). */
   recheck?: () => Promise<RangeState>;
   strip?: ReactNode;
-  /** The MR view's Compare, an icon at the bar's right end (`busy`: fetching its head). */
-  compare?: { run(): void; busy: boolean };
+  /** The MR view's "Compare and review", the bar's right part (`busy`: fetching its head). */
+  compare?: { run(): void; busy: boolean; kind: ForgeKind };
 }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
@@ -80,12 +82,12 @@ export function BranchFlow({ from, into, stats, count = null, none, recheck, str
         <span className="flow-arrow" aria-hidden><ArrowRight size={16} /></span>
         <End caption="Into" end={into} />
       </div>
-      {/* With commits to list, the bar is the toggle (one button), but for Compare at its right end. */}
-      <div className="flow-bar">
+      {/* With commits to list, the bar's left part is the toggle; Compare and review, its right part. */}
+      <div className={compare ? 'flow-bar split' : 'flow-bar'}>
         {ready && commits && commits.length > 0 ? (
           <button type="button" className="flow-meta flow-toggle" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((o) => !o)}>
             {counts}
-            <span className="flow-more">{open ? 'Hide commits' : 'Show commits'} {open ? <ChevronUp size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}</span>
+            <span className="flow-more"><span className="flow-more-text">{open ? 'Hide commits' : 'Show commits'}</span> {open ? <ChevronUp size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}</span>
           </button>
         ) : (
           <div className="flow-meta">{counts}</div>
@@ -93,11 +95,14 @@ export function BranchFlow({ from, into, stats, count = null, none, recheck, str
         {compare && (
           <>
             <span className="flow-divider" aria-hidden />
-            <HoverTooltip content="Compare the MR's changes in the diff view">
-              <button type="button" className="flow-compare" aria-label="Compare" aria-busy={compare.busy} onClick={() => { if (!compare.busy) compare.run(); }}>
-                {compare.busy ? <LoaderCircle className="spin" size={14} aria-hidden /> : <GitCompareArrows size={14} aria-hidden />}
-              </button>
-            </HoverTooltip>
+            <span className="flow-compare-cell">
+              <HoverTooltip content={compareTip(compare.kind)}>
+                <button type="button" className="flow-compare" aria-label={COMPARE} aria-busy={compare.busy} onClick={() => { if (!compare.busy) compare.run(); }}>
+                  {compare.busy ? <LoaderCircle className="spin" size={14} aria-hidden /> : <GitCompareArrows size={14} aria-hidden />}
+                  <span className="flow-compare-label">{COMPARE}</span>
+                </button>
+              </HoverTooltip>
+            </span>
           </>
         )}
       </div>
@@ -110,6 +115,9 @@ export function BranchFlow({ from, into, stats, count = null, none, recheck, str
     </section>
   );
 }
+
+const COMPARE = 'Compare and review';
+export const compareTip = (kind: ForgeKind) => `Open the ${mrLongNoun(kind)}'s changes in the diff view, where you can add inline comments on any line and send them together as a review`;
 
 /** A commit of the list: with `jump`, a button that selects it in the graph, or, when the graph
  * hasn't loaded it, a dim row that says why it isn't one. */

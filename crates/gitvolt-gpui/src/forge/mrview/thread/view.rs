@@ -7,10 +7,13 @@ use super::{
 use crate::app::{GitVolt, icon};
 use crate::forge::card::forge_avatar;
 use crate::forge::mrview::header::mr_button;
-use crate::forge::mrview::system_note::{NotePart, SystemKind, parse_system_note};
+use crate::forge::mrview::system_note::{NotePart, SystemKind, commit_ref, note_runs, parse_system_note};
 use crate::forge::mrview::{ActivityTab, FieldKey};
+use crate::forge::mrview::{flavor_of, link_env};
+use crate::md::ast::{Flavor, RefNode, Run};
 use crate::md::attachments::signed_attachments;
 use crate::md::field::MarkdownField;
+use crate::md::links::{LinkEnv, LinkTarget, MdContext, browser_url_for, link_tooltip, target_of_reference};
 use crate::theme;
 use crate::ui::arm::Origin;
 use crate::ui::menu::{self, MenuRow};
@@ -65,12 +68,121 @@ fn node(kind: SystemKind) -> Div {
         .child(icon(glyph, 12., color))
 }
 
+/// What a system note's references resolve against: the tab's project and the commits it has loaded.
+struct NoteLinks {
+    env: LinkEnv,
+    ctx: MdContext,
+    flavor: Flavor,
+}
+
+fn note_links(this: &GitVolt, tab: u32, kind: ForgeKind) -> NoteLinks {
+    NoteLinks {
+        env: this.tabs.iter().find(|t| t.id == tab).map(link_env).unwrap_or_default(),
+        ctx: MdContext::Forge { repo: crate::app::core_repo(tab) },
+        flavor: flavor_of(kind),
+    }
+}
+
+/// A reference in a system note, a link as a comment's are (`MdReference`): a click goes where it points, Ctrl+click to
+/// the browser, a right-click opens the link menu, the tooltip says where. One that resolves nowhere is text.
+fn ref_link(key: String, node: &RefNode, links: &NoteLinks, cx: &mut Context<GitVolt>) -> AnyElement {
+    let target = target_of_reference(&links.env, node);
+    let text = node.value.clone();
+    if target == LinkTarget::Inert {
+        return div().font_weight(FontWeight::MEDIUM).child(text).into_any_element();
+    }
+    let browser = browser_url_for(&links.env, &links.ctx, &target);
+    let tooltip = link_tooltip(&links.env, &links.ctx, &target).unwrap_or_default();
+    let w = cx.weak_entity();
+    let (t1, b1, text1, tip1) = (target.clone(), browser.clone(), text.clone(), tooltip.clone());
+    // `linkMenu.ts`.
+    let rows = move || {
+        let mut open = Vec::new();
+        if matches!(t1, LinkTarget::Mr { .. } | LinkTarget::Commit { web_url: None, .. }) {
+            let icon =
+                if matches!(t1, LinkTarget::Commit { .. }) { "git-commit-horizontal" } else { "git-pull-request" };
+            let (w, t) = (w.clone(), t1.clone());
+            open.push(MenuRow::action("link.openInApp", "Open in GitVolt", icon, tip1.clone(), move |_, cx| {
+                w.update(cx, |v, cx| v.mr_open_ref(t.clone(), cx)).ok();
+            }));
+        }
+        let mut copy = Vec::new();
+        if let Some(u) = b1.clone() {
+            let (w, u2) = (w.clone(), u.clone());
+            open.push(MenuRow::action("link.openInBrowser", "Open in browser", "globe", u.clone(), move |_, cx| {
+                let u = u2.clone();
+                w.update(cx, |v, _| v.forge_open_url(u)).ok();
+            }));
+            copy.push(MenuRow::action("link.copyLink", "Copy link", "link-2", format!("Copy {u}"), move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(u.clone()));
+                crate::ui::toast::show("Copied", cx);
+            }));
+        }
+        let shown = text1.clone();
+        copy.push(MenuRow::action(
+            "link.copyText",
+            "Copy text",
+            "copy",
+            format!("Copy “{shown}”"),
+            move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(shown.clone()));
+                crate::ui::toast::show("Copied", cx);
+            },
+        ));
+        menu::grouped(vec![open, copy])
+    };
+    crate::ui::anchor(
+        key.clone(),
+        div()
+            .id(ElementId::Name(key.into()))
+            .cursor_pointer()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::link())
+            .hover(|d| d.underline())
+            .child(text)
+            .on_click(cx.listener(move |v, e: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                let m = e.modifiers();
+                if m.control || m.platform {
+                    if let Some(u) = browser.clone() {
+                        v.forge_open_url(u);
+                    }
+                    return;
+                }
+                v.mr_open_ref(target.clone(), cx);
+            }))
+            .on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                menu::open_context(rows(), e.position, window, cx);
+            }),
+    )
+    .tip(tooltip)
+    .into_any_element()
+}
+
+/// A note's text, its references links (`NoteText`).
+fn note_text(t: &str, key: &str, links: &NoteLinks, cx: &mut Context<GitVolt>) -> AnyElement {
+    let runs = note_runs(t, links.flavor);
+    if !runs.iter().any(|r| matches!(r, Run::Ref(_))) {
+        return div().child(crate::md::emoji::emojify(t)).into_any_element();
+    }
+    // No gap: the text's own spaces sit between a reference and its words.
+    let mut row = div().flex().flex_wrap().items_baseline();
+    for (j, r) in runs.iter().enumerate() {
+        row = row.child(match r {
+            Run::Text(s) => div().child(crate::md::emoji::emojify(s)).into_any_element(),
+            Run::Ref(n) => ref_link(format!("{key}:{j}"), n, links, cx),
+        });
+    }
+    row.into_any_element()
+}
+
 /// A system note's parts as text and elements: nothing is ever parsed as HTML.
-fn note_parts(parts: &[NotePart], key: &str, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
+fn note_parts(parts: &[NotePart], key: &str, links: &NoteLinks, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
     let mut out = Vec::new();
     for (i, p) in parts.iter().enumerate() {
         out.push(match p {
-            NotePart::Text(t) => div().child(crate::md::emoji::emojify(t)).into_any_element(),
+            NotePart::Text(t) => note_text(t, &format!("{key}:ref:{i}"), links, cx),
             NotePart::Code(t) => div()
                 .px(px(5.))
                 .rounded(px(3.))
@@ -84,20 +196,28 @@ fn note_parts(parts: &[NotePart], key: &str, cx: &mut Context<GitVolt>) -> Vec<A
                 div().text_color(theme::red()).opacity(0.85).line_through().child(t.clone()).into_any_element()
             }
             NotePart::Ins(t) => div().text_color(theme::green()).child(t.clone()).into_any_element(),
-            NotePart::Link { text, url } => {
-                let url = url.clone();
-                div()
-                    .id(ElementId::Name(format!("{key}:link:{i}").into()))
-                    .cursor_pointer()
-                    .text_color(theme::link())
-                    .hover(|d| d.underline())
-                    .child(text.clone())
-                    .on_click(cx.listener(move |v, _, _, _| v.forge_open_url(url.clone())))
+            NotePart::Link { text, url } => match note_runs(text, links.flavor).as_slice() {
+                // `[!1204](…)`: where the reference goes.
+                [Run::Ref(n)] => ref_link(format!("{key}:link:{i}"), n, links, cx),
+                _ => {
+                    let url = url.clone();
+                    let id = format!("{key}:link:{i}");
+                    crate::ui::anchor(
+                        id.clone(),
+                        div()
+                            .id(ElementId::Name(id.into()))
+                            .cursor_pointer()
+                            .text_color(theme::link())
+                            .hover(|d| d.underline())
+                            .child(text.clone())
+                            .on_click(cx.listener(move |v, _, _, _| v.forge_open_url(url.clone()))),
+                    )
                     .into_any_element()
-            }
+                }
+            },
             NotePart::Commits { items, more } => {
                 let mut list = div().flex().flex_col().gap(px(3.)).mt(px(5.)).w_full();
-                for c in items {
+                for (j, c) in items.iter().enumerate() {
                     list = list.child(
                         div()
                             .flex()
@@ -114,7 +234,10 @@ fn note_parts(parts: &[NotePart], key: &str, cx: &mut Context<GitVolt>) -> Vec<A
                                         .font_family(crate::app::MONO_FONT)
                                         .text_size(px(11.))
                                         .text_color(theme::link())
-                                        .child(c.sha.clone()),
+                                        .child(match commit_ref(&c.sha) {
+                                            Some(r) => ref_link(format!("{key}:sha:{i}:{j}"), &r, links, cx),
+                                            None => c.sha.clone().into_any_element(),
+                                        }),
                                 )
                             })
                             .child(div().min_w_0().child(c.subject.clone())),
@@ -1069,10 +1192,11 @@ fn discussion_card(
         c = c.child(replies_row(this, &replies, open, Box::new(fold_a.clone()), &d.id, side_pad, cx));
     }
     if open {
+        let links = note_links(this, tab, kind);
         for n in d.notes.iter().filter(|n| n.id != first.id) {
             if n.system {
                 let p = parse_system_note(&n.body, &mr.web_url);
-                let parts = note_parts(&p.parts, &format!("mr-sys:{}", n.id), cx);
+                let parts = note_parts(&p.parts, &format!("mr-sys:{}", n.id), &links, cx);
                 c = c.child(
                     div()
                         .flex()
@@ -1300,12 +1424,13 @@ pub(crate) fn activity(
             }),
         );
     }
+    let links = note_links(this, tab, kind);
     for e in &shown {
         let ev = div().relative().min_w_0().text_size(px(12.)).text_color(theme::text_secondary());
         match e {
             Entry::System(n) => {
                 let p = parse_system_note(&n.body, &mr.web_url);
-                let parts = note_parts(&p.parts, &format!("mr-sys:{}", n.id), cx);
+                let parts = note_parts(&p.parts, &format!("mr-sys:{}", n.id), &links, cx);
                 timeline = timeline.child(
                     ev.child(div().absolute().left(px(-26.)).top_0().child(node(p.kind))).child(event_line(
                         this,

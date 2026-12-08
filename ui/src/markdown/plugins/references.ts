@@ -35,3 +35,13 @@ export function remarkReferences({ flavor }: { flavor: MdFlavor }) {
     findAndReplace(tree, list, { ignore: ['link', 'linkReference'] });
   };
 }
+
+/** Plain text's references, between its runs of text: the plugin's own pass, over a one-paragraph
+ * tree (a forge's system note, which isn't Markdown to render). */
+export function referencesIn(text: string, flavor: MdFlavor): Array<string | MdReferenceNode> {
+  const tree: Root = { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: text }] }] };
+  remarkReferences({ flavor })(tree);
+  const p = tree.children[0];
+  if (p?.type !== 'paragraph') return [text];
+  return p.children.map((c) => (c.type === 'reference' ? c : c.type === 'text' ? c.value : ''));
+}

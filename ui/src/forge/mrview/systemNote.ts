@@ -6,6 +6,9 @@
  * only when it resolves to http(s).
  */
 
+import { referencesIn } from '../../markdown/plugins/references';
+import type { MdFlavor, MdReferenceNode } from '../../markdown/types';
+
 export type NoteCommit = { sha: string; subject: string };
 export type NotePart =
   | { t: 'text'; text: string }
@@ -159,3 +162,23 @@ export function parseSystemNote(raw: string, baseUrl: string): SystemNote {
   const lead = clean.map((p) => (p.t === 'text' ? p.text : p.t === 'code' ? p.text : '')).join('');
   return { kind: classify(lead), parts: clean };
 }
+
+export type NoteRun = { t: 'text'; text: string } | { t: 'ref'; ref: MdReferenceNode };
+
+/** A note's text with its references (`#12`, `!3`, `group/project#4`, `group/project!5`, a commit)
+ * found as a comment's are, by the same plugin; `@user` stays text. */
+export function noteRuns(text: string, flavor: MdFlavor): NoteRun[] {
+  const out: NoteRun[] = [];
+  for (const r of referencesIn(text, flavor)) {
+    const plain = typeof r === 'string' ? r : r.refKind === 'mention' ? r.value : null;
+    const last = out[out.length - 1];
+    if (plain === null) out.push({ t: 'ref', ref: r as MdReferenceNode });
+    else if (last?.t === 'text') last.text += plain;
+    else if (plain) out.push({ t: 'text', text: plain });
+  }
+  return out;
+}
+
+/** A commit list's id as a reference, when it's one commit's (not a `sha…sha` range). */
+export const commitRef = (sha: string): MdReferenceNode | null =>
+  /^[0-9a-f]{7,40}$/.test(sha) ? { type: 'reference', refKind: 'commit', project: null, number: null, sha, user: null, value: sha } : null;

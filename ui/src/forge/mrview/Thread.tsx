@@ -25,7 +25,9 @@ import { openInBrowser } from './MrHeader';
 import { noteWhere } from './noteLine';
 import { openNoteFile } from './openNote';
 import { ThreadReply } from './ReplyBox';
-import { parseSystemNote, type NotePart, type SystemKind, type SystemNote } from './systemNote';
+import { commitRef, noteRuns, parseSystemNote, type NotePart, type SystemKind, type SystemNote } from './systemNote';
+import { MdReference } from '../../markdown/MdReference';
+import type { MarkdownContext } from '../../markdown/types';
 
 type EventKind = SystemKind | 'review';
 
@@ -39,20 +41,38 @@ function Node({ kind, icon }: { kind: string; icon?: LucideIcon }) {
   return <span className={`mr-node kind-${kind}`} aria-hidden><Icon size={12} /></span>;
 }
 
+/** A note's text, its references links as a comment's are (`MdReference`). */
+function NoteText({ text, ctx, flavor }: { text: string; ctx: MarkdownContext; flavor: ForgeKind }) {
+  const runs = useMemo(() => noteRuns(text, flavor), [text, flavor]);
+  return <span>{runs.map((r, i) => (r.t === 'text' ? <EmojiText key={i} text={r.text} /> : <MdReference key={i} ctx={ctx} node={r.ref} />))}</span>;
+}
+
+/** A link whose text is a reference (`[!1204](…)`) goes where that reference does; any other opens the browser. */
+function NoteLink({ text, url, ctx, flavor }: { text: string; url: string; ctx: MarkdownContext; flavor: ForgeKind }) {
+  const runs = useMemo(() => noteRuns(text, flavor), [text, flavor]);
+  const only = runs.length === 1 && runs[0]?.t === 'ref' ? runs[0].ref : null;
+  if (only) return <MdReference ctx={ctx} node={only} />;
+  return <button type="button" className="mr-link" onClick={() => openInBrowser(url)}>{text}</button>;
+}
+
 /** A system note's parts as React text and elements: nothing is ever parsed as HTML. */
-function NoteParts({ parts }: { parts: NotePart[] }) {
+function NoteParts({ parts, tabId, flavor }: { parts: NotePart[]; tabId: string; flavor: ForgeKind }) {
+  const ctx = useMemo(() => ({ kind: 'forge', tabId }) as const, [tabId]);
   return (
     <>
       {parts.map((p, i) => {
         switch (p.t) {
-          case 'text': return <span key={i}><EmojiText text={p.text} /></span>;
+          case 'text': return <NoteText key={i} text={p.text} ctx={ctx} flavor={flavor} />;
           case 'code': return <code key={i} className="mr-code"><EmojiText text={p.text} /></code>;
           case 'del': return <del key={i}>{p.text}</del>;
           case 'ins': return <ins key={i}>{p.text}</ins>;
-          case 'link': return <button key={i} type="button" className="mr-link" onClick={() => openInBrowser(p.url)}>{p.text}</button>;
+          case 'link': return <NoteLink key={i} text={p.text} url={p.url} ctx={ctx} flavor={flavor} />;
           case 'commits': return (
             <ul key={i} className="mr-commits">
-              {p.items.map((c, j) => <li key={j}>{c.sha && <span className="mr-sha">{c.sha}</span>}<span>{c.subject}</span></li>)}
+              {p.items.map((c, j) => {
+                const ref = commitRef(c.sha);
+                return <li key={j}>{c.sha && <span className="mr-sha">{ref ? <MdReference ctx={ctx} node={ref} /> : c.sha}</span>}<span>{c.subject}</span></li>;
+              })}
               {p.more > 0 && <li className="mr-when">and {p.more} more commit{p.more === 1 ? '' : 's'}</li>}
             </ul>
           );
@@ -63,11 +83,11 @@ function NoteParts({ parts }: { parts: NotePart[] }) {
 }
 
 /** One forge-generated event on the timeline: the bold actor, what happened, a dim time. */
-function SystemEvent({ n, kind, parts }: { n: { author: ForgeUser; createdAt: number }; kind: EventKind; parts: NotePart[] }) {
+function SystemEvent({ n, kind, parts, tabId, flavor }: { n: { author: ForgeUser; createdAt: number }; kind: EventKind; parts: NotePart[]; tabId: string; flavor: ForgeKind }) {
   return (
     <div className="mr-ev mr-system" data-kind={kind}>
       <Node kind={kind} />
-      <div className="mr-ev-line"><b className="mr-who">{n.author.name}</b> <NoteParts parts={parts} /><RelTime at={n.createdAt} /></div>
+      <div className="mr-ev-line"><b className="mr-who">{n.author.name}</b> <NoteParts parts={parts} tabId={tabId} flavor={flavor} /><RelTime at={n.createdAt} /></div>
     </div>
   );
 }
@@ -75,12 +95,12 @@ function SystemEvent({ n, kind, parts }: { n: { author: ForgeUser; createdAt: nu
 /** A thread's own system note ("changed this line in version 2 of the diff"), compact, among
  * the thread's comments: the forge's icon, the actor, what happened (its links open the browser),
  * a dim time. */
-function ThreadEvent({ n, webUrl }: { n: ForgeNote; webUrl: string }) {
+function ThreadEvent({ n, webUrl, tabId, flavor }: { n: ForgeNote; webUrl: string; tabId: string; flavor: ForgeKind }) {
   const p = parseOnce(n, webUrl);
   return (
     <div className="mr-thread-sys" data-kind={p.kind} data-note={n.id}>
       <Node kind={p.kind} />
-      <div className="mr-ev-line"><b className="mr-who">{n.author.name}</b> <NoteParts parts={p.parts} /><RelTime at={n.createdAt} /></div>
+      <div className="mr-ev-line"><b className="mr-who">{n.author.name}</b> <NoteParts parts={p.parts} tabId={tabId} flavor={flavor} /><RelTime at={n.createdAt} /></div>
     </div>
   );
 }
@@ -237,7 +257,7 @@ export const Discussion = memo(function Discussion({ tabId, kind, mr, d, rendere
       } />
       {replies.length > 0 && <RepliesRow replies={replies} open={open} toggle={() => setFold(key, !open)} />}
       {open && rest.map((n) => (n.system
-        ? <ThreadEvent key={n.id} n={n} webUrl={mr.webUrl} />
+        ? <ThreadEvent key={n.id} n={n} webUrl={mr.webUrl} tabId={tabId} flavor={kind} />
         : <Note key={n.id} tabId={tabId} kind={kind} mr={mr} d={d} n={n} first={false} deferred={replies.indexOf(n) + 1 >= rendered} />))}
       {/* --- reply in this thread --- */}
       {open && <ThreadReply tabId={tabId} kind={kind} number={mr.number} d={d} />}
@@ -316,11 +336,11 @@ export function Thread({ tabId, kind, mr, discussions, reviews = [] }: { tabId: 
         {shown.map((e) => {
           if (e.t === 'system') {
             const p = parseOnce(e.note, mr.webUrl);
-            return <SystemEvent key={e.key} n={e.note} kind={p.kind} parts={p.parts} />;
+            return <SystemEvent key={e.key} n={e.note} kind={p.kind} parts={p.parts} tabId={tabId} flavor={kind} />;
           }
           if (e.t === 'review') {
             const w = REVIEW_WORDS[e.r.state]!;
-            return <SystemEvent key={e.key} n={{ author: e.r.user, createdAt: e.at }} kind={w.kind} parts={[{ t: 'text', text: w.text }]} />;
+            return <SystemEvent key={e.key} n={{ author: e.r.user, createdAt: e.at }} kind={w.kind} parts={[{ t: 'text', text: w.text }]} tabId={tabId} flavor={kind} />;
           }
           const firstBody = body;
           body += bodiesOf(e.d);

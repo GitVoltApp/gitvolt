@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { growth } from '../../test-perf';
-import { decodeEntities, parseSystemNote, safeUrl } from './systemNote';
+import { targetOfReference, type LinkEnv } from '../../markdown/links';
+import type { MdFlavor } from '../../markdown/types';
+import { commitRef, decodeEntities, noteRuns, parseSystemNote, safeUrl, type NoteRun } from './systemNote';
 
 const BASE = 'https://gitlab.example.com/Acme/shop/-/merge_requests/1203';
 const parse = (b: string) => parseSystemNote(b, BASE);
@@ -154,5 +156,41 @@ describe('system notes as structured parts (never HTML)', () => {
 
   it('decodes numeric and named entities, leaving unknown ones', () => {
     expect(decodeEntities('a&#39;b &#x41; &amp;lt; &bogus;')).toBe("a'b A &lt; &bogus;");
+  });
+});
+
+describe("a system note's references, found as a comment's are", () => {
+  const SHA = '4f2a9c1e07b3d5a8c6e9f0b1d2c3e4f5a6b7c8d9';
+  const env = (kind: MdFlavor, path: string, webUrl: string, loaded: string[] = []): LinkEnv => ({ kind, project: { path, webUrl, defaultBranch: 'main' }, fullSha: (p) => loaded.find((s) => s.startsWith(p)) ?? null });
+  const gitlab = env('gitlab', 'Acme/shop', 'https://gitlab.example.com/Acme/shop', [SHA]);
+  /** The runs, each reference as its text and where a click goes. */
+  const links = (text: string, e: LinkEnv = gitlab) => noteRuns(text, e.kind ?? 'gitlab').map((r: NoteRun) => (r.t === 'text' ? r.text : { ref: r.ref.value, to: targetOfReference(e, r.ref) }));
+
+  it("an issue opens the forge's issue page; an MR here opens its view, one elsewhere the browser", () => {
+    expect(links('mentioned in issue #1234')).toEqual(['mentioned in issue ', { ref: '#1234', to: { kind: 'external', url: 'https://gitlab.example.com/Acme/shop/-/issues/1234' } }]);
+    expect(links('mentioned in merge request !56')).toEqual(['mentioned in merge request ', { ref: '!56', to: { kind: 'mr', number: 56, webUrl: 'https://gitlab.example.com/Acme/shop/-/merge_requests/56' } }]);
+    expect(links('mentioned in issue platform/tools#12')).toEqual(['mentioned in issue ', { ref: 'platform/tools#12', to: { kind: 'external', url: 'https://gitlab.example.com/platform/tools/-/issues/12' } }]);
+    expect(links('mentioned in merge request platform/tools!3')).toEqual(['mentioned in merge request ', { ref: 'platform/tools!3', to: { kind: 'external', url: 'https://gitlab.example.com/platform/tools/-/merge_requests/3' } }]);
+    expect(links('mentioned in merge request Acme/shop!7')[1]).toEqual({ ref: 'Acme/shop!7', to: { kind: 'mr', number: 7, webUrl: 'https://gitlab.example.com/Acme/shop/-/merge_requests/7' } });
+  });
+
+  it("a commit selects it in the graph when it's loaded, else opens the forge's commit page", () => {
+    expect(links('mentioned in commit 4f2a9c1e')).toEqual(['mentioned in commit ', { ref: '4f2a9c1e', to: { kind: 'commit', sha: SHA, webUrl: null } }]);
+    expect(links('mentioned in commit 9b8a7c6d')).toEqual(['mentioned in commit ', { ref: '9b8a7c6d', to: { kind: 'commit', sha: '9b8a7c6d', webUrl: 'https://gitlab.example.com/Acme/shop/-/commit/9b8a7c6d' } }]);
+    expect(commitRef('9a4c1e07')).toMatchObject({ refKind: 'commit', sha: '9a4c1e07', value: '9a4c1e07' });
+    expect(commitRef('7e2b41c9…d03f58aa')).toBeNull();
+  });
+
+  it("GitHub's #n is the PR's view when there's one, else its /issues/ page (GitHub redirects a PR's)", () => {
+    const github = env('github', 'octo-org/widget', 'https://github.com/octo-org/widget');
+    expect(links('mentioned this in #12', github)).toEqual(['mentioned this in ', { ref: '#12', to: { kind: 'mr', number: 12, webUrl: 'https://github.com/octo-org/widget/issues/12' } }]);
+    expect(links('mentioned this in octo-org/tools#4', github)[1]).toEqual({ ref: 'octo-org/tools#4', to: { kind: 'external', url: 'https://github.com/octo-org/tools/issues/4' } });
+    expect(links('see !5', github)).toEqual(['see !5']); // only GitLab has !n
+  });
+
+  it('the text around stays as it is; @user and what only looks like a reference stay text', () => {
+    expect(links('changed the description')).toEqual(['changed the description']);
+    expect(links('assigned to @ada and closed #3 via a#4.')).toEqual(['assigned to @ada and closed ', { ref: '#3', to: { kind: 'external', url: 'https://gitlab.example.com/Acme/shop/-/issues/3' } }, ' via a#4.']);
+    expect(links('')).toEqual([]);
   });
 });

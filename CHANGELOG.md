@@ -5,10 +5,23 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Added
+
+- **An MR/PR's activity links the issues, MRs and commits its events name,** in both apps: "mentioned in issue #1234",
+  "mentioned in merge request !56", another project's `group/project#12` or `group/project!3`, and a commit's id, an
+  "added 3 commits" list's included. An issue opens on the forge in the browser, an MR/PR of this project in its view
+  (another project's in the browser), and a commit in the graph when it's loaded, else on the forge. They're links as
+  a comment's are: a tooltip says where they go, Tab reaches them, Ctrl+click opens the browser, right-click has the
+  link menu.
+
 ### Changed
 
 - **Ctrl+F in a file fills the find box** as the web UI's editor does: with the selection when it's on one line,
   else with the word at the caret, and searches for it at once.
+- **An MR/PR's branch card has a "Compare and review" button**, in both apps, where a small icon was: the bar under
+  From and Into splits, the counts and Show commits on the left, the button on the right, and its tooltip says it
+  opens the changes in the diff view, where you add inline comments and send them as a review. In a narrow view it's
+  the icon alone.
 
 ### Fixed
 
