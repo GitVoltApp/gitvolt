@@ -212,9 +212,10 @@ fn head_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
 pub(crate) fn head_actions(tab: &Tab, window: &Window, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
     let Some(kind) = tab.forge.kind else { return Vec::new() };
     let mut out = Vec::new();
-    if let Some(text) = stale_text(&tab.forge, now_ms()) {
+    if let Some(text) = stale_text(&tab.forge, now_ms(), true) {
         // Not a failure (a limit's wait, the last session's data): a clock, not a warning.
-        let glyph = if tab.forge.error.is_some() { "triangle-alert" } else { "clock" };
+        let failed = tab.forge.error.is_some() || tab.forge.badges_error.is_some();
+        let glyph = if failed { "triangle-alert" } else { "clock" };
         out.push(tip(text, div().flex().flex_none().child(icon(glyph, 12., theme::orange()))).into_any_element());
     }
     let id = tab.id;

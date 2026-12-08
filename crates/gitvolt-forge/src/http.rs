@@ -6,9 +6,10 @@
 //!   limited, every request fails fast with `RateLimited` until the time the forge gave; a
 //!   budget spent to 0 (a 200 whose `remaining` is 0) waits for its reset the same way. Only
 //!   GitHub's `core` budget is kept (its GraphQL and search budgets are their own);
-//! - timeouts (5 s to resolve, 10 s to connect, 30 s for the answer to start, `ClientConfig.timeout`
-//!   in all) and `User-Agent: GitVolt/<version>`; a timeout fails that request only (a request
-//!   waiting for one of the `PARALLEL` permits isn't timed);
+//! - timeouts (10 s to resolve, 10 s to connect, 30 s for the answer to start,
+//!   `ClientConfig.timeout` in all) and `User-Agent: GitVolt/<version>`; a timeout fails that
+//!   request only (a request waiting for one of the `PARALLEL` permits isn't timed);
+//! - a host's name resolved once serves its next requests (`resolve.rs`);
 //! - a GET answered (or revalidated) less than `FRESH_SECS` ago answers from the cache without a
 //!   request (a poll's badges and list read the same list once); any write ends that at once (a
 //!   GraphQL query isn't a write, only a mutation is);
@@ -33,6 +34,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod media;
+mod resolve;
 mod response;
 
 use media::agent_for_downloads;
@@ -52,6 +54,9 @@ pub const MAX_IMAGE: u64 = 1024 * 1024;
 pub const MAX_VIDEO: u64 = 100 * 1024 * 1024;
 /// Requests in flight per account (per host and profile).
 pub const PARALLEL: usize = 4;
+/// A name's lookup at most. glibc's resolver asks again after 5 s (`RES_TIMEOUT`) when a query got
+/// no answer: a 5 s limit failed exactly the lookups its second try would have answered.
+pub const RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The answer must start within this long (the whole request has `ClientConfig.timeout`).
 pub const RESPONSE_START: Duration = Duration::from_secs(30);
 /// A whole API request at most (a big list from a slow self-hosted forge).
@@ -808,14 +813,15 @@ impl HttpClient {
     }
 }
 
-/// The forge clients' agent: connect within 10 s, resolve within 5 s, the answer must start within
-/// `response_start`; HTTP errors are answers, redirects are followed by hand, and the user agent is
-/// GitVolt's. ureq's TLS (rustls, the system's roots) and proxy (`*_PROXY` variables) defaults.
+/// The forge clients' agent: connect within 10 s, resolve within `RESOLVE_TIMEOUT` (a name read
+/// once is kept, `resolve.rs`), the answer must start within `response_start`; HTTP errors are
+/// answers, redirects are followed by hand, and the user agent is GitVolt's. ureq's TLS (rustls,
+/// the system's roots) and proxy (`*_PROXY` variables) defaults.
 fn agent(global: Option<Duration>, response_start: Duration, body: Option<Duration>) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .timeout_global(global)
         .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_resolve(Some(Duration::from_secs(5)))
+        .timeout_resolve(Some(RESOLVE_TIMEOUT))
         // A slow self-hosted forge may take a while on a big list, but must start answering.
         .timeout_recv_response(Some(response_start))
         .timeout_recv_body(body)
@@ -823,8 +829,8 @@ fn agent(global: Option<Duration>, response_start: Duration, body: Option<Durati
         .max_redirects(0)
         .max_redirects_will_error(false)
         .user_agent(USER_AGENT)
-        .build()
-        .into()
+        .build();
+    ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), resolve::shared())
 }
 
 /// A redirect's `Location` from `from`: absolute http(s), or an absolute path on the same origin.

@@ -140,9 +140,9 @@ export function MrView({ tabId, props, close }: FlyoutProps<MrViewArgs>) {
       </>)}
     >
       <span ref={probe} hidden />
-      <ForgeStaleNote tabId={tabId} />
+      {/* One note for one failure: the MR/PR's own, when its refresh failed (what's shown is older), else the poll's. */}
+      {!error && <ForgeStaleNote tabId={tabId} />}
       {!mr && <p className="mr-wait">{error ? `Couldn't load ${label}: ${error}` : 'Loading…'}</p>}
-      {/* The MR/PR's own refresh failed: what's shown is older. */}
       {mr && error && <p className="forge-stale-note" role="status">{`Couldn't refresh ${ref}: ${error}`}</p>}
       {mr && <MrBody tabId={tabId} kind={kind} mr={mr} detail={detail} discussions={discussions[number] ?? null} description={description} context={context} />}
     </FlyoutFrame>

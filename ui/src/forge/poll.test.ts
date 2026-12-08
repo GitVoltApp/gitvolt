@@ -144,7 +144,7 @@ describe('pollForge', () => {
     expect([forgeOf('t').error, forgeOf('t').failures, forgeOf('t').limitedUntil]).toEqual([null, 0, null]);
   });
 
-  it('badges that fail cost only the badges: the list is still asked, and the poll says why', async () => {
+  it('badges that fail cost only the badges: the list is still asked, and the note says only theirs until they answer', async () => {
     await pollForge('t', 'timer');
     api.forgeBranchMrs.mockRejectedValueOnce({ kind: 'Network', message: "Couldn't reach gitlab.example.com: timed out" });
     api.forgeMrList.mockResolvedValueOnce({ kind: 'gitlab', remote: 'origin', project, filter: 'all', mrs: [mrOf(12)], fetchedAt: 2, pollIntervalSecs: null });
@@ -152,8 +152,16 @@ describe('pollForge', () => {
     expect(api.forgeMrList).toHaveBeenCalledTimes(2);
     expect(forgeOf('t').list?.mrs.map((m) => m.number)).toEqual([12]);
     expect(forgeOf('t').byRef['refs/remotes/origin/dev']?.number).toBe(12);
-    expect([forgeOf('t').error, forgeOf('t').failures]).toEqual(["Couldn't reach gitlab.example.com: timed out", 0]);
+    expect([forgeOf('t').error, forgeOf('t').badgesError, forgeOf('t').failures]).toEqual([null, "Couldn't reach gitlab.example.com: timed out", 0]);
     expect(out.failed).toBe(true);
+    // Not "Couldn't refresh: …. Last updated just now": the list did refresh.
+    expect(staleText(forgeOf('t'))).toBe("Couldn't refresh the branches' merge requests: Couldn't reach gitlab.example.com: timed out.");
+    expect(staleText(forgeOf('t'), Date.now(), false)).toBeNull();
+    // A fast poll doesn't ask the badges: their note stays. The next full one's answer clears it.
+    await pollForge('t', 'fast');
+    expect(forgeOf('t').badgesError).not.toBeNull();
+    await pollForge('t', 'timer');
+    expect([forgeOf('t').error, forgeOf('t').badgesError, staleText(forgeOf('t'))]).toEqual([null, null, null]);
   });
 
   it('a low rate-limit budget slows the next poll; a spent one waits for its reset and says so', async () => {

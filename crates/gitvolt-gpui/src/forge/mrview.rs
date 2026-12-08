@@ -515,6 +515,15 @@ pub(crate) enum FieldKey {
     NoteEdit(String),
 }
 
+/// The view's one note for one failure: its own refresh's, when what's shown is older (`known`; else the body says it
+/// couldn't load), else the poll's, without the badges' (not the view's).
+fn view_note(f: &super::store::TabForge, number: u64, r: &str, known: bool, now_ms: i64) -> Option<String> {
+    match f.detail_errors.get(&number) {
+        Some(e) => known.then(|| format!("Couldn't refresh {r}: {e}")),
+        None => super::store::stale_text(f, now_ms, false),
+    }
+}
+
 /// A flyout's frame around the view: the header (title, dock, refresh, browser, ×), and its scrolling body.
 pub(crate) fn mr_flyout(
     this: &mut GitVolt,
@@ -539,7 +548,7 @@ pub(crate) fn mr_flyout(
     let detail: Option<ForgeMrDetail> = t.forge.details.get(&number).cloned();
     let mr: Option<ForgeMr> = detail.as_ref().map(|d| d.mr.clone()).or_else(|| t.forge.known_mr(number).cloned());
     let error = t.forge.detail_errors.get(&number).cloned();
-    let stale = super::store::stale_text(&t.forge, super::poll::now_ms());
+    let note = view_note(&t.forge, number, &r, mr.is_some(), super::poll::now_ms());
     let refreshing = t.forge.refreshing.contains(&Refreshing::Mr(number));
     let width =
         if docked { this.mr_dock_width(room).unwrap_or(DOCK_DEFAULT) } else { flyout_width(this.flyout_pref(), room) };
@@ -658,7 +667,7 @@ pub(crate) fn mr_flyout(
     if let Some(ui) = this.tabs.get(this.active).and_then(|t| t.mr_views.get(&number)) {
         body = body.track_scroll(&ui.scroll);
     }
-    if let Some(s) = stale {
+    if let Some(s) = note {
         body = body.child(div().text_size(px(11.)).text_color(theme::orange()).child(s));
     }
     match &mr {
@@ -670,11 +679,6 @@ pub(crate) fn mr_flyout(
             );
         }
         Some(m) => {
-            if let Some(e) = &error {
-                body = body.child(
-                    div().text_size(px(11.)).text_color(theme::orange()).child(format!("Couldn't refresh {r}: {e}")),
-                );
-            }
             body = body.child(header::mr_header(this, tab, kind, m, detail.as_ref(), window, cx));
             let editing =
                 this.tabs.get(this.active).and_then(|t| t.mr_views.get(&number)).is_some_and(|u| u.mode == Mode::Edit)
@@ -865,6 +869,25 @@ impl GitVolt {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    #[test]
+    fn the_view_says_one_failure_once_as_its_own() {
+        let down = "Couldn't reach gitlab.example.com: timeout: resolve";
+        let mut f = super::super::store::TabForge { kind: Some(ForgeKind::GitLab), ..Default::default() };
+        f.updated_at = Some(0);
+        f.error = Some(down.into());
+        f.badges_error = Some(down.into());
+        f.detail_errors.insert(231, down.into());
+        assert_eq!(
+            view_note(&f, 231, "!231", true, 1_000).as_deref(),
+            Some(format!("Couldn't refresh !231: {down}").as_str())
+        );
+        assert_eq!(view_note(&f, 231, "!231", false, 1_000), None, "nothing shown yet: the body says it couldn't load");
+        f.detail_errors.clear();
+        assert!(view_note(&f, 231, "!231", true, 1_000).unwrap().starts_with("Couldn't refresh: "));
+        f.error = None;
+        assert_eq!(view_note(&f, 231, "!231", true, 1_000), None, "the badges' failure is the section's");
+    }
 
     #[gpui::test]
     fn an_expired_signed_picture_asks_for_the_bodies_at_most_once_a_minute(cx: &mut gpui::TestAppContext) {

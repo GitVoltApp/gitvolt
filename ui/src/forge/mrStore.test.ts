@@ -38,6 +38,8 @@ describe('the forge store', () => {
     const now = 1_791_115_200_000;
     expect(staleText(forge({ error: "Couldn't reach gitlab.example.com: timed out", updatedAt: now - 120_000 }), now)).toBe("Couldn't refresh: Couldn't reach gitlab.example.com: timed out. Last updated 2 minutes ago");
     expect(staleText(forge({ error: 'boom', updatedAt: null }), now)).toBe("Couldn't refresh: boom.");
+    expect(staleText(forge({ kind: 'github', badgesError: 'boom', updatedAt: now }), now)).toBe("Couldn't refresh the branches' pull requests: boom.");
+    expect(staleText(forge({ error: 'down', badgesError: 'boom', updatedAt: now }), now)).toBe("Couldn't refresh: down. Last updated just now");
   });
 });
 

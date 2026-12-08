@@ -404,18 +404,26 @@ describe('the MR/PR view', () => {
     expect(screen.getByRole('dialog', { name: 'Pull request #12' })).toHaveTextContent("Couldn't load Pull request #12: Not found on github.com");
   });
 
-  it("says when the MR/PR's own refresh failed while an older detail is shown", () => {
-    patchForge('t', { detailErrors: { 12: "Couldn't reach gitlab.example.com: timed out" } });
+  it("says when the MR/PR's own refresh failed while an older detail is shown, in one note", () => {
+    // The poll failed the same way: the view says it once, as its own.
+    const down = "Couldn't reach gitlab.example.com: timed out";
+    patchForge('t', { detailErrors: { 12: down }, error: down, badgesError: down, updatedAt: Date.now() });
     show();
-    expect(screen.getByRole('status')).toHaveTextContent("Couldn't refresh !12: Couldn't reach gitlab.example.com: timed out");
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status')).toHaveTextContent(`Couldn't refresh !12: ${down}`);
     expect(screen.getByRole('region', { name: 'Description' })).toHaveTextContent('Adds the dev work.');
   });
 
   it('keeps what it shows after a failed poll, with a note', () => {
     patchForge('t', { error: 'boom', updatedAt: Date.now() - 60_000 });
-    show();
+    const { unmount } = show();
     expect(screen.getByRole('status')).toHaveTextContent(/^Couldn't refresh: boom\. Last updated/);
     expect(screen.getByRole('region', { name: 'Description' })).toHaveTextContent('Adds the dev work.');
+    unmount();
+    // The badges failing isn't this view's: the sidebar section's note says it.
+    patchForge('t', { error: null, badgesError: 'boom' });
+    show();
+    expect(screen.queryByRole('status')).toBeNull();
   });
 });
 

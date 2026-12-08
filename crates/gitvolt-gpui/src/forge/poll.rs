@@ -571,7 +571,10 @@ async fn poll_once(
     let repo = core_repo(tab);
     if reason == Reason::Activate {
         let skip = with(&this, cx, tab, |f| {
-            if f.activated_at.is_some_and(|a| now_ms() - a < ACTIVATE_GAP_MS) && f.error.is_none() {
+            if f.activated_at.is_some_and(|a| now_ms() - a < ACTIVATE_GAP_MS)
+                && f.error.is_none()
+                && f.badges_error.is_none()
+            {
                 return true;
             }
             f.activated_at = Some(now_ms());
@@ -637,6 +640,7 @@ async fn poll_once(
                     f.upstreams.clear();
                     f.list = None;
                     f.error = Some(msg);
+                    f.badges_error = None;
                     f.failures += 1;
                     f.updated_at = Some(now_ms());
                     f.failures
@@ -657,6 +661,7 @@ async fn poll_once(
                     f.upstreams.clear();
                     f.list = None;
                     f.error = None;
+                    f.badges_error = None;
                     f.failures = 0;
                     f.updated_at = Some(now_ms());
                 })?;
@@ -698,7 +703,7 @@ async fn poll_once(
             })?;
         }
         // The badges failing (one slow request) costs only the badges: the list is still asked.
-        let mut partial: Option<String> = None;
+        let mut partial = false;
         if reason != Reason::Fast {
             let (refs, upstreams) = this
                 .update(cx, |v, _| {
@@ -711,6 +716,7 @@ async fn poll_once(
                 Ok(b) => {
                     server_secs = server_secs.max(b.poll_interval_secs.unwrap_or(0));
                     with(&this, cx, tab, |f| {
+                        f.badges_error = None;
                         if f.write_epoch == epoch {
                             let mut c =
                                 put(&mut f.by_ref, Rc::new(b.mrs.into_iter().map(|x| (x.remote_ref, x.mr)).collect()));
@@ -722,7 +728,10 @@ async fn poll_once(
                         }
                     })?;
                 }
-                Err(e) => partial = Some(e),
+                Err(e) => {
+                    with(&this, cx, tab, |f| f.badges_error = Some(e))?;
+                    partial = true;
+                }
             }
         }
         let filter = with(&this, cx, tab, |f| f.filter)?;
@@ -746,20 +755,10 @@ async fn poll_once(
         }
         let (floor, limited) = rate_pacing(rate.as_ref(), now_ms());
         let floor = floor.max(u64::from(server_secs) * 1000);
-        with(&this, cx, tab, |f| {
-            f.updated_at = Some(now_ms());
-            f.limited_until = limited;
-            f.cached_at = None;
-            f.error = partial.clone();
-            if partial.is_none() {
-                f.failures = 0;
-            }
-        })?;
-        Some(Ok(Outcome {
-            failed: partial.is_some(),
-            server_interval_ms: (floor > 0).then_some(floor),
-            ..Default::default()
-        }))
+        // The list is fresh: `updated_at` is its time, and `error` is the poll's alone. Badges that failed say so in
+        // `badges_error`, no backoff: the next poll asks them.
+        with(&this, cx, tab, |f| f.polled(now_ms(), limited))?;
+        Some(Ok(Outcome { failed: partial, server_interval_ms: (floor > 0).then_some(floor), ..Default::default() }))
     };
     let answer = poll.await;
     let result = match answer {

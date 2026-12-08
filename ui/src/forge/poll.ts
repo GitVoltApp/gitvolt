@@ -138,7 +138,7 @@ async function pollOnce(tabId: string, reason: PollReason): Promise<PollOutcome>
   if (repo === undefined) return IDLE;
   if (reason === 'activate') {
     const at = forgeScratch.activatedAt.get(tabId);
-    if (at !== undefined && Date.now() - at < ACTIVATE_GAP_MS && forgeOf(tabId).error === null) return outcome(tabId, null);
+    if (at !== undefined && Date.now() - at < ACTIVATE_GAP_MS && forgeOf(tabId).error === null && forgeOf(tabId).badgesError === null) return outcome(tabId, null);
     forgeScratch.activatedAt.set(tabId, Date.now());
   }
   const epoch = writeEpoch(tabId);
@@ -160,11 +160,11 @@ async function pollOnce(tabId: string, reason: PollReason): Promise<PollOutcome>
       patchForge(tabId, (f) => ({ target: projects.target, targetChosen: projects.targetChosen, remoteErrors: keepSame(f.remoteErrors, remoteErrors), ownerAvatars: keepSame(f.ownerAvatars, ownerAvatars) }));
       if (target && !target.project && target.account && target.error) {
         // The target (the user's choice, or origin) is on a forge but its project can't be loaded: say why, don't hide the section or show another remote.
-        patchForge(tabId, { kind: target.account, remote: target.remote, project: null, accountId: target.accountId, mapped: [], byRef: {}, history: {}, upstreams: {}, list: null, error: `${target.path ?? target.remote}: ${target.error}`, failures: forgeOf(tabId).failures + 1, updatedAt: Date.now() });
+        patchForge(tabId, { kind: target.account, remote: target.remote, project: null, accountId: target.accountId, mapped: [], byRef: {}, history: {}, upstreams: {}, list: null, error: `${target.path ?? target.remote}: ${target.error}`, badgesError: null, failures: forgeOf(tabId).failures + 1, updatedAt: Date.now() });
         return { runningPipeline: false, serverIntervalMs: backoffMs(fetchIntervalMs(), forgeOf(tabId).failures) };
       }
       if (!target?.project || !target.account) {
-        patchForge(tabId, { kind: null, remote: null, project: null, accountId: null, mapped: [], byRef: {}, history: {}, upstreams: {}, list: null, error: null, failures: 0, updatedAt: Date.now() });
+        patchForge(tabId, { kind: null, remote: null, project: null, accountId: null, mapped: [], byRef: {}, history: {}, upstreams: {}, list: null, error: null, badgesError: null, failures: 0, updatedAt: Date.now() });
         return IDLE;
       }
       if (gone()) return IDLE;
@@ -187,11 +187,13 @@ async function pollOnce(tabId: string, reason: PollReason): Promise<PollOutcome>
             byRef: keepSame(f.byRef, Object.fromEntries(badges.mrs.map((b) => [b.remoteRef, b.mr]))),
             history: keepSame(f.history, Object.fromEntries(badges.history.map((b) => [b.remoteRef, b.mr]))),
             upstreams: keepSame(f.upstreams, upstreams),
+            badgesError: null,
           }));
-        }
+        } else if (forgeOf(tabId).badgesError !== null) patchForge(tabId, { badgesError: null });
       } catch (e) {
         if (gone()) return IDLE;
         partial = e;
+        patchForge(tabId, { badgesError: errorMessage(e) });
       }
     }
     const filter = forgeOf(tabId).filter;
@@ -210,13 +212,11 @@ async function pollOnce(tabId: string, reason: PollReason): Promise<PollOutcome>
     if (reviewing !== undefined) await refreshReview(tabId);
     if (gone()) return IDLE;
     const pace = ratePacing(list.rateLimit, Date.now());
-    if (partial !== null) {
-      // The list is fresh; the badges say why they aren't. No backoff: the next poll asks them.
-      patchForge(tabId, { updatedAt: Date.now(), error: errorMessage(partial), limitedUntil: pace.limitedUntil, cachedAt: null });
-      return { ...outcome(tabId, Math.max(serverSecs * 1000, pace.floorMs) || null), failed: true };
-    }
+    // The list is fresh: `updatedAt` is its time, and `error` is the poll's alone. Badges that
+    // failed say so in `badgesError`, no backoff: the next poll asks them.
     patchForge(tabId, { updatedAt: Date.now(), error: null, failures: 0, limitedUntil: pace.limitedUntil, cachedAt: null });
-    return outcome(tabId, Math.max(serverSecs * 1000, pace.floorMs) || null);
+    const out = outcome(tabId, Math.max(serverSecs * 1000, pace.floorMs) || null);
+    return partial !== null ? { ...out, failed: true } : out;
   } catch (e) {
     const failures = forgeOf(tabId).failures + 1;
     const d = (e as Partial<GbError> | null)?.detail;

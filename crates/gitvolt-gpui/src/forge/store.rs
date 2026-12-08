@@ -140,8 +140,13 @@ pub(crate) struct TabForge {
     pub(crate) recheck: bool,
     /// The MR/PR the tab's view shows.
     pub(crate) open_mr: Option<u64>,
+    /// When the last poll's list answered, ms.
     pub(crate) updated_at: Option<i64>,
+    /// The last poll's failure; what's shown stays.
     pub(crate) error: Option<String>,
+    /// The badges' own failure (the poll's list still answered): their next answer clears it, a poll that doesn't ask
+    /// them (a fast one) leaves it.
+    pub(crate) badges_error: Option<String>,
     pub(crate) limited_until: Option<i64>,
     pub(crate) cached_at: Option<i64>,
     pub(crate) failures: u32,
@@ -209,6 +214,7 @@ impl Default for TabForge {
             open_mr: None,
             updated_at: None,
             error: None,
+            badges_error: None,
             limited_until: None,
             cached_at: None,
             failures: 0,
@@ -320,8 +326,20 @@ pub(crate) fn upstream_refs_of(sidebar: &Value, f: Option<&TabForge>) -> (Vec<St
     (refs, upstreams)
 }
 
-/// Why what's shown may be old; `None` when the last poll worked (web: `staleText`).
-pub(crate) fn stale_text(f: &TabForge, now_ms: i64) -> Option<String> {
+impl TabForge {
+    /// A poll's list answered: what's shown is fresh, and the poll's failure, if one was said, is over.
+    pub(crate) fn polled(&mut self, now_ms: i64, limited_until: Option<i64>) {
+        self.updated_at = Some(now_ms);
+        self.limited_until = limited_until;
+        self.cached_at = None;
+        self.error = None;
+        self.failures = 0;
+    }
+}
+
+/// Why what's shown may be old; `None` when the last poll worked (web: `staleText`). `badges`: the section's note, which
+/// says the badges failed too; the MR/PR view's doesn't (they aren't the view's).
+pub(crate) fn stale_text(f: &TabForge, now_ms: i64, badges: bool) -> Option<String> {
     let ago = |ms: i64| crate::format::relative_time(ms / 1000, now_ms as f64 / 1000.);
     let updated = f.updated_at.map_or(String::new(), |u| format!(" Last updated {}", ago(u)));
     if let Some(until) = f.limited_until.filter(|u| *u > now_ms) {
@@ -332,6 +350,10 @@ pub(crate) fn stale_text(f: &TabForge, now_ms: i64) -> Option<String> {
     }
     if let Some(e) = &f.error {
         return Some(format!("Couldn't refresh: {e}.{updated}"));
+    }
+    if let Some(e) = f.badges_error.as_ref().filter(|_| badges) {
+        let kind = f.kind.unwrap_or(ForgeKind::GitLab);
+        return Some(format!("Couldn't refresh the branches' {}s: {e}.", super::text::mr_long_noun(kind)));
     }
     f.cached_at.map(|c| format!("Updated {}", ago(c)))
 }
@@ -371,12 +393,32 @@ mod tests {
     #[test]
     fn a_stale_note_says_why_or_nothing() {
         let mut f = TabForge::default();
-        assert_eq!(stale_text(&f, 1000), None);
+        assert_eq!(stale_text(&f, 1000, true), None);
         f.error = Some("down".into());
         f.updated_at = Some(0);
-        assert!(stale_text(&f, 120_000).unwrap().starts_with("Couldn't refresh: down. Last updated"));
+        assert!(stale_text(&f, 120_000, true).unwrap().starts_with("Couldn't refresh: down. Last updated"));
         f.error = None;
         f.cached_at = Some(0);
-        assert!(stale_text(&f, 120_000).unwrap().starts_with("Updated "));
+        assert!(stale_text(&f, 120_000, true).unwrap().starts_with("Updated "));
+    }
+
+    #[test]
+    fn a_poll_whose_list_answers_ends_its_note_and_failed_badges_say_only_theirs() {
+        let mut f = TabForge { kind: Some(ForgeKind::GitHub), ..Default::default() };
+        f.error = Some("Couldn't reach git.example.com: timeout: resolve".into());
+        f.failures = 2;
+        f.updated_at = Some(0);
+        // The next poll: its badges failed, its list answered.
+        f.badges_error = Some("timed out".into());
+        f.polled(120_000, None);
+        assert_eq!((f.error.as_deref(), f.failures, f.updated_at), (None, 0, Some(120_000)));
+        // Not "Couldn't refresh: …. Last updated just now": the list did refresh.
+        assert_eq!(
+            stale_text(&f, 120_000, true).as_deref(),
+            Some("Couldn't refresh the branches' pull requests: timed out.")
+        );
+        assert_eq!(stale_text(&f, 120_000, false), None, "the badges aren't the MR/PR view's");
+        f.badges_error = None;
+        assert_eq!(stale_text(&f, 120_000, true), None);
     }
 }

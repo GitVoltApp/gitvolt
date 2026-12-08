@@ -15,6 +15,13 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **A forge note that couldn't refresh clears with what failed, and says what it was**, in both apps. When only the
+  branches' MR/PR badges failed, the MR/PR section said "Couldn't refresh: …. Last updated just now" (the list had
+  refreshed); it now says "Couldn't refresh the branches' merge requests: …" until the badges answer. An open MR/PR
+  view shows one note for one failure: its own refresh's when that failed, else the poll's, never the badges'. A
+  forge's host name is resolved once and kept for its next requests (looked up again in the background each minute),
+  so one slow DNS answer no longer fails a request, nor every request to that forge for a minute after; the lookup
+  may take 10 s instead of 5 (glibc asks again only after 5 s).
 - **A clicked word's occurrences show beside every diff view** in the native app, as the web UI's: in Split at the right
   edge of the side clicked, as well as beside Inline's and Hunk's ruler and in File View's scrollbar. File View's
   minimap marks their lines across its width, and the caret's line in the selection's colour, as Monaco's does.

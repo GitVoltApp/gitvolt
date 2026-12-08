@@ -86,6 +86,9 @@ export interface TabForge {
   updatedAt: number | null;
   /** The last poll's failure. The data above stays. */
   error: string | null;
+  /** The badges' own failure (the list's poll still worked): their next answer clears it; a poll
+   * that doesn't ask them (`fast`) leaves it. */
+  badgesError: string | null;
   /** ms epoch: the account's rate limit is spent until then (the stale note says so). */
   limitedUntil: number | null;
   /** ms epoch: what's shown came from the last session's cache, read then (the stale note says
@@ -101,7 +104,7 @@ export interface TabForge {
 
 export const EMPTY_FORGE: TabForge = {
   kind: null, remote: null, project: null, mapped: [], target: null, targetChosen: false, remoteErrors: {}, ownerAvatars: {}, me: null, accountId: null, byRef: {}, history: {}, upstreams: {}, filter: 'all', list: null,
-  details: {}, detailErrors: {}, discussions: {}, openMr: null, updatedAt: null, error: null, limitedUntil: null, cachedAt: null, failures: 0, review: null, refreshing: [],
+  details: {}, detailErrors: {}, discussions: {}, openMr: null, updatedAt: null, error: null, badgesError: null, limitedUntil: null, cachedAt: null, failures: 0, review: null, refreshing: [],
 };
 
 export const useForge = create<{ byTab: Record<string, TabForge> }>(() => ({ byTab: {} }));
