@@ -1,7 +1,8 @@
 //! The strips beside the text: the overview ruler, the minimap and the scrollbar, and dragging their sliders.
 
+use super::data::ViewKind;
 use super::layout::Layout;
-use super::paint::{num_w, spans_of};
+use super::paint::num_w;
 use super::state::{DiffState, Drag};
 use super::{FOLD_W, MINIMAP_LINE, MINIMAP_MAX, RULER_W, SCROLLBAR_W};
 use crate::app::GitVolt;
@@ -39,6 +40,13 @@ impl DiffState {
     }
 }
 
+/// A pixel wide over a strip's left edge, for the strip's press. At a fractional scale its drawing starts in the device pixel
+/// that edge falls in, partly over the text beside it: a press there is the strip's, as all of what's drawn of it is, not a
+/// selection's start in the text.
+pub(crate) fn left_edge(id: &'static str) -> Stateful<Div> {
+    div().id(id).absolute().left(px(-1.)).top_0().w(px(1.)).h_full().occlude()
+}
+
 /// A press on a strip: on its slider it holds the point it's on. Off it the view centres there: on the minimap on the line
 /// pressed, as Monaco's, elsewhere by how far along.
 pub(crate) fn strip_events(
@@ -66,6 +74,8 @@ pub(crate) fn strip_events(
                     d.scroll = scroll_held(&s, y, at, d.layout.max_scroll());
                 }
             });
+            // The strip's alone: nothing under it, the text over which a ruler lies, starts a selection.
+            cx.stop_propagation();
         }),
     )
 }
@@ -115,45 +125,48 @@ pub(super) fn ruler(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoEle
     let scroll = diff.scroll;
     let held = diff.slider_held(false);
     let cell = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-    let paint_cell = cell.clone();
+    let (paint_cell, edge_cell) = (cell.clone(), cell.clone());
     let view = cx.weak_entity();
-    let bar = div().id("diff-ruler").flex_none().w(px(RULER_W)).h_full();
-    strip_events(bar, cell, false, cx).child(
+    let bar = div().id("diff-ruler").relative().flex_none().w(px(RULER_W)).h_full();
+    strip_events(bar, cell, false, cx).child(strip_events(left_edge("diff-ruler-edge"), edge_cell, false, cx)).child(
         canvas(
             |_, _, _| {},
             move |b, _, window, _| {
-                paint_cell.set(b);
-                strip_drag(view.clone(), window);
-                let total = layout.total().max(1.);
-                let strip = b.size.height.as_f32();
-                let half = b.size.width / 2.;
-                // Removed on the left lane, added on the right.
-                let colours = [theme::ruler_removed(), theme::ruler_added()];
-                let pieces =
-                    cache.borrow_mut().pieces((Same(marks.clone()), Same(layout.clone()), strip, colours), || {
-                        let (ratio, top_of) =
-                            (strip / total, |row: usize| layout.offsets.get(row).copied().unwrap_or(0.));
-                        marks
-                            .iter()
-                            .map(|&(first, rows, removed)| {
-                                let (top, h) =
-                                    mark_span(top_of(first), top_of(first + rows) - top_of(first), ratio, strip);
-                                (usize::from(!removed), top, h, colours[usize::from(!removed)])
-                            })
-                            .collect()
-                    });
-                for p in pieces.iter() {
-                    let x = if p.lane == 0 { b.origin.x } else { b.origin.x + half };
-                    window.paint_quad(fill(
-                        Bounds::new(point(x, b.origin.y + px(p.top)), size(half, px(p.height))),
-                        p.colour,
-                    ));
-                }
-                if let Some(s) = slider_of(layout.height, total, scroll, strip) {
-                    let at = Bounds::new(point(b.origin.x, b.origin.y + px(s.top)), size(b.size.width, px(s.height)));
-                    let colour = thumb_colour(pointer_on(at, window), held);
-                    window.paint_quad(fill(at, colour));
-                }
+                super::timed("ruler", || {
+                    paint_cell.set(b);
+                    strip_drag(view.clone(), window);
+                    let total = layout.total().max(1.);
+                    let strip = b.size.height.as_f32();
+                    let half = b.size.width / 2.;
+                    // Removed on the left lane, added on the right.
+                    let colours = [theme::ruler_removed(), theme::ruler_added()];
+                    let pieces =
+                        cache.borrow_mut().pieces((Same(marks.clone()), Same(layout.clone()), strip, colours), || {
+                            let (ratio, top_of) =
+                                (strip / total, |row: usize| layout.offsets.get(row).copied().unwrap_or(0.));
+                            marks
+                                .iter()
+                                .map(|&(first, rows, removed)| {
+                                    let (top, h) =
+                                        mark_span(top_of(first), top_of(first + rows) - top_of(first), ratio, strip);
+                                    (usize::from(!removed), top, h, colours[usize::from(!removed)])
+                                })
+                                .collect()
+                        });
+                    for p in pieces.iter() {
+                        let x = if p.lane == 0 { b.origin.x } else { b.origin.x + half };
+                        window.paint_quad(fill(
+                            Bounds::new(point(x, b.origin.y + px(p.top)), size(half, px(p.height))),
+                            p.colour,
+                        ));
+                    }
+                    if let Some(s) = slider_of(layout.height, total, scroll, strip) {
+                        let at =
+                            Bounds::new(point(b.origin.x, b.origin.y + px(s.top)), size(b.size.width, px(s.height)));
+                        let colour = thumb_colour(pointer_on(at, window), held);
+                        window.paint_quad(fill(at, colour));
+                    }
+                })
             },
         )
         .size_full(),
@@ -166,151 +179,123 @@ pub(super) fn minimap(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -
     let hover = diff.minimap_hover || held;
     let (data, hl, rows, layout, scroll) =
         (diff.data.clone(), diff.highlight.clone(), diff.rows.clone(), diff.layout.clone(), diff.scroll);
+    let bands = diff.minimap_bands.clone();
     let occurrences = diff.occurrences.marks();
     let selection = diff.occurrence_ends();
     let cell = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-    let paint_cell = cell.clone();
+    let (paint_cell, edge_cell) = (cell.clone(), cell.clone());
     let view = cx.weak_entity();
-    let bar = div().id("minimap").flex_none().w(px(width)).h_full().on_hover(cx.listener(|this, on: &bool, _, cx| {
-        this.with_diff(cx, |d| d.minimap_hover = *on);
-    }));
-    strip_events(bar, cell, true, cx).child(
+    let bar = div().id("minimap").relative().flex_none().w(px(width)).h_full().on_hover(cx.listener(
+        |this, on: &bool, _, cx| {
+            this.with_diff(cx, |d| d.minimap_hover = *on);
+        },
+    ));
+    strip_events(bar, cell, true, cx).child(strip_events(left_edge("minimap-edge"), edge_cell, true, cx)).child(
         canvas(
             |_, _, _| {},
             move |b, _, window, _| {
-                paint_cell.set(b);
-                strip_drag(view.clone(), window);
-                let Some(data) = &data else { return };
-                let height = b.size.height.as_f32();
-                let shown = (height / MINIMAP_LINE) as usize;
-                let top_row = layout.row_at(scroll);
-                let slider = minimap_slider(
-                    scroll,
-                    crate::metrics::line_h(),
-                    MINIMAP_LINE,
-                    height,
-                    layout.height,
-                    layout.total().max(1.),
-                );
-                // A long file's map moves slower than the file, so it stays under the viewport.
-                let first = top_row.saturating_sub((slider.top / MINIMAP_LINE) as usize);
-                window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
-                    let line_of = |r: &crate::diff::model::Row| match (r.new, r.old) {
-                        (Some(n), _) => data.new.lines.get(n as usize),
-                        (None, Some(n)) => data.old.lines.get(n as usize),
-                        _ => None,
-                    };
-                    for (i, r) in rows.iter().skip(first).take(shown).enumerate() {
-                        let (side, pieces, n) = match (r.new, r.old) {
-                            (Some(n), _) => (&data.new, &hl.new, n),
-                            (None, Some(n)) => (&data.old, &hl.old, n),
-                            _ => continue,
+                super::timed("minimap", || {
+                    paint_cell.set(b);
+                    strip_drag(view.clone(), window);
+                    let Some(data) = &data else { return };
+                    let height = b.size.height.as_f32();
+                    let shown = (height / MINIMAP_LINE) as usize;
+                    let top_row = layout.row_at(scroll);
+                    let slider = minimap_slider(
+                        scroll,
+                        crate::metrics::line_h(),
+                        MINIMAP_LINE,
+                        height,
+                        layout.height,
+                        layout.total().max(1.),
+                    );
+                    // A long file's map moves slower than the file, so it stays under the viewport.
+                    let first = top_row.saturating_sub((slider.top / MINIMAP_LINE) as usize);
+                    window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
+                        let line_of = |r: &crate::diff::model::Row| match (r.new, r.old) {
+                            (Some(n), _) => data.new.lines.get(n as usize),
+                            (None, Some(n)) => data.old.lines.get(n as usize),
+                            _ => None,
                         };
-                        let text = side.lines[n as usize].text.as_bytes();
-                        let y = b.origin.y + px(i as f32 * MINIMAP_LINE);
-                        let mut paint = |from: usize, to: usize, color: Hsla| {
-                            let to = to.min(width as usize);
-                            let mut at = from;
-                            while at < to {
-                                if text.get(at) == Some(&b' ') {
-                                    at += 1;
+                        let source = super::bands::Source {
+                            data: data.clone(),
+                            highlight: hl.clone(),
+                            rows: rows.clone(),
+                            width: width as usize,
+                        };
+                        bands.borrow_mut().paint(source, first, shown, b.origin, window);
+                        // Monaco's decorations over the text (`renderDecorations`): a band across the map at half strength on the
+                        // selection's lines, then on each other line with an occurrence of the word, then the selection's
+                        // characters and the occurrences', where they are in their lines (`MinimapPosition.Inline`).
+                        let e = theme::editor();
+                        let scale = window.scale_factor();
+                        let snap = |v: f32| px((v * scale).round() / scale);
+                        let mark = |i: usize, from: f32, to: f32, colour: Hsla, window: &mut Window| {
+                            let y = b.origin.y.as_f32() + i as f32 * MINIMAP_LINE;
+                            let x = b.origin.x.as_f32();
+                            window.paint_quad(fill(
+                                Bounds::from_corners(
+                                    point(snap(x + from), snap(y)),
+                                    point(snap(x + to), snap(y + MINIMAP_LINE)),
+                                ),
+                                colour,
+                            ));
+                        };
+                        let half = |c: Hsla| Hsla { a: c.a * 0.5, ..c };
+                        let selected = |ix: usize| {
+                            selection.is_some_and(|(a, h, _)| (a.row.min(h.row)..=a.row.max(h.row)).contains(&ix))
+                        };
+                        let words_on = |r: &crate::diff::model::Row| {
+                            let n = if occurrences.old_side { r.old } else { r.new };
+                            n.map_or(&[][..], |n| super::occurrences::on_line(&occurrences.words, n))
+                        };
+                        let full = b.size.width.as_f32();
+                        for (i, r) in rows.iter().enumerate().skip(first).take(shown) {
+                            if selected(i) {
+                                mark(i - first, 0., full, half(e.minimap_selection), window);
+                            } else if !words_on(r).is_empty() {
+                                mark(i - first, 0., full, half(e.minimap_occurrence), window);
+                            }
+                        }
+                        if let Some((anchor, head, _)) = selection.filter(|(a, h, _)| a != h) {
+                            let (start, end) = if (anchor.row, anchor.byte) <= (head.row, head.byte) {
+                                (anchor, head)
+                            } else {
+                                (head, anchor)
+                            };
+                            for ix in start.row.max(first)..=end.row.min((first + shown).saturating_sub(1)) {
+                                let len = rows.get(ix).and_then(line_of).map_or(0, |l| l.text.len());
+                                let from = if ix == start.row { start.byte } else { 0 };
+                                let to = if ix == end.row { end.byte } else { len };
+                                let (from, to) = (from.min(width as usize), to.min(width as usize));
+                                if from < to {
+                                    mark(ix - first, from as f32, to as f32, e.minimap_selection, window);
+                                }
+                            }
+                        }
+                        for (i, r) in rows.iter().enumerate().skip(first).take(shown) {
+                            for &(_, from, to) in words_on(r) {
+                                let (from, to) = (from.min(width as usize), to.min(width as usize));
+                                if to <= from {
                                     continue;
                                 }
-                                let end = (at..to).find(|k| text.get(*k) == Some(&b' ')).unwrap_or(to);
-                                window.paint_quad(fill(
-                                    Bounds::new(
-                                        point(b.origin.x + px(at as f32), y),
-                                        size(px((end - at) as f32), px(MINIMAP_LINE - 0.5)),
-                                    ),
-                                    color,
-                                ));
-                                at = end;
-                            }
-                        };
-                        let spans = spans_of(pieces, n);
-                        if spans.is_empty() {
-                            paint(0, text.len(), Hsla { a: 0.6, ..theme::editor().foreground });
-                        } else {
-                            for s in spans {
-                                paint(
-                                    s.start as usize,
-                                    (s.end as usize).min(text.len()),
-                                    Hsla { a: 0.75, ..theme::c(s.color) },
-                                );
+                                mark(i - first, from as f32, to as f32, e.minimap_occurrence, window);
+                                #[cfg(test)]
+                                super::paint::PAINTED
+                                    .with_borrow_mut(|p| p.push(super::paint::Painted::MinimapMark(i, from, to)));
                             }
                         }
+                    });
+                    // Monaco's `showSlider: mouseover`.
+                    if hover {
+                        let at = Bounds::new(
+                            point(b.origin.x, b.origin.y + px(slider.top)),
+                            size(b.size.width, px(slider.height)),
+                        );
+                        let colour = minimap_slider_colour(pointer_on(at, window), held);
+                        window.paint_quad(fill(at, colour));
                     }
-                    // Monaco's decorations over the text (`renderDecorations`): a band across the map at half strength on the
-                    // selection's lines, then on each other line with an occurrence of the word, then the selection's
-                    // characters and the occurrences', where they are in their lines (`MinimapPosition.Inline`).
-                    let e = theme::editor();
-                    let scale = window.scale_factor();
-                    let snap = |v: f32| px((v * scale).round() / scale);
-                    let mark = |i: usize, from: f32, to: f32, colour: Hsla, window: &mut Window| {
-                        let y = b.origin.y.as_f32() + i as f32 * MINIMAP_LINE;
-                        let x = b.origin.x.as_f32();
-                        window.paint_quad(fill(
-                            Bounds::from_corners(
-                                point(snap(x + from), snap(y)),
-                                point(snap(x + to), snap(y + MINIMAP_LINE)),
-                            ),
-                            colour,
-                        ));
-                    };
-                    let half = |c: Hsla| Hsla { a: c.a * 0.5, ..c };
-                    let selected = |ix: usize| {
-                        selection.is_some_and(|(a, h, _)| (a.row.min(h.row)..=a.row.max(h.row)).contains(&ix))
-                    };
-                    let words_on = |r: &crate::diff::model::Row| {
-                        let n = if occurrences.old_side { r.old } else { r.new };
-                        n.map_or(&[][..], |n| super::occurrences::on_line(&occurrences.words, n))
-                    };
-                    let full = b.size.width.as_f32();
-                    for (i, r) in rows.iter().enumerate().skip(first).take(shown) {
-                        if selected(i) {
-                            mark(i - first, 0., full, half(e.minimap_selection), window);
-                        } else if !words_on(r).is_empty() {
-                            mark(i - first, 0., full, half(e.minimap_occurrence), window);
-                        }
-                    }
-                    if let Some((anchor, head, _)) = selection.filter(|(a, h, _)| a != h) {
-                        let (start, end) = if (anchor.row, anchor.byte) <= (head.row, head.byte) {
-                            (anchor, head)
-                        } else {
-                            (head, anchor)
-                        };
-                        for ix in start.row.max(first)..=end.row.min((first + shown).saturating_sub(1)) {
-                            let len = rows.get(ix).and_then(line_of).map_or(0, |l| l.text.len());
-                            let from = if ix == start.row { start.byte } else { 0 };
-                            let to = if ix == end.row { end.byte } else { len };
-                            let (from, to) = (from.min(width as usize), to.min(width as usize));
-                            if from < to {
-                                mark(ix - first, from as f32, to as f32, e.minimap_selection, window);
-                            }
-                        }
-                    }
-                    for (i, r) in rows.iter().enumerate().skip(first).take(shown) {
-                        for &(_, from, to) in words_on(r) {
-                            let (from, to) = (from.min(width as usize), to.min(width as usize));
-                            if to <= from {
-                                continue;
-                            }
-                            mark(i - first, from as f32, to as f32, e.minimap_occurrence, window);
-                            #[cfg(test)]
-                            super::paint::PAINTED
-                                .with_borrow_mut(|p| p.push(super::paint::Painted::MinimapMark(i, from, to)));
-                        }
-                    }
-                });
-                // Monaco's `showSlider: mouseover`.
-                if hover {
-                    let at = Bounds::new(
-                        point(b.origin.x, b.origin.y + px(slider.top)),
-                        size(b.size.width, px(slider.height)),
-                    );
-                    let colour = minimap_slider_colour(pointer_on(at, window), held);
-                    window.paint_quad(fill(at, colour));
-                }
+                })
             },
         )
         .size_full(),
@@ -344,6 +329,43 @@ pub(super) fn scrollbar(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl Int
         )
         .size_full(),
     )
+}
+
+/// Diff View's strip at the right edge of each side's pane, where its editor's overview ruler has the word's occurrences
+/// (painted with the text): its editor's scrollbar, so a press there, its left edge's pixel included, scrolls as the ruler's
+/// does rather than pressing in the text.
+pub(super) fn pane_strips(diff: &DiffState, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
+    if diff.view != ViewKind::Diff {
+        return Vec::new();
+    }
+    let panes: &[(&'static str, &'static str, bool)] = if diff.split() {
+        &[("pane-strip-old", "pane-strip-old-edge", true), ("pane-strip", "pane-strip-edge", false)]
+    } else {
+        &[("pane-strip", "pane-strip-edge", false)]
+    };
+    panes
+        .iter()
+        .map(|&(id, edge, old)| {
+            let cell = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+            let (paint_cell, edge_cell) = (cell.clone(), cell.clone());
+            let view = cx.weak_entity();
+            let bar = div().id(id).absolute().top_0().h_full().w(px(SCROLLBAR_W)).cursor_default();
+            let bar = if old { bar.right(relative(0.5)) } else { bar.right_0() };
+            strip_events(bar, cell, false, cx)
+                .child(strip_events(left_edge(edge), edge_cell, false, cx))
+                .child(
+                    canvas(
+                        |_, _, _| {},
+                        move |b, _, window, _| {
+                            paint_cell.set(b);
+                            strip_drag(view.clone(), window);
+                        },
+                    )
+                    .size_full(),
+                )
+                .into_any_element()
+        })
+        .collect()
 }
 
 pub(super) fn minimap_width(width: f32) -> f32 {

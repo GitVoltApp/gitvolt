@@ -21,6 +21,16 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **A rendered Markdown table's words stay whole** in the native app, as in the web UI: each column gets at least its
   widest word (a bold header's, or a code span with its padding) before the rest is shared out, so a header no longer
   breaks into "Require" over "d". A table too narrow for that scrolls sideways.
+- **A press at the minimap's left edge scrolls the file** in the native app, as Monaco's does, and the text's selection
+  stays. At a fractional display scale the map is drawn from the pixel its edge falls in, partly over the text, and a
+  press there started a selection in the text instead, losing the one there was. The same goes for the overview ruler
+  beside Inline, Hunk and Split, the strip at each side's right edge where a clicked word's occurrences show (it scrolls
+  as the ruler does), and the ruler beside a rendered Markdown diff, where a press anywhere also started a selection.
+- **Scrolling a file with the minimap takes about a third less CPU** in the native app. The minimap painted a mark for
+  each word of every line it showed, some 1,600 a frame on a long file; its text is now drawn once, 128 lines at a
+  time, and a scroll only moves those pictures. On a 20,000-line file at 125 %, a frame's work went from 1.34 to
+  0.84 ms with smooth scrolling (1.47 to 0.98 ms a notch), and the GPU gets 155 shapes a frame instead of 1,728. Sticky
+  scroll no longer walks up the file to find its scopes each frame.
 - **A long rendered Markdown file or diff scrolls without laying itself out again** in the native app: what's on screen
   is laid out first, the rest a slice a frame, and it's kept (up to about 600,000 characters), so a scroll back, a page
   at a time or by the scrollbar's thumb lays nothing out. A code block whose colours bring bold or italic lays out

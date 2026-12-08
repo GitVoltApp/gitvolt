@@ -96,6 +96,7 @@ impl DiffState {
                 self.cursor = at;
             }
         }
+        self.above = Rc::new(Above::of(&rows));
         self.rows = Rc::new(rows);
         self.selection = None;
         self.layout = Rc::new(Layout { width: -1., ..Layout::default() });
@@ -464,33 +465,66 @@ impl DiffState {
             ViewKind::Diff if new_side => r.new,
             ViewKind::Diff => r.old,
         };
+        let above = match self.view {
+            ViewKind::File => &self.above.either,
+            ViewKind::Diff if new_side => &self.above.new,
+            ViewKind::Diff => &self.above.old,
+        };
+        // Not yet built for this text: none until it is, rather than a walk of every line above.
+        if above.len() != self.rows.len() || self.scopes.len() != self.fold_ends.len() || self.fold_ends.is_empty() {
+            return Vec::new();
+        }
         let scopes_at = |y: f32| {
             let ix = self.layout.row_at(y).min(self.rows.len() - 1);
-            let Some(n) = self.rows[..=ix].iter().rev().find_map(line) else { return (ix, Vec::new()) };
-            if self.scopes.len() == self.fold_ends.len() {
-                return (ix, self.scopes.around(&self.fold_ends, n));
+            match above[ix] {
+                Some(n) => (ix, self.scopes.around(&self.fold_ends, n)),
+                None => (ix, Vec::new()),
             }
-            let all = (0..n).filter(|i| self.fold_ends.get(*i as usize).copied().flatten().is_some_and(|end| end > n));
-            (ix, all.collect::<Vec<u32>>())
         };
         let (_, lines) = scopes_at(self.scroll);
         // What's under the pinned lines is what they have to be the scopes of.
         let (ix, lines) = scopes_at(self.scroll + lines.len().min(5) as f32 * crate::metrics::line_h());
         let keep = lines.len().saturating_sub(5);
         let lines = &lines[keep..];
-        // Their rows, up from the top row, as far as the first of them: the rows run in line order.
-        let mut rows: Vec<Option<usize>> = vec![None; lines.len()];
-        if let Some(first) = lines.first() {
-            for r in (0..=ix).rev() {
-                let Some(n) = line(&self.rows[r]) else { continue };
-                if let Ok(at) = lines.binary_search(&n) {
-                    rows[at] = Some(r);
-                }
-                if n < *first {
-                    break;
-                }
-            }
-        }
-        rows.into_iter().flatten().collect()
+        // Their rows, at or above the top row.
+        lines.iter().filter_map(|&n| row_of(&self.rows[..=ix], n, line)).collect()
     }
+}
+
+/// Each row's nearest line at or above it, by side: `either` is File View's, the new side's or else the old's.
+#[derive(Default)]
+pub(crate) struct Above {
+    pub(crate) new: Vec<Option<u32>>,
+    pub(crate) old: Vec<Option<u32>>,
+    pub(crate) either: Vec<Option<u32>>,
+}
+
+impl Above {
+    pub(crate) fn of(rows: &[Row]) -> Self {
+        let carry = |line: fn(&Row) -> Option<u32>| {
+            let mut last = None;
+            rows.iter()
+                .map(|r| {
+                    last = line(r).or(last);
+                    last
+                })
+                .collect()
+        };
+        Above { new: carry(|r| r.new), old: carry(|r| r.old), either: carry(|r| r.new.or(r.old)) }
+    }
+}
+
+/// The first of `rows` that shows line `n` by `line`, found by halves: the rows run in line order, some showing none. A
+/// scope's line can be thousands of rows above the top, and sticky scroll looks every frame.
+pub(super) fn row_of(rows: &[Row], n: u32, line: impl Fn(&Row) -> Option<u32>) -> Option<usize> {
+    let next = |from: usize, to: usize| (from..to).find_map(|i| line(&rows[i]).map(|l| (i, l)));
+    let (mut lo, mut hi) = (0, rows.len());
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        match next(mid, hi) {
+            Some((i, l)) if l < n => lo = i + 1,
+            _ => hi = mid,
+        }
+    }
+    next(lo, rows.len()).filter(|(_, l)| *l == n).map(|(i, _)| i)
 }

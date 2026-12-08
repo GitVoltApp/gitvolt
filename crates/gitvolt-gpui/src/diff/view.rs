@@ -16,6 +16,7 @@ use serde_json::Value;
 use std::cell::Cell;
 
 mod actions;
+mod bands;
 mod caret;
 mod data;
 #[cfg(test)]
@@ -28,6 +29,10 @@ mod occurrences;
 #[cfg(test)]
 mod occurrences_tests;
 mod paint;
+#[cfg(test)]
+mod reference_tests;
+#[cfg(test)]
+mod scroll_tests;
 mod selection;
 mod state;
 mod strip;
@@ -39,10 +44,23 @@ pub(crate) use paint::runs;
 use paint::text_area;
 pub(crate) use paint::{mono, num_w};
 pub(crate) use state::{DiffState, Drag, MONACO_WHEEL, Notice, ReviewState, Selection, TextPos, ToolbarKind};
+pub(crate) use strip::{left_edge, strip_drag, strip_events};
 use strip::{minimap, minimap_width, ruler, scrollbar};
-pub(crate) use strip::{strip_drag, strip_events};
 
 const SIGN_W: f32 = 18.;
+
+/// A part of a frame, timed in test builds for `scroll_tests`' bench; in the app's, only `f`.
+#[inline(always)]
+fn timed<R>(stage: &'static str, f: impl FnOnce() -> R) -> R {
+    #[cfg(test)]
+    let at = std::time::Instant::now();
+    let out = f();
+    #[cfg(test)]
+    scroll_tests::note(stage, at.elapsed());
+    #[cfg(not(test))]
+    let _ = stage;
+    out
+}
 
 thread_local! {
     /// The diff's mode, Ignore whitespace and Word wrap as last picked, for the next diff opened with none open (the web
@@ -693,6 +711,10 @@ pub(crate) fn diff_body(
 }
 
 fn text_body(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> AnyElement {
+    timed("elements", || text_body_of(diff, width, cx))
+}
+
+fn text_body_of(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -> AnyElement {
     let banner = diff.data.as_ref().and_then(|d| d.eol_only);
     let has_text = diff.data.is_some();
     let file_view = diff.view == ViewKind::File;

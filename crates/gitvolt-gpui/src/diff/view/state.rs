@@ -156,6 +156,8 @@ pub(crate) struct DiffState {
     pub(crate) changes: Vec<usize>,
     pub(super) ruler: Rc<Vec<(usize, usize, bool)>>,
     pub(super) ruler_cache: Rc<std::cell::RefCell<crate::diff::model::RulerCache<super::strip::RulerKey>>>,
+    /// File View's minimap text, drawn in bands that are kept.
+    pub(super) minimap_bands: Rc<std::cell::RefCell<super::bands::Bands>>,
     pub(crate) scroll: f32,
     pub(crate) layout: Rc<Layout>,
     pub(crate) wrap: bool,
@@ -164,6 +166,8 @@ pub(crate) struct DiffState {
     pub(crate) fold_ends: Rc<Vec<Option<u32>>>,
     /// The folds open at each line, from `fold_ends`: sticky scroll's.
     pub(crate) scopes: Rc<crate::diff::model::Scopes>,
+    /// Each row's nearest line at or above it, kept with the rows: sticky scroll's top line, looked up every frame.
+    pub(crate) above: Rc<super::layout::Above>,
     /// Scroll to the first change once the rows' layout is known.
     pub(super) reveal_first: bool,
     /// The row under the pointer, and whether it's over the gutter: what hovering shows.
@@ -281,12 +285,14 @@ impl DiffState {
             changes: Vec::new(),
             ruler: Rc::new(Vec::new()),
             ruler_cache: Rc::default(),
+            minimap_bands: Rc::default(),
             scroll: 0.,
             layout: Rc::new(Layout::default()),
             wrap: false,
             folded: HashSet::new(),
             fold_ends: Rc::new(Vec::new()),
             scopes: Default::default(),
+            above: Default::default(),
             reveal_first: false,
             pending_anchor: None,
             first_change_at: None,

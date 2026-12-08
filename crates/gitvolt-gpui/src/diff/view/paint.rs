@@ -139,6 +139,10 @@ pub(super) fn shape_part(
 }
 
 fn paint_number(n: u32, right: Pixels, y: Pixels, color: Hsla, p: &Painter, window: &mut Window, cx: &mut App) {
+    super::timed("rows/numbers", || paint_number_of(n, right, y, color, p, window, cx))
+}
+
+fn paint_number_of(n: u32, right: Pixels, y: Pixels, color: Hsla, p: &Painter, window: &mut Window, cx: &mut App) {
     let text: SharedString = (n + 1).to_string().into();
     let line = window.text_system().shape_line(
         text.clone(),
@@ -312,11 +316,13 @@ fn paint_text(
             let to = breaks.get(part).map_or(text.len(), |b| *b as usize);
             let y = y + px(part as f32 * crate::metrics::line_h());
             let start = x - px(p.hscroll) + if part == 0 { px(0.) } else { px(indent) };
-            let shaped = if breaks.is_empty() {
-                shape(line, spans, &p.font, window)
-            } else {
-                shape_part(text, from, to, spans, &p.font, window)
-            };
+            let shaped = super::timed("rows/shape", || {
+                if breaks.is_empty() {
+                    shape(line, spans, &p.font, window)
+                } else {
+                    shape_part(text, from, to, spans, &p.font, window)
+                }
+            });
             // Where byte `i` starts, and where a range ending at it ends, past the swatches before it.
             let inlays = Inlays::of(line, from, to, old_side && !p.split && p.view != ViewKind::File);
             let xs = |i: usize| shaped.x_for_index(i - from) + inlays.lead(i);
@@ -472,7 +478,9 @@ fn paint_text(
                 }
             }
             if to > from && inlays.at.is_empty() {
-                shaped.paint(point(start, y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok();
+                super::timed("rows/glyphs", || {
+                    shaped.paint(point(start, y), px(crate::metrics::line_h()), TextAlign::Left, None, window, cx).ok()
+                });
             } else if to > from {
                 // In pieces between the swatches, each where the whole line has it, pushed past the swatches before it.
                 inlays.paint(&shaped, from, start, y, window);
@@ -804,7 +812,7 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
         caret: Rc::new(Cell::new(None)),
     };
     let caret_cell = p.caret.clone();
-    let sticky = diff.sticky_rows();
+    let sticky = super::timed("sticky", || diff.sticky_rows());
     let caret_at = diff.caret;
     // A read-only side's, while the diff has the keyboard and the editor hasn't: Monaco draws a focused editor's.
     let read_only_caret = diff.selection.filter(|_| diff.has_keys.get()).map(|s| (s.head, split.then_some(s.old_side)));
@@ -864,35 +872,39 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         if !rows.is_empty() {
                             let first = p.layout.row_at(scroll);
-                            for ix in first..rows.len() {
-                                let (top, end) = (p.layout.offsets[ix], p.layout.offsets[ix + 1]);
-                                if top - scroll >= bounds.size.height.as_f32() {
-                                    break;
+                            super::timed("rows", || {
+                                for ix in first..rows.len() {
+                                    let (top, end) = (p.layout.offsets[ix], p.layout.offsets[ix + 1]);
+                                    if top - scroll >= bounds.size.height.as_f32() {
+                                        break;
+                                    }
+                                    let b = Bounds::new(
+                                        point(bounds.origin.x, bounds.origin.y + px(top - scroll)),
+                                        size(bounds.size.width, px(end - top)),
+                                    );
+                                    match rows[ix].kind {
+                                        RowKind::Hidden { count, .. } => paint_hidden(b, ix, count, &p, window, cx),
+                                        RowKind::HunkHeader { .. } | RowKind::Zone { .. } => {}
+                                        _ if p.split => paint_split(b, ix, &rows[ix], &p, window, cx),
+                                        _ => paint_inline(b, ix, &rows[ix], &p, window, cx),
+                                    }
                                 }
-                                let b = Bounds::new(
-                                    point(bounds.origin.x, bounds.origin.y + px(top - scroll)),
-                                    size(bounds.size.width, px(end - top)),
-                                );
-                                match rows[ix].kind {
-                                    RowKind::Hidden { count, .. } => paint_hidden(b, ix, count, &p, window, cx),
-                                    RowKind::HunkHeader { .. } | RowKind::Zone { .. } => {}
-                                    _ if p.split => paint_split(b, ix, &rows[ix], &p, window, cx),
-                                    _ => paint_inline(b, ix, &rows[ix], &p, window, cx),
-                                }
-                            }
+                            });
                             let h = crate::metrics::line_h();
-                            for (k, ix) in sticky.iter().enumerate() {
-                                let b = Bounds::new(
-                                    point(bounds.origin.x, bounds.origin.y + px(k as f32 * h)),
-                                    size(bounds.size.width, px(h)),
-                                );
-                                window.paint_quad(fill(b, theme::app_bg()));
-                                if p.split {
-                                    paint_split(b, *ix, &rows[*ix], &p, window, cx);
-                                } else {
-                                    paint_inline(b, *ix, &rows[*ix], &p, window, cx);
+                            super::timed("sticky", || {
+                                for (k, ix) in sticky.iter().enumerate() {
+                                    let b = Bounds::new(
+                                        point(bounds.origin.x, bounds.origin.y + px(k as f32 * h)),
+                                        size(bounds.size.width, px(h)),
+                                    );
+                                    window.paint_quad(fill(b, theme::app_bg()));
+                                    if p.split {
+                                        paint_split(b, *ix, &rows[*ix], &p, window, cx);
+                                    } else {
+                                        paint_inline(b, *ix, &rows[*ix], &p, window, cx);
+                                    }
                                 }
-                            }
+                            });
                             if !sticky.is_empty() {
                                 window.paint_quad(fill(
                                     Bounds::new(
@@ -910,7 +922,7 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                             point(right - px(SCROLLBAR_W), bounds.origin.y),
                             size(px(SCROLLBAR_W), bounds.size.height),
                         );
-                        super::occurrences::paint_ruler_marks(rows, &p.layout, strip, window);
+                        super::timed("ruler", || super::occurrences::paint_ruler_marks(rows, &p.layout, strip, window));
                     }
                     let pane = if p.split { bounds.size.width.as_f32() / 2. } else { bounds.size.width.as_f32() };
                     let content = content_width(&p.data);
@@ -958,5 +970,6 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
             .size_full(),
         )
         .children(staging)
+        .children(super::strip::pane_strips(diff, cx))
         .into_any_element()
 }

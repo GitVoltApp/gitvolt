@@ -1065,6 +1065,43 @@ Both are optimized builds without LTO. The CEF build has debug assertions on in 
   with the window in the background, where GPUI held it at 24 Hz by design. The measuring build
   turns that throttle off.
 
+### Scrolling a code diff
+
+Where a scroll frame of a long code diff goes, by `scroll_frame_bench` (`diff/view/scroll_tests.rs`, ignored, run by hand
+in a release build): a fictional 20,000-line TypeScript file, every 37th line changed, coloured as a grammar would, in a
+test window of 1600×900 at 125 % with Windows' own text system shaping, on the Windows PC. A frame is the scroll's update
+and the whole window's drawing up to the GPU (nothing's rendered there), medians of 120 frames from row 5,000; a notch is
+three lines a frame, smooth scrolling 17.7 px a frame (20 notches a second at 60 frames). Times a frame, before and after:
+
+| View | Notch | Smooth | Quads a frame |
+|---|---|---|---|
+| Inline | 1.06 / 1.09 ms | 0.92 / 0.93 ms | 309 |
+| Inline, whitespace, occurrences, sticky scroll | 1.34 / 1.35 ms | 1.20 / 1.21 ms | 885 |
+| Split, the same | 1.86 / 1.88 ms | 1.70 / 1.72 ms | 1,594 |
+| File View | 0.92 / 0.92 ms | 0.77 / 0.78 ms | 155 |
+| File View, minimap | 1.47 / 0.98 ms | 1.34 / 0.84 ms | 1,728 / 155 |
+| File View, minimap, the rest on | 1.77 / 1.30 ms | 1.64 / 1.12 ms | 2,304 / 731 |
+
+- **The minimap painted a quad for each word of every line it showed,** 1,570 a frame on that file (0.49 ms, and as many
+  quads for the GPU). Its text is now drawn into images of 128 rows and kept (`diff/view/bands.rs`); a frame places the
+  two or three on screen (0.06 ms with the occasional new band amortised). A band is drawn as the quads were, each
+  edge on the device pixel GPUI rounds that quad's to (half toward zero, from where the row falls that frame), so at
+  125 % a band has two drawings, by whether its top lands on a pixel's edge or half way; a test compares them with
+  the quads pixel for pixel at six scales and three places. The occurrence and selection marks over it are still quads.
+- **Sticky scroll** walked up the rows from the top to its scopes' lines every frame, thousands on a long file; it finds
+  them by halves now (`row_of`). It cost little here (0.05 → 0.045 ms): the walk was cheap per row.
+- **What's left is GPUI's own:** of an Inline frame, a line's text is shaped only when it comes into view (GPUI's line
+  cache keeps it from the frame before; a test counts it), 0.21 ms a notch for the five lines and numbers that come in,
+  0.09 ms smooth; glyphs 0.10 ms (0.20 in Split), the line numbers 0.11 ms, whitespace dots 0.2 ms (a quad each). The
+  rest of the window (the tab strip, toolbars, details, laid out and painted again every frame) is about 0.4 ms of it,
+  measured by drawing the diff panel alone; `GitVolt::render` itself 0.07 ms. So the whole window's redraw doesn't
+  dominate a diff's scroll frame; caching its other parts as views of their own would save at most that 0.4 ms, and
+  would need the app's per-frame registries (anchors, the wheel's steppers) to survive a frame they aren't painted in.
+- **Frames:** a notch with smooth scrolling off is one frame; on, its glide asks for one a frame for 120 ms (about 7 at
+  60 Hz, 17 at 144 Hz), and none after (`app.rs`' wheel test). At 20 notches a second that's 20 frames, or the
+  display's rate while smooth scrolling: 2–4 % of a core here with it off, 5–10 % with it on at 60 Hz, two and a half
+  times that at 144 Hz, before the GPU's submission and the compositor. A slower or power-capped CPU scales those up.
+
 ### Rendered Markdown, PDFs, fonts
 
 Same machine and build, under a script. The 5000-line Markdown file: first blocks in 51 ms, colours by 107 ms (the web's about 770 ms, roughly: its script sleeps were taken off), then 6–18 ms for the next files. Scrolling: 1150 frames, median 6.95, p99 6.99, worst 7.70 ms, no frame over 20 ms, 2.63 ms of CPU a frame. Idle on a file, a PDF or a font: 0.25–0.35% with a script's timer waiting and no frame drawn; the worker 0.00% and 16–17 MB. A window on a 300-page PDF at 180%, at page 70: 270 MB resident, holding the three pages near the view. Eight diagrams at the column's width: 404 MB.

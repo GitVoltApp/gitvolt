@@ -14,6 +14,7 @@ use crate::ui::scrollbar;
 use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 use gpui::*;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -446,22 +447,53 @@ pub(crate) fn rendered_body(diff: &DiffState, cx: &mut Context<GitVolt>) -> Opti
             div().flex().flex_1().min_w_0().min_h_0().relative().child(view).children(rendering).into_any_element(),
         );
     }
-    let split = pane.split;
-    let rule_view = view.clone();
-    Some(
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .relative()
-            .child(view)
-            .child(div().id("md-ruler").absolute().top_0().bottom_0().right_0().w(px(RULER_W)).child(
-                canvas(|_, _, _| {}, move |b, _, window, cx| paint_ruler(b, &rule_view, split, window, cx)).size_full(),
-            ))
-            .children(rendering)
-            .into_any_element(),
-    )
+    Some(ruled(view, pane.split).children(rendering).into_any_element())
+}
+
+/// The rendered diff with its overview ruler over its right side. The view's below it: a press anywhere on the ruler, its
+/// left edge's pixel included, is the ruler's and goes no further, so it starts no selection in the text.
+fn ruled(view: Entity<MdView>, split: bool) -> Div {
+    let cell = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let (paint_cell, rule_view) = (cell.clone(), view.clone());
+    let press = |el: Stateful<Div>| {
+        let (view, cell) = (view.clone(), cell.clone());
+        el.on_mouse_down(MouseButton::Left, move |e, _, cx| {
+            ruler_press(&view, cell.get(), e.position.y, cx);
+            cx.stop_propagation();
+        })
+    };
+    let bar = div().id("md-ruler").debug_selector(|| "md-ruler".into());
+    let ruler = press(bar.absolute().top_0().bottom_0().right_0().w(px(RULER_W)))
+        .child(press(crate::diff::view::left_edge("md-ruler-edge")))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |b, _, window, cx| {
+                    paint_cell.set(b);
+                    paint_ruler(b, &rule_view, split, window, cx)
+                },
+            )
+            .size_full(),
+        );
+    div().flex().flex_1().min_w_0().min_h_0().relative().child(view).child(ruler)
+}
+
+/// A press at `y` on the ruler `b`: the view moves there, and a drag follows.
+fn ruler_press(view: &Entity<MdView>, b: Bounds<Pixels>, y: Pixels, cx: &mut App) {
+    let st = view.read(cx).state.clone();
+    let mut s = st.borrow_mut();
+    let (content, visible, strip) = (s.total_height().max(s.view_height()), s.view_height(), b.size.height.as_f32());
+    if content <= 0. || strip <= 0. {
+        return;
+    }
+    let y = (y - b.origin.y).as_f32();
+    let at = crate::diff::model::slider_grab(y, visible, content, s.scroll, strip);
+    s.ruler_grab = at;
+    let top = crate::diff::model::scroll_top_at(y, visible, content, strip, at);
+    s.set_scroll(top);
+    s.ruler_drag = true;
+    drop(s);
+    view.update(cx, |_, cx| cx.notify());
 }
 
 fn mark_tint(m: Mark) -> Hsla {
@@ -505,7 +537,7 @@ fn ruler_rects(
 }
 
 /// Each change at least 2 px, centred on it and kept on the strip; split, removed on the left lane, added on
-/// the right, changed across. The slider's Monaco's `ScrollbarState`. A press moves the view and a drag follows (web: `markRects`).
+/// the right, changed across. The slider's Monaco's `ScrollbarState`. A drag from a press (`ruler_press`) follows (web: `markRects`).
 /// The marks are read here, after the view's prepaint has laid it out: read while rendering, a document laid out in its first
 /// frame left the strip empty until something else drew again.
 fn paint_ruler(b: Bounds<Pixels>, view: &Entity<MdView>, split: bool, window: &mut Window, cx: &mut App) {
@@ -539,20 +571,8 @@ fn paint_ruler(b: Bounds<Pixels>, view: &Entity<MdView>, split: bool, window: &m
         window.paint_quad(fill(at, colour));
     }
     let to_scroll = move |y: f32, at: f32| crate::diff::model::scroll_top_at(y, visible, content, strip, at).min(max);
-    let (v1, v2, v3) = (view.clone(), view.clone(), view.clone());
-    let (s1, s2, s3) = (st.clone(), st.clone(), st);
-    window.on_mouse_event(move |e: &MouseDownEvent, phase, _, cx| {
-        if phase == DispatchPhase::Bubble && b.contains(&e.position) && e.button == MouseButton::Left {
-            let y = (e.position.y - b.origin.y).as_f32();
-            let at = crate::diff::model::slider_grab(y, visible, content, scroll, strip);
-            let mut state = s1.borrow_mut();
-            state.ruler_grab = at;
-            state.set_scroll(to_scroll(y, at));
-            state.ruler_drag = true;
-            drop(state);
-            v1.update(cx, |_, cx| cx.notify());
-        }
-    });
+    let (v2, v3) = (view.clone(), view.clone());
+    let (s2, s3) = (st.clone(), st);
     window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
         if phase != DispatchPhase::Bubble {
             return;
@@ -621,6 +641,123 @@ mod tests {
                 );
             })
             .unwrap();
+    }
+
+    struct Pane {
+        view: Entity<MdView>,
+        ruled: bool,
+    }
+
+    impl Render for Pane {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let view = self.view.clone();
+            let body = if self.ruled { ruled(view, false) } else { div().flex().flex_1().relative().child(view) };
+            div().w(px(1200.)).h(px(900.)).flex().text_size(px(13.)).child(body)
+        }
+    }
+
+    /// A long document's diff (`ruled`) or File View, 1200 by 900 at `scale`, all of it selected.
+    fn long_pane(
+        cx: &mut gpui::TestAppContext,
+        ruled: bool,
+        scale: f32,
+    ) -> (Entity<MdView>, gpui::VisualTestContext, tokio::runtime::Runtime) {
+        use gitvolt_core::api::Api;
+        use gitvolt_core::git::GitCli;
+        use gitvolt_core::log::CommandLog;
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let handle = runtime.handle().clone();
+        let api = Arc::new(Api::new(GitCli::new(Arc::new(CommandLog::new(10))), None));
+        let para =
+            |i: usize, word: &str| format!("Paragraph {i} of the orchard's {word} notes, on pruning and grafting.\n\n");
+        let old: String = (0..300).map(|i| para(i, "spring")).collect();
+        let new: String = (0..300).map(|i| para(i, if i % 40 == 7 { "autumn" } else { "spring" })).collect();
+        let content = if ruled {
+            Content::Diff { old: old.into(), new: new.into(), split: false }
+        } else {
+            Content::Text(new.into())
+        };
+        let window = cx
+            .update(|cx| {
+                cx.open_window(WindowOptions::default(), |_, cx| {
+                    let mut opts = MdOptions::for_comment(0, Default::default(), Flavor::Github, Default::default());
+                    opts.ctx = MdContext::File { repo: 0, commit: "worktree".into(), path: "docs/orchard.md".into() };
+                    opts.pane = true;
+                    opts.ruled = ruled;
+                    opts.max_bytes = DEFAULT_MAX_BYTES;
+                    let view = cx.new(|cx| {
+                        let mut v = MdView::new(opts, api, handle, Rc::default(), cx);
+                        v.set_content(content, false, cx);
+                        v
+                    });
+                    cx.new(|_| Pane { view, ruled })
+                })
+            })
+            .unwrap();
+        let view = window.read_with(cx, |p, _| p.view.clone()).unwrap();
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.simulate_scale_factor_change(scale);
+        for _ in 0..100 {
+            visual.update(|window, _| window.refresh());
+            visual.run_until_parked();
+            if view.read_with(&visual, |v, _| v.is_ready() && v.state.borrow().max_scroll() > 1000.) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        view.update(&mut visual, |v, _| v.state.borrow_mut().select_all());
+        (view, visual, runtime)
+    }
+
+    /// A press at the strip beside rendered Markdown, in the device pixel its drawing starts in at a fractional scale (left of
+    /// its box, over the text), just inside it or in its middle, and a drag from there, scroll the view; the text's selection
+    /// stays. A diff's overview ruler lies over the view; File View's scrollbar is the view's own.
+    #[gpui::test]
+    fn a_drag_from_the_strips_left_edge_scrolls_and_keeps_the_selection(app: &mut gpui::TestAppContext) {
+        app.update(crate::ui::init);
+        for ruled in [true, false] {
+            for scale in [1., 1.2, 1.25] {
+                let (view, mut cx, _rt) = long_pane(app, ruled, scale);
+                let selected = view.read_with(&cx, |v, _| v.state.borrow().selected_text());
+                assert!(selected.is_some());
+                let xs = if ruled {
+                    let r = cx.debug_bounds("md-ruler").expect("the ruler drawn");
+                    [r.left() - px(0.4), r.left() + px(0.1), r.center().x]
+                } else {
+                    [px(1190.1), px(1192.), px(1195.)]
+                };
+                for x in xs {
+                    view.update(&mut cx, |v, cx| {
+                        v.state.borrow_mut().set_scroll(0.);
+                        cx.notify();
+                    });
+                    cx.run_until_parked();
+                    let y = px(300.);
+                    cx.simulate_event(MouseDownEvent {
+                        position: point(x, y),
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    });
+                    cx.simulate_mouse_move(point(x, y + px(150.)), MouseButton::Left, Modifiers::none());
+                    cx.simulate_event(MouseUpEvent {
+                        position: point(x, y + px(150.)),
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    });
+                    let (scroll, now, held, dragging) = view.read_with(&cx, |v, _| {
+                        let st = v.state.borrow();
+                        (st.scroll, st.selected_text(), st.ruler_drag, st.text_dragging())
+                    });
+                    let at = format!("ruled {ruled} at {scale}, x {x:?}");
+                    assert!(scroll > 0., "{at}: the view scrolls");
+                    assert!(now == selected, "{at}: the selection stays");
+                    assert!(!held && !dragging, "{at}: let go");
+                }
+            }
+        }
     }
 
     #[test]

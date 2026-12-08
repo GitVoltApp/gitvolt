@@ -19,6 +19,8 @@ mod layout;
 pub(crate) mod links;
 mod mermaid;
 pub(crate) mod safe;
+#[cfg(test)]
+pub(crate) mod sample;
 pub(crate) mod view;
 
 /// What a suggestion replaces (`MdSuggestionBase`), from whoever renders the note.
