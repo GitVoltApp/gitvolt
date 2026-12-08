@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-08
+
 ### Added
 
 - **Ubuntu Sans comes with GitVolt as the UI font's fallback.** Where the system's UI font isn't installed, the UI
