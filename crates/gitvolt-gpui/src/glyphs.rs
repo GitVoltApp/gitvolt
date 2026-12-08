@@ -7,7 +7,9 @@
 //! `spacing(0.04)` on any element. No shaper knows that tag, and it gives the font an id of its own. Text then ends on fractions
 //! of a pixel as Chromium's does, and each glyph is drawn on a whole one, as Skia draws it with no subpixel positioning.
 //!
-//! And a system with none of GPUI's fallback fonts gets the bundled editor font for the last of them, where GPUI would panic.
+//! And the UI font that isn't there (GPUI's `.SystemUIFont` on Linux, where GPUI names a font few systems have, or a desktop
+//! font that isn't installed) is the bundled UI font, Ubuntu Sans; a system with none of GPUI's fallback fonts gets the
+//! bundled editor font for the last of them, where GPUI would panic.
 
 use anyhow::Result;
 use gpui::*;
@@ -20,6 +22,41 @@ use std::sync::{Arc, RwLock};
 static GRID: AtomicU32 = AtomicU32::new(0f32.to_bits());
 
 const LETTER_SPACING: &str = "ltsp";
+
+/// The bundled UI font: what the UI draws with when the system's UI font isn't there (web: `--font-ui`, after the system's).
+pub(crate) const UI_FONT: &str = "Ubuntu Sans";
+
+/// The fonts GitVolt bundles, as their projects release them (assets/fonts, docs/licensing.md): JetBrains Mono's regular,
+/// italic, bold and bold italic, which editor themes use, and Ubuntu Sans in the UI's weights: regular, italic, medium,
+/// semibold, bold and bold italic.
+pub(crate) fn bundled_fonts() -> Vec<Cow<'static, [u8]>> {
+    vec![
+        Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Italic.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-BoldItalic.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/UbuntuSans-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/UbuntuSans-Italic.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/UbuntuSans-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/UbuntuSans-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/UbuntuSans-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/UbuntuSans-BoldItalic.ttf")),
+    ]
+}
+
+/// The UI's font family as set (`ui::set_font`): the desktop's, or the one picked in Settings.
+static UI_FAMILY: RwLock<Option<SharedString>> = RwLock::new(None);
+
+pub(crate) fn set_ui_family(family: SharedString) {
+    if let Ok(mut f) = UI_FAMILY.write() {
+        *f = Some(family);
+    }
+}
+
+/// Whether `family` is the UI's font, which the bundled UI font stands in for when it isn't there.
+fn is_ui_family(family: &str) -> bool {
+    family == ".SystemUIFont" || UI_FAMILY.read().is_ok_and(|f| f.as_deref() == Some(family))
+}
 
 /// GPUI's fallbacks for a family it can't find (`TextSystem::new`), in its order. With none of them it panics at the first
 /// text, as on a system with no fonts at all (a bare container, a minimal install).
@@ -130,6 +167,16 @@ impl Whole {
     pub(crate) fn new(inner: Arc<dyn PlatformTextSystem>) -> Self {
         Self(inner, RwLock::default())
     }
+
+    /// `id`, its letter spacing noted when `descriptor` asks for one.
+    fn spaced(&self, descriptor: &Font, id: FontId) -> Result<FontId> {
+        if let Some((_, em)) = descriptor.features.tag_value_list().iter().find(|(tag, _)| tag == LETTER_SPACING)
+            && let Ok(mut spaced) = self.1.write()
+        {
+            spaced.insert(id, *em as f32 / 1000.);
+        }
+        Ok(id)
+    }
 }
 
 impl PlatformTextSystem for Whole {
@@ -147,6 +194,11 @@ impl PlatformTextSystem for Whole {
             Ok(id) => id,
             Err(e) => {
                 let with = |family: &str| Font { family: family.to_string().into(), ..descriptor.clone() };
+                if is_ui_family(&descriptor.family)
+                    && let Ok(id) = self.0.font_id(&with(UI_FONT))
+                {
+                    return self.spaced(descriptor, id);
+                }
                 let Some(bundled) = last_resort(&descriptor.family, |f| self.0.font_id(&with(f)).is_ok()) else {
                     return Err(e);
                 };
@@ -160,12 +212,7 @@ impl PlatformTextSystem for Whole {
                 self.0.font_id(&with(bundled))?
             }
         };
-        if let Some((_, em)) = descriptor.features.tag_value_list().iter().find(|(tag, _)| tag == LETTER_SPACING)
-            && let Ok(mut spaced) = self.1.write()
-        {
-            spaced.insert(id, *em as f32 / 1000.);
-        }
-        Ok(id)
+        self.spaced(descriptor, id)
     }
     fn prewarm_fonts(&self, font_ids: &[FontId]) {
         self.0.prewarm_fonts(font_ids)
@@ -339,17 +386,63 @@ mod tests {
         assert_eq!(last_resort("Some Font", |_| false), None);
     }
 
-    /// A text system with no fonts but the bundled one: GPUI panicked resolving any family.
+    /// A text system with no fonts but the bundled ones, its system font GPUI's Linux one (IBM Plex Sans), not there.
+    #[cfg(target_os = "linux")]
+    fn bundled_only() -> (Arc<Whole>, TextSystem) {
+        let cosmic = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts("IBM Plex Sans"));
+        let whole = Arc::new(Whole::new(cosmic));
+        let text = TextSystem::new(whole.clone());
+        text.add_fonts(bundled_fonts()).unwrap();
+        (whole, text)
+    }
+
+    /// GPUI panicked resolving any family with none of its fallbacks there.
     #[cfg(target_os = "linux")]
     #[test]
     fn no_installed_fonts_resolve_to_the_bundled_one() {
-        let cosmic = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts("IBM Plex Sans"));
-        let text = TextSystem::new(Arc::new(Whole::new(cosmic)));
-        text.add_fonts(vec![Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Latin-400.ttf"))]).unwrap();
+        let (_, text) = bundled_only();
         let bundled = text.resolve_font(&font(crate::diff::view::FONT));
         assert_eq!(text.resolve_font(&font("Ubuntu")), bundled);
-        assert_eq!(text.resolve_font(&font(".SystemUIFont")), bundled);
         assert_eq!(text.resolve_font(&font("Arial").bold()), text.resolve_font(&font(crate::diff::view::FONT).bold()));
+    }
+
+    /// The system's UI font missing (GPUI's `.SystemUIFont` on Linux, or a desktop font that isn't installed): the bundled
+    /// UI font, in the weight asked for, and no "failed to load font".
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_missing_ui_font_is_the_bundled_ui_font() {
+        let (whole, text) = bundled_only();
+        let ui = |f: Font| text.resolve_font(&f);
+        let bundled = ui(font(UI_FONT));
+        assert_eq!(ui(font(".SystemUIFont")), bundled);
+        assert!(whole.font_id(&font(".SystemUIFont")).is_ok(), "found, not a fallback GPUI warns about");
+        let semibold = |family: &str| Font { weight: FontWeight::SEMIBOLD, ..font(family) };
+        assert_eq!(ui(semibold(".SystemUIFont")), ui(semibold(UI_FONT)));
+        assert_ne!(ui(semibold(UI_FONT)), bundled, "its own face for each weight");
+        assert_eq!(ui(font(".SystemUIFont").italic()), ui(font(UI_FONT).italic()));
+        // The desktop's font, set as the UI's, but not installed.
+        set_ui_family("Fixture Desktop Sans".into());
+        let (_, text) = bundled_only();
+        assert_eq!(text.resolve_font(&font("Fixture Desktop Sans")), text.resolve_font(&font(UI_FONT)));
+    }
+
+    /// The editor font is JetBrains Mono's full release: Cyrillic, Greek, Latin Extended and Vietnamese are its own, as on
+    /// the web, and its metrics are the Latin subset's that was bundled before (no line moves).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_editor_font_has_its_scripts_and_its_metrics() {
+        let (whole, text) = bundled_only();
+        let mono = text.resolve_font(&font(crate::diff::view::FONT));
+        let s = "Жё Ωλ őŁ ố";
+        for c in s.chars() {
+            assert!(whole.glyph_for_char(mono, c).is_some_and(|g| g.0 != 0), "{c} is JetBrains Mono's own");
+        }
+        let line = whole.layout_line(s, px(13.), &[FontRun { len: s.len(), font_id: mono }]);
+        assert!(line.runs.iter().all(|r| r.font_id == mono), "no fallback font for any of {s}");
+        let m = whole.font_metrics(mono);
+        assert_eq!((m.units_per_em, m.ascent, m.descent, m.line_gap), (1000, 1020., -300., 0.));
+        let advance = whole.advance(mono, whole.glyph_for_char(mono, 'M').unwrap()).unwrap();
+        assert_eq!(advance.width, 600.);
     }
 
     #[test]

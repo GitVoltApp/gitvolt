@@ -5,8 +5,9 @@
 #   THIRD-PARTY-NOTICES-rust.txt    every crate gitvolt-gpui links on this platform, by license (cargo-about with about.toml's
 #                                   allow-list, then scripts/notices.py gpui-rust), plus the unpublished crates cargo-about
 #                                   leaves out (Zed's GPUI and the crates it's split into, Apache-2.0)
-#   THIRD-PARTY-NOTICES-assets.txt  the npm packages it embeds data from (grammars, editor themes, icons, the editor font,
-#                                   emoji), with their license files (ui/node_modules: an npm install in ui/ first)
+#   THIRD-PARTY-NOTICES-assets.txt  the npm packages it embeds data from (grammars, editor themes, icons, emoji), with their
+#                                   license files (ui/node_modules: an npm install in ui/ first), and the fonts it embeds
+#                                   (crates/gitvolt-gpui/assets/fonts), with theirs
 #   DICTIONARY-en-US-LICENSE.txt    the spell-check dictionary's source and license (crates/gitvolt-gpui/assets/dictionaries/)
 #   LICENSE                         GitVolt's license
 # The packages install them (scripts/package-deb.sh: /usr/share/doc/gitvolt/; Windows' licenses\ beside GitVolt.exe;

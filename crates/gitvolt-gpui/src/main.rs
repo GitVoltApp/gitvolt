@@ -125,7 +125,8 @@ impl AssetSource for Assets {
     }
 }
 
-/// What `system-ui` is here (the web UI's `--font-ui`), as Chromium finds it.
+/// What `system-ui` is here (the web UI's `--font-ui`), as Chromium finds it; where it isn't installed, the bundled UI font
+/// draws (`glyphs::UI_FONT`).
 fn ui_font() -> SharedString {
     settings::fonts::system_ui().map_or(".SystemUIFont".into(), SharedString::from)
 }
@@ -464,15 +465,9 @@ fn main() {
                     &v["customThemes"],
                 ));
             }
-            // The bundled editor font's Latin faces (the web UI's, assets/generate.mjs): regular, italic, bold and bold
-            // italic, which editor themes use; what they lack falls back to the system's.
-            if let Err(e) = cx.text_system().add_fonts(vec![
-                Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Latin-400.ttf")),
-                Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Latin-400i.ttf")),
-                Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Latin-700.ttf")),
-                Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Latin-700i.ttf")),
-            ]) {
-                eprintln!("Couldn't load the editor font: {e}");
+            // The bundled editor and UI fonts (`glyphs::bundled_fonts`); what they lack falls back to the system's.
+            if let Err(e) = cx.text_system().add_fonts(glyphs::bundled_fonts()) {
+                eprintln!("Couldn't load the bundled fonts: {e}");
             }
             // The window as it was left; the first time, the web UI's first size.
             let start = saved_store.state().settings;

@@ -1,0 +1,9 @@
+{
+  "name": "ubuntu-sans",
+  "version": "1.006",
+  "private": true,
+  "description": "Ubuntu Sans's web font subsets (regular, italic, medium, semibold, bold, bold italic), as Canonical releases them, unchanged: fonts/webfont-subsets of UbuntuSans-fonts-1.006.zip",
+  "license": "Ubuntu-font-1.0",
+  "homepage": "https://github.com/canonical/Ubuntu-Sans-fonts",
+  "repository": { "type": "git", "url": "https://github.com/canonical/Ubuntu-Sans-fonts.git" }
+}

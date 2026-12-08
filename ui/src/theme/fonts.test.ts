@@ -17,7 +17,7 @@ const css = (path: string) => readFileSync(join(here, path), 'utf8');
 const rule = (text: string, selector: string) => text.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
 const EMOJI = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
 /** A family the picker set, then the UI font's stack. */
-const picked = (name: string) => `"${name}", system-ui, "Segoe UI", "Ubuntu", "Cantarell", sans-serif, ${EMOJI}`;
+const picked = (name: string) => `"${name}", system-ui, "Segoe UI", "Ubuntu", "Cantarell", "Ubuntu Sans", sans-serif, ${EMOJI}`;
 const root = document.documentElement;
 const v = (name: string) => root.style.getPropertyValue(name);
 
@@ -34,7 +34,7 @@ describe('the font settings', () => {
     expect(proseFontFamily('Inter')).toBe(picked('Inter'));
     expect(proseFontFamily("'Literata'")).toBe(picked('Literata'));
     // Not twice: the UI stack's own Cantarell goes.
-    expect(proseFontFamily('Cantarell')).toBe(`"Cantarell", system-ui, "Segoe UI", "Ubuntu", sans-serif, ${EMOJI}`);
+    expect(proseFontFamily('Cantarell')).toBe(`"Cantarell", system-ui, "Segoe UI", "Ubuntu", "Ubuntu Sans", sans-serif, ${EMOJI}`);
     expect(proseFontFamily('Inter, Arial')).toBe(`Inter, Arial, sans-serif, ${EMOJI}`);
     expect(proseFontFamily(" 'Noto Serif', serif, ")).toBe(`'Noto Serif', serif, ${EMOJI}`);
     expect(proseFontFamily('Charter, ui-serif')).toBe(`Charter, ui-serif, ${EMOJI}`);
@@ -126,7 +126,7 @@ describe('bindFontsToSettings', () => {
     expect(v('--reading-size')).toBe('15px');
     expect(localStorage.getItem(UI_FONT_STORAGE_KEY)).toBeNull();
     settle({ uiFontFamily: 'Cantarell', readingLineHeight: 2 });
-    expect(v('--font-ui')).toBe(`"Cantarell", system-ui, "Segoe UI", "Ubuntu", sans-serif, ${EMOJI}`);
+    expect(v('--font-ui')).toBe(`"Cantarell", system-ui, "Segoe UI", "Ubuntu", "Ubuntu Sans", sans-serif, ${EMOJI}`);
     expect(v('--reading-line-height')).toBe('2');
     expect(localStorage.getItem(UI_FONT_STORAGE_KEY)).toBe('Cantarell');
   });

@@ -95,18 +95,22 @@ function modulePath(id: string): string {
   return id.replace(/^\0/, '').replace(/[?#].*$/, '').replace(/\\/g, '/');
 }
 
-/** The node_modules package a bundled module belongs to, or null (our own code, virtual modules). */
+/** The node_modules package a bundled module belongs to, or a third-party one kept in `vendor/<name>/` with its own
+ *  package.json (Ubuntu Sans: upstream's files, unchanged); null for our own code and virtual modules. */
 export function packageDirOf(id: string): { dir: string; name: string } | null {
   const path = modulePath(id);
   const at = path.lastIndexOf('/node_modules/');
-  if (at < 0) return null;
+  if (at < 0) {
+    const vendored = /^(.*\/vendor\/([^/]+))\//.exec(path);
+    return vendored ? { dir: vendored[1], name: vendored[2] } : null;
+  }
   const rest = path.slice(at + '/node_modules/'.length).split('/');
   const name = rest[0].startsWith('@') ? `${rest[0]}/${rest[1]}` : rest[0];
   return { dir: path.slice(0, at + '/node_modules/'.length) + name, name };
 }
 
 const COPYRIGHT = /^(copyright\b|\(c\)\s|©)/i;
-const NOT_COPYRIGHT = /\[yyyy\]|<year>|\{yyyy\}|\[name of copyright owner\]|^copyright\s+(notice|holders?|owner|license|and\b|law|statements?)/i;
+const NOT_COPYRIGHT = /\[yyyy\]|<year>|\{yyyy\}|\[name of copyright owner\]|^copyright\s+(notice|holders?|owner|license|and\b|law|statements?)|^copyright,|^\(c\)\s+modified versions/i;
 const asCopyright = (line: string) => {
   const s = line.trim().replace(/^[#*/;\- ]+/, '').trim();
   return COPYRIGHT.test(s) && !NOT_COPYRIGHT.test(s) && s.length < 300 ? s : null;
@@ -130,6 +134,8 @@ function textKey(text: string): string {
 
 const LICENSE_FILE = /^(licen[cs]e|copying|unlicense)([-._ ].*)?$/i;
 const NOTICE_FILE = /^(notice|third[-_ ]?party[-_ ]?notices)([-._ ].*)?$/i;
+/** A file of copyright lines beside the license (Ubuntu Sans's `COPYRIGHT.txt`). */
+const COPYRIGHT_FILE = /^copyright([-._ ].*)?$/i;
 const NOT_TEXT = /\.(spdx|json|js|mjs|cjs|ts|html?)$/i;
 
 function readText(dir: string, f: string): string | null {
@@ -323,7 +329,8 @@ export function buildUiNotices(opts: {
       counts[lid] = (counts[lid] ?? 0) + 1;
       const g: Group = groups.get(lid) ?? { packages: new Map(), texts: [] };
       groups.set(lid, g);
-      const lines = [...new Set(texts.flatMap(copyrightLines))];
+      const own = readdirSync(dir).filter((f) => COPYRIGHT_FILE.test(f) && !NOT_TEXT.test(f)).sort().map((f) => readText(dir, f) ?? '');
+      const lines = [...new Set([...texts, ...own].flatMap(copyrightLines))];
       g.packages.set(label, texts.length ? lines : { none: authorName(pkg.author) });
       for (const text of texts) {
         const key = textKey(text);

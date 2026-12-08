@@ -5,6 +5,7 @@ const FAMILIES = [
   { name: 'Atlas Sans', monospace: false },
   { name: 'JetBrains Mono', monospace: true }, // also installed: listed once, as the bundled one
   { name: 'Orbit Mono', monospace: true },
+  { name: 'Ubuntu Sans', monospace: false }, // the same
   { name: 'Zeta Serif', monospace: false },
 ];
 const fontFamilies = vi.fn(async (_refresh?: boolean) => FAMILIES);
@@ -20,6 +21,7 @@ const { SettingsOverlay } = await import('./SettingsOverlay');
 const { useFontFamilies } = await import('../../theme/fontList');
 const { fontChoice, fontItems, placeList } = await import('./FontPicker');
 const { EDITOR_FONT_ROLE } = await import('../pages/diffs');
+const { UI_FONT_ROLE } = await import('../pages/appearance');
 const { mouseDown, mouseUp } = await import('../../menu/pressTesting');
 
 async function show(focus: string) {
@@ -49,6 +51,7 @@ describe('the stored value', () => {
     expect(fontChoice('orbit mono', FAMILIES)).toEqual({ kind: 'family', name: 'Orbit Mono', installed: true });
     expect(fontChoice('"Orbit Mono"', FAMILIES)).toEqual({ kind: 'family', name: 'Orbit Mono', installed: true });
     expect(fontChoice('JetBrains Mono', [])).toEqual({ kind: 'family', name: 'JetBrains Mono', installed: true });
+    expect(fontChoice('ubuntu sans', [])).toEqual({ kind: 'family', name: 'Ubuntu Sans', installed: true });
     expect(fontChoice('Ghost Mono', FAMILIES)).toEqual({ kind: 'family', name: 'Ghost Mono', installed: false });
     // Before the list loads, nothing is "not installed" yet.
     expect(fontChoice('Ghost Mono', null)).toEqual({ kind: 'family', name: 'Ghost Mono', installed: true });
@@ -56,13 +59,17 @@ describe('the stored value', () => {
     expect(fontChoice('monospace', FAMILIES)).toEqual({ kind: 'custom' });
   });
 
-  it("lists Default, the bundled font, a set font that isn't installed, the families, then Custom font list…", () => {
+  it("lists Default, the bundled fonts, a set font that isn't installed, the families, then Custom font list…", () => {
     const labels = (value: string, all: boolean, q = '') => fontItems(EDITOR_FONT_ROLE, value, FAMILIES, all, q).map((i) => `${i.label}${i.detail ? ` ${i.detail}` : ''}=${i.value}`);
     expect(labels('', false)).toEqual(['Default (JetBrains Mono)=', 'JetBrains Mono bundled=JetBrains Mono', 'Orbit Mono=Orbit Mono', "Custom font list…="]);
-    expect(labels('', true)).toEqual(['Default (JetBrains Mono)=', 'JetBrains Mono bundled=JetBrains Mono', 'Atlas Sans=Atlas Sans', 'Orbit Mono=Orbit Mono', 'Zeta Serif=Zeta Serif', 'Custom font list…=']);
+    expect(labels('', true)).toEqual(['Default (JetBrains Mono)=', 'JetBrains Mono bundled=JetBrains Mono', 'Ubuntu Sans bundled=Ubuntu Sans', 'Atlas Sans=Atlas Sans', 'Orbit Mono=Orbit Mono', 'Zeta Serif=Zeta Serif', 'Custom font list…=']);
     // The set family stays listed when the monospace filter would hide it.
     expect(labels('Zeta Serif', false)).toContain('Zeta Serif=Zeta Serif');
     expect(labels('Ghost Mono', false)).toContain('Ghost Mono not installed=Ghost Mono');
+    expect(labels('Ubuntu Sans', false)).toContain('Ubuntu Sans bundled=Ubuntu Sans');
+    // The UI's own bundled font comes first in its list.
+    const ui = fontItems(UI_FONT_ROLE, '', FAMILIES, false, '').map((i) => `${i.label}${i.detail ? ` ${i.detail}` : ''}`);
+    expect(ui.slice(0, 3)).toEqual(['Default (system UI font)', 'Ubuntu Sans bundled', 'JetBrains Mono bundled']);
     expect(labels('', true, 'SERIF')).toEqual(['Zeta Serif=Zeta Serif', 'Custom font list…=']);
   });
 });
@@ -97,7 +104,7 @@ describe('the font picker', () => {
     const orbit = screen.getByRole('option', { name: 'Orbit Mono' });
     expect(orbit.querySelector<HTMLElement>('.font-picker-name')!.style.fontFamily).toBe('"Orbit Mono", "JetBrains Mono", "Noto Sans Mono", "Ubuntu Sans Mono", "Liberation Mono", monospace');
     fireEvent.click(screen.getByLabelText('Show all fonts'));
-    expect(options()).toEqual(['Default(JetBrains Mono)', 'JetBrains Monobundled', 'Atlas Sans', 'Orbit Mono', 'Zeta Serif', 'Custom font list…']);
+    expect(options()).toEqual(['Default(JetBrains Mono)', 'JetBrains Monobundled', 'Ubuntu Sansbundled', 'Atlas Sans', 'Orbit Mono', 'Zeta Serif', 'Custom font list…']);
   });
 
   it('typing filters, ↑/↓ move, Enter picks and stores the family alone; the button shows it in its font', async () => {
@@ -225,11 +232,16 @@ describe('the font picker', () => {
   it('the UI and reading pickers list every family, with the UI stack after one', async () => {
     const dialog = await show('uiFontFamily');
     fireEvent.click(button('UI font'));
-    expect(options()).toEqual(['Default(system UI font)', 'JetBrains Monobundled', 'Atlas Sans', 'Orbit Mono', 'Zeta Serif', 'Custom font list…']);
+    expect(options()).toEqual(['Default(system UI font)', 'Ubuntu Sansbundled', 'JetBrains Monobundled', 'Atlas Sans', 'Orbit Mono', 'Zeta Serif', 'Custom font list…']);
     expect(screen.queryByLabelText('Show all fonts')).toBeNull();
     fireEvent.click(screen.getByRole('option', { name: 'Atlas Sans' }));
     expect(useAppState.getState().settings.uiFontFamily).toBe('Atlas Sans');
     expect(within(dialog).getByTestId('uiFontFamily-preview').style.fontFamily).toMatch(/^"Atlas Sans", system-ui, "Segoe UI"/);
+    // The bundled UI font: stored by its name, and the button shows it as bundled.
+    fireEvent.click(button('UI font'));
+    fireEvent.click(screen.getByRole('option', { name: 'Ubuntu Sans bundled' }));
+    expect(useAppState.getState().settings.uiFontFamily).toBe('Ubuntu Sans');
+    expect(within(dialog).getByTestId('uiFontFamily-preview').style.fontFamily).toMatch(/^"Ubuntu Sans", system-ui, "Segoe UI", Ubuntu, Cantarell, sans-serif/);
     fireEvent.click(button('Reading font'));
     expect(options()[0]).toBe('Default(the UI font)');
     fireEvent.click(screen.getByRole('option', { name: 'Zeta Serif' }));

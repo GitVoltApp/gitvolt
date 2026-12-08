@@ -357,6 +357,7 @@ pub(crate) fn written_primary(cx: &App) -> Option<String> {
 
 /// The UI font's family, for what's sized before it's laid out.
 pub(crate) fn set_font(family: SharedString, cx: &mut App) {
+    crate::glyphs::set_ui_family(family.clone());
     Ui::get_mut(cx).font = Some(gpui::font(family));
     forget_widths(cx);
 }

@@ -7,13 +7,11 @@
 //   the colours Monaco draws an editor with, its own or Monaco's defaults for its kind;
 // - emoji.json.gz: gemoji's list, for rendered Markdown's shortcodes and the field's completion;
 // - gitmojis.json.gz: the gitmojis (emoji, code, meaning), first in the emoji completion;
-// - fonts/JetBrainsMono-Latin-*.ttf: the bundled editor font's Latin faces (regular, italic, bold, bold italic),
-//   unwrapped from their WOFFs;
 // - src/diff/testdata/shiki-golden.json: what Shiki colours the samples, for the engine's test;
 // - src/testdata/themes-golden.json: what custom.ts makes of a custom theme on each base, for theme.rs's test.
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
-import { gzipSync, inflateSync } from 'node:zlib';
+import { gzipSync } from 'node:zlib';
 
 const out = new URL('./', import.meta.url);
 const ui = new URL('file://' + process.cwd() + '/');
@@ -130,39 +128,6 @@ for (const name of EDITOR_THEMES) {
     rulerWordHighlight: c['editorOverviewRuler.wordHighlightTextForeground'] ?? c['editorOverviewRuler.selectionHighlightForeground'] ?? m.rulerWordHighlight,
   };
   writeFileSync(new URL(`editor-themes/${name}.json`, out), JSON.stringify({ name, kind, foreground: fg, editor, tokenColors: settings.filter((s) => s.settings?.foreground || s.settings?.fontStyle !== undefined) }));
-}
-
-// WOFF 1.0: a header, a table directory, each table zlib-deflated unless that wouldn't shrink it. The four faces the web
-// UI has (editorFont.ts): editor themes draw bold and italic.
-for (const [face, name] of [['400-normal', '400'], ['400-italic', '400i'], ['700-normal', '700'], ['700-italic', '700i']]) {
-  const woff = read(`node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-${face}.woff`);
-  const count = woff.readUInt16BE(12);
-  const tables = [];
-  for (let i = 0; i < count; i++) {
-    const at = 44 + i * 20;
-    const [tag, offset, comp, orig, sum] = [woff.subarray(at, at + 4), woff.readUInt32BE(at + 4), woff.readUInt32BE(at + 8), woff.readUInt32BE(at + 12), woff.readUInt32BE(at + 16)];
-    const raw = woff.subarray(offset, offset + comp);
-    tables.push({ tag, sum, data: comp === orig ? raw : inflateSync(raw) });
-  }
-  const floor = Math.floor(Math.log2(count));
-  const head = Buffer.alloc(12 + count * 16);
-  woff.copy(head, 0, 4, 8);
-  head.writeUInt16BE(count, 4);
-  head.writeUInt16BE(16 * 2 ** floor, 6);
-  head.writeUInt16BE(floor, 8);
-  head.writeUInt16BE(count * 16 - 16 * 2 ** floor, 10);
-  let at = head.length;
-  const parts = [head];
-  tables.forEach((t, i) => {
-    t.tag.copy(head, 12 + i * 16);
-    head.writeUInt32BE(t.sum, 16 + i * 16);
-    head.writeUInt32BE(at, 20 + i * 16);
-    head.writeUInt32BE(t.data.length, 24 + i * 16);
-    const pad = Buffer.alloc((4 - (t.data.length % 4)) % 4);
-    parts.push(t.data, pad);
-    at += t.data.length + pad.length;
-  });
-  writeFileSync(new URL(`fonts/JetBrainsMono-Latin-${name}.ttf`, out), Buffer.concat(parts));
 }
 
 // Lucide (ISC), as the web UI's lucide-react draws them, and its own status glyphs (StatusIcon.tsx).

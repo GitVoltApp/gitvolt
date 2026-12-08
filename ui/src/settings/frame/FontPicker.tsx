@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import type { FontFamily } from '../../api/gen/FontFamily';
 import { escOwners } from '../../app/modalKeys';
 import { EDITOR_FONT_NAME } from '../../theme/editorFont';
+import { UI_FONT_NAME } from '../../theme/uiFont';
 import { loadFontFamilies, refreshFontFamilies, useFontFamilies } from '../../theme/fontList';
 import { singleFamily, storedFamily, withFallbacks } from '../../theme/fontStack';
 import { ClearableInput } from '../../ui/ClearableInput';
@@ -18,11 +19,16 @@ import './fontPicker.css';
  * or a hand-written list. */
 export type FontChoice = { kind: 'default' } | { kind: 'family'; name: string; installed: boolean } | { kind: 'custom' };
 
-/** `name`'s spelling among the installed families (and the bundled font), or null. CSS matches
+/** The fonts GitVolt bundles: the editors' and the UI's. */
+const BUNDLED: readonly FontFamily[] = [{ name: EDITOR_FONT_NAME, monospace: true }, { name: UI_FONT_NAME, monospace: false }];
+const isBundled = (name: string) => BUNDLED.some((b) => b.name.toLowerCase() === name.toLowerCase());
+
+/** `name`'s spelling among the installed families (and the bundled fonts), or null. CSS matches
  * names regardless of case. */
 export function installedName(name: string, list: readonly FontFamily[] | null): string | null {
   const key = name.toLowerCase();
-  if (key === EDITOR_FONT_NAME.toLowerCase()) return EDITOR_FONT_NAME;
+  const bundled = BUNDLED.find((b) => b.name.toLowerCase() === key);
+  if (bundled) return bundled.name;
   return list?.find((f) => f.name.toLowerCase() === key)?.name ?? null;
 }
 
@@ -64,17 +70,19 @@ const EDGE = 8;
 const GAP = 4;
 const CUSTOM_KEY = 'custom';
 
-/** The list's entries for `query`: Default, the bundled font, a set font that isn't installed, the
- * installed families (monospace ones only unless `all`), then "Custom font list…". */
+/** The list's entries for `query`: Default, the bundled fonts (the role's own first), a set font that
+ * isn't installed, the installed families (monospace ones only unless `all`), then "Custom font list…". */
 export function fontItems(role: FontRole, value: string, list: readonly FontFamily[] | null, all: boolean, query: string): Item[] {
   const choice = fontChoice(value, list);
   const items: Item[] = [{ key: 'default', value: '', label: 'Default', detail: `(${role.defaultName})`, font: role.defaultStack }];
-  items.push({ key: `f:${EDITOR_FONT_NAME}`, value: EDITOR_FONT_NAME, label: EDITOR_FONT_NAME, detail: 'bundled', font: withFallbacks(EDITOR_FONT_NAME, role.fallback) });
-  if (choice.kind === 'family' && !choice.installed) items.push({ key: `f:${choice.name}`, value: storedFamily(choice.name), label: choice.name, detail: 'not installed', font: role.fallback });
   const current = choice.kind === 'family' ? choice.name.toLowerCase() : null;
+  const shows = (f: FontFamily) => !role.monospace || all || f.monospace || f.name.toLowerCase() === current;
+  for (const b of role.monospace ? BUNDLED : [...BUNDLED].reverse()) {
+    if (shows(b)) items.push({ key: `f:${b.name}`, value: b.name, label: b.name, detail: 'bundled', font: withFallbacks(b.name, role.fallback) });
+  }
+  if (choice.kind === 'family' && !choice.installed) items.push({ key: `f:${choice.name}`, value: storedFamily(choice.name), label: choice.name, detail: 'not installed', font: role.fallback });
   for (const f of list ?? []) {
-    if (f.name.toLowerCase() === EDITOR_FONT_NAME.toLowerCase()) continue;
-    if (role.monospace && !all && !f.monospace && f.name.toLowerCase() !== current) continue;
+    if (isBundled(f.name) || !shows(f)) continue;
     items.push({ key: `f:${f.name}`, value: storedFamily(f.name), label: f.name, font: withFallbacks(f.name, role.fallback) });
   }
   const needle = query.trim().toLowerCase();

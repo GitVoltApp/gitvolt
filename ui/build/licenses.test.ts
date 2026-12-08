@@ -44,6 +44,9 @@ describe('packageDirOf', () => {
     expect(packageDirOf('/r/ui/node_modules/@shikijs/langs/dist/rust.mjs?x')).toEqual({ dir: '/r/ui/node_modules/@shikijs/langs', name: '@shikijs/langs' });
     expect(packageDirOf('\0/r/ui/node_modules/a/node_modules/b/i.js?commonjs-proxy')).toEqual({ dir: '/r/ui/node_modules/a/node_modules/b', name: 'b' });
   });
+  it('takes a vendored package, vendor/<name>/, as one', () => {
+    expect(packageDirOf('/r/ui/vendor/ubuntu-sans/files/UbuntuSans-Regular-latin.woff2?url')).toEqual({ dir: '/r/ui/vendor/ubuntu-sans', name: 'ubuntu-sans' });
+  });
   it('ignores our own sources and other virtual modules', () => {
     expect(packageDirOf('/r/ui/src/main.tsx')).toBeNull();
     expect(packageDirOf('\0virtual:thing')).toBeNull();
@@ -100,6 +103,23 @@ describe('buildUiNotices', () => {
     expect(t).not.toContain('Mozilla Public License');
     expect(t).toContain('Notice: includes code from elsewhere.');
     expect(r.counts).toEqual({ MIT: 5, 'Apache-2.0': 1 });
+  });
+
+  it('lists a vendored package with its license and the copyright lines of its copyright file (Ubuntu Sans)', () => {
+    const { root } = fakeRepo();
+    const dir = join(root, 'vendor', 'fontish');
+    mkdirSync(join(dir, 'files'), { recursive: true });
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'fontish', version: '1.006', license: 'Ubuntu-font-1.0' }));
+    writeFileSync(join(dir, 'LICENCE.txt'), 'UBUNTU FONT LICENCE Version 1.0\n\nPREAMBLE\n(c) Modified Versions which are not Substantially Changed must be\nCOPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT.');
+    writeFileSync(join(dir, 'COPYRIGHT.txt'), 'Copyright 2010,2011 Fontish Ltd.');
+    const ids = [`${join(dir, 'files', 'Fontish-Regular-latin.woff2')}?url`];
+    expect(buildUiNotices({ moduleIds: ids, accepted: ACCEPTED, exceptions: {}, root }).errors).toEqual(['fontish 1.006: Ubuntu-font-1.0']);
+    const r = buildUiNotices({ moduleIds: ids, accepted: [...ACCEPTED, 'Ubuntu-font-1.0'], exceptions: {}, root });
+    expect(r.errors).toEqual([]);
+    expect(r.counts).toEqual({ 'Ubuntu-font-1.0': 1 });
+    expect(r.text).toContain('UBUNTU FONT LICENCE Version 1.0');
+    // The license's own wording isn't taken for a copyright line.
+    expect(r.text).toContain('fontish 1.006\n  Copyright 2010,2011 Fontish Ltd.\n\n');
   });
 
   it('adds the licenses a package ships beside the files bundled from its subfolders (pdf.js\'s WASM decoders)', () => {

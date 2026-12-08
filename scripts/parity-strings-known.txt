@@ -10,6 +10,7 @@ ui/src/conflicts/MergeTool.tsx: Couldn't open the merge tool: this repository's 
 ui/src/conflicts/MergeTool.tsx: Next conflict (F7
 ui/src/conflicts/MergeTool.tsx: Previous conflict (Shift+F7
 ui/src/conflicts/menus.ts: its repository's tab isn't open
+ui/src/diff/TextDiff.tsx: Couldn't load the editor
 ui/src/diff/workingCopy.ts: the editor isn't showing it
 ui/src/history/open.ts: its repository's tab isn't ready
 ui/src/irebase/start.ts: Couldn't start the rebase

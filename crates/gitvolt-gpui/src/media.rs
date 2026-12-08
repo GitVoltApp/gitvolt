@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn the_bundled_font_gives_its_name_and_a_woff_of_it_the_same() {
-        let ttf = include_bytes!("../assets/fonts/JetBrainsMono-Latin-400.ttf");
+        let ttf = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
         let name = font_name(ttf).unwrap();
         assert!(name.family.contains("JetBrains"), "{name:?}");
         assert!(ttf_parser::Face::parse(ttf, 0).is_ok());
@@ -670,7 +670,7 @@ mod tests {
 
     #[test]
     fn a_fonts_outlines_stop_at_their_bound() {
-        let ttf = include_bytes!("../assets/fonts/JetBrainsMono-Latin-400.ttf");
+        let ttf = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
         let face = ttf_parser::Face::parse(ttf, 0).unwrap();
         let mut d = String::new();
         let w = text_path(&[&face], PANGRAM, 12., 0., 12., &mut d);
@@ -683,7 +683,7 @@ mod tests {
 
     #[test]
     fn a_character_the_font_lacks_comes_from_the_fallback() {
-        let ttf = include_bytes!("../assets/fonts/JetBrainsMono-Latin-400.ttf");
+        let ttf = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
         let font = ttf_parser::Face::parse(ttf, 0).unwrap();
         let fallback = fallback_face().unwrap();
         let faces = [&font, &fallback];

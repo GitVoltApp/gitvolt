@@ -41,7 +41,7 @@ export const clampReadingWidth = (ch: number): number => (!Number.isFinite(ch) |
 /** The emoji fonts `--font-ui` ends with (tokens.css): a user's family keeps colour emoji. */
 const EMOJI_FAMILIES = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
 /** tokens.css's `--font-ui`, for what shows it while a set one applies (the setting's preview). */
-export const DEFAULT_UI_FONT = `system-ui, "Segoe UI", Ubuntu, Cantarell, sans-serif, ${EMOJI_FAMILIES}`;
+export const DEFAULT_UI_FONT = `system-ui, "Segoe UI", Ubuntu, Cantarell, "Ubuntu Sans", sans-serif, ${EMOJI_FAMILIES}`;
 
 /** A user's font-family setting as CSS: one family (the picker's) followed by the default UI
  * font's stack, emoji fonts included, so what it lacks still draws well; else the user's own

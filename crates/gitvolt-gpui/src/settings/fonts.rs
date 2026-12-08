@@ -233,15 +233,24 @@ pub(crate) fn ui_family(setting: &str, default: &str) -> SharedString {
 const EDITOR_STACK: [&str; 4] = [crate::diff::view::FONT, "Noto Sans Mono", "Ubuntu Sans Mono", "Liberation Mono"];
 
 /// What follows a family where a role's picker draws it (web: `FontRole.fallback`): the editor's stack, else the UI font's
-/// (`DEFAULT_UI_FONT`: the desktop's font, then the emoji fonts).
+/// (`DEFAULT_UI_FONT`: the desktop's font, the bundled UI font, then the emoji fonts).
 fn role_fallbacks(role: &str, base_font: &str) -> Vec<String> {
     if role == "editorFontFamily" {
         return EDITOR_STACK.iter().map(|f| f.to_string()).collect();
     }
-    [base_font, "Segoe UI", "Ubuntu", "Cantarell", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"]
-        .iter()
-        .map(|f| f.to_string())
-        .collect()
+    [
+        base_font,
+        "Segoe UI",
+        "Ubuntu",
+        "Cantarell",
+        crate::glyphs::UI_FONT,
+        "Apple Color Emoji",
+        "Segoe UI Emoji",
+        "Noto Color Emoji",
+    ]
+    .iter()
+    .map(|f| f.to_string())
+    .collect()
 }
 
 /// `name` first, then `fallbacks` without another mention of it (web: `withFallbacks`).
@@ -272,9 +281,19 @@ fn role_of(id: &str) -> (&'static str, &'static str, bool, &'static str) {
     }
 }
 
-/// `value`'s family as the list spells it, if it's there (web: `installedName`).
+/// The fonts GitVolt bundles, and whether each is monospace: the editors' and the UI's (web: `BUNDLED`).
+const BUNDLED: [(&str, bool); 2] = [(crate::diff::view::FONT, true), (crate::glyphs::UI_FONT, false)];
+
+fn bundled_name(name: &str) -> Option<&'static str> {
+    BUNDLED.iter().map(|b| b.0).find(|b| b.eq_ignore_ascii_case(name))
+}
+
+/// `value`'s family as the list spells it (or a bundled font's name), if it's there (web: `installedName`).
 fn installed_name(value: &str, list: &[Value]) -> Option<String> {
     let one = single_family(value)?;
+    if let Some(b) = bundled_name(&one) {
+        return Some(b.to_string());
+    }
     list.iter().filter_map(|f| f["name"].as_str()).find(|n| n.eq_ignore_ascii_case(&one)).map(str::to_string)
 }
 
@@ -298,28 +317,31 @@ pub(crate) struct FontPicker {
     _sub: Subscription,
 }
 
-/// The list's entries (web: `fontItems`): Default, the bundled font, a set font that isn't installed, the installed
-/// families (monospace ones only for the editor unless `all`, but for the set one), then "Custom font list…".
+/// The list's entries (web: `fontItems`): Default, the bundled fonts (the role's own first), a set font that isn't
+/// installed, the installed families (monospace ones only for the editor unless `all`, but for the set one), then "Custom
+/// font list…".
 fn items_for(this: &GitVolt, role: &str, all: bool, q: &str) -> Vec<Item> {
     let value = this.settings[role].as_str().unwrap_or_default();
     let list = this.settings_ui.fonts.clone();
     let monospace = role == "editorFontFamily";
-    let bundled = crate::diff::view::FONT;
-    let mut items = vec![Item::Default, Item::Family(bundled.into())];
     let one = single_family(value);
+    let current = one.as_ref().map(|o| o.to_lowercase());
+    let shows = |name: &str, mono: bool| !monospace || all || mono || current.as_deref() == Some(&name.to_lowercase());
+    let mut items = vec![Item::Default];
+    let mut bundled = BUNDLED;
+    if !monospace {
+        bundled.reverse();
+    }
+    items.extend(bundled.iter().filter(|b| shows(b.0, b.1)).map(|b| Item::Family(b.0.into())));
     if let Some(one) = &one
         && list.is_some()
-        && !one.eq_ignore_ascii_case(bundled)
         && installed_name(value, list.as_deref().map_or(&[], |l| l.as_slice())).is_none()
     {
         items.push(Item::Family(one.clone()));
     }
-    let current = one.map(|o| o.to_lowercase());
     for f in list.iter().flat_map(|l| l.iter()) {
         let n = f["name"].as_str().unwrap_or_default();
-        if n.eq_ignore_ascii_case(bundled)
-            || (monospace && !all && f["monospace"] != true && current.as_deref() != Some(n.to_lowercase().as_str()))
-        {
+        if bundled_name(n).is_some() || !shows(n, f["monospace"] == true) {
             continue;
         }
         items.push(Item::Family(n.to_string()));
@@ -351,7 +373,7 @@ fn item_label(item: &Item) -> String {
 fn item_detail(item: &Item, default_name: &str, list: &[Value]) -> Option<String> {
     match item {
         Item::Default => Some(format!("({default_name})")),
-        Item::Family(n) if n == crate::diff::view::FONT => Some("bundled".into()),
+        Item::Family(n) if bundled_name(n) == Some(n.as_str()) => Some("bundled".into()),
         Item::Family(n) if !list.is_empty() && installed_name(n, list).is_none() => Some("not installed".into()),
         _ => None,
     }
@@ -1095,11 +1117,49 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_bundled_ui_font_is_a_choice_that_stays_and_applies(cx: &mut TestAppContext) {
+        let (window, mut cx, _rt) = open_on("appearance", json!({}), json!({}), cx);
+        let fonts = vec![json!({ "name": "Atlas Sans" }), json!({ "name": "Ubuntu Sans" })];
+        window.update(&mut cx, |v, _, _| v.settings_ui.fonts = Some(Rc::new(fonts))).unwrap();
+        let rows = |cx: &mut VisualTestContext| {
+            window
+                .read_with(cx, |v, _| {
+                    let list = v.settings_ui.fonts.clone().unwrap_or_default();
+                    items_for(v, "uiFontFamily", false, "")
+                        .iter()
+                        .map(|i| format!("{} {}", item_label(i), item_detail(i, "x", &list).unwrap_or_default()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap()
+        };
+        // The UI's own bundled font first, listed once though it's installed too.
+        assert_eq!(
+            rows(&mut cx),
+            ["Default (x)", "Ubuntu Sans bundled", "JetBrains Mono bundled", "Atlas Sans ", "Custom font list… "]
+        );
+        focus_stop(&window, "input-uiFontFamily", &mut cx);
+        cx.simulate_keystrokes("down down enter");
+        cx.run_until_parked();
+        let (stored, applied) =
+            window.read_with(&cx, |v, _| (v.settings["uiFontFamily"].clone(), v.font.to_string())).unwrap();
+        assert_eq!(stored, json!("Ubuntu Sans"));
+        assert_eq!(applied, "Ubuntu Sans");
+        // Opened again, the list is on it.
+        focus_stop(&window, "input-uiFontFamily", &mut cx);
+        cx.simulate_keystrokes("down");
+        assert_eq!(picker(&window, &mut cx).map(|p| p.0), Some(1));
+        // The editor's list has its own bundled font only, unless all fonts show.
+        let editor = window.read_with(&cx, |v, _| items_for(v, "editorFontFamily", false, "").len()).unwrap();
+        let all = window.read_with(&cx, |v, _| items_for(v, "editorFontFamily", true, "").len()).unwrap();
+        assert_eq!((editor, all), (3, 5));
+    }
+
+    #[gpui::test]
     fn custom_font_list_puts_the_keyboard_in_its_box(cx: &mut TestAppContext) {
         let (window, mut cx, _rt) = open_on("appearance", json!({}), json!({}), cx);
         focus_stop(&window, "input-uiFontFamily", &mut cx);
         cx.simulate_keystrokes("down pagedown");
-        assert_eq!(picker(&window, &mut cx).map(|p| p.0), Some(2), "on Custom font list…");
+        assert_eq!(picker(&window, &mut cx).map(|p| p.0), Some(3), "on Custom font list…");
         cx.simulate_keystrokes("enter");
         assert!(picker(&window, &mut cx).is_none(), "picked");
         assert!(window.read_with(&cx, |v, _| v.settings_ui.font_asked.contains("uiFontFamily")).unwrap());

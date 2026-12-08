@@ -5,6 +5,14 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Added
+
+- **Ubuntu Sans comes with GitVolt as the UI font's fallback.** Where the system's UI font isn't installed, the UI
+  draws in Ubuntu Sans instead of whatever font was left; the native app on Linux no longer logs "failed to load font"
+  for it. It's also a choice in Settings › Appearance › Fonts, marked "bundled". The system's UI font stays the default.
+- **The native app's code font covers Cyrillic, Greek, Latin Extended and Vietnamese,** as the web UI's: it bundles
+  JetBrains Mono's full release instead of its Latin letters only, at the same size and spacing.
+
 ## [2.0.3] - 2026-12-07
 
 ### Added

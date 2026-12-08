@@ -99,7 +99,7 @@ runs beside GitVolt and a default build of this one. Only its forge tokens are G
 - **Zoom** is the platform wrapper in `zoom.rs`, generated once from `gpui`'s `Platform` and `PlatformWindow` traits: when the pinned `gpui` moves, new trait methods need a line of delegation there.
 - **Icons:** add a Lucide name to `ICONS` in `assets/generate.mjs`, run it from `ui/` (`node
   ../crates/gitvolt-gpui/assets/generate.mjs`), then `icon("name", size, color)`.
-- **Text:** the UI font is `system-ui`'s; mono text is `diff::view::FONT`. `glyphs::Whole` wraps the platform's text system so a line's advances are whole pixels, as Chromium's; `metrics::advance()` is a shaped `m`'s. Letter spacing is `.font_features(glyphs::spacing(0.04))`, in ems, a font feature `glyphs::Whole` reads. The root's line height is relative (1.4), as the CSS's: a smaller text has a smaller line.
+- **Text:** the UI font is `system-ui`'s, and `glyphs::UI_FONT` (bundled Ubuntu Sans) where that isn't installed; mono text is `diff::view::FONT`. `glyphs::Whole` wraps the platform's text system so a line's advances are whole pixels, as Chromium's; `metrics::advance()` is a shaped `m`'s. Letter spacing is `.font_features(glyphs::spacing(0.04))`, in ems, a font feature `glyphs::Whole` reads. The root's line height is relative (1.4), as the CSS's: a smaller text has a smaller line.
 - **No input device here:** `GITVOLT_SHOW` (`bench.rs`) opens things by script for screenshots
   (`GitVolt::show_ui`: `menu3`, `sub7`, `hamburger`, `palette=q`, `find=q`, `filter=q`, `prompt`, `armed`;
   `-` for no selection or no file); extend it as needed. Clicks and keys are checked in tests with GPUI's `TestAppContext` (see `app.rs`).

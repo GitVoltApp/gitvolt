@@ -86,8 +86,8 @@ def copyright(license_text, dictionary_text):
 Upstream-Name: GitVolt
 Upstream-Contact: {REPO}/issues
 Source: {REPO}
-Comment: The binary also contains Rust crates (Zed's GPUI among them) and data from npm packages
- (grammars, editor themes, icons, the editor font, emoji) under their own licenses; each one,
+Comment: The binary also contains Rust crates (Zed's GPUI among them), data from npm packages
+ (grammars, editor themes, icons, emoji) and fonts under their own licenses; each one,
  with its copyright lines and license text, is listed in THIRD-PARTY-NOTICES-rust.txt and
  THIRD-PARTY-NOTICES-assets.txt in this directory.
 

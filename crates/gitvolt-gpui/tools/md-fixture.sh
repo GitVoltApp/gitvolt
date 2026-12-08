@@ -290,7 +290,7 @@ w.setnchannels(2); w.setsampwidth(2); w.setframerate(11025)
 w.writeframes(b''.join(struct.pack('<hh', int(9000 * math.sin(i * 0.03)), 0) for i in range(5512)))
 w.close()
 # The bundled face under a fictional family name, of the same length.
-ttf = open(sys.argv[1] + '/crates/gitvolt-gpui/assets/fonts/JetBrainsMono-Latin-400.ttf', 'rb').read()
+ttf = open(sys.argv[1] + '/crates/gitvolt-gpui/assets/fonts/JetBrainsMono-Regular.ttf', 'rb').read()
 a, b = 'JetBrains Mono'.encode('utf-16-be'), 'Older Fixture '.encode('utf-16-be')
 open('rich/face.ttf', 'wb').write(ttf.replace(a, b).replace(b'JetBrains Mono', b'Older Fixture '))
 PY
@@ -349,7 +349,7 @@ w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
 w.writeframes(b''.join(struct.pack('<h', int(12000 * math.sin(i * 0.05) * math.exp(-i / 9000))) for i in range(22050)))
 w.close()
 PY
-cp "$root/crates/gitvolt-gpui/assets/fonts/JetBrainsMono-Latin-400.ttf" rich/face.ttf
+cp "$root/crates/gitvolt-gpui/assets/fonts/JetBrainsMono-Regular.ttf" rich/face.ttf
 python3 - <<'PY'
 # The new face again as a WOFF: each table packed by itself.
 import struct, zlib

@@ -10,6 +10,7 @@ import { bindThemeToSettings } from './theme/bind';
 import { installEditorSettingsMigration } from './diff/editorSettings';
 import { installFontZoom } from './diff/fontZoom';
 import { registerEditorFont } from './theme/editorFont';
+import { registerUiFont } from './theme/uiFont';
 import { bindFontsToSettings } from './theme/fonts';
 import { installWindowBlurredMark } from './ui/windowBlur';
 import { installZoom } from './ui/zoom';
@@ -39,5 +40,7 @@ installEditorSettingsMigration();
 installWindowBlurredMark();
 // The editors' bundled font (JetBrains Mono), for Monaco and the rendered Markdown's code alike.
 registerEditorFont();
+// The UI font's bundled fallback (Ubuntu Sans), where the system's UI fonts are missing.
+registerUiFont();
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

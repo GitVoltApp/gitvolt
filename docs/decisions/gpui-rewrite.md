@@ -396,7 +396,9 @@ stamps the version, as `just package` does for the CEF app.
 - **A font:** with none of GPUI's fallbacks for the UI font installed (DejaVu Sans, Noto Sans, Ubuntu, Cantarell and the
   like), GPUI panicked at the first text; the CEF app needed no font of its own. Its last fallback (Arial) now resolves to
   the bundled JetBrains Mono when none of the others is there (`glyphs.rs`, `last_resort`), and the app says so once on
-  stderr: everything is drawn in the editor font, but it starts. A desktop always has one, and the packages still say
+  stderr. The UI's own text doesn't get that far: a UI font that isn't there (GPUI's `.SystemUIFont` on Linux, which
+  names IBM Plex Sans and logged "failed to load font" for every lookup, or a desktop font that isn't installed) is the
+  bundled Ubuntu Sans, as the web's `--font-ui` has it after the system's fonts. A desktop always has one, and the packages still say
   so: the `.deb` depends on one of them, Arch's on `ttf-font`, the RPM recommends DejaVu.
 - **The window's title:** `GitVolt`, as the CEF app's on every platform (`tauri.conf.json`'s; its page's
   `document.title`, "GitVolt — repository", only shows in its own title bar, as here under Separate). Linux had none, so a
@@ -923,9 +925,10 @@ pull requests for the patches go to that repository then, not to `zed-industries
 
 `assets/generate.mjs` makes what's embedded from the web UI's npm packages, so both draw the same:
 252 grammars (1.9 MB gzipped: the 233 `ui/src/diff/shikiLanguages.ts` keeps for their licenses, and the
-internal ones Shiki loads with them for injections), the theme, the icons and the editor font's Latin faces (OFL-1.1): regular, italic, bold and bold italic, as the web UI
-has, since editor themes draw bold and italic (171 KB for the three beside the regular). What those faces lack falls back
-to the system's, unlike the web UI's other subsets. The release notices don't cover this build yet.
+internal ones Shiki loads with them for injections), the theme and the icons. The fonts are their projects' own releases,
+unchanged (`assets/fonts`): JetBrains Mono 2.304's regular, italic, bold and bold italic (OFL-1.1; 1.1 MB, where the Latin
+subsets of the web's package were 230 KB, so Cyrillic, Greek, Latin Extended and Vietnamese are its own, as on the web),
+and Ubuntu Sans 1.006 in the UI's weights (Ubuntu-font-1.0; 2.6 MB), whose licence a subset would break.
 
 The Markdown round added `pulldown-cmark` (MIT), `toml` (MIT/Apache), `yaml-rust2` (MIT/Apache), `hayro` (Apache/MIT), `mermaid-rs-renderer` (MIT) and, already in the lockfile through gpui, `ttf-parser` and `unicode-linebreak`; every new crate under them is MIT, Apache-2.0 or BSD-3-Clause (`cargo metadata` against `about.toml`). The release binary went from 101 MB to 115 MB with `hayro` and `mermaid-rs-renderer`.
 

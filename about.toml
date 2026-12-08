@@ -22,6 +22,9 @@ accepted = [
   "Unicode-3.0",
   "Unicode-DFS-2016",
   "OFL-1.1",
+  # A font licence, for fonts only: Ubuntu Sans, the UI font's bundled fallback, as Canonical releases it. It binds the
+  # font files alone and grants no trademark rights (docs/licensing.md).
+  "Ubuntu-font-1.0",
   "CC0-1.0",
   "BSL-1.0",
   "Unlicense",

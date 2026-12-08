@@ -73,8 +73,9 @@ of its own:
   (CSV and TSV) are the other previews.
 - `theme.rs`: every token of the web UI's `tokens.css` by its name, and the editor's colours.
 - `assets/`: what the binary embeds. `assets/generate.mjs` makes it from the web UI's npm
-  packages (grammars, editor themes, icons, the editor font, emoji), so both UIs draw the same;
-  `assets/dictionaries/` is the spell check's.
+  packages (grammars, editor themes, icons, emoji), so both UIs draw the same;
+  `assets/fonts/` holds the bundled fonts as their projects release them (JetBrains Mono, Ubuntu Sans), and
+  `assets/dictionaries/` the spell check's.
 - `tools/`: scripted and real-input runs, screenshots, the flow suite, the fake-forge lab.
 
 `crates/gitvolt-gpui/README.md` ("How it's put together") is the crate's map, and

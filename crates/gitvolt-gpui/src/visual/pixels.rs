@@ -1,12 +1,11 @@
 //! The pixel tier (`just visual`, CONTRIBUTING.md): what scene checks can't see, in pixels. Key screens drawn by the
-//! wgpu renderer GPUI's Linux app ships, headless, on lavapipe in a pinned container, at 125 % with the bundled font only,
+//! wgpu renderer GPUI's Linux app ships, headless, on lavapipe in a pinned container, at 125 % with the bundled fonts only,
 //! each compared with a region golden under `tests/goldens`; and pixel probes, tiny scenes checked exactly. Linux only,
 //! and ignored by `just test`: the renderer's output is only reproducible in that container.
 
 use super::Icons;
 use gpui::{PlatformHeadlessRenderer, TestAppContext, VisualTestContext};
 use image::{Rgba, RgbaImage};
-use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -17,21 +16,15 @@ pub(crate) const SCALE: f32 = 1.25;
 const TOLERANCE: u8 = 2;
 const STRAYS: usize = 8;
 
-/// Runs `test` in a test app that draws as the app does: the bundled editor font for all text (no system font is
-/// read, so a machine's fonts change nothing), the app's icons, and frames rendered by wgpu, `cx`'s scheduler.
+/// Runs `test` in a test app that draws as the app does: the bundled fonts only (no system font is read, so a machine's
+/// fonts change nothing), the UI's text in the bundled UI font and code in the editor font, the app's icons, and frames
+/// rendered by wgpu, `cx`'s scheduler.
 pub(crate) fn with_renderer(cx: &TestAppContext, test: impl FnOnce(&mut TestAppContext)) {
-    let cosmic = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts("JetBrains Mono"));
+    let cosmic = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(crate::glyphs::UI_FONT));
     let text = Arc::new(crate::glyphs::Whole::new(cosmic));
-    gpui::PlatformTextSystem::add_fonts(
-        &*text,
-        vec![
-            Cow::Borrowed(include_bytes!("../../assets/fonts/JetBrainsMono-Latin-400.ttf")),
-            Cow::Borrowed(include_bytes!("../../assets/fonts/JetBrainsMono-Latin-400i.ttf")),
-            Cow::Borrowed(include_bytes!("../../assets/fonts/JetBrainsMono-Latin-700.ttf")),
-            Cow::Borrowed(include_bytes!("../../assets/fonts/JetBrainsMono-Latin-700i.ttf")),
-        ],
-    )
-    .expect("the bundled font");
+    gpui::PlatformTextSystem::add_fonts(&*text, crate::glyphs::bundled_fonts()).expect("the bundled fonts");
+    // The test app's UI font (`app::tests`), as a desktop's that isn't installed here: the bundled one draws, as in the app.
+    crate::glyphs::set_ui_family("Noto Sans".into());
     let renderer = || {
         let r = gpui_wgpu::WgpuHeadlessRenderer::new()?;
         Ok(Some(Box::new(r) as Box<dyn PlatformHeadlessRenderer>))

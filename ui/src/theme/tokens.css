@@ -102,7 +102,7 @@
   --graph-7: #f2ca33;
   --graph-8: #7bd938;
   --graph-9: #2ece9d;
-  --font-ui: system-ui, "Segoe UI", Ubuntu, Cantarell, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
+  --font-ui: system-ui, "Segoe UI", Ubuntu, Cantarell, "Ubuntu Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
   --font-mono: ui-monospace, monospace;
   color-scheme: dark;
 }
