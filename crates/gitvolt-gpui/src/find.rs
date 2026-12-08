@@ -41,7 +41,7 @@ pub(crate) struct TextMatch {
 
 pub(crate) struct FindState {
     pub(crate) open: bool,
-    input: Entity<TextInput>,
+    pub(crate) input: Entity<TextInput>,
     pub(crate) query: String,
     /// Matching commits and their rows, in graph order.
     matches: Vec<String>,
@@ -207,10 +207,22 @@ impl GitVolt {
         tab.find.open = true;
         let input = tab.find.input.clone();
         let placeholder = if tab.diff.is_some() { "Find" } else { "Message, SHA or path" };
+        // From the file's text when it has the keyboard, as Monaco's widget seeds its search: a selection on one line,
+        // else the caret's word.
+        let seed = tab.diff.as_ref().filter(|_| tab.keys == crate::app::KeyArea::Diff).and_then(|d| d.find_seed());
+        let seed = seed.filter(|s| !s.is_empty() && *s != input.read(cx).text());
+        let repo = tab.id;
         input.update(cx, |i, cx| {
             i.set_placeholder(placeholder);
+            if let Some(seed) = &seed {
+                i.set_text(seed, cx);
+            }
             i.select_all_text(cx);
         });
+        // `set_text` sends no `Changed`: the search runs for the seed here.
+        if seed.is_some() {
+            self.find_changed(repo, cx);
+        }
         window.focus(&input.read(cx).focus.clone(), cx);
         cx.notify();
     }

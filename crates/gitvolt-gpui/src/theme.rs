@@ -518,6 +518,7 @@ pub(crate) struct EditorColors {
     pub(crate) selection_highlight: Hsla,
     pub(crate) selection_highlight_border: Option<Hsla>,
     pub(crate) minimap_occurrence: Hsla,
+    pub(crate) minimap_selection: Hsla,
     pub(crate) ruler_word_highlight: Hsla,
 }
 
@@ -590,6 +591,8 @@ impl Palette {
             selection_highlight,
             selection_highlight_border: e.selection_highlight_border.map(h),
             minimap_occurrence: e.minimap_occurrence.map_or(selection_highlight, h),
+            // `minimap.selectionHighlight`'s default: the editor's selection, the app's in the web UI.
+            minimap_selection: e.minimap_selection.map_or_else(|| token("selection-bg").hsla(), h),
             ruler_word_highlight: h(e.ruler_word_highlight),
         };
         Self {

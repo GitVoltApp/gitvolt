@@ -268,7 +268,7 @@ impl OccurrenceState {
 
 impl DiffState {
     /// The selection's ends and side, or the editor's caret when nothing's selected.
-    fn occurrence_ends(&self) -> Option<(TextPos, TextPos, bool)> {
+    pub(super) fn occurrence_ends(&self) -> Option<(TextPos, TextPos, bool)> {
         match (self.selection, self.edit.as_ref().and(self.caret)) {
             (Some(s), _) => Some((s.anchor, s.head, s.old_side)),
             (None, Some(c)) => Some((c, c, false)),

@@ -9,6 +9,15 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 - **⌘Q quits GitVolt on macOS,** from wherever the keyboard is, Settings included; it and File › Quit ask about
   unsaved edits first and save the settings, profile and tabs before the app goes.
+### Changed
+- **Ctrl+F in a file fills the find box** as the web UI's editor does: with the selection when it's on one line,
+  else with the word at the caret, and searches for it at once.
+
+### Fixed
+
+- **A clicked word's occurrences show beside every diff view** in the native app, as the web UI's: in Split at the right
+  edge of the side clicked, as well as beside Inline's and Hunk's ruler and in File View's scrollbar. File View's
+  minimap marks their lines across its width, and the caret's line in the selection's colour, as Monaco's does.
 
 ## [2.0.4] - 2026-12-08
 

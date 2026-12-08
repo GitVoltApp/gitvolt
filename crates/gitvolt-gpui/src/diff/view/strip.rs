@@ -167,6 +167,7 @@ pub(super) fn minimap(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -
     let (data, hl, rows, layout, scroll) =
         (diff.data.clone(), diff.highlight.clone(), diff.rows.clone(), diff.layout.clone(), diff.scroll);
     let occurrences = diff.occurrences.marks();
+    let selection = diff.occurrence_ends();
     let cell = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let paint_cell = cell.clone();
     let view = cx.weak_entity();
@@ -194,6 +195,11 @@ pub(super) fn minimap(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -
                 // A long file's map moves slower than the file, so it stays under the viewport.
                 let first = top_row.saturating_sub((slider.top / MINIMAP_LINE) as usize);
                 window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
+                    let line_of = |r: &crate::diff::model::Row| match (r.new, r.old) {
+                        (Some(n), _) => data.new.lines.get(n as usize),
+                        (None, Some(n)) => data.old.lines.get(n as usize),
+                        _ => None,
+                    };
                     for (i, r) in rows.iter().skip(first).take(shown).enumerate() {
                         let (side, pieces, n) = match (r.new, r.old) {
                             (Some(n), _) => (&data.new, &hl.new, n),
@@ -234,32 +240,65 @@ pub(super) fn minimap(diff: &DiffState, width: f32, cx: &mut Context<GitVolt>) -
                             }
                         }
                     }
-                    // The word's occurrences over the text, where they are in their lines (`MinimapPosition.Inline`).
-                    if occurrences.words.is_empty() {
-                        return;
-                    }
-                    let colour = theme::editor().minimap_occurrence;
+                    // Monaco's decorations over the text (`renderDecorations`): a band across the map at half strength on the
+                    // selection's lines, then on each other line with an occurrence of the word, then the selection's
+                    // characters and the occurrences', where they are in their lines (`MinimapPosition.Inline`).
+                    let e = theme::editor();
                     let scale = window.scale_factor();
                     let snap = |v: f32| px((v * scale).round() / scale);
-                    for (i, r) in rows.iter().skip(first).take(shown).enumerate() {
-                        let Some(n) = (if occurrences.old_side { r.old } else { r.new }) else { continue };
-                        for &(_, from, to) in super::occurrences::on_line(&occurrences.words, n) {
+                    let mark = |i: usize, from: f32, to: f32, colour: Hsla, window: &mut Window| {
+                        let y = b.origin.y.as_f32() + i as f32 * MINIMAP_LINE;
+                        let x = b.origin.x.as_f32();
+                        window.paint_quad(fill(
+                            Bounds::from_corners(
+                                point(snap(x + from), snap(y)),
+                                point(snap(x + to), snap(y + MINIMAP_LINE)),
+                            ),
+                            colour,
+                        ));
+                    };
+                    let half = |c: Hsla| Hsla { a: c.a * 0.5, ..c };
+                    let selected = |ix: usize| {
+                        selection.is_some_and(|(a, h, _)| (a.row.min(h.row)..=a.row.max(h.row)).contains(&ix))
+                    };
+                    let words_on = |r: &crate::diff::model::Row| {
+                        let n = if occurrences.old_side { r.old } else { r.new };
+                        n.map_or(&[][..], |n| super::occurrences::on_line(&occurrences.words, n))
+                    };
+                    let full = b.size.width.as_f32();
+                    for (i, r) in rows.iter().enumerate().skip(first).take(shown) {
+                        if selected(i) {
+                            mark(i - first, 0., full, half(e.minimap_selection), window);
+                        } else if !words_on(r).is_empty() {
+                            mark(i - first, 0., full, half(e.minimap_occurrence), window);
+                        }
+                    }
+                    if let Some((anchor, head, _)) = selection.filter(|(a, h, _)| a != h) {
+                        let (start, end) = if (anchor.row, anchor.byte) <= (head.row, head.byte) {
+                            (anchor, head)
+                        } else {
+                            (head, anchor)
+                        };
+                        for ix in start.row.max(first)..=end.row.min((first + shown).saturating_sub(1)) {
+                            let len = rows.get(ix).and_then(line_of).map_or(0, |l| l.text.len());
+                            let from = if ix == start.row { start.byte } else { 0 };
+                            let to = if ix == end.row { end.byte } else { len };
+                            let (from, to) = (from.min(width as usize), to.min(width as usize));
+                            if from < to {
+                                mark(ix - first, from as f32, to as f32, e.minimap_selection, window);
+                            }
+                        }
+                    }
+                    for (i, r) in rows.iter().enumerate().skip(first).take(shown) {
+                        for &(_, from, to) in words_on(r) {
                             let (from, to) = (from.min(width as usize), to.min(width as usize));
                             if to <= from {
                                 continue;
                             }
-                            let (x, y) =
-                                (b.origin.x.as_f32() + from as f32, b.origin.y.as_f32() + i as f32 * MINIMAP_LINE);
-                            window.paint_quad(fill(
-                                Bounds::from_corners(
-                                    point(snap(x), snap(y)),
-                                    point(snap(x + (to - from) as f32), snap(y + MINIMAP_LINE)),
-                                ),
-                                colour,
-                            ));
+                            mark(i - first, from as f32, to as f32, e.minimap_occurrence, window);
                             #[cfg(test)]
                             super::paint::PAINTED
-                                .with_borrow_mut(|p| p.push(super::paint::Painted::MinimapMark(first + i, from, to)));
+                                .with_borrow_mut(|p| p.push(super::paint::Painted::MinimapMark(i, from, to)));
                         }
                     }
                 });

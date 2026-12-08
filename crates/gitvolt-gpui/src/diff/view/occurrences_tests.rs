@@ -206,3 +206,216 @@ fn golden_a_split_diff_with_whitespace_and_occurrences(cx: &mut TestAppContext) 
         assert_golden("split-diff", &region(&shot(&mut f.cx), (x, y, body.size.width.as_f32().min(1100.), h)));
     });
 }
+
+const FAR: [u32; 4] = [10, 80, 150, 220];
+
+/// 240 lines with `target` on lines 10, 80, 150 and 220, the 10th and 150th changed, so Hunk shows them.
+fn far_apart() -> (String, String) {
+    let line = |i: usize, new: bool| match i {
+        80 | 220 => format!("    send(target, {i});\n"),
+        10 | 150 => format!("    let speed = target + {};\n", if new { 2 } else { 1 }),
+        _ => format!("line {i}\n"),
+    };
+    ((0..240).map(|i| line(i, false)).collect(), (0..240).map(|i| line(i, true)).collect())
+}
+
+impl Fx {
+    /// `view` and `mode`, scrolled to the top.
+    fn show(&mut self, view: ViewKind, mode: Mode) {
+        for top in [false, true] {
+            self.window
+                .update(&mut self.cx, |v, _, cx| {
+                    let d = v.tabs[0].diff.as_mut().unwrap();
+                    if top {
+                        d.scroll = 0.;
+                    } else {
+                        d.view = view;
+                        d.set_mode(mode);
+                    }
+                    cx.notify();
+                })
+                .unwrap();
+            self.cx.run_until_parked();
+        }
+    }
+
+    /// The caret into line 10's `target`, on a side, and the word highlighter's delay gone by.
+    fn on_target(&mut self, old_side: bool) {
+        let r = self.row(old_side, 10);
+        self.caret(r, 18, old_side);
+        self.wait();
+        assert_eq!(self.words().iter().map(|m| m.0).collect::<Vec<_>>(), FAR, "`target`'s four occurrences");
+    }
+}
+
+/// `colour`'s quads in a frame within the device columns `from..to`, top to bottom.
+fn marks_in(f: &crate::visual::Frame, colour: Hsla, from: f32, to: f32) -> Vec<crate::visual::Rect> {
+    let mut out: Vec<_> = f.filled(colour).into_iter().filter(|r| r.l >= from - 1. && r.r <= to + 1.).collect();
+    out.sort_by(|a, b| a.t.total_cmp(&b.t));
+    out
+}
+
+/// That `pips` are the overview ruler's marks of the rows whose middles are at `places` of the content: one each, on whole
+/// device pixels, Monaco's centre lane wide and about 6 px tall at least, each where its row is along the strip.
+#[track_caller]
+fn assert_pips(pips: &[crate::visual::Rect], places: &[f32], strip: (f32, f32), scale: f32, what: &str) {
+    assert_eq!(pips.len(), places.len(), "{what} at {scale}x: {pips:?}");
+    // The centre third of the strip after its first device pixel: the strip is 10 px, give or take its layout's rounding.
+    let lane = |w: f32| {
+        let rest = (w * scale).floor() - 1.;
+        rest - 2. * (rest / 3.).floor()
+    };
+    for (p, at) in pips.iter().zip(places) {
+        let whole = [p.l, p.t, p.r, p.b].iter().all(|v| (v - v.round()).abs() < 0.01);
+        assert!(whole, "{what} at {scale}x: {p:?} on whole device pixels");
+        // `DecorationsOverviewRuler`'s least height: 6 px, as whole device pixels either side of the middle.
+        let least = 2. * ((6. * scale).floor() / 2.).floor();
+        let lanes = [lane(9.5), lane(10.)];
+        assert!(lanes.iter().any(|l| (p.w() - l).abs() < 0.01) && p.h() >= least - 0.01, "{what} at {scale}x: {p:?}");
+        let want = strip.0 + at * (strip.1 - strip.0);
+        assert!(((p.t + p.b) / 2. - want).abs() <= 2., "{what} at {scale}x: {p:?} centred on {want}");
+    }
+}
+
+impl Fx {
+    /// The text's body, and where the rows the word's occurrences are on are along the content, as fractions.
+    fn places(&mut self) -> (Bounds<Pixels>, Vec<f32>) {
+        self.diff(|d| {
+            let (h, total) = (crate::metrics::line_h(), d.layout.total());
+            let rows = d.occurrences.word_rows(&d.rows);
+            (d.body.get(), rows.iter().map(|&r| (d.layout.offsets[r] + h / 2.) / total).collect())
+        })
+    }
+}
+
+#[gpui::test]
+fn file_views_minimap_and_scrollbar_mark_the_words_lines_as_monacos(cx: &mut TestAppContext) {
+    use crate::visual::{SCALES, at_scales};
+    let (old, new) = far_apart();
+    let mut f = open(cx, &old, &new, Mode::Inline, false);
+    f.show(ViewKind::File, Mode::Inline);
+    f.on_target(false);
+    let (body, places) = f.places();
+    let caret = f.row(false, 10);
+    let rows: Vec<usize> = FAR.iter().map(|&n| f.row(false, n)).collect();
+    let e = crate::theme::editor();
+    let half = |c: Hsla| Hsla { a: c.a * 0.5, ..c };
+    at_scales(
+        &mut f.cx,
+        &SCALES,
+        &[0.],
+        |_, _| {},
+        |fr| {
+            let s = fr.scale;
+            let (top, right) = (body.origin.y.as_f32() * s, body.right().as_f32() * s);
+            let line = |row: usize| top + row as f32 * 2. * s;
+            // The map starts at the file's top: each occurrence's line is at its row's place, two pixels a line.
+            let marks = marks_in(fr, e.minimap_occurrence, right, f32::MAX);
+            assert_eq!(marks.len(), 4, "a mark on each occurrence at {s}x: {marks:?}");
+            for (m, &row) in marks.iter().zip(&rows) {
+                assert!((m.t - line(row)).abs() <= 1. && m.h() >= 2. && m.w() >= 6., "{row} at {s}x: {m:?}");
+                assert!(
+                    [m.l, m.t, m.r, m.b].iter().all(|v| (v - v.round()).abs() < 0.01),
+                    "whole pixels at {s}x: {m:?}"
+                );
+            }
+            // A band across the map on each line, at half strength: the selection's on the caret's, the word's on the others.
+            let bands = marks_in(fr, half(e.minimap_occurrence), right, f32::MAX);
+            let tops: Vec<f32> = bands.iter().map(|b| b.t).collect();
+            let others: Vec<f32> = rows.iter().filter(|&&r| r != caret).map(|&r| line(r)).collect();
+            assert!(tops.iter().zip(&others).all(|(a, b)| (a - b).abs() <= 1.) && tops.len() == 3, "{s}x: {bands:?}");
+            assert!(bands.iter().all(|b| b.l <= marks[0].l && b.w() >= 30. * s), "across the map at {s}x: {bands:?}");
+            let sel = marks_in(fr, half(e.minimap_selection), right, f32::MAX);
+            assert!(sel.len() == 1 && (sel[0].t - line(caret)).abs() <= 1., "the caret's line at {s}x: {sel:?}");
+            // The scrollbar, right of the map, is the editor's overview ruler.
+            let pips = marks_in(fr, e.ruler_word_highlight, bands[0].r, f32::MAX);
+            let strip = (top, (body.origin.y + body.size.height).as_f32() * s);
+            assert_pips(&pips, &places, strip, s, "File View's scrollbar");
+        },
+    );
+}
+
+#[gpui::test]
+fn each_diff_mode_marks_the_words_lines_in_its_sides_overview_ruler(cx: &mut TestAppContext) {
+    use crate::visual::{SCALES, at_scales};
+    let (old, new) = far_apart();
+    let mut f = open(cx, &old, &new, Mode::Inline, false);
+    let colour = crate::theme::editor().ruler_word_highlight;
+    for (mode, old_side, shown) in
+        [(Mode::Inline, false, 4), (Mode::Hunk, false, 2), (Mode::Split, true, 4), (Mode::Split, false, 4)]
+    {
+        f.show(ViewKind::Diff, mode);
+        f.on_target(old_side);
+        let (body, places) = f.places();
+        assert_eq!(places.len(), shown, "{mode:?}: Hunk's hidden lines have none");
+        let what = format!("{mode:?}, old side {old_side}");
+        at_scales(
+            &mut f.cx,
+            &SCALES,
+            &[0.],
+            |_, _| {},
+            |fr| {
+                let s = fr.scale;
+                let mid = (body.origin.x + body.size.width / 2.).as_f32();
+                // The editor's own ruler at its right edge: the new side's beside the diff's ruler, the old one's mid-body.
+                let edges =
+                    if mode == Mode::Split { vec![mid, body.right().as_f32()] } else { vec![body.right().as_f32()] };
+                let strip = (body.origin.y.as_f32() * s, (body.origin.y + body.size.height).as_f32() * s);
+                for edge in edges {
+                    let pips = marks_in(fr, colour, (edge - 10.) * s, edge * s);
+                    if old_side == (edge == mid) {
+                        assert_pips(&pips, &places, strip, s, &what);
+                    } else {
+                        assert_eq!(pips, [], "{what}: the other side's ruler has none");
+                    }
+                }
+            },
+        );
+    }
+}
+
+/// The strips beside each view's text after a click on a word whose occurrences are far apart: File View's minimap and
+/// scrollbar, Inline's and Hunk's strip beside the ruler, and each Split pane's edge.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+#[ignore = "pixels: just visual"]
+fn golden_occurrence_marks_beside_each_view(cx: &mut TestAppContext) {
+    use crate::visual::pixels::{assert_golden, at_scale, region, shot, with_renderer};
+    use image::{Rgba, RgbaImage};
+    with_renderer(cx, |cx| {
+        let (old, new) = far_apart();
+        let mut f = open(cx, &old, &new, Mode::Inline, false);
+        at_scale(&mut f.cx);
+        let mut parts: Vec<RgbaImage> = Vec::new();
+        for (view, mode, old_side) in [
+            (ViewKind::File, Mode::Inline, false),
+            (ViewKind::Diff, Mode::Inline, false),
+            (ViewKind::Diff, Mode::Hunk, false),
+            (ViewKind::Diff, Mode::Split, true),
+            (ViewKind::Diff, Mode::Split, false),
+        ] {
+            f.show(view, mode);
+            f.on_target(old_side);
+            let body = f.diff(|d| d.body.get());
+            let (y, h) = (body.origin.y.as_f32(), body.size.height.as_f32());
+            let right = body.right().as_f32();
+            let edge = if old_side { body.origin.x.as_f32() + body.size.width.as_f32() / 2. } else { right };
+            // What's right of the text: File View's minimap and scrollbar, the diff's ruler.
+            let beside = match (view, old_side) {
+                (ViewKind::File, _) => 130.,
+                (_, false) => 31.,
+                _ => 0.,
+            };
+            let shot = shot(&mut f.cx);
+            parts.push(region(&shot, (edge - 120., y, 120. + beside, h)));
+        }
+        let (w, h) = (parts.iter().map(|p| p.width() + 4).sum(), parts.iter().map(|p| p.height()).max().unwrap());
+        let mut all = RgbaImage::from_pixel(w, h, Rgba([255, 0, 255, 255]));
+        let mut x = 0;
+        for p in &parts {
+            image::imageops::replace(&mut all, p, x, 0);
+            x += i64::from(p.width() + 4);
+        }
+        assert_golden("occurrence-marks", &all);
+    });
+}

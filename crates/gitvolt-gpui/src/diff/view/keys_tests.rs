@@ -574,6 +574,21 @@ impl Fx {
     }
 }
 
+/// Ctrl+F seeds the box as Monaco's widget does: a selection on one line, else the caret's word; one across lines
+/// seeds nothing.
+#[gpui::test]
+fn ctrl_f_seeds_the_box_from_the_selection_or_the_caret_word(cx: &mut TestAppContext) {
+    let mut f = open(cx, KITES_OLD, KITES_NEW, Mode::Inline, false);
+    let row = f.row(false, 7);
+    f.click(row, 1, false);
+    f.keys("ctrl-f");
+    let query = |f: &mut Fx| {
+        f.window.read_with(&f.cx, |v, cx| v.tabs[v.active].find.input.read(cx).text().to_string()).unwrap()
+    };
+    assert_eq!(query(&mut f), "kite", "the caret's word");
+    assert!(f.found().0 >= 1, "and its search ran");
+}
+
 #[gpui::test]
 fn split_find_searches_the_side_with_the_caret(cx: &mut TestAppContext) {
     let mut f = open(cx, KITES_OLD, KITES_NEW, Mode::Split, false);

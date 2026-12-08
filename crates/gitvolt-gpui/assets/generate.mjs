@@ -125,6 +125,7 @@ for (const name of EDITOR_THEMES) {
     selectionHighlight: c['editor.selectionHighlightBackground'] ?? null,
     selectionHighlightBorder: c['editor.selectionHighlightBorder'] ?? null,
     minimapOccurrence: c['minimap.selectionOccurrenceHighlight'] ?? null,
+    minimapSelection: c['minimap.selectionHighlight'] ?? null,
     rulerWordHighlight: c['editorOverviewRuler.wordHighlightTextForeground'] ?? c['editorOverviewRuler.selectionHighlightForeground'] ?? m.rulerWordHighlight,
   };
   writeFileSync(new URL(`editor-themes/${name}.json`, out), JSON.stringify({ name, kind, foreground: fg, editor, tokenColors: settings.filter((s) => s.settings?.foreground || s.settings?.fontStyle !== undefined) }));

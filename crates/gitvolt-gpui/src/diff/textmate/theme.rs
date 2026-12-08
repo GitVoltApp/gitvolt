@@ -33,6 +33,8 @@ pub(crate) struct EditorColors {
     pub(crate) selection_highlight_border: Option<crate::theme::Col>,
     /// The occurrences' marks in the minimap (else the selection highlight's colour) and the overview ruler.
     pub(crate) minimap_occurrence: Option<crate::theme::Col>,
+    /// The selection's lines and characters in the minimap: the theme's own, else the app's selection.
+    pub(crate) minimap_selection: Option<crate::theme::Col>,
     pub(crate) ruler_word_highlight: crate::theme::Col,
 }
 
@@ -75,6 +77,7 @@ impl Theme {
             selection_highlight: col("selectionHighlight"),
             selection_highlight_border: col("selectionHighlightBorder"),
             minimap_occurrence: col("minimapOccurrence"),
+            minimap_selection: col("minimapSelection"),
             ruler_word_highlight: col("rulerWordHighlight")?,
         };
         let mut rules = Vec::new();

@@ -221,6 +221,19 @@ impl DiffState {
         self.layout_again();
     }
 
+    /// What Ctrl+F puts in the find box (Monaco's `seedSearchStringFromSelection: 'always'`): a selection on one line,
+    /// else the word at the caret. A selection across lines seeds nothing.
+    pub(crate) fn find_seed(&self) -> Option<String> {
+        if let Some(text) = self.selected_text() {
+            return (!text.contains('\n')).then_some(text);
+        }
+        let sel = self.selection?;
+        let data = self.data.as_ref()?;
+        let line = row_line(data, self.rows.get(sel.head.row)?, self.split(), sel.old_side)?;
+        let (from, to) = super::occurrences::word_at(&line.text, sel.head.byte)?;
+        Some(line.text[from..to].to_string())
+    }
+
     /// Ctrl+L in a read-only side isn't Monaco's (the app's Fetch all takes it there); Copy with nothing selected is:
     /// the caret's line and its break.
     pub(crate) fn caret_line_text(&self) -> Option<String> {

@@ -777,8 +777,10 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
         .hover
         .and_then(|(r, _)| matches!(diff.rows.get(r).map(|x| x.kind), Some(RowKind::Hidden { .. })).then_some(r));
     super::occurrences::watch(diff, cx);
-    // The word's occurrences in the strip beside Inline's and Hunk's ruler: the new side's editor's own overview ruler.
-    let ruler_rows = (diff.view == ViewKind::Diff && !diff.split()).then(|| diff.occurrences.word_rows(&diff.rows));
+    // The word's occurrences in its side's editor's own overview ruler: the strip beside Inline's and Hunk's ruler, and
+    // the right edge of Split's pane.
+    let ruler_rows = (diff.view == ViewKind::Diff)
+        .then(|| (diff.occurrences.word_rows(&diff.rows), split && diff.occurrences.marks().old_side));
     let p = Painter {
         occurrences: diff.occurrences.marks(),
         focused: diff.has_keys.get(),
@@ -902,9 +904,10 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                             }
                         }
                     });
-                    if let Some(rows) = ruler_rows.clone() {
+                    if let Some((rows, old_pane)) = ruler_rows.clone() {
+                        let right = if old_pane { bounds.origin.x + bounds.size.width / 2. } else { bounds.right() };
                         let strip = Bounds::new(
-                            point(bounds.right() - px(SCROLLBAR_W), bounds.origin.y),
+                            point(right - px(SCROLLBAR_W), bounds.origin.y),
                             size(px(SCROLLBAR_W), bounds.size.height),
                         );
                         super::occurrences::paint_ruler_marks(rows, &p.layout, strip, window);
