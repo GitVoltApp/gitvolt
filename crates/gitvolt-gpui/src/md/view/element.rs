@@ -73,7 +73,11 @@ impl Element for MdElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        #[cfg(test)]
+        let started = std::time::Instant::now();
         let more = self.state.borrow_mut().ensure(bounds, window);
+        #[cfg(test)]
+        super::count_work(|w| w.ensure += started.elapsed());
         let (diagrams, reshrink) = {
             let mut st = self.state.borrow_mut();
             let ready = st.doc.as_ref().is_some_and(|d| d.width > 0.);
@@ -112,6 +116,8 @@ impl Element for MdElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        #[cfg(test)]
+        let _timed = Timed(std::time::Instant::now());
         let st = self.state.borrow();
         let Some(d) = st.doc.as_ref() else { return };
         let (left, _) = st.column(bounds.size.width.as_f32());
@@ -157,6 +163,18 @@ impl Element for MdElement {
                 window.set_window_cursor_style(st.cursor);
             }
         });
+    }
+}
+
+/// Adds the paint's time when it ends, however it returns.
+#[cfg(test)]
+struct Timed(std::time::Instant);
+
+#[cfg(test)]
+impl Drop for Timed {
+    fn drop(&mut self) {
+        let took = self.0.elapsed();
+        super::count_work(|w| w.paint += took);
     }
 }
 

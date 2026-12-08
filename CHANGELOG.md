@@ -18,6 +18,13 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **A clicked word's occurrences show beside every diff view** in the native app, as the web UI's: in Split at the right
   edge of the side clicked, as well as beside Inline's and Hunk's ruler and in File View's scrollbar. File View's
   minimap marks their lines across its width, and the caret's line in the selection's colour, as Monaco's does.
+- **A rendered Markdown table's words stay whole** in the native app, as in the web UI: each column gets at least its
+  widest word (a bold header's, or a code span with its padding) before the rest is shared out, so a header no longer
+  breaks into "Require" over "d". A table too narrow for that scrolls sideways.
+- **A long rendered Markdown file or diff scrolls without laying itself out again** in the native app: what's on screen
+  is laid out first, the rest a slice a frame, and it's kept (up to about 600,000 characters), so a scroll back, a page
+  at a time or by the scrollbar's thumb lays nothing out. A code block whose colours bring bold or italic lays out
+  that block again, not the whole view.
 
 ## [2.0.4] - 2026-12-08
 

@@ -128,6 +128,8 @@ impl PaintCx<'_> {
             if top + line.h < self.band.0 || top > self.band.1 {
                 continue;
             }
+            #[cfg(test)]
+            super::count_work(|w| w.painted += 1);
             let lx = x0 + line.x;
             let base = top + line.baseline;
             // Grounds first: inline code's and a changed word's, then the selection, then the text.
@@ -443,6 +445,8 @@ impl PaintCx<'_> {
                 if y + l.line_h < self.band.0 || y > self.band.1 {
                     continue;
                 }
+                #[cfg(test)]
+                super::count_work(|w| w.painted += 1);
                 let mark = c.marks.as_ref().and_then(|m| m.get(i)).copied().unwrap_or(b' ');
                 let tx = ix - scroll;
                 if mark == b'+' {
@@ -565,6 +569,8 @@ impl PaintCx<'_> {
                 if ry + row.h < self.band.0 || ry > self.band.1 {
                     continue;
                 }
+                #[cfg(test)]
+                super::count_work(|w| w.painted += 1);
                 let row_x = tx + 0.5;
                 let row_w = l.width - 1.;
                 // An added or removed row's tint takes the zebra's place.

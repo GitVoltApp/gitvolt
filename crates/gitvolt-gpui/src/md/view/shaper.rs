@@ -196,6 +196,8 @@ impl Shaper for WinShaper<'_> {
         if text.is_empty() {
             return Shaped::default();
         }
+        #[cfg(test)]
+        let _timed = Timed(std::time::Instant::now());
         let (font, _) = self.font_of(style);
         let run = TextRun {
             len: text.len(),
@@ -270,6 +272,18 @@ impl Shaper for WinShaper<'_> {
         }
         let layout = self.sys.layout_line(text, px(style.size), &runs, None);
         Self::flatten(&layout)
+    }
+}
+
+/// Adds the shaping's time when it ends.
+#[cfg(test)]
+struct Timed(std::time::Instant);
+
+#[cfg(test)]
+impl Drop for Timed {
+    fn drop(&mut self) {
+        let took = self.0.elapsed();
+        super::count_work(|w| w.shaping += took);
     }
 }
 

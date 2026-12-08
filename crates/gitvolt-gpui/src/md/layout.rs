@@ -157,6 +157,22 @@ pub(super) struct Placed {
     pub(super) laid: Laid,
 }
 
+impl Laid {
+    /// The glyphs it holds, its children's with them.
+    pub(super) fn glyphs(&self) -> usize {
+        match &self.kind {
+            LaidKind::Empty => 0,
+            LaidKind::Flow(kids) => kids.iter().map(|k| k.laid.glyphs()).sum(),
+            LaidKind::Inline(l) => l.shaped.iter().map(|s| s.glyphs.len()).sum(),
+            LaidKind::Code(c) => c.lines.iter().map(|s| s.glyphs.len()).sum(),
+            LaidKind::Table(t) => {
+                t.caption.as_ref().map_or(0, |c| c.laid.glyphs())
+                    + t.rows.iter().flat_map(|r| &r.cells).map(|c| c.laid.glyphs()).sum::<usize>()
+            }
+        }
+    }
+}
+
 /// Collapsing margins: the largest positive and the most negative.
 fn collapse(a: f32, b: f32) -> f32 {
     if a >= 0. && b >= 0. {
@@ -240,6 +256,12 @@ fn box_size(item: &Item, shaped: &Shaped, s: &mut dyn Shaper, stream: &str, max_
 
 /// `ib`'s lines at `width`. `nowrap`: one line, however long.
 pub(super) fn layout_inline(ib: &InlineBlock, width: f32, stream: &str, s: &mut dyn Shaper) -> LaidInline {
+    let (shaped, segs) = segments(ib, width, stream, s);
+    place_lines(ib, width, stream, s, shaped, &segs)
+}
+
+/// Each item shaped, and the pieces of the line between one place it may break and the next.
+fn segments(ib: &InlineBlock, width: f32, stream: &str, s: &mut dyn Shaper) -> (Vec<Shaped>, Vec<Seg>) {
     let n = ib.items.len();
     let mut shaped: Vec<Shaped> = Vec::with_capacity(n);
     let mut para = String::new();
@@ -341,12 +363,23 @@ pub(super) fn layout_inline(ib: &InlineBlock, width: f32, stream: &str, s: &mut 
         segs.push(seg);
         from = to;
     }
+    (shaped, segs)
+}
+
+fn place_lines(
+    ib: &InlineBlock,
+    width: f32,
+    stream: &str,
+    s: &mut dyn Shaper,
+    shaped: Vec<Shaped>,
+    segs: &[Seg],
+) -> LaidInline {
     // Item, its bytes, x and width.
     type Placing = (usize, usize, usize, f32, f32);
     let mut lines: Vec<Vec<Placing>> = vec![Vec::new()];
     let mut x = 0.;
     let wrap = !ib.nowrap;
-    for seg in &segs {
+    for seg in segs {
         if wrap && x > 0. && x + seg.fit > width + 0.001 {
             lines.push(Vec::new());
             x = 0.;
@@ -468,38 +501,15 @@ pub(super) fn layout_inline(ib: &InlineBlock, width: f32, stream: &str, s: &mut 
     LaidInline { shaped, lines: out }
 }
 
-/// The least and the most an inline block can take.
+/// The least and the most an inline block can take. The least is its widest piece a line can't break, as the lines
+/// measure it: a word with the code span's padding around it, or across the items it's styled in.
 pub(super) fn inline_widths(ib: &InlineBlock, stream: &str, s: &mut dyn Shaper) -> (f32, f32) {
-    let laid = layout_inline(ib, f32::MAX / 4., stream, s);
+    let wide = f32::MAX / 4.;
+    let (shaped, segs) = segments(ib, wide, stream, s);
+    let min = segs.iter().map(|g| g.fit).fold(0., f32::max);
+    let laid = place_lines(ib, wide, stream, s, shaped, &segs);
     let max = laid.lines.iter().map(|l| l.w).fold(0., f32::max);
-    if ib.nowrap {
-        return (max, max);
-    }
-    // The widest thing a line can't break.
-    let mut para = String::new();
-    let mut min: f32 = 0.;
-    for (i, item) in ib.items.iter().enumerate() {
-        match item {
-            Item::Text { .. } => {
-                let text = item_text(item, stream);
-                para.clear();
-                para.push_str(text);
-                let sh = &laid.shaped[i];
-                let mut from = 0;
-                for (to, _) in unicode_linebreak::linebreaks(&para) {
-                    let kept = para[from..to].trim_end_matches(' ').len();
-                    min = min.max(sh.x_at_byte(from + kept) - sh.x_at_byte(from));
-                    from = to;
-                }
-            }
-            other => {
-                if let Some((w, ..)) = box_size(other, &laid.shaped[i], s, stream, f32::MAX / 4.) {
-                    min = min.max(w);
-                }
-            }
-        }
-    }
-    (min, max)
+    if ib.nowrap { (max, max) } else { (min, max) }
 }
 
 /// A box's least and most widths, its padding and margins with it.
@@ -593,23 +603,41 @@ fn table_columns(t: &TableBox, stream: &str, s: &mut dyn Shaper) -> (usize, Vec<
 
 /// Whole pixels, as a table's columns are. Where every column has its widest (`fits`), each is rounded up when the room
 /// holds that: rounded down, a column a fraction short of its widest cell wrapped it ("East room" under "Main hall").
-/// Otherwise down, and what rounding leaves goes to the last one.
-fn whole_columns(widths: &[f32], room: f32, fits: bool) -> Vec<f32> {
+/// Otherwise down, and what rounding leaves goes to the last one; but never under a column's least (`min`): a fraction
+/// short of its widest word, the word broke ("Require" over "d"), so what that takes comes back from the columns over
+/// theirs, the last first.
+fn whole_columns(widths: &[f32], min: &[f32], room: f32, fits: bool) -> Vec<f32> {
     let up: Vec<f32> = widths.iter().map(|w| w.ceil()).collect();
     if fits && up.iter().sum::<f32>() <= room.max(widths.iter().sum::<f32>()).ceil() {
         return up;
     }
+    let least = |k: usize| min.get(k).map_or(0., |m| m.ceil());
     let sum: f32 = widths.iter().sum();
-    let mut rounded: Vec<f32> = widths.iter().map(|w| w.floor()).collect();
-    let left = (sum - rounded.iter().sum::<f32>()).round().max(0.);
-    if let Some(last) = rounded.last_mut() {
-        *last += left;
+    let mut rounded: Vec<f32> = widths.iter().enumerate().map(|(k, w)| w.floor().max(least(k))).collect();
+    let mut left = (sum - rounded.iter().sum::<f32>()).round();
+    if left >= 0. {
+        if let Some(last) = rounded.last_mut() {
+            *last += left;
+        }
+        return rounded;
+    }
+    for k in (0..rounded.len()).rev() {
+        let give = (rounded[k] - least(k)).min(-left).max(0.);
+        rounded[k] -= give;
+        left += give;
+        if left >= 0. {
+            break;
+        }
     }
     rounded
 }
 
 fn layout_table(t: &TableBox, avail: f32, stream: &str, s: &mut dyn Shaper) -> (LaidTable, f32) {
+    #[cfg(test)]
+    let started = std::time::Instant::now();
     let (cols, min, max) = table_columns(t, stream, s);
+    #[cfg(test)]
+    super::view::count_work(|w| w.columns += started.elapsed());
     let (sum_min, sum_max): (f32, f32) = (min.iter().sum(), max.iter().sum());
     let room = (avail - 1.).max(0.);
     let mut widths: Vec<f32>;
@@ -627,7 +655,7 @@ fn layout_table(t: &TableBox, avail: f32, stream: &str, s: &mut dyn Shaper) -> (
         let k = (room - sum_min) / (sum_max - sum_min);
         widths = min.iter().zip(&max).map(|(a, b)| a + (b - a) * k).collect();
     }
-    widths = whole_columns(&widths, room, t.full || sum_max <= room);
+    widths = whole_columns(&widths, &min, room, t.full || sum_max <= room);
     if t.full {
         // Rounded up, the values' column could end a pixel past a room of a fraction (a split pane at 120 %), and scroll:
         // `width: 100%` never does for that. It gives the pixel back, down to its least.

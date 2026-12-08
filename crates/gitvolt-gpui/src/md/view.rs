@@ -32,6 +32,8 @@ mod mermaid;
 mod paint;
 #[cfg(test)]
 mod paint_tests;
+#[cfg(test)]
+mod perf_tests;
 mod reflow;
 mod scroll;
 #[cfg(test)]
@@ -39,7 +41,7 @@ mod select_tests;
 mod shaper;
 mod videos;
 
-use focus::{contains_id, toggle_in, walk_details, walk_focus};
+use focus::{contains_code, contains_id, toggle_in, walk_details, walk_focus};
 use hit::Hit;
 use shaper::prepare;
 
@@ -62,8 +64,38 @@ pub(super) fn consented(url: &str) -> bool {
 pub(super) fn consent(url: String) {
     CONSENTED.with(|c| c.borrow_mut().insert(url));
 }
+/// What a test counts of the frames' work: top-level blocks laid out, and the time the layout and the paint took.
+#[cfg(test)]
+#[derive(Default, Clone, Copy, Debug)]
+pub(in crate::md) struct Work {
+    pub(super) layouts: usize,
+    pub(super) ensure: std::time::Duration,
+    pub(super) paint: std::time::Duration,
+    pub(in crate::md) shaping: std::time::Duration,
+    pub(in crate::md) columns: std::time::Duration,
+    /// Lines and table rows painted.
+    pub(super) painted: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static WORK: std::cell::Cell<Work> = std::cell::Cell::default();
+}
+
+#[cfg(test)]
+pub(in crate::md) fn count_work(f: impl FnOnce(&mut Work)) {
+    WORK.with(|w| {
+        let mut x = w.get();
+        f(&mut x);
+        w.set(x);
+    });
+}
+
 const COPY_SIZE: f32 = 20.;
 const MEASURE_SLICE_MS: u128 = 4;
+/// The glyphs a pane keeps laid out (about 24 bytes each): past them, what's farthest from the view lets its layout go,
+/// to be laid out again when it's reached. A long reference (300 KB) is kept whole, so a scroll lays nothing out.
+const KEPT_GLYPHS: usize = 600_000;
 const BAR: f32 = 10.;
 /// The pane's padding, and the fifth of a pixel Chromium's toolbar leaves over it: a baseline rounds as it does there.
 const PANE_PAD_TOP: f32 = 16.19;
@@ -191,6 +223,8 @@ struct Slot {
 
 struct Top {
     laid: Option<Rc<Laid>>,
+    /// The glyphs its layout holds: what keeping it costs.
+    glyphs: usize,
     h: f32,
     mt: f32,
     mb: f32,
@@ -690,12 +724,14 @@ impl MdView {
                     }
                     let Some(d) = st.doc.as_mut() else { return false };
                     for (i, spans) in batch {
-                        // Bold or italic take their own fonts, so the lines are shaped again.
+                        // Bold or italic take their own fonts, so its lines are shaped again: its block's alone.
                         let restyled = spans.iter().flatten().any(|s| s.font & (FONT_BOLD | FONT_ITALIC) != 0);
                         d.colours[i] = Some(Arc::new(spans));
                         if restyled {
-                            for t in &mut d.tops {
-                                t.laid = None;
+                            for (t, node) in d.tops.iter_mut().zip(&d.built.tops) {
+                                if contains_code(node, i as u32) {
+                                    t.laid = None;
+                                }
                             }
                         }
                     }

@@ -158,3 +158,17 @@ pub(super) fn contains_id(node: &BoxNode, id: u32) -> bool {
         _ => false,
     }
 }
+
+/// Whether `node` holds the fenced block `index`.
+pub(super) fn contains_code(node: &BoxNode, index: u32) -> bool {
+    match &node.kind {
+        BoxKind::Code(c) => c.index == index,
+        BoxKind::Flow(kids) => kids.iter().any(|k| contains_code(k, index)),
+        BoxKind::Details { summary, body, .. } => {
+            contains_code(summary, index) || body.iter().any(|k| contains_code(k, index))
+        }
+        BoxKind::Table(t) => t.rows.iter().any(|r| r.cells.iter().any(|c| contains_code(&c.content, index))),
+        BoxKind::Columns { cols, .. } => cols.iter().any(|k| contains_code(k, index)),
+        _ => false,
+    }
+}

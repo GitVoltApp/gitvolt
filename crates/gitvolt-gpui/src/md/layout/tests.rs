@@ -40,10 +40,13 @@ impl Shaper for Fake {
 #[test]
 fn a_column_with_room_is_never_a_fraction_short_of_its_widest_cell() {
     // "East room" measured 85.7 with its padding: rounded down to 85, it wrapped.
-    assert_eq!(whole_columns(&[85.7, 140.2], 400., true), [86., 141.]);
+    assert_eq!(whole_columns(&[85.7, 140.2], &[0., 0.], 400., true), [86., 141.]);
     // No room for it: down, the rest to the last, as before.
-    assert_eq!(whole_columns(&[85.7, 140.2], 226., true), [85., 141.]);
-    assert_eq!(whole_columns(&[60.5, 90.5], 151., false), [60., 91.]);
+    assert_eq!(whole_columns(&[85.7, 140.2], &[0., 0.], 226., true), [85., 141.]);
+    assert_eq!(whole_columns(&[60.5, 90.5], &[0., 0.], 151., false), [60., 91.]);
+    // A column at its least keeps all of it, from the last.
+    assert_eq!(whole_columns(&[60.5, 90.5], &[60.5, 40.], 151., false), [61., 90.]);
+    assert_eq!(whole_columns(&[60.4, 30.3, 90.5], &[60.4, 30.3, 40.], 181., false), [61., 31., 89.]);
 }
 
 #[test]
@@ -240,4 +243,63 @@ fn a_closed_details_shows_only_its_summary() {
 fn the_stream_holds_the_text_in_order_for_a_selection() {
     let b = built("# T\n\na **b** c\n\n- x\n- y\n\n| h |\n|---|\n| d |\n");
     assert_eq!(b.stream, "T\n\na b c\n\nx\ny\nh\nd\n\n");
+}
+
+/// Advances of a fraction of a pixel, wider in bold, as a real font's: what whole columns round against.
+struct Fractional;
+
+impl Shaper for Fractional {
+    fn shape(&mut self, text: &str, style: &TextStyle) -> Shaped {
+        let adv = style.size * if style.weight >= 600 { 0.537 } else { 0.491 };
+        let glyphs: Vec<Glyph> = text
+            .char_indices()
+            .enumerate()
+            .map(|(i, (b, _))| Glyph {
+                id: GlyphId(0),
+                font: FontId(0),
+                index: b as u32,
+                x: i as f32 * adv,
+                emoji: false,
+            })
+            .collect();
+        let width = glyphs.len() as f32 * adv;
+        Shaped { glyphs, width }
+    }
+    fn metrics(&mut self, style: &TextStyle) -> FontM {
+        Fake.metrics(style)
+    }
+    fn image(&mut self, _: u32) -> ImageState {
+        ImageState::Shown { w: 100., h: 50. }
+    }
+}
+
+#[test]
+fn a_tables_words_stay_whole_while_their_columns_can_grow() {
+    // A reference's parameters: a short bold header word over shorter cells, code spans with their padding, and a
+    // description long enough that the columns share out the room between their least and their most.
+    let mut md = String::from("| Name | Type | Required | Default | Description |\n|---|---|---|---|---|\n");
+    for k in 0..6 {
+        md += &format!(
+            "| `grove_{k}_label` | `string` | {} | `{}` | The grove's label, as the owner set it, trimmed to 64 characters and ignored when deleted. |\n",
+            if k % 2 == 0 { "Yes" } else { "No" },
+            k * 10
+        );
+    }
+    let b = built(&md);
+    let BoxKind::Table(tb) = &b.tops[0].kind else { panic!() };
+    let (_, least, _) = table_columns(tb, &b.stream, &mut Fractional);
+    let need = least.iter().map(|m| m.ceil()).sum::<f32>() + 1.;
+    let mut w = need.floor();
+    while w < 900. {
+        let laid = layout_box(&b.tops[0], w, &b.stream, &mut Fractional);
+        let LaidKind::Table(t) = &laid.kind else { panic!() };
+        for (r, row) in t.rows.iter().enumerate() {
+            // Every cell but the description's is one word: one line, never "Require" over "d".
+            for (c, cell) in row.cells.iter().enumerate().take(4) {
+                assert_eq!(lines(&cell.laid).lines.len(), 1, "row {r}, column {c} at {w}");
+            }
+        }
+        assert!(!t.overflow || w < need, "at {w} it fits, at its least {need}");
+        w += 0.7;
+    }
 }

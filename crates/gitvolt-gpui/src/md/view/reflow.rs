@@ -1,7 +1,9 @@
 //! Laying out what's near the view: adopting a prepared body, the column, and the chunks laid out as the view moves.
 
 use super::focus::{slots_of, walk_focus};
-use super::{BAR, Doc, Focus, MEASURE_SLICE_MS, MdState, PANE_PAD_TOP, Slot, SlotState, Top, WinShaper, estimate};
+use super::{
+    BAR, Doc, Focus, KEPT_GLYPHS, MEASURE_SLICE_MS, MdState, PANE_PAD_TOP, Slot, SlotState, Top, WinShaper, estimate,
+};
 use crate::md::boxes::{BoxKind, BoxNode, Built, LinkSrc};
 use crate::md::layout::layout_box;
 use crate::md::layout::{Laid, LaidKind};
@@ -54,7 +56,7 @@ impl MdState {
         let tops = built
             .tops
             .iter()
-            .map(|_| Top { laid: None, h: 0., mt: 0., mb: 0., measured: false, marks: Vec::new() })
+            .map(|_| Top { laid: None, glyphs: 0, h: 0., mt: 0., mb: 0., measured: false, marks: Vec::new() })
             .collect();
         let colours = vec![None; built.codes.len()];
         if let Some(old) = self.doc.as_ref() {
@@ -200,6 +202,8 @@ impl MdState {
         let mut more = false;
         let measure_one = |i: usize, d: &mut Doc, s: &mut WinShaper| -> f32 {
             let laid = layout_box(&d.built.tops[i], cw, &stream, s);
+            #[cfg(test)]
+            super::count_work(|w| w.layouts += 1);
             let t = &mut d.tops[i];
             let change = laid.h - t.h;
             if !t.measured {
@@ -211,16 +215,17 @@ impl MdState {
             t.measured = true;
             t.marks.clear();
             MdState::collect_marks(&d.built.tops[i], &laid, 0., &mut t.marks);
+            t.glyphs = laid.glyphs();
             t.laid = Some(Rc::new(laid));
             change
         };
         if pane {
-            // What's on screen and a screen each way, at their real heights; a block above that changed moves the rest,
-            // and the view moves with it, so nothing on screen jumps.
+            // What's on screen, at its real height, before it's drawn; a block above that changed moves the rest, and
+            // the view moves with it, so nothing on screen jumps.
             for _ in 0..4 {
                 let (from, to) = {
                     let top = self.scroll - pad_top;
-                    (Self::top_at(d, top - view_h), Self::top_at(d, top + 2. * view_h))
+                    (Self::top_at(d, top - view_h / 4.), Self::top_at(d, top + view_h * 1.25))
                 };
                 let mut changed = false;
                 let anchor_block = Self::top_at(d, self.scroll - pad_top);
@@ -242,41 +247,35 @@ impl MdState {
                     break;
                 }
             }
-            // A slice of the rest, so the scrollbar comes true.
-            if d.measured < d.tops.len() {
-                let started = std::time::Instant::now();
-                let anchor_block = Self::top_at(d, self.scroll - pad_top);
-                let mut changed = false;
-                for i in 0..d.tops.len() {
-                    if d.tops[i].measured {
-                        continue;
-                    }
-                    let change = measure_one(i, d, &mut shaper);
-                    // Only its height is kept: what's far from the view is laid out again when it's reached.
-                    d.tops[i].laid = None;
-                    changed = true;
-                    if i < anchor_block {
-                        self.scroll += change;
-                    }
-                    if started.elapsed().as_millis() >= MEASURE_SLICE_MS {
-                        break;
-                    }
+            // Then, a slice of time a frame: a screen above and two below, for a scroll to find laid out; then the
+            // rest, so the scrollbar comes true, and kept, so a scroll back lays nothing out again.
+            let near = {
+                let top = self.scroll - pad_top;
+                (Self::top_at(d, top - view_h), Self::top_at(d, top + 2. * view_h))
+            };
+            let started = std::time::Instant::now();
+            let anchor_block = Self::top_at(d, self.scroll - pad_top);
+            let mut changed = false;
+            let wanted = |t: &Top, i: usize| t.laid.is_none() && (!t.measured || (near.0..=near.1).contains(&i));
+            let order = (near.0..=near.1).chain(0..d.tops.len());
+            for i in order {
+                if started.elapsed().as_millis() >= MEASURE_SLICE_MS {
+                    break;
                 }
-                if changed {
-                    Self::reflow(d);
+                if i >= d.tops.len() || !wanted(&d.tops[i], i) {
+                    continue;
                 }
-                more = d.measured < d.tops.len();
-            }
-            // What's far from the view lets its glyphs go.
-            let (near_from, near_to) = (
-                Self::top_at(d, self.scroll - pad_top - 3. * view_h),
-                Self::top_at(d, self.scroll - pad_top + 4. * view_h),
-            );
-            for (i, t) in d.tops.iter_mut().enumerate() {
-                if (i < near_from || i > near_to) && t.laid.is_some() {
-                    t.laid = None;
+                let change = measure_one(i, d, &mut shaper);
+                changed = true;
+                if i < anchor_block {
+                    self.scroll += change;
                 }
             }
+            if changed {
+                Self::reflow(d);
+            }
+            more = d.tops.iter().enumerate().any(|(i, t)| wanted(t, i));
+            Self::keep_within(d, near);
         } else {
             let mut changed = false;
             for i in 0..d.tops.len() {
@@ -326,6 +325,24 @@ impl MdState {
         }
         self.scroll = self.scroll.clamp(0., self.max_scroll());
         more
+    }
+
+    /// Past `KEPT_GLYPHS`, what's farthest from `near` lets its layout go.
+    fn keep_within(d: &mut Doc, near: (usize, usize)) {
+        let mut kept: usize = d.tops.iter().filter(|t| t.laid.is_some()).map(|t| t.glyphs).sum();
+        if kept <= KEPT_GLYPHS {
+            return;
+        }
+        let distance = |i: usize| if i < near.0 { near.0 - i } else { i.saturating_sub(near.1) };
+        let mut far: Vec<usize> = (0..d.tops.len()).filter(|&i| d.tops[i].laid.is_some() && distance(i) > 0).collect();
+        far.sort_by_key(|&i| std::cmp::Reverse(distance(i)));
+        for i in far {
+            if kept <= KEPT_GLYPHS {
+                break;
+            }
+            kept -= d.tops[i].glyphs;
+            d.tops[i].laid = None;
+        }
     }
 
     fn pending_images(&mut self, wanted: Vec<u32>) {
