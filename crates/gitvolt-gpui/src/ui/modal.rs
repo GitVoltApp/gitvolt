@@ -143,7 +143,14 @@ impl Modal {
 pub(crate) fn open(mut modal: Modal, window: &mut Window, cx: &mut App) {
     super::menu::close(window, cx);
     super::tooltip::hide(cx);
-    modal.return_to = window.focused(cx);
+    // One dialog per id: opening one that's up (About's Check for updates opens About) takes its place, on top, with
+    // where the keyboard goes back to kept. Two would stack two backdrops, and their elements' ids would collide.
+    let ui = Ui::get_mut(cx);
+    let earlier = ui.modals.iter().position(|m| m.id == modal.id).map(|at| ui.modals.remove(at));
+    modal.return_to = match earlier {
+        Some(m) => m.return_to,
+        None => window.focused(cx),
+    };
     modal.trap = Some(cx.focus_handle());
     let handle = modal.focus.get_or_insert_with(|| cx.focus_handle()).clone();
     window.focus(&handle, cx);
@@ -569,6 +576,18 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::prelude::v1::test;
+
+    /// Opening a dialog that's already up replaces it: one of it, one backdrop, on top.
+    #[gpui::test]
+    fn opening_an_open_dialog_replaces_it_on_top(cx: &mut gpui::TestAppContext) {
+        let (_window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 0);
+        vcx.update(|window, cx| {
+            open(Modal::new("first", |_, _| gpui::div().into_any_element()), window, cx);
+            open(Modal::new("second", |_, _| gpui::div().into_any_element()), window, cx);
+            open(Modal::new("first", |_, _| gpui::div().into_any_element()), window, cx);
+            assert_eq!(ids(cx), ["second", "first"]);
+        });
+    }
 
     struct Host {
         focus: FocusHandle,

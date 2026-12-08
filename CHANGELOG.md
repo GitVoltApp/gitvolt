@@ -25,6 +25,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **About's Check for updates opens no second About behind the first.** It opened another About over the one it
+  was in, with a second dimmed backdrop; a dialog that's already open now takes its own place, on top.
 - **⌘Q quits GitVolt on macOS,** from wherever the keyboard is, Settings included; it and File › Quit ask about
   unsaved edits first and save the settings, profile and tabs before the app goes.
 - **A forge note that couldn't refresh clears with what failed, and says what it was**, in both apps. When only the
