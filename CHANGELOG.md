@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [2.0.5] - 2026-12-08
+
 ### Added
 
 - **Open a folder in your editor, and visit a remote or branch in the browser,** in both apps (#38, #39). Beside each
