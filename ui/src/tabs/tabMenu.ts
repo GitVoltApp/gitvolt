@@ -18,6 +18,8 @@ import { ICONS } from '../menu/icons';
 import { registerMenu } from '../menu/registry';
 import type { MenuRow } from '../menu/types';
 import { useToast } from '../ui/toastStore';
+import { loadOpeners, openersSnapshot, openFolderWith } from '../openIn/openers';
+import { openInEditorRow } from '../openIn/openerRows';
 import { resolveChord } from '../ui/platformKeys';
 
 /** Which tab's rename input shows (`TabBar`'s double-click / the tab menu's Rename). */
@@ -38,7 +40,7 @@ const row = (id: string, label: string, icon: LucideIcon, tooltip: string, run: 
   ({ kind: 'action', id, label, icon, tooltip, run, ...extra });
 
 // The tab context menu: Rename, Close / Close others / Close to the right, Reopen
-// closed tab, and (repo tabs only) Copy repo path / Open in file manager. `GROUP_ORDER.tab`
+// closed tab, and (repo tabs only) Copy repo path / Open in file manager / Open in editor. `GROUP_ORDER.tab`
 // (menu/registry.ts) is ['edit', 'close', 'restore', 'repo'].
 
 registerMenu<TabTarget, TabEnv>({
@@ -89,6 +91,8 @@ registerMenu<TabTarget, TabEnv>({
   rows: ({ tab }) => {
     const rt = useRuntime.getState().tabs[tab.id];
     const repo = rt?.repo ?? null;
+    const openers = openersSnapshot();
+    loadOpeners().catch(() => {});
     return [
       row('tab.copyPath', 'Copy repo path', ICONS.copy, `Copy "${tab.path}"`, () => {
         void copyText(tab.path!).then(() => useToast.getState().show('Copied'), (e: unknown) => useToast.getState().show(errorMessage(e)));
@@ -99,6 +103,8 @@ registerMenu<TabTarget, TabEnv>({
         () => { if (repo) openRepoFolder(repo.id, worktreeOf(rt) ?? repo.path); },
         repo ? {} : { disabledReason: 'Still loading' },
       ),
+      repo ? openInEditorRow(openers.list, openers.error, openers.last, (o) => openFolderWith(repo.id, { worktree: worktreeOf(rt) ?? repo.path, path: null }, o), { id: 'tab.openEditor', what: "the tab's worktree directory" })
+        : row('tab.openEditor', 'Open in editor', ICONS.editor, 'Still loading', () => {}, { disabledReason: 'Still loading' }),
     ];
   },
 });

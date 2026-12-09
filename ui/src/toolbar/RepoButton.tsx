@@ -8,10 +8,38 @@ import type { MenuRow } from '../menu/types';
 import { HoverTooltip } from '../ui/HoverTooltip';
 import { openWorktreeTab, setActiveWorktree } from '../worktrees/active';
 import { worktreeDisplay } from '../worktrees/paths';
+import { openRepoFolder } from '../app/coreActions';
+import { remotePages, visit, openRemoteLabel } from '../forge/visit';
+import { ICONS } from '../menu/icons';
+import { loadOpeners, openersSnapshot, openFolderWith } from '../openIn/openers';
+import { openInEditorRow } from '../openIn/openerRows';
 
 
 
-function rows(tabId: string): MenuRow[] {
+/** The worktrees, then where the repository opens: the file manager, an editor, each remote's
+ * page in the browser. */
+export function rows(tabId: string): MenuRow[] {
+  loadOpeners().catch(() => {});
+  const wts = worktreeRows(tabId);
+  const open = openRows(tabId);
+  return wts.length && open.length ? [...wts, { kind: 'separator' }, ...open] : [...wts, ...open];
+}
+
+function openRows(tabId: string): MenuRow[] {
+  const rt = useRuntime.getState().tabs[tabId];
+  const repo = rt?.repo;
+  if (!repo) return [];
+  const worktree = rt.worktree ?? repo.path;
+  const { list, error, last } = openersSnapshot();
+  const pages = remotePages(tabId);
+  return [
+    { kind: 'action', id: 'repoMenu.openFolder', label: 'Open in file manager', icon: ICONS.reveal, tooltip: "Open the tab's worktree directory in the file manager", run: () => openRepoFolder(repo.id, worktree) },
+    openInEditorRow(list, error, last, (o) => openFolderWith(repo.id, { worktree, path: null }, o), { id: 'repoMenu.openEditor', what: "the tab's worktree directory" }),
+    ...pages.map((p): MenuRow => ({ kind: 'action', id: `repoMenu.visit:${p.remote}`, label: openRemoteLabel(p.remote, p.forge, pages.length > 1), icon: ICONS.webPage, tooltip: `Open the project page on ${p.forge} in the browser (${p.url})`, run: () => visit(p.url) })),
+  ];
+}
+
+function worktreeRows(tabId: string): MenuRow[] {
   const rt = useRuntime.getState().tabs[tabId];
   const wts = rt?.graph?.worktrees ?? [];
   const main = wts.find((w) => w.isMain)?.path ?? rt?.repo?.path ?? '';

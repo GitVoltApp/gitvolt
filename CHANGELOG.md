@@ -7,6 +7,16 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Added
 
+- **Open a folder in your editor, and visit a remote or branch in the browser,** in both apps (#38, #39). Beside each
+  "Open in file manager" (the tab menu, a worktree's and a submodule's menu, the Repository menu) is "Open in editor":
+  the editor that opens folders (VS Code, Cursor, VSCodium, JetBrains IDEs, Sublime Text, Zed, BBEdit, Nova,
+  TextMate, or your custom command), or a submenu of them on your default; a file-list folder's Open in ▸ lists them
+  above the file manager. The Repository menu also has "Open in GitLab" (the forge's name; "Open 'origin' in GitLab" for each
+  remote when there are several), the branch picker "Open branch in GitLab" (its upstream's page) and "Open MR !12"
+  when the branch has one, and a remote's menu "Open in GitLab" beside Copy URL. The palette has each: Open repository
+  in file manager or in editor, Open repository on its forge…, Open branch on its forge. The menus' "Forge link" rows
+  now name the forge too: "GitLab link", "GitHub link", "Forgejo link".
+
 - **An MR/PR's activity links the issues, MRs and commits its events name,** in both apps: "mentioned in issue #1234",
   "mentioned in merge request !56", another project's `group/project#12` or `group/project!3`, and a commit's id, an
   "added 3 commits" list's included. An issue opens on the forge in the browser, an MR/PR of this project in its view
@@ -24,6 +34,13 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   the icon alone.
 
 ### Fixed
+
+- **The editor or file manager you open from GitVolt comes to the front** in the native app: Open in editor, a file's
+  Open in ▸, Open in file manager and the default app. On Wayland (GNOME), GitVolt now hands the app the token the
+  desktop gives for your click, without which it stayed behind GitVolt's window with an "is ready" notice; on
+  Windows, it lets the app (or the running VS Code that `code` forwards to) take the foreground.
+- **A submodule's "Open in file manager" opens its folder** in both apps, and a file-list folder's Show in Files in
+  the native app: both asked the core for a folder that isn't a worktree, and it refused.
 
 - **People's pictures are smooth** in the native app: the graph's, the panels', the cards' and the remotes' were
   drawn from the forge's full-size picture, scaled down by the GPU without filtering, and looked jagged. Each is now

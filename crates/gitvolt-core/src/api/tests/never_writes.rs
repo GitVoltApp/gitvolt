@@ -159,6 +159,7 @@ fn read_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
         // git: a program every machine running these tests has (`code` may be missing).
         json!({"method": "validateEditorTemplate", "params": {"template": "git {file}"}}),
         json!({"method": "openIn", "params": {"repo": id, "worktree": wt, "path": "file_1.txt", "line": null, "opener": "none", "source": null, "fallback": null}}),
+        json!({"method": "openFolder", "params": {"repo": id, "worktree": wt, "path": null, "opener": "none"}}),
         json!({"method": "loadState"}),
         json!({"method": "saveSettings", "params": {"settings": {}}}),
         json!({"method": "saveProfile", "params": {"profile": {}}}),
@@ -407,6 +408,7 @@ const EXPECTED_FAILURES: &[&str] = &[
     "openLogsFolder",
     "openUrl",
     "openIn",
+    "openFolder",
     "switchProfile",
     "deleteProfile",
     "authAnswer",

@@ -1,6 +1,5 @@
 import { Boxes, FolderOpen, FolderSync, Link2, Plus, SquarePlus, Trash2 } from 'lucide-react';
 import type { SubmoduleItem } from '../api/gen/SubmoduleItem';
-import { joinPath } from '../app/osPath';
 import { activeTab, registerActions } from '../app/actions';
 import type { FileTarget, MenuEnv, SidebarTarget } from '../menu/menuEnv';
 import { registerMenu } from '../menu/registry';
@@ -13,12 +12,13 @@ import { registerSidebarDoubleClick, registerSidebarHeaderAction, type SidebarCt
 import { offAddSubmoduleDialog, openAddSubmodule } from './AddSubmoduleDialog';
 import { openSubmodule, pickSubmodule, removeSubmodule, syncSubmodules, updateSubmodules } from './commands';
 import { supportOf, unmappedReason } from './support';
+import { openInEditorRow } from '../openIn/openerRows';
 
 /**
  * Submodules, only in a worktree that uses them (`RepoInfoPayload.submodules`): palette actions,
  * a submodule row's menu in the file lists, and the sidebar's Submodules panel as GitKraken has
  * it: a row per submodule (double-click opens it, or initialises one not checked out yet), its
- * menu (Open, Update or Initialise, Open in file manager, Remove; the Copy rows are `menu/builders`'), and the panel's + to add
+ * menu (Open, Update or Initialise, Open in file manager, Open in editor, Remove; the Copy rows are `menu/builders`'), and the panel's + to add
  * one. Add submodule is in the palette in any repository tab, so the first one can be added.
  */
 const ctx = () => {
@@ -114,7 +114,10 @@ const offs = [
     id: 'sidebar.submodule.reveal', kind: 'sidebar', group: 'open', order: 0,
     when: (t) => t.what === 'submodule' && t.submodule.status !== 'uninitialized',
     rows: (t, env) => (t.what === 'submodule' && env.write
-      ? [row({ id: 'sidebar.submodule.reveal', label: 'Open in file manager', icon: FolderOpen, tooltip: "Show the submodule's directory in the file manager", run: () => env.act.openFolder(joinPath(env.write!.worktree, t.submodule.path)) })]
+      ? [
+        row({ id: 'sidebar.submodule.reveal', label: 'Open in file manager', icon: FolderOpen, tooltip: "Show the submodule's directory in the file manager", run: () => env.act.openFolder({ worktree: env.write!.worktree, path: t.submodule.path }) }),
+        openInEditorRow(env.openers.list, env.openers.error, env.openers.last, (o) => env.act.openFolder({ worktree: env.write!.worktree, path: t.submodule.path }, o), { id: 'sidebar.submodule.openEditor', what: "the submodule's directory" }),
+      ]
       : []),
   }),
   registerMenu<SidebarTarget, MenuEnv>({

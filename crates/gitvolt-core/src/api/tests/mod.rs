@@ -66,7 +66,7 @@ fn with_openers(api: Api) -> (Api, Launches) {
                 ),
             ]
         }),
-        Arc::new(move |c: &crate::openers::LaunchCommand| {
+        Arc::new(move |c: &crate::openers::LaunchCommand, _: Option<&crate::redact::Secret>| {
             sink.lock().unwrap().push(c.clone());
             Ok(())
         }),

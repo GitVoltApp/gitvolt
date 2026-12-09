@@ -3,10 +3,11 @@
 //! worktrees, LFS, file colours, presets) stay in their place, disabled (`MenuRow::pending`). No forge
 //! rows: there's no forge layer here yet.
 
-use crate::app::GitVolt;
+use crate::app::{GitVolt, Tab};
 use crate::commands::display_chord;
 use crate::details::{FileChange, Origin};
 use crate::model::{Chip, RowView, SHORT_SHA};
+use crate::open_in::folder::{FolderTarget, open_in_editor_row};
 use crate::open_in::{
     Opener, RUNS_AS_PROGRAM, menu_rows, opener_icon, opener_label, opener_tip, opens_stored, row_disabled,
 };
@@ -910,18 +911,22 @@ impl GitVolt {
         if let Some(h) = head {
             copy.push(copy_sha_row("sidebar.copySha", h, this));
         }
-        let (weak, folder) = (this.clone(), path.to_string());
-        let open = vec![MenuRow::action(
-            "sidebar.openFolder",
-            "Open in file manager",
-            "folder-open",
-            "Show the worktree's directory in the file manager",
-            move |_, cx| {
-                let folder = folder.clone();
-                weak.update(cx, |v, cx| v.open_folder(folder, cx)).ok();
-            },
-        )];
         let tab = self.tabs.get(self.active);
+        let folder = FolderTarget { repo: tab.map_or(0, |t| t.id), worktree: path.to_string(), path: None };
+        let (weak, f) = (this.clone(), folder.clone());
+        let open = vec![
+            MenuRow::action(
+                "sidebar.openFolder",
+                "Open in file manager",
+                "folder-open",
+                "Show the worktree's directory in the file manager",
+                move |_, cx| {
+                    let f = f.clone();
+                    weak.update(cx, |v, cx| v.open_folder(f, None, cx)).ok();
+                },
+            ),
+            self.open_in_editor(tab, "sidebar.openEditor", "the worktree's directory", folder, this),
+        ];
         let manage = {
             let mut rows = Vec::new();
             if tab.is_some_and(|t| t.worktree != path) {
@@ -1099,7 +1104,10 @@ impl GitVolt {
                     copier(this, url.clone().unwrap_or_default()),
                 )
                 .disabled_if(url.is_none().then_some("Not loaded yet")),
-            ],
+            ]
+            .into_iter()
+            .chain(self.visit_remote_row(name, this))
+            .collect::<Vec<_>>(),
             self.remote_forge_rows(name, this),
             vec![{
                 let (weak, r) = (this.clone(), name.to_string());
@@ -1140,7 +1148,8 @@ impl GitVolt {
         };
         let (weak, rename_ix) = (this.clone(), ix);
         let groups = self.tab_group_rows(ix, this);
-        let (weak2, open_path) = (this.clone(), path.clone());
+        let folder = FolderTarget { repo, worktree: path.clone(), path: None };
+        let (weak2, open_folder) = (this.clone(), folder.clone());
         let (weak3, reopen_weak) = (this.clone(), this.clone());
         let _ = weak3;
         grouped(vec![
@@ -1198,11 +1207,22 @@ impl GitVolt {
                         "folder-open",
                         "Open the tab's worktree directory in the file manager",
                         move |_, cx| {
-                            let p = open_path.clone();
-                            weak2.update(cx, |v, cx| v.open_folder_in(repo, p, "file-manager".into(), cx)).ok();
+                            let f = open_folder.clone();
+                            weak2.update(cx, |v, cx| v.open_folder(f, None, cx)).ok();
                         },
                     )
                     .disabled_if(tab.unopened.is_some().then_some("Still loading")),
+                    match tab.unopened {
+                        Some(_) => MenuRow::action("tab.openEditor", "Open in editor", "code", "", |_, _| {})
+                            .disabled("Still loading"),
+                        None => self.open_in_editor(
+                            Some(tab),
+                            "tab.openEditor",
+                            "the tab's worktree directory",
+                            folder.clone(),
+                            this,
+                        ),
+                    },
                 ]
             } else {
                 Vec::new()
@@ -1446,47 +1466,81 @@ impl GitVolt {
                     None,
                 ),
             ],
-            vec![self.folder_open_in(&abs, this)],
+            vec![self.folder_open_in(
+                FolderTarget { repo: tab.id, worktree: tab.worktree.clone(), path: Some(path.to_string()) },
+                this,
+            )],
             vec![create_file_row(Some(tab), section, Some(format!("{path}/")), this)],
         ])
     }
 
-    /// A folder's Open in ▸: the file managers only, as only one can show a folder (`openInSubmenuRows`).
-    fn folder_open_in(&self, folder: &str, this: &WeakEntity<GitVolt>) -> MenuRow {
+    /// A folder's Open in ▸: the editors that open folders, then the file manager (`openInSubmenuRows`), on the default.
+    fn folder_open_in(&self, folder: FolderTarget, this: &WeakEntity<GitVolt>) -> MenuRow {
         let list = self.tabs.get(self.active).and_then(|t| t.open_in.openers.clone());
         let error = self.tabs.get(self.active).and_then(|t| t.open_in.error.as_deref());
-        let status = |id: &str, label: &str, glyph: &'static str, why: &str| {
-            MenuRow::action(id.to_string(), label.to_string(), glyph, why.to_string(), |_, _| {})
-                .disabled(why.to_string())
-        };
-        let managers: Vec<_> =
-            list.iter().flat_map(|l| l.iter()).filter(|o| o.kind == "fileManager").cloned().collect();
+        let shown: Vec<Opener> = list
+            .iter()
+            .flat_map(|l| l.iter())
+            .filter(|o| o.kind == "fileManager" || (o.kind == "editor" && o.folders))
+            .cloned()
+            .collect();
+        let initial = crate::open_in::default_opener(&shown, self.default_opener_id().as_deref())
+            .map(|o| SharedString::from(format!("opener.{}", o.id)));
         let rows = match list {
             None => vec![crate::open_in::openers_status("openers.loading", error)],
-            Some(_) if managers.is_empty() => vec![status(
-                "openers.none",
-                "No file manager found",
-                "circle-alert",
-                "No file manager was found on this machine",
-            )],
-            Some(_) => managers
-                .into_iter()
-                .map(|o| {
-                    let (weak, folder, opener) = (this.clone(), folder.to_string(), o.id.clone());
-                    MenuRow::action(
-                        format!("opener.{}", o.id),
-                        crate::open_in::opener_label(&o, folder.as_str()),
-                        "folder-open",
-                        format!("Show the directory in {}", o.name),
-                        move |_, cx| {
-                            let (f, opener) = (folder.clone(), opener.clone());
-                            weak.update(cx, |v, cx| v.open_folder_with(f, opener, cx)).ok();
-                        },
-                    )
-                })
-                .collect(),
+            Some(_) if shown.is_empty() => {
+                let why = "No editor or file manager was found on this machine";
+                vec![
+                    MenuRow::action("openers.none", "No editor or file manager found", "circle-alert", why, |_, _| {})
+                        .disabled(why),
+                ]
+            }
+            Some(_) => {
+                let first_other = shown.iter().position(|o| o.kind != "editor").unwrap_or(0);
+                let mut rows = Vec::with_capacity(shown.len() + 1);
+                for (i, o) in shown.into_iter().enumerate() {
+                    if i == first_other && i > 0 {
+                        rows.push(MenuRow::Separator);
+                    }
+                    let (weak, f) = (this.clone(), folder.clone());
+                    let tip = if o.kind == "editor" {
+                        format!("Open the directory in {}", o.name)
+                    } else {
+                        format!("Show the directory in {}", o.name)
+                    };
+                    let glyph = if o.kind == "editor" { "file-code" } else { "folder-open" };
+                    let label = crate::open_in::opener_label(&o, "");
+                    rows.push(MenuRow::action(format!("opener.{}", o.id), label, glyph, tip, move |_, cx| {
+                        let (f, o) = (f.clone(), o.clone());
+                        weak.update(cx, |v, cx| v.open_folder(f, Some(o), cx)).ok();
+                    }));
+                }
+                rows
+            }
         };
-        MenuRow::submenu("folder.openIn", "Open in", "folder-open", "Show the directory in the file manager", rows)
+        MenuRow::Submenu {
+            id: "folder.openIn".into(),
+            label: "Open in".into(),
+            icon: "folder-open",
+            tooltip: "Open the directory in an editor or the file manager".into(),
+            rows: Rc::new(rows),
+            initial,
+        }
+    }
+
+    /// "Open in editor" for a folder, from `tab`'s openers (`open_in_editor_row`).
+    pub(crate) fn open_in_editor(
+        &self,
+        tab: Option<&Tab>,
+        id: &str,
+        what: &str,
+        folder: FolderTarget,
+        this: &WeakEntity<GitVolt>,
+    ) -> MenuRow {
+        let list = tab.and_then(|t| t.open_in.openers.clone());
+        let error = tab.and_then(|t| t.open_in.error.as_deref());
+        let last = self.default_opener_id();
+        open_in_editor_row(list.as_deref().map(Vec::as_slice), error, last.as_deref(), id, what, folder, this)
     }
 
     /// The diff's text.

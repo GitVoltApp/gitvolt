@@ -6,6 +6,7 @@ use super::win32;
 use super::{LaunchCommand, Launcher, find_in_path};
 use crate::error::{GbError, GbErrorKind};
 use crate::links::UrlOpener;
+use crate::redact::Secret;
 #[cfg(any(windows, test))]
 use std::ffi::OsString;
 #[cfg(windows)]
@@ -69,13 +70,30 @@ fn url_opener_with(program: PathBuf, hook: ChildEnvHook) -> UrlOpener {
 /// `GitCli::run` (`git.rs`), the other place a child process starts.
 pub const PRIVATE_ENV: &[&str] = &["CHROME_DEVEL_SANDBOX", "GITVOLT_OPEN"];
 
+/// Where a launched app finds the token that lets it come to the front (`set_activation`):
+/// Wayland's xdg-activation, and the X11 startup id, which GNOME matches to the same token for
+/// an app under XWayland.
+pub const ACTIVATION_ENV: &[&str] = &["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"];
+
+/// Hands a launched app `token` (`ACTIVATION_ENV`): the one the UI asked the display server for
+/// at the click, so the compositor lets the app take focus. Without one, neither variable is
+/// passed on: one GitVolt itself was started with was spent on its own window.
+pub fn set_activation(cmd: &mut std::process::Command, token: Option<&Secret>) {
+    for var in ACTIVATION_ENV {
+        match token {
+            Some(token) => cmd.env(var, token.expose()),
+            None => cmd.env_remove(var),
+        };
+    }
+}
+
 /// Adjusts a launched app's environment. The app supplies it: it restores what its runtime
 /// changed for itself (the vendored CEF runtime forces `GDK_BACKEND=x11`, so a GNOME app would
 /// start under XWayland). The harness and tests launch nothing real and pass a no-op.
 pub type ChildEnvHook = Arc<dyn Fn(&mut std::process::Command) + Send + Sync>;
 
 /// The command that runs `cmd`: its argv (no shell), null stdio, its own process group,
-/// GitVolt's own variables removed, then `hook`'s changes.
+/// GitVolt's own variables and any activation token removed, then `hook`'s changes.
 pub fn launch_command(cmd: &LaunchCommand, hook: &dyn Fn(&mut std::process::Command)) -> std::process::Command {
     use std::process::{Command, Stdio};
     let mut c = Command::new(&cmd.program);
@@ -92,7 +110,7 @@ pub fn launch_command(cmd: &LaunchCommand, hook: &dyn Fn(&mut std::process::Comm
     c.args(&cmd.args);
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     crate::platform::process::own_group(&mut c);
-    for var in PRIVATE_ENV {
+    for var in PRIVATE_ENV.iter().chain(ACTIVATION_ENV) {
         c.env_remove(var);
     }
     hook(&mut c);
@@ -126,10 +144,11 @@ pub(super) fn explorer_args(args: &[OsString]) -> Vec<OsString> {
 /// "Open in…"'s launcher: detached, argv only, with `child_env`'s environment (so an editor
 /// doesn't start under XWayland or with the app's IBus sync mode). With a captured login-shell
 /// environment (`SSH_AUTH_SOCK`, `PATH` additions), the editor starts from that one
-/// instead of the app's, and `child_env` still runs last. The API awaits the capture before an
-/// editor launch, so `captured()` has it by then (or it failed, and the app's own env is used).
+/// instead of the app's, and `child_env` still runs last but for the activation token
+/// (`set_activation`). The API awaits the capture before an editor launch, so `captured()` has it
+/// by then (or it failed, and the app's own env is used).
 pub fn launcher(child_env: ChildEnvHook, shell_env: Option<Arc<crate::shellenv::ShellEnv>>) -> Launcher {
-    Arc::new(move |c: &LaunchCommand| {
+    Arc::new(move |c: &LaunchCommand, token: Option<&Secret>| {
         let captured = shell_env.as_ref().and_then(|s| s.captured());
         spawn_detached_with(c, &|cmd: &mut std::process::Command| {
             // The capture already left GitVolt's own variables (`PRIVATE_ENV`) out.
@@ -137,6 +156,7 @@ pub fn launcher(child_env: ChildEnvHook, shell_env: Option<Arc<crate::shellenv::
                 cmd.env_clear().envs(vars.iter().map(|(k, v)| (k, v)));
             }
             child_env(cmd);
+            set_activation(cmd, token);
         })
     })
 }
@@ -147,9 +167,11 @@ pub fn spawn_detached(cmd: &LaunchCommand) -> Result<(), GbError> {
 }
 
 /// Starts `launch_command(cmd, hook)` detached, reaped by a thread so it never lingers as a
-/// zombie.
+/// zombie. On Windows, the app it starts may take the foreground (`win32::allow_foreground`).
 pub fn spawn_detached_with(cmd: &LaunchCommand, hook: &dyn Fn(&mut std::process::Command)) -> Result<(), GbError> {
     let mut c = launch_command(cmd, hook);
+    #[cfg(windows)]
+    win32::allow_foreground();
     let mut child = c
         .spawn()
         .map_err(|e| GbError::new(GbErrorKind::Io, format!("couldn't start {}: {e}", cmd.program.display())))?;

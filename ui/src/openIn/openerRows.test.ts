@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { OpenerPayload } from '../api/gen/OpenerPayload';
 import { ICONS } from '../menu/icons';
 import type { MenuRow } from '../menu/types';
-import { defaultOpener, isHtml, isSubmodule, openerIcon, openerLabel, openInSubmenuRows, runsAsProgram } from './openerRows';
+import { defaultOpener, isHtml, isSubmodule, NO_FOLDER_EDITOR, openerIcon, openerLabel, openInEditorRow, openInSubmenuRows, runsAsProgram } from './openerRows';
 
 const DEFAULT_APP: OpenerPayload = { id: 'default-app', name: 'Default app', kind: 'defaultApp' };
 const OPENERS: OpenerPayload[] = [
@@ -78,5 +78,35 @@ describe('Open in default app', () => {
     expect(labels(openInSubmenuRows(OPENERS, null, () => {}, { submodule: true, path: 'vendor/lib' }))).toEqual(['Open in VS Code', '---', 'Show in Files', 'Other…']);
     expect(isSubmodule({ old: { kind: 'submodule', oid: 'a'.repeat(40) }, new: { kind: 'absent' } })).toBe(true);
     expect(isSubmodule({ old: { kind: 'object', oid: 'a'.repeat(40) }, new: { kind: 'worktree', worktree: '/w' } })).toBe(false);
+  });
+});
+
+describe('Open in editor (a folder)', () => {
+  const zed: OpenerPayload = { id: 'zed', name: 'Zed', kind: 'editor', folders: true };
+  const code: OpenerPayload = { id: 'vscode', name: 'VS Code', kind: 'editor', folders: true };
+  const gedit: OpenerPayload = { id: 'gedit', name: 'gedit', kind: 'editor' };
+  const files: OpenerPayload = { id: 'file-manager', name: 'Files', kind: 'fileManager', folders: true };
+  const opts = { id: 'x.openEditor', what: "the worktree's directory" };
+
+  it('is greyed, saying why, until an editor that opens folders is listed', () => {
+    const reason = (list: OpenerPayload[] | null, error: string | null = null) => {
+      const r = openInEditorRow(list, error, null, () => {}, opts);
+      return r.kind === 'action' ? [r.label, r.disabledReason] : null;
+    };
+    expect(reason(null)).toEqual(['Open in editor', 'Still looking for the installed editors']);
+    expect(reason(null, 'no session bus')).toEqual(['Open in editor', "Couldn't list editors: no session bus"]);
+    expect(reason([gedit, files, DEFAULT_APP])).toEqual(['Open in editor', NO_FOLDER_EDITOR]);
+  });
+
+  it('is the one editor as a plain row, several as a submenu on the default, never one that only takes files', () => {
+    const pick = vi.fn();
+    const one = openInEditorRow([gedit, zed, files], null, null, pick, opts) as Extract<MenuRow, { kind: 'action' }>;
+    expect([one.kind, one.id, one.label, one.tooltip]).toEqual(['action', 'x.openEditor', 'Open in Zed', "Open the worktree's directory in Zed"]);
+    one.run();
+    expect(pick).toHaveBeenLastCalledWith(zed);
+    const many = openInEditorRow([zed, gedit, code, files], null, 'zed', pick, opts) as Extract<MenuRow, { kind: 'submenu' }>;
+    expect([many.kind, many.label, many.tooltip, many.initial]).toEqual(['submenu', 'Open in editor', "Open the worktree's directory in an editor", 'opener.zed']);
+    expect(labels(many.rows)).toEqual(['Open in Zed', 'Open in VS Code']);
+    expect((openInEditorRow([zed, code], null, null, pick, opts) as Extract<MenuRow, { kind: 'submenu' }>).initial).toBe('opener.vscode');
   });
 });

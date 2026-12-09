@@ -382,6 +382,7 @@ fn tb_caret(id: &'static str, label: &'static str, cx: &mut Context<GitVolt>) ->
     )
 }
 
+/// The worktrees, then where the repository opens: the file manager, an editor, each remote's page in the browser.
 pub(crate) fn repo_menu(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
     let Some(tab) = this.tabs.get(this.active) else { return Vec::new() };
     let mut rows = Vec::new();
@@ -429,6 +430,12 @@ pub(crate) fn repo_menu(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> Vec<MenuR
             );
         }
     }
+    // Then, after a separator, where the repository opens (`RepoButton`'s `openRows`).
+    let open = this.repo_open_rows(weak);
+    if !rows.is_empty() && !open.is_empty() {
+        rows.push(MenuRow::Separator);
+    }
+    rows.extend(open);
     rows
 }
 
@@ -504,11 +511,13 @@ fn open_branch_picker(this: &GitVolt, window: &mut Window, cx: &mut Context<GitV
     let weak = cx.weak_entity();
     let items = branch_items(this);
     let toggle = branch_toggle(this, &weak);
-    crate::ui::picker::open_below(
+    let actions = this.branch_actions(&weak);
+    crate::ui::picker::open_below_with(
         "toolbar.branch",
         items,
         "Check out a local branch",
         Some(toggle),
+        actions,
         move |item, _, cx| {
             let name = item.id.clone();
             if item.current {

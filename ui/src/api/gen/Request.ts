@@ -61,7 +61,16 @@ since?: number, } } | { "method": "graphReveal", "params": { repo: number, limit
 /**
  * A WIP file's stored version, opened (as a copy) when the working-tree file is gone.
  */
-fallback: BlobSource | null, } } | { "method": "loadState" } | { "method": "saveSettings", "params": { settings: AppSettings, } } | { "method": "saveProfile", "params": { profile: Profile, } } | { "method": "createProfile", "params": { name: string, color: string, } } | { "method": "switchProfile", "params": { id: string, } } | { "method": "deleteProfile", "params": { id: string, } } | { "method": "authAnswer", "params": { prompt: number, answer: string | null, } } | { "method": "authUseSsh", "params": { prompt: number, } } | { "method": "cancelOp", "params": { op: number, } } | { "method": "fetch", "params": { repo: number, background: boolean, remote?: string, 
+fallback: BlobSource | null, 
+/**
+ * The token the native app got from the display server for the click (Wayland's
+ * xdg-activation), handed to the app it starts so that comes to the front. Never logged.
+ */
+activation?: string, } } | { "method": "openFolder", "params": { repo: number, worktree: string, path: string | null, opener: string, 
+/**
+ * The activation token, as `OpenIn`'s.
+ */
+activation?: string, } } | { "method": "loadState" } | { "method": "saveSettings", "params": { settings: AppSettings, } } | { "method": "saveProfile", "params": { profile: Profile, } } | { "method": "createProfile", "params": { name: string, color: string, } } | { "method": "switchProfile", "params": { id: string, } } | { "method": "deleteProfile", "params": { id: string, } } | { "method": "authAnswer", "params": { prompt: number, answer: string | null, } } | { "method": "authUseSsh", "params": { prompt: number, } } | { "method": "cancelOp", "params": { op: number, } } | { "method": "fetch", "params": { repo: number, background: boolean, remote?: string, 
 /**
  * With `remote`: only that MR/PR's head (`refs/merge-requests/<n>/head`,
  * `refs/pull/<n>/head`), into `refs/gitvolt/compare/<remote>/mr/<n>` or `…/pr/<n>`, so its

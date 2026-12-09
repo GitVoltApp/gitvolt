@@ -7,9 +7,9 @@
 //! macOS). The chords here go through `dispatch`; bare keys (arrows, Esc) stay GPUI bindings.
 
 use crate::app::GitVolt;
+use crate::open_in::folder::FolderTarget;
 use crate::ui::menu::{self, MenuRow};
 use crate::ui::toast;
-use gitvolt_core::api::Request;
 use gpui::*;
 use std::rc::Rc;
 
@@ -464,7 +464,15 @@ fn all_on(mac: bool) -> Vec<Command> {
         Command::new("history.file", "File history of the open file", View, "history", "Show the commits that changed the open file", &["Mod+Shift+H"]).when(file_open).hidden().run(|v, _, cx| v.open_history(false, cx)),
         Command::new("history.blame", "Blame the open file", View, "user", "Show who last changed each line of the open file", &["Mod+Shift+B"]).when(file_open).hidden().run(|v, _, cx| v.open_history(true, cx)),
         Command::new("repo.copyPath", "Copy repository path", Repository, "copy", "Copy the current repository's directory path", &[]).when(has_repo).run(|v, _, cx| v.copy_repo_path(cx)),
-        Command::new("repo.openFolder", "Open in file manager", Repository, "folder-open", "Open the tab's worktree directory in the file manager", &[]).when(has_repo).run(|v, _, cx| v.open_repo_folder(cx)),
+        Command::new("repo.openFolder", "Open repository in file manager", Repository, "folder-open", "Open the tab's worktree directory in the file manager", &[]).when(has_repo).run(|v, _, cx| v.open_repo_folder(cx)),
+        Command::new("repo.openEditor", "Open repository in editor", Repository, "code", "Open the tab's worktree directory in the default editor", &[]).when(has_repo).run(|v, _, cx| v.open_repo_in_editor(cx)),
+        // One remote: its page at once; several: the palette lists them.
+        Command::new("repo.visitRemote", "Open repository on its forge…", Repository, "globe", "Open a remote's project page on its forge in the browser", &[]).when(|v, _| !v.remote_pages_now().is_empty()).run(|v, window, cx| v.visit_remote(window, cx)),
+        Command::new("repo.visitBranch", "Open branch on its forge", Repository, "globe", "Open the current branch's page on its upstream's forge in the browser", &[]).when(|v, _| v.branch_url_now().is_some()).run(|v, _, _| {
+            if let Some(url) = v.branch_url_now() {
+                v.forge_open_url(url);
+            }
+        }),
         Command::new("repo.fetch", "Fetch all", Repository, "download", "Fetch every remote of the current repository", &["Mod+L"]).yields().when(has_repo).run(|v, _, cx| {
             let repo = v.tabs[v.active].id;
             v.run_fetch(repo, false, None, cx);
@@ -721,7 +729,7 @@ impl GitVolt {
     }
 
     /// The active tab's checked-out branch's MR/PR, by its upstream (`currentBranchMr`).
-    fn current_branch_mr(&self) -> Option<(u32, u64)> {
+    pub(crate) fn current_branch_mr(&self) -> Option<(u32, u64)> {
         let tab = self.tabs.get(self.active)?;
         tab.forge.kind?;
         let upstream = tab.head_branch().and_then(|b| tab.local_branch(&b)).and_then(|l| l.upstream)?;
@@ -742,50 +750,9 @@ impl GitVolt {
 
     /// Opens the tab's worktree in the file manager.
     fn open_repo_folder(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.tabs.get(self.active).map(|t| t.worktree.clone()) else { return };
-        self.open_folder(path, cx);
-    }
-
-    pub(crate) fn open_folder(&mut self, path: String, cx: &mut Context<Self>) {
-        self.open_folder_with(path, "file-manager".into(), cx);
-    }
-
-    /// A folder in a file manager, `opener` by its id.
-    pub(crate) fn open_folder_with(&mut self, path: String, opener: String, cx: &mut Context<Self>) {
-        let Some(repo) = self.tabs.get(self.active).map(|t| t.id) else { return };
-        self.open_folder_in(repo, path, opener, cx);
-    }
-
-    /// The same, through tab `repo`'s repository.
-    pub(crate) fn open_folder_in(&mut self, repo: u32, path: String, opener: String, cx: &mut Context<Self>) {
-        if cfg!(test) {
-            return;
-        }
-        let api = self.api.clone();
-        // No request of its own: `OpenIn` finds the containing folder of `<path>/root`, `path` itself.
-        let done = self.rt.spawn(async move {
-            api.dispatch(Request::OpenIn {
-                repo: crate::app::core_repo(repo),
-                worktree: path,
-                path: "root".into(),
-                line: None,
-                opener,
-                source: None,
-                fallback: None,
-            })
-            .await
-        });
-        cx.spawn(async move |this, cx| {
-            let failure = match done.await {
-                Ok(Ok(_)) => None,
-                Ok(Err(e)) => Some(e.message),
-                Err(e) => Some(e.to_string()),
-            };
-            if let Some(failure) = failure {
-                this.update(cx, |this, cx| this.show_toast(failure, cx)).ok();
-            }
-        })
-        .detach();
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        let folder = FolderTarget { repo: tab.id, worktree: tab.worktree.clone(), path: None };
+        self.open_folder(folder, None, cx);
     }
 
     /// The next or previous tab the strip shows: a collapsed group's are skipped, but the active one (web: `cycleTab`).

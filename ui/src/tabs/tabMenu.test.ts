@@ -1,13 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 
+const openFolder = vi.hoisted(() => vi.fn(async () => null));
+const listOpeners = vi.hoisted(() => vi.fn(async () => [
+  { id: 'gedit', name: 'gedit', kind: 'editor' },
+  { id: 'zed', name: 'Zed', kind: 'editor', folders: true },
+  { id: 'file-manager', name: 'Files', kind: 'fileManager', folders: true },
+]));
 vi.mock('../api/client', () => ({
-  api: { openIn: vi.fn(async () => null), saveProfile: vi.fn(async () => null), saveSettings: vi.fn(async () => null), appInfo: vi.fn(async () => ({ appVersion: 'x', gitVersion: 'y' })) },
+  api: { openIn: vi.fn(async () => null), openFolder, listOpeners, saveProfile: vi.fn(async () => null), saveSettings: vi.fn(async () => null), appInfo: vi.fn(async () => ({ appVersion: 'x', gitVersion: 'y' })) },
   errorMessage: (e: unknown) => String(e),
 }));
 vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
 
 const { buildMenu } = await import('../menu/registry');
 const { useAppState, EMPTY_PROFILE } = await import('../app/state');
+const { useRuntime } = await import('../app/runtime');
+const { loadOpeners } = await import('../openIn/openers');
 await import('./tabMenu');
 import type { MenuRow } from '../menu/types';
 
@@ -32,10 +40,25 @@ describe('tab bar menu', () => {
 describe('tab menu', () => {
   it('has its rows, each with an icon and a tooltip', () => {
     const rows = buildMenu('tab', { tab: { id: 'a', kind: 'repo', path: '/r', alias: null }, index: 0 }, { tabCount: 2, closedCount: 0 });
-    expect(labels(rows)).toEqual(['Rename…', '---', 'Add to new group', '---', 'Close', 'Close others', 'Close to the right', '---', 'Reopen closed tab', '---', 'Copy repo path', 'Open in file manager']);
+    expect(labels(rows)).toEqual(['Rename…', '---', 'Add to new group', '---', 'Close', 'Close others', 'Close to the right', '---', 'Reopen closed tab', '---', 'Copy repo path', 'Open in file manager', 'Open in editor']);
     for (const r of rows) if (r.kind !== 'separator' && r.kind !== 'header') { expect(r.icon).toBeDefined(); expect(r.tooltip).toBeTruthy(); }
     expect(find(rows, 'Reopen closed tab').disabledReason).toBe('No recently closed tabs');
     expect(find(rows, 'Close').shortcut).toBe('Ctrl+W');
+  });
+
+  it("Open in editor sits beside Open in file manager: the tab's worktree in its one editor that opens folders", async () => {
+    const tab = { id: 'a', kind: 'repo' as const, path: '/r', alias: null };
+    expect(find(buildMenu('tab', { tab, index: 0 }, { tabCount: 1, closedCount: 0 }), 'Open in editor').disabledReason).toBe('Still loading');
+    useRuntime.setState({ tabs: { a: { repo: { id: 7, path: '/r' }, worktree: '/r-wt' } } } as never);
+    await loadOpeners();
+    const rows = buildMenu('tab', { tab, index: 0 }, { tabCount: 1, closedCount: 0 });
+    expect(labels(rows).slice(-2)).toEqual(['Open in file manager', 'Open in Zed']);
+    expect(find(rows, 'Open in Zed').tooltip).toBe("Open the tab's worktree directory in Zed");
+    find(rows, 'Open in Zed').run();
+    expect(openFolder).toHaveBeenLastCalledWith(7, { worktree: '/r-wt', path: null, opener: 'zed' });
+    find(rows, 'Open in file manager').run();
+    expect(openFolder).toHaveBeenLastCalledWith(7, { worktree: '/r-wt', path: null, opener: 'file-manager' });
+    useRuntime.setState({ tabs: {} });
   });
 
   it('disables what does not apply and drops repo rows for Open tabs', () => {

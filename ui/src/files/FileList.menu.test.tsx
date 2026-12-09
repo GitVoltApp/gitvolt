@@ -9,15 +9,16 @@ import { createRepoViewStore, RepoViewContext } from '../repo/store';
 import { fakeServices } from '../repo/testServices';
 
 const OPENERS: OpenerPayload[] = [
-  { id: 'vscode', name: 'VS Code', kind: 'editor' },
+  { id: 'vscode', name: 'VS Code', kind: 'editor', folders: true },
   { id: 'file-manager', name: 'Files', kind: 'fileManager' },
   { id: 'other', name: 'Other…', kind: 'chooser' },
 ];
 const listOpeners = vi.hoisted(() => vi.fn(async (): Promise<OpenerPayload[]> => []));
 const openIn = vi.hoisted(() => vi.fn(async (_repo: number, _r: unknown): Promise<null> => null));
+const openFolder = vi.hoisted(() => vi.fn(async (_repo: number, _r: unknown): Promise<null> => null));
 const openUrl = vi.hoisted(() => vi.fn(async (_url: string): Promise<null> => null));
 const copyText = vi.hoisted(() => vi.fn(async (_text: string): Promise<void> => {}));
-vi.mock('../api/client', async (orig) => ({ ...(await orig<typeof import('../api/client')>()), api: { listOpeners, openIn, openUrl } }));
+vi.mock('../api/client', async (orig) => ({ ...(await orig<typeof import('../api/client')>()), api: { listOpeners, openIn, openFolder, openUrl } }));
 vi.mock('../api/transport', async (orig) => ({ ...(await orig<typeof import('../api/transport')>()), copyText }));
 
 const { FileList } = await import('./FileList');
@@ -51,6 +52,7 @@ beforeEach(() => {
   resetOpenersForTests();
   listOpeners.mockReset().mockResolvedValue(OPENERS);
   openIn.mockReset().mockResolvedValue(null);
+  openFolder.mockReset().mockResolvedValue(null);
   openUrl.mockReset().mockResolvedValue(null);
   copyText.mockReset().mockResolvedValue(undefined);
   useFileListPrefs.getState().set({ mode: 'path', sort: 'path', allFiles: false });
@@ -101,9 +103,9 @@ describe('the file row context menu', () => {
     setup(undefined, GITLAB);
     await act(async () => {});
     fireEvent.contextMenu(row('src/app.php'));
-    expect(topLabels()).toEqual(['Copy path', 'Forge link', 'Open in', 'View', 'Create file…']);
+    expect(topLabels()).toEqual(['Copy path', 'GitLab link', 'Open in', 'View', 'Create file…']);
     const permalink = `https://gitlab.example.com/acme/shop/-/blob/${COMMIT}/src/app.php`;
-    fireEvent.click(screen.getByText('Forge link'));
+    fireEvent.click(screen.getByText('GitLab link'));
     await waitFor(() => expect(copyText).toHaveBeenLastCalledWith(permalink));
     fireEvent.contextMenu(row('src/app.php'));
     fireEvent.click(screen.getByRole('button', { name: /^Open .* in the browser/ }));
@@ -183,7 +185,7 @@ describe('the file row context menu', () => {
     expect(menu()).toBeVisible();
   });
 
-  it('a folder row has its own menu (the native one suppressed): Copy path, and Open in ▸ Files', async () => {
+  it('a folder row has its own menu (the native one suppressed): Copy path, and Open in ▸ an editor or Files', async () => {
     useFileListPrefs.getState().set({ mode: 'tree', sort: 'path', allFiles: false });
     setup({ kind: 'wip', worktree: '/wt/feature', staged: false });
     await act(async () => {});
@@ -196,10 +198,14 @@ describe('the file row context menu', () => {
     await waitFor(() => expect(copyText).toHaveBeenLastCalledWith('/wt/feature/src'));
     fireEvent.contextMenu(folder);
     openSubmenu();
-    expect(subLabels()).toEqual(['Show in Files']);
+    expect(subLabels()).toEqual(['Open in VS Code', 'Show in Files']);
     fireEvent.click(item('Show in Files'));
-    // The file manager shows the folder of the path it's given: a file inside the folder.
-    await waitFor(() => expect(openIn).toHaveBeenCalledExactlyOnceWith(3, { worktree: '/wt/feature', path: 'src/app.php', line: null, opener: 'file-manager', source: null, fallback: null }));
+    await waitFor(() => expect(openFolder).toHaveBeenCalledExactlyOnceWith(3, { worktree: '/wt/feature', path: 'src', opener: 'file-manager' }));
+    fireEvent.contextMenu(folder);
+    openSubmenu();
+    fireEvent.click(item('Open in VS Code'));
+    await waitFor(() => expect(openFolder).toHaveBeenLastCalledWith(3, { worktree: '/wt/feature', path: 'src', opener: 'vscode' }));
+    expect(openIn).not.toHaveBeenCalled();
   });
 
   it('the Forge row appears in an open menu once the remotes arrive', async () => {
@@ -209,9 +215,9 @@ describe('the file row context menu', () => {
     render(<RepoViewContext value={store}><FileList list={list} spec={{ kind: 'commit', id: COMMIT, parent: 0 }} label="Changed files" /><ContextMenu /><TooltipHost /></RepoViewContext>);
     await act(async () => {});
     fireEvent.contextMenu(row('src/app.php'));
-    expect(topLabels()).not.toContain('Forge link');
+    expect(topLabels()).not.toContain('GitLab link');
     await act(async () => answer(GITLAB));
-    expect(topLabels()).toContain('Forge link');
+    expect(topLabels()).toContain('GitLab link');
   });
 
   it('re-detects the openers only after the menu has painted (no backend call before it shows)', async () => {

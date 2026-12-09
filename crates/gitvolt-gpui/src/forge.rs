@@ -18,6 +18,7 @@ mod stack;
 pub(crate) mod store;
 pub(crate) mod text;
 mod urls;
+pub(crate) mod visit;
 
 use crate::app::{GitVolt, core_repo as app_repo};
 use gitvolt_core::api::{Api, Request};

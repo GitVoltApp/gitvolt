@@ -4,4 +4,8 @@ import type { OpenerKind } from "./OpenerKind";
 /**
  * One entry of the "Open in…" menu.
  */
-export type OpenerPayload = { id: string, name: string, kind: OpenerKind, };
+export type OpenerPayload = { id: string, name: string, kind: OpenerKind, 
+/**
+ * It opens a folder too (`Opener::opens_folders`): "Open in editor" lists it. Absent when not.
+ */
+folders?: boolean, };

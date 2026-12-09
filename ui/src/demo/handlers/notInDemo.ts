@@ -9,6 +9,7 @@ const WHAT: Record<NotInDemoMethod, string> = {
   forgeOpenVideo: 'opening videos in another app',
   openUrl: 'opening links',
   openIn: 'opening files in other apps',
+  openFolder: 'opening folders in other apps',
   createProfile: 'profiles',
   switchProfile: 'profiles',
   deleteProfile: 'profiles',

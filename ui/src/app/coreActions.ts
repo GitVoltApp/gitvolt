@@ -1,5 +1,5 @@
-import { ArrowLeftToLine, ArrowRightToLine, Copy, CopyPlus, FileX, FolderOpen, FolderPlus, Info, RotateCcw, X } from 'lucide-react';
-import { api, errorMessage } from '../api/client';
+import { ArrowLeftToLine, ArrowRightToLine, Code, Copy, CopyPlus, FileX, FolderOpen, FolderPlus, Globe, Info, RotateCcw, X } from 'lucide-react';
+import { errorMessage } from '../api/client';
 import type { Profile } from '../api/gen/Profile';
 import { copyText } from '../api/transport';
 import { useToast } from '../ui/toastStore';
@@ -10,6 +10,10 @@ import { useAppState } from './state';
 import { guardTabClose } from '../diff/workingCopy';
 import { activateTab, closeTab, cycleTab, openBlankTab, reopenClosed } from './tabs';
 import { isMac } from '../ui/platformKeys';
+import { loadOpeners, openersSnapshot, openFolderWith } from '../openIn/openers';
+import { defaultOpener, folderEditors, NO_FOLDER_EDITOR } from '../openIn/openerRows';
+import { branchPage, remotePageEntries, remotePages, visit } from '../forge/visit';
+import { usePalette } from '../palette/Palette';
 
 /**
  * The shell's own actions: tabs and the current repo. Features register theirs in
@@ -30,16 +34,21 @@ export function reopenLastClosed(): void {
   if (r) useAppState.getState().setProfile(r.profile);
 }
 
-/**
- * Shows `worktree`'s own folder in the file manager (the tab menu's "Open in file manager", and
- * `repo.openFolder`). There's no dedicated "open the repo root" request yet, so this goes through the same `openIn` the file list uses: `path` only has to
- * be a syntactically valid single relative segment, since the core's `folder_target` (api.rs)
- * finds the containing folder by popping one segment off `worktree.join(path)` — which, for any
- * single segment, lands back on `worktree` itself.
- */
+/** Shows `worktree`'s own folder in the file manager (the tab menu's "Open in file manager", and
+ * `repo.openFolder`). */
 export function openRepoFolder(repoId: number, worktree: string): void {
-  void api.openIn(repoId, { worktree, path: 'root', line: null, opener: 'file-manager', source: null, fallback: null })
-    .catch((e: unknown) => useToast.getState().show(errorMessage(e)));
+  openFolderWith(repoId, { worktree, path: null });
+}
+
+/** Opens `worktree` in the default editor that opens folders (`repo.openEditor`), listing the
+ * editors first if they never were; a toast when there's none. */
+export function openRepoInEditor(repoId: number, worktree: string): void {
+  const toast = (m: string) => useToast.getState().show(m);
+  loadOpeners().then((list) => {
+    const editor = defaultOpener(folderEditors(list), openersSnapshot().last);
+    if (editor) openFolderWith(repoId, { worktree, path: null }, editor);
+    else toast(NO_FOLDER_EDITOR);
+  }, (e: unknown) => toast(`Couldn't list editors: ${errorMessage(e)}`));
 }
 
 const off = registerActions([
@@ -107,12 +116,41 @@ const off = registerActions([
     },
   },
   {
-    id: 'repo.openFolder', label: 'Open in file manager', group: 'Repository', icon: FolderOpen, tooltip: "Open the tab's worktree directory in the file manager",
+    id: 'repo.openFolder', label: 'Open repository in file manager', group: 'Repository', icon: FolderOpen, tooltip: "Open the tab's worktree directory in the file manager",
     when: () => !!activeRuntime()?.repo,
     run: () => {
       // The tab's active worktree, not the repository's main one.
       const rt = activeRuntime();
       if (rt?.repo) openRepoFolder(rt.repo.id, rt.worktree ?? rt.repo.path);
+    },
+  },
+  {
+    id: 'repo.openEditor', label: 'Open repository in editor', group: 'Repository', icon: Code, tooltip: "Open the tab's worktree directory in the default editor",
+    when: () => !!activeRuntime()?.repo,
+    run: () => {
+      const rt = activeRuntime();
+      if (rt?.repo) openRepoInEditor(rt.repo.id, rt.worktree ?? rt.repo.path);
+    },
+  },
+  {
+    // One remote: its page at once; several: the palette lists them.
+    id: 'repo.visitRemote', label: 'Open repository on its forge…', group: 'Repository', icon: Globe, tooltip: "Open a remote's project page on its forge in the browser",
+    when: () => { const t = activeTab(); return !!t && remotePages(t.id).length > 0; },
+    run: () => {
+      const t = activeTab();
+      if (!t) return;
+      const pages = remotePages(t.id);
+      if (pages.length === 1) visit(pages[0].url);
+      else if (pages.length > 1) usePalette.getState().choose({ title: 'Remotes', placeholder: 'Open a remote in its forge', entries: remotePageEntries(t.id) });
+    },
+  },
+  {
+    id: 'repo.visitBranch', label: 'Open branch on its forge', group: 'Repository', icon: Globe, tooltip: "Open the current branch's page on its upstream's forge in the browser",
+    when: () => { const t = activeTab(); const p = t ? branchPage(t.id) : null; return !!p && 'url' in p; },
+    run: () => {
+      const t = activeTab();
+      const p = t ? branchPage(t.id) : null;
+      if (p && 'url' in p) visit(p.url);
     },
   },
   {

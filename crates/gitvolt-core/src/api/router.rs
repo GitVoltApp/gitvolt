@@ -141,7 +141,8 @@ routes! { self, req;
         self.list_openers(Some(workdir)).await
     },
     ValidateEditorTemplate { template } -> () => self.validate_editor_template(template).await,
-    OpenIn { repo, worktree, path, line, opener, source, fallback } -> () => self.open_in(repo, worktree, path, line, opener, source, fallback).await,
+    OpenIn { repo, worktree, path, line, opener, source, fallback, activation } -> () => self.open_in(repo, worktree, path, line, opener, source, fallback, activation).await,
+    OpenFolder { repo, worktree, path, opener, activation } -> () => self.open_folder(repo, worktree, path, opener, activation).await,
     OpenUrl { url } -> () => self.open_url(url).await,
     LoadState -> StatePayload => self.load_state(),
     SaveSettings { settings } -> () => self.save_settings(settings),

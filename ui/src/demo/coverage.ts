@@ -43,6 +43,7 @@ export const COVERAGE = {
   listOpenersFor: 'canned',
   validateEditorTemplate: 'canned',
   openIn: 'notInDemo',
+  openFolder: 'notInDemo',
   loadState: 'real',
   saveSettings: 'real',
   saveProfile: 'real',

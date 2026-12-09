@@ -10,9 +10,9 @@ async fn list_openers_returns_the_detected_ones_and_none_without_detection() {
     assert_eq!(
         list,
         serde_json::json!([
-            {"id": "vscode", "name": "VS Code", "kind": "editor"},
-            {"id": "jetbrains-phpstorm", "name": "PhpStorm", "kind": "editor"},
-            {"id": "file-manager", "name": "Files", "kind": "fileManager"},
+            {"id": "vscode", "name": "VS Code", "kind": "editor", "folders": true},
+            {"id": "jetbrains-phpstorm", "name": "PhpStorm", "kind": "editor", "folders": true},
+            {"id": "file-manager", "name": "Files", "kind": "fileManager", "folders": true},
         ])
     );
 }
@@ -37,6 +37,63 @@ async fn font_families_are_listed_once_until_a_refresh() {
     assert_eq!(again, serde_json::json!([{"name": "Orbit Mono 1", "monospace": true}]));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(!req(serde_json::json!({"method": "fontFamilies", "params": {}})).is_write());
+}
+
+/// The activation token the native app got for the click reaches the launch (an editor, the file
+/// manager, a folder's editor, the default app), and never the request's log line; the web UI
+/// sends none, and the launch gets none.
+#[tokio::test]
+async fn the_clicks_activation_token_reaches_the_launch() {
+    let r = TestRepo::new();
+    fixtures::details(&r);
+    let tokens: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+    let (sink, defaulted) = (tokens.clone(), tokens.clone());
+    let api = api()
+        .with_openers(
+            Arc::new(|| {
+                use crate::openers::ArgStyle;
+                vec![
+                    Opener::new("vscode", "VS Code", OpenerKind::Editor, "/fake/code", ArgStyle::VsCode),
+                    Opener::new(
+                        "file-manager",
+                        "Files",
+                        OpenerKind::FileManager,
+                        "/fake/nautilus",
+                        ArgStyle::Exec(vec![crate::openers::ExecArg::File]),
+                    ),
+                ]
+            }),
+            Arc::new(move |_: &crate::openers::LaunchCommand, token: Option<&crate::redact::Secret>| {
+                sink.lock().unwrap().push(token.map(|t| t.expose().to_string()));
+                Ok(())
+            }),
+        )
+        .with_default_app(Arc::new(move |_: &Path, token: Option<&crate::redact::Secret>| {
+            defaulted.lock().unwrap().push(token.map(|t| t.expose().to_string()));
+            Ok(())
+        }));
+    let id = open(&api, &r).await;
+    let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
+    let open_in = |opener: &str, activation: Option<&str>| {
+        let mut params =
+            serde_json::json!({"repo": id, "worktree": wt, "path": "src/app.php", "line": null, "opener": opener});
+        if let Some(t) = activation {
+            params["activation"] = t.into();
+        }
+        req(serde_json::json!({"method": "openIn", "params": params}))
+    };
+    let request = open_in("vscode", Some("click-token-1"));
+    assert!(!format!("{request:?}").contains("click-token-1"), "the request's Debug (the dispatch log) never shows it");
+    api.dispatch(request).await.unwrap();
+    api.dispatch(open_in("file-manager", Some("click-token-2"))).await.unwrap();
+    api.dispatch(open_in("default-app", Some("click-token-3"))).await.unwrap();
+    api.dispatch(req(serde_json::json!({"method": "openFolder", "params": {"repo": id, "worktree": wt, "opener": "vscode", "activation": "click-token-4"}})))
+        .await
+        .unwrap();
+    api.dispatch(open_in("vscode", None)).await.unwrap();
+    let got = tokens.lock().unwrap().clone();
+    let some = |t: &str| Some(t.to_string());
+    assert_eq!(got, [some("click-token-1"), some("click-token-2"), some("click-token-3"), some("click-token-4"), None]);
 }
 
 #[tokio::test]
@@ -69,6 +126,78 @@ async fn open_in_launches_the_opener_on_the_worktree_file() {
     );
 }
 
+/// "Open in editor" for a folder: the folder is the editor's one argument, with no line.
+#[tokio::test]
+async fn open_folder_hands_the_directory_to_an_editor_or_the_file_manager() {
+    use crate::openers::{ArgStyle, ExecArg};
+    let r = TestRepo::new();
+    fixtures::details(&r);
+    let launches: Launches = Arc::default();
+    let sink = launches.clone();
+    let api = api().with_openers(
+        Arc::new(|| {
+            vec![
+                Opener::new("vscode", "VS Code", OpenerKind::Editor, "/fake/code", ArgStyle::VsCode),
+                Opener::new("jetbrains-idea", "IntelliJ IDEA", OpenerKind::Editor, "/fake/idea", ArgStyle::JetBrains),
+                Opener::new("gedit", "gedit", OpenerKind::Editor, "/fake/gedit", ArgStyle::Exec(vec![ExecArg::File])),
+                Opener::new(
+                    "file-manager",
+                    "Files",
+                    OpenerKind::FileManager,
+                    "/fake/nautilus",
+                    ArgStyle::Exec(vec![ExecArg::File]),
+                ),
+            ]
+        }),
+        Arc::new(move |c: &crate::openers::LaunchCommand, _: Option<&crate::redact::Secret>| {
+            sink.lock().unwrap().push(c.clone());
+            Ok(())
+        }),
+    );
+    let list = api.dispatch(req(serde_json::json!({"method": "listOpeners"}))).await.unwrap();
+    let folders: Vec<_> = list.as_array().unwrap().iter().map(|o| o.get("folders").is_some()).collect();
+    assert_eq!(folders, [true, true, false, true], "gedit only takes files");
+    let id = open(&api, &r).await;
+    let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
+    let open_folder = |path: Option<&str>, opener: &str| {
+        req(
+            serde_json::json!({"method": "openFolder", "params": {"repo": id, "worktree": wt, "path": path, "opener": opener}}),
+        )
+    };
+    assert!(api.dispatch(open_folder(None, "vscode")).await.unwrap().is_null());
+    api.dispatch(open_folder(Some("src"), "jetbrains-idea")).await.unwrap();
+    api.dispatch(open_folder(None, "file-manager")).await.unwrap();
+    // The file manager shows a folder that's gone as its nearest existing parent.
+    api.dispatch(open_folder(Some("src/gone/deeper"), "file-manager")).await.unwrap();
+    let (root, src) = (wt.to_string_lossy().into_owned(), wt.join("src").to_string_lossy().into_owned());
+    let got: Vec<Vec<String>> = launches.lock().unwrap().iter().map(argv).collect();
+    assert_eq!(
+        got,
+        [
+            vec!["/fake/code".to_string(), root.clone()],
+            vec!["/fake/idea".into(), src.clone()],
+            vec!["/fake/nautilus".into(), root],
+            vec!["/fake/nautilus".into(), src],
+        ]
+    );
+    for (path, opener) in [
+        (Some("src/app.php"), "vscode"),
+        (Some("../outside"), "vscode"),
+        (Some("../outside"), "file-manager"),
+        (Some(".git"), "vscode"),
+        (None, "gedit"),
+        (None, "default-app"),
+        (None, "other"),
+        (None, "nope"),
+    ] {
+        let err = api.dispatch(open_folder(path, opener)).await.unwrap_err();
+        assert_eq!(err.kind, GbErrorKind::InvalidInput, "{path:?} in {opener}");
+    }
+    let gone = api.dispatch(open_folder(Some("src/gone"), "vscode")).await.unwrap_err();
+    assert_eq!(gone.kind, GbErrorKind::NotFound, "an editor gets a folder that exists");
+    assert_eq!(launches.lock().unwrap().len(), 4, "a refusal launches nothing");
+}
+
 /// File Explorer (Windows) shows the file itself, selected; once it's gone, its folder.
 #[tokio::test]
 async fn a_file_manager_that_selects_files_gets_the_file_while_it_exists() {
@@ -87,7 +216,7 @@ async fn a_file_manager_that_selects_files_gets_the_file_while_it_exists() {
                 ArgStyle::ExplorerSelect,
             )]
         }),
-        Arc::new(move |c: &crate::openers::LaunchCommand| {
+        Arc::new(move |c: &crate::openers::LaunchCommand, _: Option<&crate::redact::Secret>| {
             sink.lock().unwrap().push(c.clone());
             Ok(())
         }),
@@ -274,7 +403,7 @@ async fn other_is_listed_last_and_hands_the_checked_file_to_the_chooser() {
     let chosen: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
     let sink = chosen.clone();
     let (api, launches) = with_openers(api());
-    let api = api.with_chooser(Arc::new(move |p: &Path| {
+    let api = api.with_chooser(Arc::new(move |p: &Path, _: Option<&crate::redact::Secret>| {
         sink.lock().unwrap().push(p.to_path_buf());
         Ok(())
     }));
@@ -313,7 +442,7 @@ async fn the_default_app_opens_the_file_or_an_old_versions_copy() {
     let opened: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
     let sink = opened.clone();
     let (api, launches) = with_openers(api().with_open_cache(cache.path().to_path_buf()));
-    let api = api.with_default_app(Arc::new(move |p: &Path| {
+    let api = api.with_default_app(Arc::new(move |p: &Path, _: Option<&crate::redact::Secret>| {
         sink.lock().unwrap().push(p.to_path_buf());
         Ok(())
     }));
@@ -428,7 +557,10 @@ async fn detection_is_cached_briefly_and_redone_for_an_opener_it_hasnt_seen() {
     let r = TestRepo::new();
     fixtures::details(&r);
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let api = api().with_openers(counting_detect(calls.clone()), Arc::new(|_: &crate::openers::LaunchCommand| Ok(())));
+    let api = api().with_openers(
+        counting_detect(calls.clone()),
+        Arc::new(|_: &crate::openers::LaunchCommand, _: Option<&crate::redact::Secret>| Ok(())),
+    );
     let list = || req(serde_json::json!({"method": "listOpeners"}));
     assert_eq!(api.dispatch(list()).await.unwrap().as_array().unwrap().len(), 1);
     api.dispatch(list()).await.unwrap();
@@ -442,7 +574,10 @@ async fn detection_is_cached_briefly_and_redone_for_an_opener_it_hasnt_seen() {
     // the next listing has the new result.
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let api = super::api()
-        .with_openers(counting_detect(calls.clone()), Arc::new(|_: &crate::openers::LaunchCommand| Ok(())))
+        .with_openers(
+            counting_detect(calls.clone()),
+            Arc::new(|_: &crate::openers::LaunchCommand, _: Option<&crate::redact::Secret>| Ok(())),
+        )
         .with_opener_refresh(std::time::Duration::ZERO);
     api.dispatch(list()).await.unwrap();
     assert_eq!(api.dispatch(list()).await.unwrap().as_array().unwrap().len(), 1, "the stale list, at once");
@@ -482,7 +617,7 @@ async fn a_slow_redetection_doesnt_hold_up_listing_or_opening() {
                     crate::openers::ArgStyle::VsCode,
                 )]
             }),
-            Arc::new(|_: &crate::openers::LaunchCommand| Ok(())),
+            Arc::new(|_: &crate::openers::LaunchCommand, _: Option<&crate::redact::Secret>| Ok(())),
         )
         .with_opener_refresh(std::time::Duration::ZERO);
     let list = || req(serde_json::json!({"method": "listOpeners"}));
@@ -542,7 +677,7 @@ async fn a_detection_that_panics_isnt_cached() {
             }
             vec![Opener::new("vscode", "VS Code", OpenerKind::Editor, "/fake/code", crate::openers::ArgStyle::VsCode)]
         }),
-        Arc::new(|_: &crate::openers::LaunchCommand| Ok(())),
+        Arc::new(|_: &crate::openers::LaunchCommand, _: Option<&crate::redact::Secret>| Ok(())),
     );
     let list = || req(serde_json::json!({"method": "listOpeners"}));
     assert!(api.dispatch(list()).await.is_err(), "a failed detection is an error, not an empty list");
@@ -558,7 +693,11 @@ async fn tabs_asking_at_once_share_one_detection() {
         std::thread::sleep(std::time::Duration::from_millis(200));
         counting_detect(counted.clone())()
     });
-    let api = Arc::new(api().with_openers(slow, Arc::new(|_: &crate::openers::LaunchCommand| Ok(()))));
+    let api =
+        Arc::new(api().with_openers(
+            slow,
+            Arc::new(|_: &crate::openers::LaunchCommand, _: Option<&crate::redact::Secret>| Ok(())),
+        ));
     let asks = (0..6).map(|_| {
         let api = api.clone();
         tokio::spawn(async move { api.dispatch(req(serde_json::json!({"method": "listOpeners"}))).await.unwrap() })

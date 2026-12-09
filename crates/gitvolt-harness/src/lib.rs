@@ -119,11 +119,11 @@ pub fn fake_font_families() -> Vec<gitvolt_core::fonts::FontFamily> {
 pub fn with_fake_openers(api: Api, launches: Arc<Launches>) -> Api {
     let chosen = launches.clone();
     let defaulted = launches.clone();
-    api.with_default_app(Arc::new(move |file: &std::path::Path| {
+    api.with_default_app(Arc::new(move |file: &std::path::Path, _: Option<&gitvolt_core::redact::Secret>| {
         defaulted.record(&LaunchCommand { program: DEFAULT_APP_PROGRAM.into(), args: vec![file.into()] });
         Ok(())
     }))
-    .with_chooser(Arc::new(move |file: &std::path::Path| {
+    .with_chooser(Arc::new(move |file: &std::path::Path, _: Option<&gitvolt_core::redact::Secret>| {
         chosen.record(&LaunchCommand { program: CHOOSER_PROGRAM.into(), args: vec![file.into()] });
         Ok(())
     }))
@@ -154,7 +154,7 @@ pub fn with_fake_openers(api: Api, launches: Arc<Launches>) -> Api {
                 ),
             ]
         }),
-        Arc::new(move |c: &LaunchCommand| {
+        Arc::new(move |c: &LaunchCommand, _: Option<&gitvolt_core::redact::Secret>| {
             launches.record(c);
             Ok(())
         }),

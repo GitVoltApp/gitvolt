@@ -7,6 +7,7 @@ import { useRuntime } from '../app/runtime';
 import { useHeadBranch } from '../sync/push';
 import { HoverTooltip } from '../ui/HoverTooltip';
 import { RefPicker, type PickItem } from '../ui/RefPicker';
+import { branchActions } from '../forge/visit';
 
 const NO_BRANCHES: never[] = [];
 
@@ -81,7 +82,7 @@ export function BranchPicker() {
           <span className="tb-value"><GitBranch size={12} aria-hidden /> {label} <ChevronDown size={12} aria-hidden /></span>
         </button>
       </HoverTooltip>
-      {anchor && <RefPicker anchor={anchor} ignore={button.current} placeholder="Check out a local branch" items={items} toggle={toggle} onClose={close} onPick={pick} />}
+      {anchor && <RefPicker anchor={anchor} ignore={button.current} placeholder="Check out a local branch" items={items} toggle={toggle} actions={branchActions(tabId)} onClose={close} onPick={pick} />}
     </>
   );
 }

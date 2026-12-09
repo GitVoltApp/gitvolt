@@ -27,7 +27,7 @@ import { predictHead, withHeadLabels, withHeadSidebar } from '../pending/head';
 import { projectRemote, type ProjectRemote } from '../forge/urls';
 import { isAncestorIn } from '../graph/ancestry';
 import { labelsByRowOf, membershipOf } from '../graph/graphIndex';
-import { loadOpeners, openersSnapshot, openVersion, openWith, parseListSpec, refreshOpeners, subscribeOpeners, worktreeOf, type OpenInTarget } from '../openIn/openers';
+import { loadOpeners, openersSnapshot, openFolderWith, openVersion, openWith, parseListSpec, refreshOpeners, subscribeOpeners, worktreeOf, type OpenFolderTarget, type OpenInTarget } from '../openIn/openers';
 import { endStickyHistory } from '../history/sticky';
 import { centerViewEditorFile, centerViewOf, centerViewOnTop } from '../repo/centerView';
 import type { RepoServices } from '../repo/services';
@@ -90,8 +90,8 @@ export interface MenuActions {
   /** Selects the commit in the graph and moves the keyboard there (the sidebar menus' "Show in
    * graph"); a toast when it isn't in the loaded history. */
   showInGraph(sha: string): void;
-  /** Shows a worktree's own folder in the file manager. */
-  openFolder(path: string): void;
+  /** Opens a folder (a worktree, or a folder in one) in `opener`, the file manager when omitted. */
+  openFolder(target: OpenFolderTarget, opener?: OpenerPayload): void;
 }
 
 export interface MenuEnv {
@@ -345,11 +345,7 @@ export function fileMenuEnv(store: RepoViewStore): MenuEnv {
         else if (tabId) goToCommit(tabId, sha, { focus: true }, () => toast('Not in the loaded history'));
         else toast('Not in the loaded history');
       },
-      // No dedicated "open a folder" request: `openIn` with the file manager and any one valid
-      // segment lands on the worktree itself (core `folder_target`), as the tab menu's does.
-      openFolder: (path) => {
-        api.openIn(s.repo, { worktree: path, path: 'root', line: null, opener: 'file-manager', source: null, fallback: null }).catch((e: unknown) => toast(errorMessage(e)));
-      },
+      openFolder: (t, o) => openFolderWith(s.repo, t, o, toast),
     },
   };
 }

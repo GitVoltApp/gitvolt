@@ -497,9 +497,62 @@ fn the_launch_command_is_argv_only_and_its_environment_goes_through_the_hook() {
     }
     assert!(envs.contains(&("GDK_BACKEND".into(), Some("wayland".into()))), "the hook's change: {envs:?}");
     assert!(envs.contains(&("IBUS_ENABLE_SYNC_MODE".into(), None)));
-    // No hook (the harness, tests): nothing but GitVolt's own is touched.
+    // No hook (the harness, tests): nothing but GitVolt's own and the activation token is touched.
     let plain = launch_command(&cmd, &|_: &mut std::process::Command| {});
-    assert_eq!(plain.get_envs().count(), PRIVATE_ENV.len());
+    assert_eq!(plain.get_envs().count(), PRIVATE_ENV.len() + ACTIVATION_ENV.len());
+    for var in ACTIVATION_ENV {
+        assert!(plain.get_envs().any(|(k, v)| k == *var && v.is_none()), "{var} removed");
+    }
+}
+
+/// The launcher hands the app the click's activation token as both `XDG_ACTIVATION_TOKEN` and
+/// `DESKTOP_STARTUP_ID`, after the app's hook (whose captured environment may hold a spent one);
+/// without a token, it passes neither on.
+#[cfg(unix)] // an sh script as the launched program
+#[test]
+fn the_launcher_hands_the_app_the_activation_token_or_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let script = tmp.path().join("editor");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nprintf '%s|%s' \"${XDG_ACTIVATION_TOKEN-unset}\" \"${DESKTOP_STARTUP_ID-unset}\" > \"$1\"\n",
+    )
+    .unwrap();
+    crate::platform::fs::set_mode(&script, 0o755).unwrap();
+    // A login shell's capture would carry what GitVolt was started with.
+    let hook: ChildEnvHook = Arc::new(|c: &mut std::process::Command| {
+        c.env("XDG_ACTIVATION_TOKEN", "spent").env("DESKTOP_STARTUP_ID", "spent");
+    });
+    let launch = launcher(hook, None);
+    let run = |name: &str, token: Option<&crate::redact::Secret>| {
+        let out = tmp.path().join(name);
+        launch(&LaunchCommand { program: script.clone(), args: vec![out.clone().into()] }, token).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut got = String::new();
+        while std::time::Instant::now() < deadline {
+            got = std::fs::read_to_string(&out).unwrap_or_default();
+            if got.contains('|') {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        got
+    };
+    let token = crate::redact::Secret::new("gitvolt-click-1");
+    assert_eq!(run("given", Some(&token)), "gitvolt-click-1|gitvolt-click-1");
+    assert_eq!(run("none", None), "unset|unset");
+}
+
+/// Windows: every launch first lets the app it starts take the foreground (the call happens
+/// before the spawn, so a program that isn't there still shows it, and nothing runs).
+#[cfg(windows)]
+#[test]
+fn a_launch_lets_the_app_take_the_foreground() {
+    let tmp = tempfile::tempdir().unwrap();
+    let before = super::win32::FOREGROUND_ALLOWED.with(|n| n.get());
+    let missing = LaunchCommand { program: tmp.path().join("missing.exe"), args: vec![] };
+    assert!(spawn_detached(&missing).is_err());
+    assert_eq!(super::win32::FOREGROUND_ALLOWED.with(|n| n.get()), before + 1);
 }
 
 /// Windows: a `.cmd` launcher (`code.cmd`, a Toolbox script) runs through cmd.exe, and std

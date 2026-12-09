@@ -224,6 +224,7 @@ impl GitVolt {
                     placeholder: placeholder.into(),
                     toggle: None,
                     on_pick: Rc::new(on_pick),
+                    actions: Vec::new(),
                 },
                 window,
                 cx,

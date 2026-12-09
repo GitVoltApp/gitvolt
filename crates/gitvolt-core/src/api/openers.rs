@@ -9,6 +9,7 @@ use crate::openers::{
     CHOOSER_ID, CUSTOM_ID, DEFAULT_APP_ID, DetectEnv, Opener, OpenerKind, OpenerPayload, template_opener,
 };
 use crate::payload::BlobSource;
+use crate::redact::Secret;
 use crate::settings::EditorChoice;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -39,15 +40,24 @@ pub(super) fn worktree_file(root: &Path, path: &str) -> Result<PathBuf, GbError>
 pub(super) fn folder_target(root: &Path, path: &str) -> Result<PathBuf, GbError> {
     crate::blob::check_relative(path)?;
     let mut dir = root.join(path);
-    while dir.pop() && dir.starts_with(root) {
+    dir.pop();
+    Ok(nearest_folder(root, dir))
+}
+
+/// `dir` when it's a folder inside the worktree `root`, else its nearest such parent (`root` at worst).
+fn nearest_folder(root: &Path, mut dir: PathBuf) -> PathBuf {
+    while dir.starts_with(root) {
         if let Ok(real) = crate::platform::fs::canonicalize(&dir)
             && real.is_dir()
             && real.starts_with(root)
         {
-            return Ok(real);
+            return real;
+        }
+        if !dir.pop() {
+            break;
         }
     }
-    Ok(root.to_path_buf())
+    root.to_path_buf()
 }
 
 impl Api {
@@ -82,18 +92,31 @@ impl Api {
         let own = workdir.and_then(|w| profile.repos.get(&w).and_then(|r| r.editor.clone()));
         if matches!(own.or(profile.editor), Some(EditorChoice::Custom { .. })) {
             let at = list.iter().position(|o| o.kind != OpenerKind::Editor).unwrap_or(list.len());
-            list.insert(at, OpenerPayload { id: CUSTOM_ID.into(), name: "Custom".into(), kind: OpenerKind::Editor });
+            list.insert(
+                at,
+                OpenerPayload { id: CUSTOM_ID.into(), name: "Custom".into(), kind: OpenerKind::Editor, folders: true },
+            );
         }
         if self.default_app.is_some() {
             // After the editors, before the file manager: it opens the file, not its folder.
             let at = list.iter().position(|o| o.kind != OpenerKind::Editor).unwrap_or(list.len());
             list.insert(
                 at,
-                OpenerPayload { id: DEFAULT_APP_ID.into(), name: "Default app".into(), kind: OpenerKind::DefaultApp },
+                OpenerPayload {
+                    id: DEFAULT_APP_ID.into(),
+                    name: "Default app".into(),
+                    kind: OpenerKind::DefaultApp,
+                    folders: false,
+                },
             );
         }
         if self.chooser.is_some() {
-            list.push(OpenerPayload { id: CHOOSER_ID.into(), name: "Other…".into(), kind: OpenerKind::Chooser });
+            list.push(OpenerPayload {
+                id: CHOOSER_ID.into(),
+                name: "Other…".into(),
+                kind: OpenerKind::Chooser,
+                folders: false,
+            });
         }
         Ok(list)
     }
@@ -228,7 +251,7 @@ impl Api {
                 .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "no file manager on this machine"))?,
         };
         let cmd = manager.command(&dir, None);
-        blocking(move || launcher(&cmd)).await?;
+        blocking(move || launcher(&cmd, None)).await?;
         Ok(())
     }
 
@@ -257,6 +280,7 @@ impl Api {
         opener: String,
         source: Option<BlobSource>,
         fallback: Option<BlobSource>,
+        activation: Option<Secret>,
     ) -> Result<(), GbError> {
         let h = self.handle(repo)?;
         if line == Some(0) {
@@ -267,7 +291,7 @@ impl Api {
             let chooser = self.chooser.clone().ok_or_else(unavailable)?;
             let root = self.worktree_dir(&h, &worktree).await?;
             let target = self.open_in_file(&h, &root, &path, source, fallback).await?;
-            blocking(move || chooser(&target)).await?;
+            blocking(move || chooser(&target, activation.as_ref())).await?;
             return Ok(());
         }
         if opener == DEFAULT_APP_ID {
@@ -282,25 +306,14 @@ impl Api {
             // it resolves to; an old version's copy by the name it's shown under.
             blocking(move || {
                 crate::openers::default_app::check_not_a_program(Path::new(&path), &target)?;
-                default_app(&target)
+                default_app(&target, activation.as_ref())
             })
             .await?;
             return Ok(());
         }
         let launcher = self.openers.as_ref().ok_or_else(unavailable)?.launcher.clone();
         let root = self.worktree_dir(&h, &worktree).await?;
-        let o = if opener == CUSTOM_ID {
-            self.custom_opener(&h, &root).await?
-        } else {
-            // An id the cached list doesn't have (installed since): detect again once.
-            let find = |list: &[Opener]| list.iter().find(|o| o.id == opener).cloned();
-            match find(&self.openers(false).await?) {
-                Some(o) => o,
-                None => find(&self.openers(true).await?).ok_or_else(|| {
-                    GbError::new(GbErrorKind::InvalidInput, format!("no opener {opener:?} on this machine"))
-                })?,
-            }
-        };
+        let o = self.opener_by_id(&h, &root, &opener).await?;
         // A file manager that can show the file selected (File Explorer) gets the file
         // while it's in the working tree; the others, or a file that's gone, its folder.
         let reveal = (o.kind == OpenerKind::FileManager)
@@ -318,7 +331,68 @@ impl Api {
             let _ = self.cli.child_env().await;
         }
         let cmd = reveal.unwrap_or_else(|| o.command(&target, line));
-        blocking(move || launcher(&cmd)).await?;
+        blocking(move || launcher(&cmd, activation.as_ref())).await?;
+        Ok(())
+    }
+
+    /// The opener `id`: the custom editor built for `root`, else a detected one (an id the cached
+    /// list doesn't have, installed since, detects again once).
+    async fn opener_by_id(&self, h: &RepoHandle, root: &Path, id: &str) -> Result<Opener, GbError> {
+        if id == CUSTOM_ID {
+            return self.custom_opener(h, root).await;
+        }
+        let find = |list: &[Opener]| list.iter().find(|o| o.id == id).cloned();
+        match find(&self.openers(false).await?) {
+            Some(o) => Ok(o),
+            None => find(&self.openers(true).await?)
+                .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("no opener {id:?} on this machine"))),
+        }
+    }
+
+    /// Opens a folder of the worktree (`path`, or the worktree itself) in the file manager or an
+    /// editor that opens folders: the folder is the opener's one argument, never a line. An
+    /// editor's must exist in the worktree, outside `.git` (`worktree_file`).
+    pub(super) async fn open_folder(
+        &self,
+        repo: u32,
+        worktree: String,
+        path: Option<String>,
+        opener: String,
+        activation: Option<Secret>,
+    ) -> Result<(), GbError> {
+        let h = self.handle(repo)?;
+        if opener == CHOOSER_ID || opener == DEFAULT_APP_ID {
+            return Err(GbError::new(GbErrorKind::InvalidInput, "a folder opens in an editor or the file manager"));
+        }
+        let launcher = self
+            .openers
+            .as_ref()
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "opening folders isn't available here"))?
+            .launcher
+            .clone();
+        let root = self.worktree_dir(&h, &worktree).await?;
+        let o = self.opener_by_id(&h, &root, &opener).await?;
+        if !o.opens_folders() {
+            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{} doesn't open folders", o.name)));
+        }
+        let target = match &path {
+            None => root.clone(),
+            // A folder that's gone (a commit's) shows as its nearest existing parent, as a file's does.
+            Some(p) if o.kind == OpenerKind::FileManager => {
+                crate::blob::check_relative(p)?;
+                nearest_folder(&root, root.join(p))
+            }
+            Some(p) => worktree_file(&root, p)?,
+        };
+        if !target.is_dir() {
+            let name = path.as_deref().unwrap_or(&worktree);
+            return Err(GbError::new(GbErrorKind::InvalidInput, format!("{name} isn't a folder")));
+        }
+        if o.kind == OpenerKind::Editor {
+            let _ = self.cli.child_env().await;
+        }
+        let cmd = o.command(&target, None);
+        blocking(move || launcher(&cmd, activation.as_ref())).await?;
         Ok(())
     }
 

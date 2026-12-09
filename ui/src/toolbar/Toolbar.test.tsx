@@ -211,7 +211,8 @@ describe('Toolbar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Branch: main' }));
     const options = screen.getAllByRole('option');
     // Alphabetical by default.
-    expect(options.map((o) => o.textContent)).toEqual(['feature/login2↑ 1↓', 'main']);
+    // Then, under a separator, Open branch in browser (greyed: no upstream here).
+    expect(options.map((o) => o.textContent)).toEqual(['feature/login2↑ 1↓', 'main', 'Open branch in browser']);
     fireEvent.click(screen.getByText('feature/login'));
     expect(checkoutLocal).toHaveBeenCalledWith('t', 'feature/login');
     expect(screen.queryByRole('listbox')).toBeNull();

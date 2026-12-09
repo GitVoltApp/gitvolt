@@ -38,6 +38,21 @@ pub(crate) struct PickToggle {
     pub(crate) run: super::Action,
 }
 
+/// A row under the list, after a separator, never filtered (the branch picker's Visit branch in browser): ↓ past the
+/// last item reaches it, Enter runs it. Greyed, with why, when `disabled`.
+#[derive(Clone)]
+pub(crate) struct PickAction {
+    pub(crate) id: SharedString,
+    pub(crate) label: SharedString,
+    pub(crate) icon: &'static str,
+    pub(crate) tooltip: SharedString,
+    pub(crate) run: super::Action,
+    pub(crate) disabled: Option<SharedString>,
+}
+
+/// The cursor on nothing: no item matches (and Enter mustn't run an action the user never moved to).
+const NOWHERE: usize = usize::MAX;
+
 pub(crate) struct PickRequest {
     /// What opened it: a press on it closes it, and it doesn't reopen.
     pub(crate) key: Option<SharedString>,
@@ -47,6 +62,7 @@ pub(crate) struct PickRequest {
     pub(crate) placeholder: SharedString,
     pub(crate) toggle: Option<PickToggle>,
     pub(crate) on_pick: OnPick,
+    pub(crate) actions: Vec<PickAction>,
 }
 
 pub(crate) struct Picker {
@@ -55,6 +71,7 @@ pub(crate) struct Picker {
     items: Rc<Vec<PickItem>>,
     toggle: Option<PickToggle>,
     on_pick: OnPick,
+    actions: Rc<Vec<PickAction>>,
     input: Entity<TextInput>,
     shown: Rc<Vec<usize>>,
     cursor: usize,
@@ -74,6 +91,22 @@ fn current_of(items: &[PickItem], shown: &[usize]) -> usize {
     shown.iter().position(|i| items[*i].current).unwrap_or(0)
 }
 
+/// Where the cursor starts: `current_of`, or on nothing when nothing matches.
+fn home(items: &[PickItem], shown: &[usize]) -> usize {
+    if shown.is_empty() { NOWHERE } else { current_of(items, shown) }
+}
+
+/// The cursor one row down or up, over the items then the actions (`total` rows).
+fn step(cursor: usize, down: bool, total: usize) -> usize {
+    let last = total.saturating_sub(1);
+    match (cursor, down) {
+        (NOWHERE, true) => 0,
+        (NOWHERE, false) => NOWHERE,
+        (c, true) => (c + 1).min(last),
+        (c, false) => c.saturating_sub(1),
+    }
+}
+
 /// Opens it. A press on `key`'s control that closed it swallows this.
 pub(crate) fn open(req: PickRequest, window: &mut Window, cx: &mut App) {
     if let (Some(k), Some(sw)) = (&req.key, &Ui::get(cx).swallow_anchor)
@@ -90,17 +123,18 @@ pub(crate) fn open(req: PickRequest, window: &mut Window, cx: &mut App) {
             let q = input.read(cx).text().to_string();
             if let Some(p) = Ui::get_mut(cx).picker.as_mut() {
                 let shown = filtered(&p.items, &q);
-                p.cursor = current_of(&p.items, &shown);
+                p.cursor = home(&p.items, &shown);
                 p.shown = Rc::new(shown);
-                p.list.scroll_to_item(p.cursor, ScrollStrategy::Nearest);
+                p.list.scroll_to_item(p.cursor.min(p.shown.len().saturating_sub(1)), ScrollStrategy::Nearest);
             }
             cx.refresh_windows();
         }
         InputEvent::Arrow { down, .. } => {
             if let Some(p) = Ui::get_mut(cx).picker.as_mut() {
-                let last = p.shown.len().saturating_sub(1);
-                p.cursor = if *down { (p.cursor + 1).min(last) } else { p.cursor.saturating_sub(1) };
-                p.list.scroll_to_item(p.cursor, ScrollStrategy::Nearest);
+                p.cursor = step(p.cursor, *down, p.shown.len() + p.actions.len());
+                if p.cursor < p.shown.len() {
+                    p.list.scroll_to_item(p.cursor, ScrollStrategy::Nearest);
+                }
             }
             cx.refresh_windows();
         }
@@ -119,7 +153,7 @@ pub(crate) fn open(req: PickRequest, window: &mut Window, cx: &mut App) {
         _ => {}
     });
     let shown = filtered(&req.items, "");
-    let cursor = current_of(&req.items, &shown);
+    let cursor = home(&req.items, &shown);
     let list = UniformListScrollHandle::new();
     list.scroll_to_item(cursor, ScrollStrategy::Center);
     let return_to = window.focused(cx);
@@ -130,6 +164,7 @@ pub(crate) fn open(req: PickRequest, window: &mut Window, cx: &mut App) {
         items: Rc::new(req.items),
         toggle: req.toggle,
         on_pick: req.on_pick,
+        actions: Rc::new(req.actions),
         input,
         shown: Rc::new(shown),
         cursor,
@@ -151,6 +186,21 @@ pub(crate) fn open_below(
     window: &mut Window,
     cx: &mut App,
 ) {
+    open_below_with(key, items, placeholder, toggle, Vec::new(), on_pick, window, cx);
+}
+
+/// `open_below`, with `actions` under the list.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_below_with(
+    key: impl Into<SharedString>,
+    items: Vec<PickItem>,
+    placeholder: impl Into<SharedString>,
+    toggle: Option<PickToggle>,
+    actions: Vec<PickAction>,
+    on_pick: impl Fn(&PickItem, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let key: SharedString = key.into();
     let anchor =
         Ui::get(cx).anchor(&key).unwrap_or_else(|| Bounds::new(point(px(200.), px(100.)), size(px(0.), px(0.))));
@@ -162,6 +212,7 @@ pub(crate) fn open_below(
             placeholder: placeholder.into(),
             toggle,
             on_pick: Rc::new(on_pick),
+            actions,
         },
         window,
         cx,
@@ -181,11 +232,11 @@ pub(crate) fn set_items(items: Vec<PickItem>, toggle: Option<PickToggle>, cx: &m
     let Some(q) = Ui::get(cx).picker.as_ref().map(|p| p.input.read(cx).text().to_string()) else { return };
     if let Some(p) = Ui::get_mut(cx).picker.as_mut() {
         let shown = filtered(&items, &q);
-        p.cursor = current_of(&items, &shown);
+        p.cursor = home(&items, &shown);
         p.shown = Rc::new(shown);
         p.items = Rc::new(items);
         p.toggle = toggle;
-        p.list.scroll_to_item(p.cursor, ScrollStrategy::Center);
+        p.list.scroll_to_item(p.cursor.min(p.shown.len().saturating_sub(1)), ScrollStrategy::Center);
     }
     cx.refresh_windows();
 }
@@ -208,8 +259,19 @@ fn pick_at(index: usize, window: &mut Window, cx: &mut App) {
 
 fn pick_cursor(window: &mut Window, cx: &mut App) {
     let Some(p) = Ui::get(cx).picker.as_ref() else { return };
-    let Some(index) = p.shown.get(p.cursor).copied() else { return };
-    pick_at(index, window, cx);
+    let (item, action) = (p.shown.get(p.cursor).copied(), p.cursor.wrapping_sub(p.shown.len()));
+    match item {
+        Some(index) => pick_at(index, window, cx),
+        None => run_action(action, window, cx),
+    }
+}
+
+/// Runs action `k` (closing the picker first) unless it's greyed.
+fn run_action(k: usize, window: &mut Window, cx: &mut App) {
+    let Some(p) = Ui::get(cx).picker.as_ref() else { return };
+    let Some(a) = p.actions.get(k).filter(|a| a.disabled.is_none()).cloned() else { return };
+    close(window, cx);
+    (a.run)(window, cx);
 }
 
 /// For a script: where an item's row is, and the picker's items as text.
@@ -248,10 +310,11 @@ pub(super) fn on_press(e: &MouseDownEvent, window: &mut Window, cx: &mut App) {
 pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let p = Ui::get(cx).picker.as_ref()?;
     let vp = window.viewport_size();
-    let (items, shown, cursor) = (p.items.clone(), p.shown.clone(), p.cursor);
+    let (items, shown, cursor, actions) = (p.items.clone(), p.shown.clone(), p.cursor, p.actions.clone());
     let count = shown.len();
-    let list_h = if count == 0 { 30.2 } else { (count as f32 * ROW_H + 4.).min(MAX_H - 2. - HEAD_H) };
-    let h = HEAD_H + list_h + 2.;
+    let foot_h = if actions.is_empty() { 0. } else { actions.len() as f32 * ROW_H + 9. };
+    let list_h = if count == 0 { 30.2 } else { (count as f32 * ROW_H + 4.).min(MAX_H - 2. - HEAD_H - foot_h) };
+    let h = HEAD_H + list_h + foot_h + 2.;
     let left = (vp.width.as_f32() - WIDTH - 4.).min(p.anchor.left().as_f32()).max(4.);
     let top = (vp.height.as_f32() - h - 4.).min(p.anchor.bottom().as_f32() + 4.).max(4.);
     let input = p.input.clone();
@@ -273,7 +336,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                     let items = Ui::get(cx).picker.as_ref().map(|p| p.items.clone());
                     if let (Some(items), Some(p)) = (items, Ui::get_mut(cx).picker.as_mut()) {
                         let all = filtered(&items, "");
-                        p.cursor = current_of(&items, &all);
+                        p.cursor = home(&items, &all);
                         p.shown = Rc::new(all);
                     }
                     cx.refresh_windows();
@@ -384,8 +447,59 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             .text_color(theme::text_normal())
             .child(head)
             .child(body)
+            .when(!actions.is_empty(), |d| d.child(footer(&actions, count, cursor)))
             .into_any_element(),
     )
+}
+
+/// The actions under the list, after a line: rows `count..` of the cursor's.
+fn footer(actions: &[PickAction], count: usize, cursor: usize) -> impl IntoElement {
+    div().flex_none().border_t_1().border_color(theme::section_border()).py(px(4.)).children(
+        actions.iter().enumerate().map(|(k, a)| {
+            let row = count + k;
+            let on = row == cursor;
+            let off = a.disabled.is_some();
+            let color = if off {
+                theme::text_disabled()
+            } else if on {
+                theme::text_selected()
+            } else {
+                theme::text_normal()
+            };
+            let el = div()
+                .id(SharedString::from(format!("picker-action-{}", a.id)))
+                .flex()
+                .w_full()
+                .h(px(ROW_H))
+                .items_center()
+                .gap(px(6.))
+                .px(px(10.))
+                .whitespace_nowrap()
+                .when(!off, |d| d.cursor_pointer())
+                .text_color(color)
+                .when(on, |d| d.bg(theme::selected_row()))
+                .on_mouse_move(move |_, _, cx| {
+                    if let Some(p) = Ui::get_mut(cx).picker.as_mut()
+                        && p.cursor != row
+                    {
+                        p.cursor = row;
+                        cx.refresh_windows();
+                    }
+                })
+                .on_mouse_up(MouseButton::Left, move |_, window, cx| run_action(k, window, cx))
+                .child(icon(a.icon, 13., color))
+                .child(div().flex_1().min_w_0().truncate().child(a.label.clone()));
+            tip(a.disabled.clone().unwrap_or_else(|| a.tooltip.clone()), el)
+        }),
+    )
+}
+
+/// For a test: the actions under the list, and which the cursor is on.
+#[cfg(test)]
+pub(crate) fn actions_shown(cx: &App) -> (Vec<(String, Option<String>)>, Option<usize>) {
+    let Some(p) = Ui::get(cx).picker.as_ref() else { return (Vec::new(), None) };
+    let rows = p.actions.iter().map(|a| (a.label.to_string(), a.disabled.as_ref().map(|d| d.to_string()))).collect();
+    (rows, p.cursor.checked_sub(p.shown.len()).filter(|k| *k < p.actions.len()))
 }
 
 #[cfg(test)]
@@ -404,5 +518,17 @@ mod tests {
         assert_eq!(filtered(&items, " FEAT "), [1, 2]);
         assert_eq!(current_of(&items, &filtered(&items, "")), 1);
         assert_eq!(current_of(&items, &filtered(&items, "main")), 0);
+    }
+
+    #[test]
+    fn the_cursor_steps_past_the_items_onto_the_actions_and_starts_nowhere_without_a_match() {
+        let items = vec![item("main", true), item("dev", false)];
+        assert_eq!(home(&items, &filtered(&items, "")), 0);
+        assert_eq!(home(&items, &filtered(&items, "zzz")), NOWHERE);
+        assert_eq!(step(1, true, 4), 2, "onto the first action");
+        assert_eq!(step(3, true, 4), 3, "the last stays");
+        assert_eq!(step(NOWHERE, true, 2), 0);
+        assert_eq!(step(NOWHERE, false, 2), NOWHERE);
+        assert_eq!(step(0, false, 4), 0);
     }
 }

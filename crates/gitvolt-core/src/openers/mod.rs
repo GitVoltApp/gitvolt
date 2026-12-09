@@ -41,7 +41,8 @@ mod win32;
 mod win_detect;
 
 pub use launch::{
-    ChildEnvHook, PRIVATE_ENV, launch_command, launcher, spawn_detached, spawn_detached_with, system_url_opener,
+    ACTIVATION_ENV, ChildEnvHook, PRIVATE_ENV, launch_command, launcher, set_activation, spawn_detached,
+    spawn_detached_with, system_url_opener,
 };
 use template::substitute_template_word;
 pub use template::template_opener;
@@ -77,6 +78,10 @@ pub struct OpenerPayload {
     pub id: String,
     pub name: String,
     pub kind: OpenerKind,
+    /// It opens a folder too (`Opener::opens_folders`): "Open in editor" lists it. Absent when not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub folders: bool,
 }
 
 /// One argument of a desktop entry's `Exec` line: literal, or where the file goes.
@@ -151,7 +156,9 @@ pub struct LaunchCommand {
     pub args: Vec<OsString>,
 }
 
-pub type Launcher = Arc<dyn Fn(&LaunchCommand) -> Result<(), GbError> + Send + Sync>;
+/// Starts a `LaunchCommand`, handing the app the activation token the UI got for the click, if
+/// any (`set_activation`).
+pub type Launcher = Arc<dyn Fn(&LaunchCommand, Option<&crate::redact::Secret>) -> Result<(), GbError> + Send + Sync>;
 
 impl Opener {
     pub fn new(
@@ -165,7 +172,23 @@ impl Opener {
     }
 
     pub fn payload(&self) -> OpenerPayload {
-        OpenerPayload { id: self.id.clone(), name: self.name.clone(), kind: self.kind }
+        OpenerPayload { id: self.id.clone(), name: self.name.clone(), kind: self.kind, folders: self.opens_folders() }
+    }
+
+    /// Whether it opens a folder: the file manager, the custom command, and the editors that
+    /// open one as a project (`FOLDER_EDITORS`). The others (gedit, Notepad++, TextEdit, an
+    /// unknown desktop entry) only take files.
+    pub fn opens_folders(&self) -> bool {
+        match self.kind {
+            OpenerKind::FileManager => true,
+            OpenerKind::Editor => {
+                matches!(self.style, ArgStyle::Template { .. })
+                    || FOLDER_EDITORS
+                        .iter()
+                        .any(|k| if k.ends_with('-') { self.id.starts_with(k) } else { self.id == *k })
+            }
+            OpenerKind::Chooser | OpenerKind::DefaultApp => false,
+        }
     }
 
     pub fn program(&self) -> &Path {
@@ -439,6 +462,11 @@ const JETBRAINS: &[(&str, &str)] = &[
     ("datagrip", "DataGrip"),
     ("dataspell", "DataSpell"),
 ];
+
+/// The editors that open a folder given as their file argument (`code <dir>`, `idea <dir>`,
+/// `subl <dir>`, `zed <dir>`, `open -a BBEdit <dir>`): by id, `jetbrains-` for every IDE of theirs.
+const FOLDER_EDITORS: &[&str] =
+    &["vscode", "cursor", "vscodium", "jetbrains-", "sublime", "zed", "bbedit", "nova", "textmate", CUSTOM_ID];
 
 /// The editors listed first, in this order; then the rest alphabetically.
 const KNOWN_ORDER: &[&str] =

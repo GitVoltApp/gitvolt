@@ -19,7 +19,7 @@ use windows::Win32::UI::Shell::{
     AssocIsDangerous, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog,
     IShellItem, OAIF_EXEC, OPENASINFO, SHCreateItemFromParsingName, SHOpenWithDialog, SIGDN_FILESYSPATH, ShellExecuteW,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
 use windows::core::{HSTRING, PCWSTR, w};
 
 /// Runs `f` on a new thread inside a COM single-threaded apartment.
@@ -45,10 +45,28 @@ fn joined<T>(handle: std::io::Result<std::thread::JoinHandle<Result<T, GbError>>
         .map_err(|_| GbError::other(format!("the {what} failed")))?
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread called `allow_foreground`, for the tests.
+    pub(super) static FOREGROUND_ALLOWED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Lets the app a launch starts take the foreground. Windows lets only the foreground process
+/// (GitVolt, at the click) give that right away; an app GitVolt doesn't start itself, such as the
+/// running VS Code that `code.cmd` forwards to, would otherwise only flash in the taskbar. The
+/// right lasts until the next input, and the call does nothing when GitVolt isn't in front.
+pub(super) fn allow_foreground() {
+    // SAFETY: no pointers. A refusal (GitVolt isn't the foreground process) changes nothing.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    #[cfg(test)]
+    FOREGROUND_ALLOWED.with(|n| n.set(n.get() + 1));
+}
+
 /// Opens `url` (checked: `http(s)://` or `mailto:`) with its default handler, as the shell's
 /// `open` verb does. Waits for the shell's answer, which comes once the handler has started.
 pub(super) fn open_url(url: &str) -> Result<(), GbError> {
     let url = HSTRING::from(url);
+    allow_foreground();
     joined(
         on_sta_thread("open url", move || {
             // SAFETY: every string outlives the call; no window and no parameters.
@@ -70,6 +88,7 @@ pub(super) fn open_url(url: &str) -> Result<(), GbError> {
 /// handler has started.
 pub(super) fn open_file(file: &Path) -> Result<(), GbError> {
     let file = HSTRING::from(file);
+    allow_foreground();
     joined(
         on_sta_thread("open file", move || {
             // SAFETY: every string outlives the call; no window, verb or parameters.

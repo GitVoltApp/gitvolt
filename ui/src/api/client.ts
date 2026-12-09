@@ -84,6 +84,8 @@ function call<M extends Method>(method: M, ...params: ParamsArgs<M>): Promise<Re
 export interface ContentsRequest { path: string; old: BlobSource; new: BlobSource; force: boolean; oldPath?: string }
 /** One "Open in…" request: `path` relative to `worktree` (one of the repo's), at `line` (1-based). */
 export interface OpenInRequest { worktree: string; path: string; line: number | null; opener: string; source: BlobSource | null; fallback: BlobSource | null }
+/** A folder to open: `path` (repository-relative) in `worktree`, or the worktree itself (`path` null). */
+export interface OpenFolderRequest { worktree: string; path: string | null; opener: string }
 
 export const api = {
   openRepo: (path: string) => call('openRepo', { path }),
@@ -156,6 +158,8 @@ export const api = {
   /** Checks a custom editor template; rejects with the guard's message when it would be refused. */
   validateEditorTemplate: (template: string) => call('validateEditorTemplate', { template }),
   openIn: (repo: number, r: OpenInRequest) => call('openIn', { repo, worktree: r.worktree, path: r.path, line: r.line, opener: r.opener, source: r.source, fallback: r.fallback }),
+  /** Opens a folder in the file manager or an editor that opens folders (`OpenerPayload.folders`). */
+  openFolder: (repo: number, r: OpenFolderRequest) => call('openFolder', { repo, worktree: r.worktree, path: r.path, opener: r.opener }),
   // Settings and profiles.
   loadState: () => call('loadState'),
   saveSettings: (settings: AppSettings) => call('saveSettings', { settings }),

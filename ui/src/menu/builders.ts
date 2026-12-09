@@ -8,7 +8,7 @@ import { discardAllRow } from '../stage/menuRows';
 import { COMMIT_QUEUED, DISCARDING, discardingAny, stagingKey, useStaging } from '../stage/store';
 import { refTokenFromLabel } from '../details/messageLinks';
 import { branchUrl, commitUrl, fileUrl, repoUrl, type ProjectRemote } from '../forge/urls';
-import { defaultOpener, isSubmodule, openerRowId, openInSubmenuRows } from '../openIn/openerRows';
+import { defaultOpener, folderOpeners, isSubmodule, openerRowId, openInEditorRow, openInSubmenuRows } from '../openIn/openerRows';
 import { shortSha } from '../format/sha';
 import { removeRemote } from '../remotes/remove';
 import { ICONS } from './icons';
@@ -122,7 +122,7 @@ registerMenu<FileTarget, MenuEnv>({
       { id: 'commit', icon: ICONS.commit, tooltip: t.sha ? `Copy a ${name} permalink pinned to commit ${shortSha(t.sha)}` : `Copy a ${name} permalink pinned to the commit`, run: () => commit && env.act.copy(commit), disabledReason: commit ? undefined : commitReason },
       { id: 'open', icon: ICONS.browser, tooltip: `Open ${which} on ${name} in the browser`, run: () => url && env.act.openUrl(url), disabledReason: url ? undefined : reason },
     ];
-    return [row({ id: 'file.forge', label: 'Forge link', icon: ICONS.forge, tooltip: url ? `Copy the link to ${which} on ${name}` : reason, run: () => url && env.act.copy(url), variants, disabledReason: url ? undefined : reason })];
+    return [row({ id: 'file.forge', label: `${name} link`, icon: ICONS.forge, tooltip: url ? `Copy the link to ${which} on ${name}` : reason, run: () => url && env.act.copy(url), variants, disabledReason: url ? undefined : reason })];
   },
 });
 
@@ -172,13 +172,19 @@ registerMenu<FileTarget, MenuEnv>({
   },
 });
 
-// The folder menu (tree mode's folder rows): its path, and the file manager.
+// The folder menu (tree mode's folder rows): its path, and Open in ▸ (the editors that open
+// folders, and the file manager).
 registerMenu<FolderTarget, MenuEnv>({ id: 'folder.copy', kind: 'folder', group: 'copy', order: 0, rows: (t, env) => [copyPath('folder.copyPath', t.path, t.root, env)] });
 registerMenu<FolderTarget, MenuEnv>({
   id: 'folder.open', kind: 'folder', group: 'open', order: 0,
   rows: (t, env) => {
-    const { list, error } = env.openers;
-    return [{ kind: 'submenu', id: 'folder.openIn', label: 'Open in', icon: ICONS.reveal, tooltip: 'Show the directory in the file manager', rows: openInSubmenuRows(list, error, (o) => env.act.openIn(o, t.openIn), { folder: true }) }];
+    const { list, error, last } = env.openers;
+    const initial = list ? defaultOpener(folderOpeners(list), last) : null;
+    return [{
+      kind: 'submenu', id: 'folder.openIn', label: 'Open in', icon: ICONS.reveal, tooltip: 'Open the directory in an editor or the file manager',
+      rows: openInSubmenuRows(list, error, (o) => env.act.openFolder({ worktree: t.openIn.worktree, path: t.path }, o), { folder: true }),
+      initial: initial ? openerRowId(initial) : undefined,
+    }];
   },
 });
 
@@ -204,13 +210,13 @@ function commitForgeRow(id: string, name: string, branch: { url: string | null }
     { id: 'commit', icon: ICONS.commit, tooltip: `Copy a ${name} permalink pinned to this commit`, run: () => env.act.copy(commitLink) },
     { id: 'open', icon: ICONS.browser, tooltip: `Open on ${name} in the browser`, run: () => env.act.openUrl(url) },
   ];
-  return row({ id, label: 'Forge link', icon: ICONS.forge, tooltip: `Copy the link to ${branch.url ? 'the branch' : 'this commit'} on ${name}`, run: () => env.act.copy(url), variants });
+  return row({ id, label: `${name} link`, icon: ICONS.forge, tooltip: `Copy the link to ${branch.url ? 'the branch' : 'this commit'} on ${name}`, run: () => env.act.copy(url), variants });
 }
 
 /** A single-link forge row (a tag's page): copy on the label, an Open variant (same shape as
  * `commitForgeRow`, without the branch/commit split a tag has no use for). */
-function simpleForgeRow(id: string, url: string, what: string, env: MenuEnv): MenuRow {
-  return row({ id, label: 'Forge link', icon: ICONS.forge, tooltip: `Copy ${what}`, run: () => env.act.copy(url), variants: [{ id: 'open', icon: ICONS.browser, tooltip: `Open ${what} in the browser`, run: () => env.act.openUrl(url) }] });
+function simpleForgeRow(id: string, name: string, url: string, what: string, env: MenuEnv): MenuRow {
+  return row({ id, label: `${name} link`, icon: ICONS.forge, tooltip: `Copy ${what}`, run: () => env.act.copy(url), variants: [{ id: 'open', icon: ICONS.browser, tooltip: `Open ${what} in the browser`, run: () => env.act.openUrl(url) }] });
 }
 
 /** One `Open <ref>` row per distinct MR/PR reference in the commit message (issues get no
@@ -290,7 +296,7 @@ registerMenu<TagTarget, MenuEnv>({
     if (!f) return [];
     const name = forgeName(f);
     const url = branchUrl(f, t.name);
-    return url ? [simpleForgeRow('tag.forgeLink', url, `the tag's page on ${name}`, env)] : [];
+    return url ? [simpleForgeRow('tag.forgeLink', name, url, `the tag's page on ${name}`, env)] : [];
   },
 });
 registerMenu<TagTarget, MenuEnv>({
@@ -332,7 +338,7 @@ registerMenu<MonacoTarget, MenuEnv>({
       { id: 'commit', icon: ICONS.commit, tooltip: `Copy a ${name} permalink pinned to this commit`, run: () => commitLink && env.act.copy(commitLink), disabledReason: commitLink ? undefined : 'Not committed yet' },
       { id: 'open', icon: ICONS.browser, tooltip: `Open on ${name} in the browser`, run: () => env.act.openUrl(url) },
     ];
-    return [row({ id: 'monaco.forgeLink', label: 'Forge link', icon: ICONS.forge, tooltip: `Copy the link to this file on ${name}`, run: () => env.act.copy(url), variants })];
+    return [row({ id: 'monaco.forgeLink', label: `${name} link`, icon: ICONS.forge, tooltip: `Copy the link to this file on ${name}`, run: () => env.act.copy(url), variants })];
   },
 });
 
@@ -365,6 +371,7 @@ registerMenu<SidebarTarget, MenuEnv>({
         return [
           row({ id: 'sidebar.copyRemote', label: 'Copy remote name', icon: ICONS.copy, tooltip: `Copy "${t.name}"`, run: () => env.act.copy(t.name) }),
           row({ id: 'sidebar.copyUrl', label: 'Copy URL', icon: ICONS.browser, tooltip: t.url ? `Copy the remote's URL (${t.url})` : "The remote's URL isn't loaded yet", run: () => t.url && env.act.copy(t.url), disabledReason: t.url ? undefined : 'Not loaded yet' }),
+          ...visitRemoteRow(t.name, env),
         ];
       case 'worktree':
         return [
@@ -389,6 +396,13 @@ registerMenu<SidebarTarget, MenuEnv>({
   },
 });
 
+/** A remote's Open in GitLab, beside its Copy URL: its project's home page (the Forge link's). None on a generic host. */
+function visitRemoteRow(remote: string, env: MenuEnv): MenuRow[] {
+  const f = env.forge(remote);
+  const url = f ? repoUrl(f) : null;
+  return f && url ? [row({ id: 'sidebar.visitRemote', label: `Open in ${forgeName(f)}`, icon: ICONS.webPage, tooltip: `Open the project page on ${forgeName(f)} in the browser`, run: () => env.act.openUrl(url) })] : [];
+}
+
 /** A remote's `Forge link | Open |`: its project's home page. */
 registerMenu<SidebarTarget, MenuEnv>({
   id: 'sidebar.forge', kind: 'sidebar', group: 'forge', order: 0,
@@ -398,7 +412,7 @@ registerMenu<SidebarTarget, MenuEnv>({
     const url = f ? repoUrl(f) : null;
     if (!f || !url) return [];
     const name = forgeName(f);
-    return [row({ id: 'sidebar.forgeLink', label: 'Forge link', icon: ICONS.forge, tooltip: `Copy the link to the project on ${name}`, run: () => env.act.copy(url), variants: [{ id: 'open', icon: ICONS.browser, tooltip: `Open the project on ${name} in the browser`, run: () => env.act.openUrl(url) }] })];
+    return [row({ id: 'sidebar.forgeLink', label: `${name} link`, icon: ICONS.forge, tooltip: `Copy the link to the project on ${name}`, run: () => env.act.copy(url), variants: [{ id: 'open', icon: ICONS.browser, tooltip: `Open the project on ${name} in the browser`, run: () => env.act.openUrl(url) }] })];
   },
 });
 
@@ -433,7 +447,10 @@ registerMenu<SidebarTarget, MenuEnv>({
   id: 'sidebar.open', kind: 'sidebar', group: 'open', order: 0,
   when: (t) => t.what === 'worktree',
   rows: (t, env) => (t.what === 'worktree'
-    ? [row({ id: 'sidebar.openFolder', label: 'Open in file manager', icon: ICONS.reveal, tooltip: "Show the worktree's directory in the file manager", run: () => env.act.openFolder(t.path) })]
+    ? [
+      row({ id: 'sidebar.openFolder', label: 'Open in file manager', icon: ICONS.reveal, tooltip: "Show the worktree's directory in the file manager", run: () => env.act.openFolder({ worktree: t.path, path: null }) }),
+      openInEditorRow(env.openers.list, env.openers.error, env.openers.last, (o) => env.act.openFolder({ worktree: t.path, path: null }, o), { id: 'sidebar.openEditor', what: "the worktree's directory" }),
+    ]
     : []),
 });
 

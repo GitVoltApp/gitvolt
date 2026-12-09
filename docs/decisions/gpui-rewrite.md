@@ -867,9 +867,9 @@ binary links on Linux is under an allowed license, checked by `cargo about gener
 
 Every Zed crate comes from the `gitvolt/v1.27.0` branch of the
 [GitVoltApp/zed](https://github.com/GitVoltApp/zed/tree/gitvolt/v1.27.0) fork, at
-[`c05c807`](https://github.com/GitVoltApp/zed/commit/c05c80733e047d7628d4573a78de6c130df16182), one revision for all of
+[`8721e67`](https://github.com/GitVoltApp/zed/commit/8721e674903dde59014fe8de2a11ddb8827c7cde), one revision for all of
 them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of any. The branch is Zed's `v1.27.0`
-(`c84af5b`) and six commits, each written to go upstream as it is:
+(`c84af5b`) and seven commits, each written to go upstream as it is:
 
 - [`9cd1dd5`](https://github.com/GitVoltApp/zed/commit/9cd1dd55dcb24e194e44e2399bb77884f96e2a84) `gpui`: layout at
   1/64 device px. GPUI rounds every authored length and measured text box to whole device pixels before layout, then
@@ -911,6 +911,13 @@ them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of an
   `TestAppContext::build_with_assets` takes a text system, an asset source and an optional headless renderer (as
   `HeadlessAppContext::with_platform` does, keeping the test context's API), and `Window::rendered_scene` returns the
   last frame's scene, its sprites included. Test-only; nothing in the app changes ("What a frame paints, tested").
+- [`8721e67`](https://github.com/GitVoltApp/zed/commit/8721e674903dde59014fe8de2a11ddb8827c7cde) `gpui`: an
+  activation token for a program the app starts. GPUI asked the compositor for an xdg-activation token only for its own
+  `open_uri` and `reveal_path`, so an editor GitVolt started stayed behind its window under GNOME's focus-stealing
+  prevention. `App::request_activation_token` gets one for the latest press (a click or a key) and the window it went
+  to, on Wayland (`None` on X11 and the other platforms); the app puts it on the core's `OpenIn` and `OpenFolder`, and
+  the core hands it to the app it starts. Each request carries its own reply channel, so two in flight don't take each
+  other's token, as GPUI's one pending activation would.
 
 To move to a newer Zed: rebase the branch (or a new `gitvolt/<tag>` one) onto the tag, push it, and point every Zed
 entry in `crates/gitvolt-gpui/Cargo.toml` at the new commit. A patch that Zed has taken upstream drops out of the

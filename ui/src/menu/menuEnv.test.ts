@@ -339,7 +339,7 @@ describe('the sidebar item menus', () => {
   it("a local branch: the branch label's commit menu (its upstream as the Remote copy) and Show in graph", () => {
     const rows = sidebarItemMenu(store(), item('local', { name: 'main', target: 'c0', branch: branchLocal }))();
     // main is HEAD: nothing to compare with HEAD, so the working tree instead.
-    expect(labelsOf(rows)).toEqual(['Copy branch name', 'Copy SHA', 'Copy message', 'Forge link', '---', 'Compare with working tree', '---', 'Show in graph']);
+    expect(labelsOf(rows)).toEqual(['Copy branch name', 'Copy SHA', 'Copy message', 'GitLab link', '---', 'Compare with working tree', '---', 'Show in graph']);
     const copy = rows.find((r) => r.kind === 'action' && r.label === 'Copy branch name') as Extract<MenuRow, { kind: 'action' }>;
     expect(copy.variants!.find((v) => v.id === 'remote')!.disabledReason).toBeUndefined();
     expect(copy.variants!.find((v) => v.id === 'local')!.disabledReason).toBeUndefined();
@@ -353,23 +353,23 @@ describe('the sidebar item menus', () => {
   });
 
   it('a tag, a stash and a worktree', () => {
-    expect(labelsOf(sidebarItemMenu(store(), item('tag', { name: 'v1', target: 'c1', tag: { name: 'v1', fullName: 'refs/tags/v1', target: 'c1', time: 0 } }))())).toEqual(['Copy tag name', '---', 'Forge link', '---', 'Show in graph']);
+    expect(labelsOf(sidebarItemMenu(store(), item('tag', { name: 'v1', target: 'c1', tag: { name: 'v1', fullName: 'refs/tags/v1', target: 'c1', time: 0 } }))())).toEqual(['Copy tag name', '---', 'GitLab link', '---', 'Show in graph']);
     expect(labelsOf(sidebarItemMenu(store(), item('stash', { target: 'c1', stash: { index: 0, id: 'c1', message: 'WIP', time: 0 } }))())).toEqual(['Copy SHA', 'Copy message', '---', 'Show in graph']);
     const wt = { path: '/wt/x', name: 'x', branch: 'x', head: 'c1', isMain: false, isCurrent: false };
-    expect(labelsOf(sidebarItemMenu(store(), item('worktree', { target: 'c1', worktree: wt }))())).toEqual(['Copy path', 'Copy branch name', 'Copy SHA', '---', 'Open in file manager', '---', 'Show in graph']);
+    expect(labelsOf(sidebarItemMenu(store(), item('worktree', { target: 'c1', worktree: wt }))())).toEqual(['Copy path', 'Copy branch name', 'Copy SHA', '---', 'Open in file manager', 'Open in editor', '---', 'Show in graph']);
   });
 
   it("a worktree's detached-HEAD chip in the graph: that worktree's sidebar menu, its HEAD the chip's commit", () => {
     const chip = label(2, 'x', false, [], { worktree: '/wt/x', checkedOut: '/wt/x' });
     const wt = { path: '/wt/x', name: 'x', branch: null, head: 'c1', isMain: false, isCurrent: false };
     const fromChip = labelMenu(store(), row('c1', ['c2']), chip)();
-    expect(labelsOf(fromChip)).toEqual(['Copy path', 'Copy SHA', '---', 'Open in file manager', '---', 'Show in graph']);
+    expect(labelsOf(fromChip)).toEqual(['Copy path', 'Copy SHA', '---', 'Open in file manager', 'Open in editor', '---', 'Show in graph']);
     expect(labelsOf(fromChip)).toEqual(labelsOf(sidebarItemMenu(store(), item('worktree', { target: 'c1', worktree: wt }))()));
   });
 
   it('a remote: its name, redacted URL from the repo info, and its project page', () => {
     const rows = sidebarRemoteMenu(store(), 'origin')();
-    expect(labelsOf(rows)).toEqual(['Copy remote name', 'Copy URL', '---', 'Forge link', 'Use as the main remote']);
+    expect(labelsOf(rows)).toEqual(['Copy remote name', 'Copy URL', 'Open in GitLab', '---', 'GitLab link', 'Use as the main remote']);
     expect((rows.find((r) => r.kind === 'action' && r.label === 'Copy URL') as Extract<MenuRow, { kind: 'action' }>).disabledReason).toBeUndefined();
   });
 

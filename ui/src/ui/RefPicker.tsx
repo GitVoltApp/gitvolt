@@ -12,6 +12,13 @@ import { ClearableInput } from './ClearableInput';
 /** `tooltip` may be a function: called when the row's tooltip shows, not for every row. */
 export interface PickItem { id: string; label: string; detail?: string; icon?: LucideIcon; current?: boolean; tooltip?: string | (() => string) }
 
+/** A row under the list, after a separator, never filtered (the branch picker's Visit branch in
+ * browser): ↓ past the last item reaches it, Enter runs it. Greyed, with why, when `disabledReason`. */
+export interface PickAction { id: string; label: string; icon: LucideIcon; tooltip: string; run(): void; disabledReason?: string }
+
+/** Where the cursor starts in `list`: on its current item, else its first; on nothing when it's empty. */
+const home = (list: PickItem[]) => (list.length ? Math.max(0, list.findIndex((i) => i.current)) : -1);
+
 interface Props {
   /** The box it opens under (the button's `getBoundingClientRect()`). */
   anchor: DOMRect;
@@ -24,6 +31,7 @@ interface Props {
   ignore?: Element | null;
   /** An optional toggle right of the search box (the branch picker's alphabetical/recent). */
   toggle?: { icon: LucideIcon; label: string; onToggle(): void };
+  actions?: PickAction[];
 }
 
 const WIDTH = 300;
@@ -44,11 +52,11 @@ export function closePickers(): void {
  * While open it owns the keyboard, as a menu does: it's in the key router's `menu` layer, so no key reaches the app behind it. Esc closes the picker and nothing else, never the open
  * file too, and Ctrl+W or F7 do nothing behind it. Every other key goes on to the search box.
  */
-export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore, toggle }: Props) {
+export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore, toggle, actions = NO_ACTIONS }: Props) {
   const [q, setQ] = useState('');
   // The current item is active from the very first render (no effect after mount): the
   // cursor starts there, and a filter change re-aims it in the change handler itself.
-  const [cursor, setCursor] = useState(() => Math.max(0, items.findIndex((i) => i.current)));
+  const [cursor, setCursor] = useState(() => home(items));
   const ref = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -80,7 +88,7 @@ export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore,
   useLayoutEffect(() => {
     if (lastItems.current === items) return;
     lastItems.current = items;
-    setCursor(Math.max(0, shown.findIndex((i) => i.current)));
+    setCursor(home(shown));
   }, [items, shown]);
   const placed = useRef(false);
   // Before paint, so the first frame already has the active row in view: centred on the first
@@ -110,11 +118,16 @@ export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore,
     return () => window.removeEventListener('pointerdown', onDown, true);
   }, [onClose, ignore, anchor]);
 
+  const runAction = (a: PickAction | undefined) => {
+    if (!a || a.disabledReason) return;
+    onClose();
+    a.run();
+  };
   useKeys('menu', (e) => {
     const plain = !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing;
-    if (plain && e.key === 'ArrowDown') setCursor((c) => Math.min(shown.length - 1, c + 1));
+    if (plain && e.key === 'ArrowDown') setCursor((c) => Math.min(shown.length + actions.length - 1, c + 1));
     else if (plain && e.key === 'ArrowUp') setCursor((c) => Math.max(0, c - 1));
-    else if (plain && e.key === 'Enter') { if (shown[cursor]) onPick(shown[cursor]); }
+    else if (plain && e.key === 'Enter') { if (shown[cursor]) onPick(shown[cursor]); else runAction(actions[cursor - shown.length]); }
     else if (e.key === 'Escape') onClose();
     else return 'native';
     e.preventDefault();
@@ -141,7 +154,7 @@ export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore,
         role="combobox"
         aria-expanded
         aria-controls={`${uid}-list`}
-        aria-activedescendant={shown[cursor] ? `${uid}-${cursor}` : undefined}
+        aria-activedescendant={cursor >= 0 && cursor < shown.length + actions.length ? `${uid}-${cursor}` : undefined}
         spellCheck={false}
         autoComplete="off"
         value={q}
@@ -149,9 +162,9 @@ export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore,
           // The render that follows reuses this filtering (`useFilter`): once per key.
           const next = filter(e.target.value);
           setQ(e.target.value);
-          setCursor(Math.max(0, next.findIndex((i) => i.current)));
+          setCursor(home(next));
         }}
-        onClear={() => { setQ(''); setCursor(Math.max(0, items.findIndex((i) => i.current))); }}
+        onClear={() => { setQ(''); setCursor(home(items)); }}
       />
       {toggle && (
         <HoverTooltip content={toggle.label}>
@@ -178,6 +191,27 @@ export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore,
         )}
         {shown.length === 0 && <div className="picker-empty">No matches</div>}
       </div>
+      {actions.length > 0 && (
+        <div className="picker-actions" role="group">
+          {actions.map((a, k) => (
+            <HoverTooltip key={a.id} content={a.disabledReason ?? a.tooltip}>
+              <div
+                id={`${uid}-${shown.length + k}`}
+                role="option"
+                aria-selected={cursor === shown.length + k}
+                aria-disabled={a.disabledReason ? true : undefined}
+                data-action={a.id}
+                className="picker-item picker-action"
+                onPointerEnter={() => setCursor(shown.length + k)}
+                onClick={() => runAction(a)}
+              >
+                <a.icon size={13} aria-hidden />
+                <span className="picker-label">{a.label}</span>
+              </div>
+            </HoverTooltip>
+          ))}
+        </div>
+      )}
       {tip.tooltip}
     </div>,
     document.body,
@@ -185,6 +219,7 @@ export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore,
 }
 
 const ROW_H = 24;
+const NO_ACTIONS: PickAction[] = [];
 /** The list's height when full (the picker's 360 px less its search box): the virtualizer's
  * first guess, before it measures. */
 const LIST_H = 316;

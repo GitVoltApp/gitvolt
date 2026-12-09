@@ -342,7 +342,7 @@ impl GitVolt {
         Some(
             MenuRow::action(
                 "commit.forgeLink",
-                "Forge link",
+                format!("{name} link"),
                 "external-link",
                 format!("Copy the link to {what} on {name}"),
                 copy_link(this, url),
@@ -355,15 +355,34 @@ impl GitVolt {
     pub(crate) fn tag_forge_rows(&self, tag: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some((_, f)) = self.forge_of(None) else { return Vec::new() };
         let what = format!("the tag's page on {}", forge_name(f.kind));
-        vec![simple_row("tag.forgeLink", urls::branch_url(&f, tag), &what, &what, this)]
+        vec![simple_row("tag.forgeLink", forge_name(f.kind), urls::branch_url(&f, tag), &what, &what, this)]
+    }
+
+    /// A remote's Open in GitLab, beside its Copy URL: its project's home page (the Forge link's). None on a generic
+    /// host.
+    pub(crate) fn visit_remote_row(&self, remote: &str, this: &WeakEntity<GitVolt>) -> Option<MenuRow> {
+        let (_, f) = self.forge_of(Some(remote))?;
+        Some(MenuRow::action(
+            "sidebar.visitRemote",
+            format!("Open in {}", forge_name(f.kind)),
+            "globe",
+            format!("Open the project page on {} in the browser", forge_name(f.kind)),
+            open_run(this, urls::repo_url(&f)),
+        ))
     }
 
     /// A remote's project page, and "Use as the main remote".
     pub(crate) fn remote_forge_rows(&self, remote: &str, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some((t, f)) = self.forge_of(Some(remote)) else { return Vec::new() };
         let what = format!("the project on {}", forge_name(f.kind));
-        let mut rows =
-            vec![simple_row("sidebar.forgeLink", urls::repo_url(&f), &format!("the link to {what}"), &what, this)];
+        let mut rows = vec![simple_row(
+            "sidebar.forgeLink",
+            forge_name(f.kind),
+            urls::repo_url(&f),
+            &format!("the link to {what}"),
+            &what,
+            this,
+        )];
         let on = t.forge.target_chosen && t.forge.target.as_deref() == Some(remote);
         let tip = if on {
             "The main remote: click to go back to Automatic".to_string()
@@ -451,7 +470,7 @@ impl GitVolt {
         let tip = if url.is_some() { format!("Copy the link to {which} on {name}") } else { reason.clone() };
         let row = MenuRow::action(
             "file.forge",
-            "Forge link",
+            format!("{name} link"),
             "external-link",
             tip,
             copy_link(this, url.clone().unwrap_or_default()),
@@ -501,7 +520,7 @@ impl GitVolt {
         vec![
             MenuRow::action(
                 "monaco.forgeLink",
-                "Forge link",
+                format!("{name} link"),
                 "external-link",
                 format!("Copy the link to this file on {name}"),
                 copy_link(this, url),
@@ -539,14 +558,21 @@ fn icon_variant(
 }
 
 /// `Forge link`: copies `copied`, and its Open opens `opened` in the browser.
-fn simple_row(id: &'static str, url: String, copied: &str, opened: &str, this: &WeakEntity<GitVolt>) -> MenuRow {
+fn simple_row(
+    id: &'static str,
+    name: &str,
+    url: String,
+    copied: &str,
+    opened: &str,
+    this: &WeakEntity<GitVolt>,
+) -> MenuRow {
     let open = icon_variant(
         "open",
         "square-arrow-out-up-right",
         format!("Open {opened} in the browser"),
         open_run(this, url.clone()),
     );
-    MenuRow::action(id, "Forge link", "external-link", format!("Copy {copied}"), copy_link(this, url))
+    MenuRow::action(id, format!("{name} link"), "external-link", format!("Copy {copied}"), copy_link(this, url))
         .variants(vec![open], None)
 }
 

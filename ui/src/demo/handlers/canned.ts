@@ -14,8 +14,8 @@ import type { HandlerTable } from '../transport';
 export const DEMO_ROOT = '/demo';
 const LOADED_AT = Math.floor(Date.now() / 1000);
 const OPENERS: OpenerPayload[] = [
-  { id: 'vscode', name: 'VS Code', kind: 'editor' },
-  { id: 'file-manager', name: 'Files', kind: 'fileManager' },
+  { id: 'vscode', name: 'VS Code', kind: 'editor', folders: true },
+  { id: 'file-manager', name: 'Files', kind: 'fileManager', folders: true },
 ];
 
 /** The repositories a folder holds: the manifest's, under /demo, newest first. Each one's branch

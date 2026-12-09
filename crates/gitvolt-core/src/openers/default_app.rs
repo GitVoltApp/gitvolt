@@ -11,11 +11,13 @@
 
 use super::{LaunchCommand, find_in_path};
 use crate::error::{GbError, GbErrorKind};
+use crate::redact::Secret;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Opens an absolute file path the API has checked in its default application.
-pub type DefaultApp = Arc<dyn Fn(&Path) -> Result<(), GbError> + Send + Sync>;
+/// Opens an absolute file path the API has checked in its default application, handing it the
+/// activation token the UI got for the click, if any (`set_activation`).
+pub type DefaultApp = Arc<dyn Fn(&Path, Option<&Secret>) -> Result<(), GbError> + Send + Sync>;
 
 /// Why a file isn't opened in its default app; the UI shows the same reason on the row.
 pub const RUNS_AS_PROGRAM: &str = "Runs as a program: open it in an editor, or use Other…";
@@ -228,26 +230,37 @@ pub fn is_absent_error(name: &str) -> bool {
 }
 
 /// This OS's default-app opener, or `None` where there's none. `hook` adjusts a spawned
-/// command's environment, as for every launch (`ChildEnvHook`).
+/// command's environment, as for every launch (`ChildEnvHook`), and the activation token goes
+/// last (`set_activation`), or to the portal.
 pub fn system_default_app(hook: super::ChildEnvHook) -> Option<DefaultApp> {
-    let spawn = move |c: &LaunchCommand| super::spawn_detached_with(c, &*hook);
+    let spawn = move |c: &LaunchCommand, token: Option<&Secret>| {
+        super::spawn_detached_with(c, &|cmd: &mut std::process::Command| {
+            hook(cmd);
+            super::set_activation(cmd, token);
+        })
+    };
     let no_shell = |_: &Path| -> Result<(), GbError> { Err(GbError::other("no shell verb here")) };
     #[cfg(target_os = "linux")]
-    return Some(Arc::new(move |f: &Path| {
+    return Some(Arc::new(move |f: &Path, token: Option<&Secret>| {
         let path: Vec<PathBuf> = std::env::var_os("PATH")
             .map(|p| std::env::split_paths(&p).filter(|d| d.is_absolute()).collect())
             .unwrap_or_default();
-        run(launch_for(this_os(), f, &path)?, linux::portal_open_file, &spawn, no_shell)
+        run(launch_for(this_os(), f, &path)?, |f| linux::portal_open_file(f, token), |c| spawn(c, token), no_shell)
     }));
     #[cfg(target_os = "macos")]
-    return Some(Arc::new(move |f: &Path| {
-        run(launch_for(Os::MacOs, f, &[])?, |_| PortalReply::Absent("no portal here".into()), &spawn, no_shell)
+    return Some(Arc::new(move |f: &Path, token: Option<&Secret>| {
+        run(
+            launch_for(Os::MacOs, f, &[])?,
+            |_| PortalReply::Absent("no portal here".into()),
+            |c| spawn(c, token),
+            no_shell,
+        )
     }));
-    // The shell starts the handler, so there's no command for `hook` to adjust.
+    // The shell starts the handler, so there's no command for `hook` to adjust, nor a token.
     #[cfg(windows)]
     {
         let _ = (spawn, no_shell);
-        Some(Arc::new(move |f: &Path| {
+        Some(Arc::new(move |f: &Path, _: Option<&Secret>| {
             run(
                 launch_for(Os::Windows, f, &[])?,
                 |_| PortalReply::Absent("no portal here".into()),
@@ -267,12 +280,14 @@ pub fn system_default_app(hook: super::ChildEnvHook) -> Option<DefaultApp> {
 mod linux {
     use super::super::chooser::{PortalError, linux as chooser_linux, with_timeout};
     use super::{PortalReply, is_absent_error};
+    use crate::redact::Secret;
     use std::collections::HashMap;
     use std::path::Path;
     use zbus::zvariant::{Fd, Value};
 
-    /// `OpenURI.OpenFile("", fd, {writable: false})` on the shared session bus (no chooser).
-    pub(super) fn portal_open_file(file: &Path) -> PortalReply {
+    /// `OpenURI.OpenFile("", fd, {writable: false})` on the shared session bus (no chooser), with
+    /// the `activation_token` the app it starts takes focus with, if any.
+    pub(super) fn portal_open_file(file: &Path, token: Option<&Secret>) -> PortalReply {
         let f = match std::fs::File::open(file) {
             Ok(f) => f,
             Err(e) => return PortalReply::Refused(e.to_string()),
@@ -281,9 +296,13 @@ mod linux {
             Ok(bus) => bus,
             Err(e) => return PortalReply::Absent(e.to_string()),
         };
+        let token = token.map(|t| t.expose().to_string());
         let reply = with_timeout(
             move || {
-                let options: HashMap<&str, Value<'_>> = HashMap::from([("writable", Value::from(false))]);
+                let mut options: HashMap<&str, Value<'_>> = HashMap::from([("writable", Value::from(false))]);
+                if let Some(token) = token {
+                    options.insert("activation_token", Value::from(token));
+                }
                 Ok(
                     match bus.call_method(
                         Some("org.freedesktop.portal.Desktop"),

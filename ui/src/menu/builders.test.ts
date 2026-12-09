@@ -17,8 +17,8 @@ type Action = Extract<MenuRow, { kind: 'action' }>;
 type Submenu = Extract<MenuRow, { kind: 'submenu' }>;
 
 const OPENERS: OpenerPayload[] = [
-  { id: 'vscode', name: 'VS Code', kind: 'editor' },
-  { id: 'jetbrains-phpstorm', name: 'PhpStorm', kind: 'editor' },
+  { id: 'vscode', name: 'VS Code', kind: 'editor', folders: true },
+  { id: 'jetbrains-phpstorm', name: 'PhpStorm', kind: 'editor', folders: true },
   { id: 'file-manager', name: 'Files', kind: 'fileManager' },
   { id: 'other', name: 'Other…', kind: 'chooser' },
 ];
@@ -40,7 +40,7 @@ const file = (t: FileTarget, env: MenuEnv) => buildMenu<FileTarget, MenuEnv>('fi
 describe('the file menu (file kind)', () => {
   it('rows in group order; every row, variant and submenu row has an icon and a tooltip', () => {
     const rows = file(target(), envOf());
-    expect(labels(rows)).toEqual(['Copy path', '---', 'Forge link', '---', 'Open in', '---', 'View']);
+    expect(labels(rows)).toEqual(['Copy path', '---', 'GitLab link', '---', 'Open in', '---', 'View']);
     const all = (rs: MenuRow[]): Array<Exclude<MenuRow, { kind: 'separator' | 'header' }>> => rs.flatMap((r) => (r.kind === 'separator' || r.kind === 'header' ? [] : r.kind === 'submenu' ? [r, ...all(r.rows)] : [r]));
     for (const r of all(rows)) {
       expect(r.icon, r.id).toBeTruthy();
@@ -63,7 +63,7 @@ describe('the file menu (file kind)', () => {
 
   it('Forge link: the label copies (branch link first), ⎇ and ◉ copy theirs, Open opens', () => {
     const env = envOf();
-    const row = find(file(target(), env), 'Forge link');
+    const row = find(file(target(), env), 'GitLab link');
     expect(row.variants!.map((v) => v.id)).toEqual(['branch', 'commit', 'open']);
     const branchUrl = 'https://gitlab.example.com/acme/shop/-/blob/feature/x/src/a%20b.php';
     const permalink = `https://gitlab.example.com/acme/shop/-/blob/${sha}/src/a%20b.php`;
@@ -80,7 +80,7 @@ describe('the file menu (file kind)', () => {
 
   it('Forge link: no known upstream greys out ⎇ with a reason, and the permalink becomes the default', () => {
     const env = envOf();
-    const row = find(file(target({ upstream: null }), env), 'Forge link');
+    const row = find(file(target({ upstream: null }), env), 'GitLab link');
     expect(variant(row, 'branch').disabledReason).toMatch(/no known upstream/);
     row.run();
     expect(env.act.copy).toHaveBeenLastCalledWith(`https://gitlab.example.com/acme/shop/-/blob/${sha}/src/a%20b.php`);
@@ -89,10 +89,10 @@ describe('the file menu (file kind)', () => {
   });
 
   it('Forge link: a working-tree file has no permalink; with no upstream either the row is disabled', () => {
-    const wip = find(file(target({ sha: null }), envOf()), 'Forge link');
+    const wip = find(file(target({ sha: null }), envOf()), 'GitLab link');
     expect(variant(wip, 'commit').disabledReason).toBe('Not committed yet');
     expect(wip.disabledReason).toBeUndefined();
-    const none = find(file(target({ sha: null, upstream: null }), envOf()), 'Forge link');
+    const none = find(file(target({ sha: null, upstream: null }), envOf()), 'GitLab link');
     expect(none.disabledReason).toBeTruthy();
     expect(variant(none, 'open').disabledReason).toBeTruthy();
   });
@@ -101,7 +101,7 @@ describe('the file menu (file kind)', () => {
     const forge = vi.fn((_remote?: string) => gitlab);
     file(target({ upstream: { remote: 'fork', branch: 'x' } }), envOf({ forge }));
     expect(forge).toHaveBeenCalledWith('fork');
-    expect(labels(file(target(), envOf({ forge: () => null })))).not.toContain('Forge link');
+    expect(labels(file(target(), envOf({ forge: () => null })))).not.toContain('GitLab link');
   });
 
   it('Open in ▸: the detected editors, then Show in Files, then Other…; picking one opens the target', () => {
@@ -179,20 +179,24 @@ describe('the file menu (file kind)', () => {
     expect(fileTip({ deleted: true, list: 'compare' })).toBe(`Show the whole file as it was at ${shortSha(sha)}, before it was deleted`);
   });
 
-  it('the folder menu: Copy path | Rel | Abs |, and Open in ▸ with the file managers only', () => {
-    const env = envOf();
+  it('the folder menu: Copy path | Rel | Abs |, and Open in ▸ the editors that open folders, then the file manager', () => {
+    const env = envOf({ openers: { list: [...OPENERS, { id: 'gedit', name: 'gedit', kind: 'editor' }], error: null, last: 'jetbrains-phpstorm' } });
     const t = { path: 'src/lib', root: '/wt', openIn: { worktree: '/wt', path: 'src/lib/a.php', line: null, source: null, fallback: null }, wip: null };
     const rows = buildMenu<FolderTarget, MenuEnv>('folder', t, env);
     expect(labels(rows)).toEqual(['Copy path', '---', 'Open in']);
     variant(find(rows, 'Copy path'), 'abs').run();
     expect(env.act.copy).toHaveBeenLastCalledWith('/wt/src/lib');
     const sub = rows.find((r) => r.kind === 'submenu') as Submenu;
-    expect(labels(sub.rows)).toEqual(['Show in Files']);
+    expect(labels(sub.rows)).toEqual(['Open in VS Code', 'Open in PhpStorm', '---', 'Show in Files']);
+    expect(sub.initial).toBe('opener.jetbrains-phpstorm');
+    expect(find(sub.rows, 'Open in VS Code').tooltip).toBe('Open the directory in VS Code');
     expect(find(sub.rows, 'Show in Files').tooltip).toBe('Show the directory in Files');
     find(sub.rows, 'Show in Files').run();
-    expect(env.act.openIn).toHaveBeenLastCalledWith(OPENERS[2], t.openIn);
-    const none = buildMenu<FolderTarget, MenuEnv>('folder', t, envOf({ openers: { list: [OPENERS[0]], error: null, last: null } }));
-    expect(labels((none.find((r) => r.kind === 'submenu') as Submenu).rows)).toEqual(['No file manager found']);
+    expect(env.act.openFolder).toHaveBeenLastCalledWith({ worktree: '/wt', path: 'src/lib' }, OPENERS[2]);
+    find(sub.rows, 'Open in VS Code').run();
+    expect(env.act.openFolder).toHaveBeenLastCalledWith({ worktree: '/wt', path: 'src/lib' }, OPENERS[0]);
+    const none = buildMenu<FolderTarget, MenuEnv>('folder', t, envOf({ openers: { list: [OPENERS[3]], error: null, last: null } }));
+    expect(labels((none.find((r) => r.kind === 'submenu') as Submenu).rows)).toEqual(['No editor or file manager found']);
   });
 });
 
@@ -209,7 +213,7 @@ describe('the commit menu', () => {
   it('a branch tip: forge refs, then copy (branch name, SHA, message, Forge link), then view; every row has an icon and a tooltip', () => {
     const t = commitTarget({ mrRefs: ['acme/shop!1187', '#3'], branch: branch('feature/x', 'refs/heads/feature/x', { remote: 'origin', branch: 'feature/x' }) });
     const rows = commit(t, envOf());
-    expect(labels(rows)).toEqual(['Open acme/shop!1187', '---', 'Copy branch name', 'Copy SHA', 'Copy message', 'Forge link', '---', 'Compare with HEAD']);
+    expect(labels(rows)).toEqual(['Open acme/shop!1187', '---', 'Copy branch name', 'Copy SHA', 'Copy message', 'GitLab link', '---', 'Compare with HEAD']);
     const all = (rs: MenuRow[]): Array<Exclude<MenuRow, { kind: 'separator' | 'header' }>> => rs.flatMap((r) => (r.kind === 'separator' || r.kind === 'header' ? [] : r.kind === 'submenu' ? [r, ...all(r.rows)] : [r]));
     for (const r of all(rows)) {
       expect(r.icon, r.id).toBeTruthy();
@@ -255,7 +259,7 @@ describe('the commit menu', () => {
   it('Forge link on a branch tip: the label copies the branch link, ⎇/◉ copy theirs, Open opens; a branch off the remote has no ⎇', () => {
     const env = envOf();
     const t = commitTarget({ branch: branch('feature/x', 'refs/heads/feature/x', { remote: 'origin', branch: 'feature/x' }) });
-    const row = find(commit(t, env), 'Forge link');
+    const row = find(commit(t, env), 'GitLab link');
     const branchUrl = 'https://gitlab.example.com/acme/shop/-/tree/feature/x';
     const permalink = `https://gitlab.example.com/acme/shop/-/commit/${sha}`;
     row.run();
@@ -265,12 +269,12 @@ describe('the commit menu', () => {
     variant(row, 'open').run();
     expect(env.act.openUrl).toHaveBeenLastCalledWith(branchUrl);
     const local = commitTarget({ branch: branch('local-only', 'refs/heads/local-only') });
-    expect(find(commit(local, env), 'Forge link').variants?.map((v) => v.id)).toEqual(['commit', 'open']);
+    expect(find(commit(local, env), 'GitLab link').variants?.map((v) => v.id)).toEqual(['commit', 'open']);
   });
 
   it('Forge link on a plain commit: the permalink, no ⎇', () => {
     const env = envOf();
-    const row = find(commit(commitTarget(), env), 'Forge link');
+    const row = find(commit(commitTarget(), env), 'GitLab link');
     expect(row.variants?.map((v) => v.id)).toEqual(['commit', 'open']);
     row.run();
     expect(env.act.copy).toHaveBeenLastCalledWith(`https://gitlab.example.com/acme/shop/-/commit/${sha}`);
@@ -327,10 +331,10 @@ describe('the tag menu (copy, then forge)', () => {
   it('Copy tag name, then Forge link; no forge row without a forge', () => {
     const env = envOf();
     const rows = buildMenu<TagTarget, MenuEnv>('tag', tagTarget(), env);
-    expect(labels(rows)).toEqual(['Copy tag name', '---', 'Forge link']);
-    find(rows, 'Forge link').run();
+    expect(labels(rows)).toEqual(['Copy tag name', '---', 'GitLab link']);
+    find(rows, 'GitLab link').run();
     expect(env.act.copy).toHaveBeenLastCalledWith('https://gitlab.example.com/acme/shop/-/tree/v1.0');
-    variant(find(rows, 'Forge link'), 'open').run();
+    variant(find(rows, 'GitLab link'), 'open').run();
     expect(env.act.openUrl).toHaveBeenLastCalledWith('https://gitlab.example.com/acme/shop/-/tree/v1.0');
     find(rows, 'Copy tag name').run();
     expect(env.act.copy).toHaveBeenLastCalledWith('v1.0');
@@ -347,7 +351,7 @@ const monaco = (t: MonacoTarget, env: MenuEnv) => buildMenu<MonacoTarget, MenuEn
 describe('the Monaco menu (GROUP_ORDER.monaco: copy, forge, open)', () => {
   it('rows in order; Copy is disabled with nothing selected', () => {
     const rows = monaco(monacoTarget(), envOf());
-    expect(labels(rows)).toEqual(['Copy', 'Copy location', '---', 'Forge link', '---', 'Open in']);
+    expect(labels(rows)).toEqual(['Copy', 'Copy location', '---', 'GitLab link', '---', 'Open in']);
     expect(find(rows, 'Copy').disabledReason).toBe('Nothing selected');
   });
 
@@ -366,10 +370,10 @@ describe('the Monaco menu (GROUP_ORDER.monaco: copy, forge, open)', () => {
 
   it('Forge link carries the line anchor; no known upstream greys out ⎇, the permalink still works', () => {
     const env = envOf();
-    const withUpstream = find(monaco(monacoTarget(), env), 'Forge link');
+    const withUpstream = find(monaco(monacoTarget(), env), 'GitLab link');
     withUpstream.run();
     expect(env.act.copy).toHaveBeenLastCalledWith(`https://gitlab.example.com/acme/shop/-/blob/main/src/a.php#L3`);
-    const none = find(monaco(monacoTarget({ upstream: null }), env), 'Forge link');
+    const none = find(monaco(monacoTarget({ upstream: null }), env), 'GitLab link');
     expect(variant(none, 'branch').disabledReason).toBe("The commit's branch has no known upstream");
     variant(none, 'commit').run();
     expect(env.act.copy).toHaveBeenLastCalledWith(`https://gitlab.example.com/acme/shop/-/blob/${sha}/src/a.php#L3`);
@@ -404,8 +408,8 @@ describe('the sidebar menus', () => {
       }
     }
     expect(labels(side(targets[0], envOf()))).toEqual(['Show in graph']);
-    expect(labels(side(targets[1], envOf()))).toEqual(['Copy remote name', 'Copy URL', '---', 'Forge link']);
-    expect(labels(side(targets[2], envOf()))).toEqual(['Copy path', 'Copy branch name', 'Copy SHA', '---', 'Open in file manager', '---', 'Show in graph']);
+    expect(labels(side(targets[1], envOf()))).toEqual(['Copy remote name', 'Copy URL', 'Open in GitLab', '---', 'GitLab link']);
+    expect(labels(side(targets[2], envOf()))).toEqual(['Copy path', 'Copy branch name', 'Copy SHA', '---', 'Open in file manager', 'Open in editor', '---', 'Show in graph']);
     expect(labels(side(targets[3], envOf()))).toEqual(['Copy SHA', 'Copy message', '---', 'Show in graph']);
   });
 
@@ -424,11 +428,16 @@ describe('the sidebar menus', () => {
     expect(env.act.copy).toHaveBeenLastCalledWith('origin');
     find(rows, 'Copy URL').run();
     expect(env.act.copy).toHaveBeenLastCalledWith(remoteUrl);
-    const forge = find(rows, 'Forge link');
+    const forge = find(rows, 'GitLab link');
     forge.run();
     expect(env.act.copy).toHaveBeenLastCalledWith('https://gitlab.example.com/acme/shop');
     variant(forge, 'open').run();
     expect(env.act.openUrl).toHaveBeenLastCalledWith('https://gitlab.example.com/acme/shop');
+    // Open in GitLab, beside Copy URL: the same page.
+    vi.mocked(env.act.openUrl).mockClear();
+    find(rows, 'Open in GitLab').run();
+    expect(env.act.openUrl).toHaveBeenCalledExactlyOnceWith('https://gitlab.example.com/acme/shop');
+    expect(find(rows, 'Open in GitLab').tooltip).toBe('Open the project page on GitLab in the browser');
     expect(labels(side({ what: 'remote', name: 'origin', url: null }, envOf({ forge: () => null })))).toEqual(['Copy remote name', 'Copy URL']);
     expect(find(side({ what: 'remote', name: 'o', url: null }, env), 'Copy URL').disabledReason).toBe('Not loaded yet');
   });
@@ -450,8 +459,15 @@ describe('the sidebar menus', () => {
     variant(find(rows, 'Copy SHA'), 'short').run();
     expect(env.act.copy).toHaveBeenLastCalledWith(shortSha(sha));
     find(rows, 'Open in file manager').run();
-    expect(env.act.openFolder).toHaveBeenCalledWith('/wt/x');
-    expect(labels(side({ what: 'worktree', path: '/wt/y', branch: null, head: null }, env))).toEqual(['Copy path', '---', 'Open in file manager']);
+    expect(env.act.openFolder).toHaveBeenCalledWith({ worktree: '/wt/x', path: null });
+    // Beside it, Open in editor ▸: the editors that open folders, on the default.
+    const editor = rows.find((r) => r.kind === 'submenu' && r.id === 'sidebar.openEditor') as Submenu;
+    expect(labels(editor.rows)).toEqual(['Open in VS Code', 'Open in PhpStorm']);
+    expect(editor.initial).toBe('opener.vscode');
+    expect(find(editor.rows, 'Open in PhpStorm').tooltip).toBe("Open the worktree's directory in PhpStorm");
+    find(editor.rows, 'Open in PhpStorm').run();
+    expect(env.act.openFolder).toHaveBeenLastCalledWith({ worktree: '/wt/x', path: null }, OPENERS[1]);
+    expect(labels(side({ what: 'worktree', path: '/wt/y', branch: null, head: null }, env))).toEqual(['Copy path', '---', 'Open in file manager', 'Open in editor']);
   });
 
   it('a stash: copies its SHA and message', () => {

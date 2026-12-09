@@ -277,6 +277,25 @@ pub enum Request {
         /// A WIP file's stored version, opened (as a copy) when the working-tree file is gone.
         #[serde(default)]
         fallback: Option<BlobSource>,
+        /// The token the native app got from the display server for the click (Wayland's
+        /// xdg-activation), handed to the app it starts so that comes to the front. Never logged.
+        #[serde(default)]
+        #[ts(optional, as = "Option<String>")]
+        activation: Option<crate::redact::Secret>,
+    },
+    /// Opens a folder: `path` (relative to `worktree`, one of this repo's worktrees; absent for
+    /// the worktree itself, a submodule's path for its checkout) in the opener `id`d by `opener`,
+    /// the file manager or an editor whose `OpenerPayload::folders` is set. Returns `null`.
+    OpenFolder {
+        repo: u32,
+        worktree: String,
+        #[serde(default)]
+        path: Option<String>,
+        opener: String,
+        /// The activation token, as `OpenIn`'s.
+        #[serde(default)]
+        #[ts(optional, as = "Option<String>")]
+        activation: Option<crate::redact::Secret>,
     },
     /// App settings, the active profile and the profile list: `StatePayload`.
     LoadState,
@@ -1768,6 +1787,7 @@ impl Request {
             | Request::ListOpenersFor { .. }
             | Request::ValidateEditorTemplate { .. }
             | Request::OpenIn { .. }
+            | Request::OpenFolder { .. }
             | Request::LoadState
             | Request::SaveSettings { .. }
             | Request::SaveProfile { .. }

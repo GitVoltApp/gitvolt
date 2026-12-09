@@ -152,3 +152,19 @@ export function openWith(repo: number, opener: OpenerPayload, t: OpenInTarget, t
   }
   api.openIn(repo, { worktree: t.worktree, path: t.path, line: t.line, opener: opener.id, source: t.source, fallback: t.fallback }).catch((e: unknown) => toast(errorMessage(e)));
 }
+
+/** A folder "Open in…" opens: `path` (repository-relative) in `worktree`, or the worktree itself (`path` null). */
+export interface OpenFolderTarget { worktree: string; path: string | null }
+
+/** The file manager's opener id. */
+export const FILE_MANAGER = 'file-manager';
+
+/** Opens folder `t` in repo `repo` with `opener` (the file manager when omitted); an editor is
+ * remembered as the default, as a file's is. A failure shows as a toast. */
+export function openFolderWith(repo: number, t: OpenFolderTarget, opener?: OpenerPayload, toast: (m: string) => void = (m) => useToast.getState().show(m)): void {
+  if (opener?.kind === 'editor') {
+    saveLastOpener(opener.id);
+    useLastOpener.setState({ last: opener.id });
+  }
+  api.openFolder(repo, { worktree: t.worktree, path: t.path, opener: opener?.id ?? FILE_MANAGER }).catch((e: unknown) => toast(errorMessage(e)));
+}

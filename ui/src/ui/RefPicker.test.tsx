@@ -235,3 +235,35 @@ describe('RefPicker with many items', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 });
+
+describe('RefPicker actions', () => {
+  const visit = { id: 'visit', label: 'Open branch in GitLab', icon: Clock, tooltip: 'Open it', run: vi.fn() };
+  const greyed = { id: 'mr', label: 'Open MR !1', icon: Clock, tooltip: 'Show it', run: vi.fn(), disabledReason: 'Not now' };
+
+  it('lists them under the list, unfiltered; ↓ past the last item reaches them and Enter runs one, closing', () => {
+    const onClose = vi.fn();
+    const onPick = vi.fn();
+    picker({ actions: [visit, greyed], onClose, onPick });
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['main', 'feature/login', 'hotfix', 'Open branch in GitLab', 'Open MR !1']);
+    fireEvent.change(input(), { target: { value: 'hot' } });
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['hotfix', 'Open branch in GitLab', 'Open MR !1']);
+    fireEvent.keyDown(input(), { key: 'ArrowDown' });
+    expect(selected()).toEqual(['Open branch in GitLab']);
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(visit.run).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it('a greyed one does nothing; with no match nothing is selected, so Enter runs nothing', () => {
+    const onClose = vi.fn();
+    picker({ actions: [visit, greyed], onClose });
+    fireEvent.click(screen.getByText('Open MR !1'));
+    expect(greyed.run).not.toHaveBeenCalled();
+    fireEvent.change(input(), { target: { value: 'zzz' } });
+    expect(selected()).toEqual([]);
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(visit.run).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

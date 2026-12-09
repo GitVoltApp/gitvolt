@@ -4,6 +4,7 @@
 use crate::app::GitVolt;
 use crate::details::FileChange;
 use crate::gitflow::labelled;
+use crate::open_in::folder::FolderTarget;
 use crate::palette::{Choices, Entry, PaletteGroup};
 use crate::theme;
 use crate::ui::arm::{self, ArmRequest, Origin};
@@ -397,17 +398,27 @@ impl GitVolt {
         .disabled_if(blocked);
         let first = if uninit { vec![update, open] } else { vec![open, update] };
         let reveal = (!uninit).then(|| {
-            let (w, dir) = (this.clone(), format!("{}/{path}", worktree.trim_end_matches('/')));
-            MenuRow::action(
-                "sidebar.submodule.reveal",
-                "Open in file manager",
-                "folder-open",
-                "Show the submodule's directory in the file manager",
-                move |_, cx| {
-                    let dir = dir.clone();
-                    w.update(cx, |v, cx| v.open_folder(dir, cx)).ok();
-                },
-            )
+            let folder = FolderTarget { repo: tab.id, worktree: worktree.clone(), path: Some(path.to_string()) };
+            let (w, f) = (this.clone(), folder.clone());
+            [
+                MenuRow::action(
+                    "sidebar.submodule.reveal",
+                    "Open in file manager",
+                    "folder-open",
+                    "Show the submodule's directory in the file manager",
+                    move |_, cx| {
+                        let f = f.clone();
+                        w.update(cx, |v, cx| v.open_folder(f, None, cx)).ok();
+                    },
+                ),
+                self.open_in_editor(
+                    Some(tab),
+                    "sidebar.submodule.openEditor",
+                    "the submodule's directory",
+                    folder,
+                    this,
+                ),
+            ]
         });
         let (w, p) = (this.clone(), path.to_string());
         let remove = MenuRow::action(
@@ -441,7 +452,7 @@ impl GitVolt {
         }
         copy.push(crate::menus::copy_sha_row("sidebar.copySha", recorded, this));
         // The sidebar's groups' order (`registry.ts`): Remove, in manage, comes last.
-        grouped(vec![first, copy, reveal.into_iter().collect(), vec![remove]])
+        grouped(vec![first, copy, reveal.into_iter().flatten().collect(), vec![remove]])
     }
 
     /// A file row's menu for a gitlink: Open in a tab; in a working-tree list, Update this submodule.

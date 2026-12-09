@@ -4,11 +4,15 @@ use crate::app::{GitVolt, Tab, icon};
 use crate::details::{FileChange, Origin};
 use crate::theme;
 use gitvolt_core::api::Request;
+use gitvolt_core::redact::Secret;
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::Value;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
+
+pub(crate) mod folder;
 
 const ROW_H: f32 = 26.;
 const MENU_W: f32 = 220.;
@@ -20,6 +24,8 @@ pub(crate) struct Opener {
     pub(crate) name: String,
     /// `editor`, `fileManager`, `chooser` or `defaultApp`.
     pub(crate) kind: String,
+    /// It opens a folder too (an editor that opens one as a project, the file manager).
+    pub(crate) folders: bool,
 }
 
 pub(crate) fn openers_of(v: &Value) -> Vec<Opener> {
@@ -28,14 +34,14 @@ pub(crate) fn openers_of(v: &Value) -> Vec<Opener> {
         .iter()
         .map(|o| {
             let text = |k: &str| o[k].as_str().unwrap_or_default().to_string();
-            Opener { id: text("id"), name: text("name"), kind: text("kind") }
+            Opener { id: text("id"), name: text("name"), kind: text("kind"), folders: o["folders"] == true }
         })
         .collect()
 }
 
 /// The last used, else VS Code, else the first editor, else the file manager, else "Other…". Never
 /// the default app: it stays a menu row, since what it does depends on the file.
-fn default_opener<'a>(list: &'a [Opener], last: Option<&str>) -> Option<&'a Opener> {
+pub(crate) fn default_opener<'a>(list: &'a [Opener], last: Option<&str>) -> Option<&'a Opener> {
     let usable = || list.iter().filter(|o| o.kind != "defaultApp");
     usable()
         .find(|o| Some(o.id.as_str()) == last)
@@ -183,6 +189,50 @@ fn stored(side: &Value) -> bool {
     matches!(side["kind"].as_str(), Some("object" | "atCommit"))
 }
 
+/// The click's activation token (`App::request_activation_token`), for the app an open starts:
+/// without one, GNOME on Wayland leaves that app behind GitVolt's window. Asked for while the
+/// click is handled; a display server that hasn't answered in half a second gives none, so the
+/// open never waits on it.
+pub(crate) fn activation_token(cx: &App) -> impl Future<Output = Option<Secret>> + use<> {
+    let token = cx.request_activation_token();
+    let timeout = cx.background_executor().timer(Duration::from_millis(500));
+    async move {
+        match futures::future::select(token, std::pin::pin!(timeout)).await {
+            futures::future::Either::Left((Ok(Some(token)), _)) => Some(Secret::new(token)),
+            _ => None,
+        }
+    }
+}
+
+/// `request` (an `OpenIn` or `OpenFolder`) with the click's activation token.
+pub(crate) fn with_activation(mut request: Request, token: Option<Secret>) -> Request {
+    if let Request::OpenIn { activation, .. } | Request::OpenFolder { activation, .. } = &mut request {
+        *activation = token;
+    }
+    request
+}
+
+impl GitVolt {
+    /// Dispatches an open (`OpenIn`, `OpenFolder`) with the click's activation token, asked for
+    /// now; a failure shows as a toast.
+    pub(crate) fn dispatch_open(&self, request: Request, cx: &mut Context<Self>) {
+        let token = activation_token(cx);
+        let (api, rt) = (self.api.clone(), self.rt.clone());
+        cx.spawn(async move |this, cx| {
+            let request = with_activation(request, token.await);
+            let failure = match rt.spawn(async move { api.dispatch(request).await }).await {
+                Ok(Ok(_)) => None,
+                Ok(Err(e)) => Some(e.message),
+                Err(e) => Some(e.to_string()),
+            };
+            if let Some(failure) = failure {
+                this.update(cx, |this, cx| this.show_toast(failure, cx)).ok();
+            }
+        })
+        .detach();
+    }
+}
+
 /// The version it opens: in a WIP list the working-tree file, which is what gets edited, or if it's
 /// gone the list's stored one; elsewhere the version shown, the new side or a deleted file's old one.
 fn open_request(repo: u32, tab_worktree: &str, file: &FileChange, opener: &str) -> Result<Request, serde_json::Error> {
@@ -205,6 +255,7 @@ fn open_request(repo: u32, tab_worktree: &str, file: &FileChange, opener: &str) 
         opener: opener.to_string(),
         source: Some(serde_json::from_value(source)?),
         fallback: fallback.map(serde_json::from_value).transpose()?,
+        activation: None,
     })
 }
 
@@ -238,6 +289,7 @@ fn side_request(
         opener: opener.to_string(),
         source: Some(source),
         fallback: None,
+        activation: None,
     }))
 }
 
@@ -364,26 +416,28 @@ impl GitVolt {
             }
             _ => None,
         };
-        let api = self.api.clone();
-        let done = self.rt.spawn(async move {
-            if let Some((repo, path, source, revision, cache, key)) = page
-                && let Ok(gitvolt_core::api::Reply::Bytes(html)) =
-                    api.call(Request::BlobBytes { repo, path: path.clone(), side: source }).await
-            {
-                crate::page_export::export_assets(
-                    &api,
-                    repo,
-                    &path,
-                    &String::from_utf8_lossy(&html),
-                    &revision,
-                    &cache,
-                    &key,
-                )
-                .await;
-            }
-            api.dispatch(request).await
-        });
+        let token = activation_token(cx);
+        let (api, rt) = (self.api.clone(), self.rt.clone());
         cx.spawn(async move |this, cx| {
+            let request = with_activation(request, token.await);
+            let done = rt.spawn(async move {
+                if let Some((repo, path, source, revision, cache, key)) = page
+                    && let Ok(gitvolt_core::api::Reply::Bytes(html)) =
+                        api.call(Request::BlobBytes { repo, path: path.clone(), side: source }).await
+                {
+                    crate::page_export::export_assets(
+                        &api,
+                        repo,
+                        &path,
+                        &String::from_utf8_lossy(&html),
+                        &revision,
+                        &cache,
+                        &key,
+                    )
+                    .await;
+                }
+                api.dispatch(request).await
+            });
             let failure = match done.await {
                 Ok(Ok(_)) => None,
                 Ok(Err(e)) => Some(e.message),
@@ -424,19 +478,7 @@ impl GitVolt {
         if cfg!(test) {
             return;
         }
-        let api = self.api.clone();
-        let done = self.rt.spawn(async move { api.dispatch(request).await });
-        cx.spawn(async move |this, cx| {
-            let failure = match done.await {
-                Ok(Ok(_)) => None,
-                Ok(Err(e)) => Some(e.message),
-                Err(e) => Some(e.to_string()),
-            };
-            if let Some(failure) = failure {
-                this.update(cx, |this, cx| this.show_toast(failure, cx)).ok();
-            }
-        })
-        .detach();
+        self.dispatch_open(request, cx);
     }
 
     fn open_in_menu_rows(&self) -> Option<(Vec<Option<Opener>>, String)> {
@@ -713,7 +755,7 @@ mod tests {
     }
 
     fn opener(id: &str, kind: &str) -> Opener {
-        Opener { id: id.into(), name: id.to_uppercase(), kind: kind.into() }
+        Opener { id: id.into(), name: id.to_uppercase(), kind: kind.into(), folders: false }
     }
 
     fn file(path: &str, origin: Origin, old: Value, new: Value) -> FileChange {

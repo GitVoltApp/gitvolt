@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// Opens the chooser for an absolute file path the API has checked.
-pub type Chooser = Arc<dyn Fn(&Path) -> Result<(), GbError> + Send + Sync>;
+pub type Chooser = Arc<dyn Fn(&Path, Option<&crate::redact::Secret>) -> Result<(), GbError> + Send + Sync>;
 
 /// How a portal call (a connect, or the request itself) didn't produce a result.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,19 +138,32 @@ pub(crate) fn with_timeout<T: Send + 'static>(
 }
 
 /// This OS's chooser, or `None` where there's none yet. `hook` adjusts the fallback's
-/// environment, as for every launch (`ChildEnvHook`).
+/// environment, as for every launch (`ChildEnvHook`); the activation token goes to the portal or
+/// the fallback (`set_activation`).
 pub fn system_chooser(hook: super::ChildEnvHook) -> Option<Chooser> {
     #[cfg(target_os = "linux")]
-    return Some(Arc::new(move |f: &Path| open_with(f, linux::portal_open_file, |f| linux::xdg_open(f, &*hook))));
-    // The shell starts the chosen program, so `hook` has no command to adjust.
+    return Some(Arc::new(move |f: &Path, token: Option<&crate::redact::Secret>| {
+        open_with(
+            f,
+            |f| linux::portal_open_file(f, token),
+            |f| {
+                linux::xdg_open(f, &|cmd: &mut std::process::Command| {
+                    hook(cmd);
+                    super::set_activation(cmd, token);
+                })
+            },
+        )
+    }));
+    // The shell starts the chosen program, so `hook` has no command to adjust, nor a token.
     #[cfg(windows)]
     {
         let _ = hook;
-        Some(Arc::new(super::win32::open_with_dialog))
+        Some(Arc::new(|f: &Path, _: Option<&crate::redact::Secret>| super::win32::open_with_dialog(f)))
     }
+    // The user picks the app in a panel of GitVolt's, so it's in front, and `open` activates it.
     #[cfg(target_os = "macos")]
     {
-        Some(Arc::new(move |f: &Path| super::macos::open_with_chosen_app(f, &*hook)))
+        Some(Arc::new(move |f: &Path, _: Option<&crate::redact::Secret>| super::macos::open_with_chosen_app(f, &*hook)))
     }
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
@@ -216,15 +229,19 @@ pub(crate) mod linux {
 
     /// `org.freedesktop.portal.OpenURI.OpenFile("", fd, {ask: true, writable: false})`: the portal
     /// shows its app chooser and opens the file (passed as a read-only descriptor, so it works
-    /// from a sandbox too) in the app picked. The request's outcome isn't awaited, but the
+    /// from a sandbox too) in the app picked, with the `activation_token` it takes focus with. The request's outcome isn't awaited, but the
     /// connection that made it stays open, so the dialog isn't cancelled.
-    pub(super) fn portal_open_file(file: &Path) -> Result<(), PortalError> {
+    pub(super) fn portal_open_file(file: &Path, token: Option<&crate::redact::Secret>) -> Result<(), PortalError> {
         let f = std::fs::File::open(file).map_err(|e| PortalError::Failed(e.to_string()))?;
         let bus = shared_bus()?;
+        let token = token.map(|t| t.expose().to_string());
         let result = super::with_timeout(
             move || {
-                let options: HashMap<&str, Value<'_>> =
+                let mut options: HashMap<&str, Value<'_>> =
                     HashMap::from([("ask", Value::from(true)), ("writable", Value::from(false))]);
+                if let Some(token) = token {
+                    options.insert("activation_token", Value::from(token));
+                }
                 bus.call_method(
                     Some("org.freedesktop.portal.Desktop"),
                     "/org/freedesktop/portal/desktop",
