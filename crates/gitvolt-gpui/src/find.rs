@@ -64,6 +64,8 @@ pub(crate) struct FindState {
     pub(crate) text_index: Option<usize>,
     /// Split's side they're on.
     pub(crate) text_old: bool,
+    /// The merge tool's editor they're in: 0 and 1 the panes, 2 the output.
+    pub(crate) merge_editor: usize,
     pub(crate) flags: FindFlags,
 }
 
@@ -97,6 +99,7 @@ impl FindState {
             text_matches: Rc::new(Vec::new()),
             text_index: None,
             text_old: false,
+            merge_editor: 2,
             flags: FindFlags::default(),
         }
     }
@@ -204,13 +207,22 @@ impl GitVolt {
     /// Ctrl+F: the box takes the keyboard, its text selected, in the file when one's open.
     pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
-        tab.find.open = true;
+        let was_open = std::mem::replace(&mut tab.find.open, true);
         let input = tab.find.input.clone();
         let placeholder = if tab.diff.is_some() { "Find" } else { "Message, SHA or path" };
+        // In the merge tool, the editor with the keyboard; from the box itself, the one it searches.
+        let merge = tab.merge_shown().filter(|m| m.textual()).map(|m| match m.keyboard_editor(window) {
+            Some(i) => (i, m.find_seed(i)),
+            None => (if was_open { tab.find.merge_editor } else { m.last_editor() }, None),
+        });
         // From the file's text when it has the keyboard, as Monaco's widget seeds its search: a selection on one line,
         // else the caret's word.
-        let seed = tab.diff.as_ref().filter(|_| tab.keys == crate::app::KeyArea::Diff).and_then(|d| d.find_seed());
+        let seed = match &merge {
+            Some((_, seed)) => seed.clone(),
+            None => tab.diff.as_ref().filter(|_| tab.keys == crate::app::KeyArea::Diff).and_then(|d| d.find_seed()),
+        };
         let seed = seed.filter(|s| !s.is_empty() && *s != input.read(cx).text());
+        let moved = merge.is_some_and(|(i, _)| std::mem::replace(&mut tab.find.merge_editor, i) != i);
         let repo = tab.id;
         input.update(cx, |i, cx| {
             i.set_placeholder(placeholder);
@@ -219,8 +231,8 @@ impl GitVolt {
             }
             i.select_all_text(cx);
         });
-        // `set_text` sends no `Changed`: the search runs for the seed here.
-        if seed.is_some() {
+        // `set_text` sends no `Changed`: the search runs for the seed here, or in the editor it's moved to.
+        if seed.is_some() || moved {
             self.find_changed(repo, cx);
         }
         window.focus(&input.read(cx).focus.clone(), cx);
@@ -231,6 +243,13 @@ impl GitVolt {
     /// widget takes Esc pressed in its editor before the app. Whether it did.
     pub(crate) fn editor_find_escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(tab) = self.tabs.get(self.active) else { return false };
+        if let Some(m) = tab.merge_shown().filter(|_| tab.find.open) {
+            if m.keyboard_editor(window).is_none() {
+                return false;
+            }
+            self.close_find(cx);
+            return true;
+        }
         let Some(diff) = tab.diff.as_ref().filter(|_| tab.find.open && tab.keys == crate::app::KeyArea::Diff) else {
             return false;
         };
@@ -242,10 +261,12 @@ impl GitVolt {
         true
     }
 
-    /// Closes and clears: the dimming goes with the query. The graph's takes the keyboard back to the graph.
+    /// Closes and clears: the dimming goes with the query. The graph's takes the keyboard back to the graph, the merge
+    /// tool's to the editor it searched.
     fn close_find(&mut self, cx: &mut Context<Self>) {
-        let focus = self.focus.clone();
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let editor = tab.merge_shown().and_then(|m| m.editor_focus(tab.find.merge_editor)).cloned();
+        let focus = editor.unwrap_or_else(|| self.focus.clone());
         if tab.diff.is_none() && tab.history.is_none() {
             tab.keys = crate::app::KeyArea::Graph;
             tab.side.keys = None;
@@ -414,8 +435,10 @@ impl GitVolt {
             let n = tab.find.text_matches.len() as i64;
             let i = tab.find.text_index.map_or(0, |i| (i as i64 + by).rem_euclid(n)) as usize;
             tab.find.text_index = Some(i);
-            let m = tab.find.text_matches[i];
-            if let Some(diff) = tab.diff.as_mut() {
+            let (m, editor) = (tab.find.text_matches[i], tab.find.merge_editor);
+            if let Some(merge) = tab.merge_shown_mut() {
+                merge.reveal_found(editor, m);
+            } else if let Some(diff) = tab.diff.as_mut() {
                 diff.center_on(m.row);
                 diff.reveal_match(m.old_side, m.from, m.to);
                 diff.cursor = m.row;
@@ -450,10 +473,42 @@ impl GitVolt {
         }
     }
 
+    /// A press in the merge tool's editor `i` while the box is up: the search moves there, from the caret, as Split's
+    /// does to the side pressed.
+    pub(crate) fn find_follow_editor(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        if tab.find.open && tab.merge_shown().is_some() && tab.find.merge_editor != i {
+            tab.find.merge_editor = i;
+            self.mark_in_file(false, cx);
+        }
+    }
+
+    /// The merge tool's output changed (a keystroke, a tick, an undo): a search in it counts its text again.
+    pub(crate) fn find_after_merge_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        if tab.find.open && tab.find.merge_editor == 2 && tab.merge_shown().is_some() {
+            self.mark_in_file(false, cx);
+        }
+    }
+
     /// `reveal`: the first match from the top of what's on screen is current, and centred; else the first from the
     /// caret's row, where it is.
     fn mark_in_file(&mut self, reveal: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let (query, flags, editor) = (tab.find.query.trim().to_string(), tab.find.flags, tab.find.merge_editor);
+        if let Some(m) = tab.merge_shown_mut() {
+            let matches = m.find_text(editor, &query, flags);
+            let from = if reveal { m.top_row(editor) } else { m.caret_row(editor) };
+            let index = matches.iter().position(|x| x.row >= from).or(if matches.is_empty() { None } else { Some(0) });
+            if let Some(x) = index.map(|i| matches[i]).filter(|_| reveal) {
+                m.reveal_found(editor, x);
+            }
+            tab.find.text_index = index;
+            tab.find.text_old = false;
+            tab.find.text_matches = Rc::new(matches);
+            cx.notify();
+            return;
+        }
         let Some(diff) = tab.diff.as_mut() else { return };
         let matches = diff.find_text(tab.find.query.trim(), tab.find.flags);
         let from = if reveal { diff.layout.row_at(diff.scroll) } else { diff.cursor };
@@ -595,7 +650,13 @@ fn toggle_tip(label: &str, key: char) -> String {
     format!("{label} ({})", crate::commands::display_chord(&chord))
 }
 
-pub(crate) fn editor_find(find: &FindState, right: f32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn editor_find(
+    find: &FindState,
+    top: f32,
+    right: f32,
+    window: &Window,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
     let light = theme::light_now();
     let (bg, border, sash, input_bg, fg, focus) = if light {
         (rgb(0xf3f3f3), rgb(0xc8c8c8), rgb(0xc8c8c8), rgb(0xffffff), rgb(0x424242), rgb(0x0090f1))
@@ -677,7 +738,7 @@ pub(crate) fn editor_find(find: &FindState, right: f32, window: &Window, cx: &mu
     div()
         .id("find-box")
         .absolute()
-        .top(px(74.))
+        .top(px(top))
         .right(px(EDITOR_BOX_GAP + right))
         .w(px(EDITOR_BOX_W))
         .h(px(33.))

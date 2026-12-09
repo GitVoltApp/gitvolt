@@ -99,34 +99,47 @@ pub(crate) enum Drag {
 /// (`diffEditorViewZones.ts`), each editor clamping it to its own range. One shared `hscroll`, each pane showing it as
 /// far as it reaches, is that.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct HPane {
-    pub(super) left: f32,
-    pub(super) room: f32,
-    pub(super) content: f32,
+pub(crate) struct HPane {
+    pub(crate) left: f32,
+    pub(crate) room: f32,
+    pub(crate) content: f32,
 }
 
 impl HPane {
     /// How far the wheel and the bar scroll it.
-    pub(super) fn max(&self) -> f32 {
+    pub(crate) fn max(&self) -> f32 {
         (self.content - self.room).max(0.)
     }
 
     /// How far it shows scrolled: a caret revealed at its widest line's end takes a column more.
-    pub(super) fn reach(&self) -> f32 {
+    pub(crate) fn reach(&self) -> f32 {
         (self.content + crate::metrics::advance() - self.room).max(0.)
     }
 
     /// Its thumb's length and its start along the track (from `left`) at a scroll of `at`: the thumb and the text
     /// move together, so a drag moves the thumb exactly as far as the pointer.
-    pub(super) fn thumb(&self, at: f32) -> (f32, f32) {
+    pub(crate) fn thumb(&self, at: f32) -> (f32, f32) {
         let len = (self.room * self.room / self.content.max(1.)).max(24.).min(self.room);
         (len, (self.room - len) * (at / self.max().max(1.)).clamp(0., 1.))
     }
 
     /// The scroll that puts the thumb's start at `start` along the track.
-    pub(super) fn scroll_for(&self, start: f32) -> f32 {
+    pub(crate) fn scroll_for(&self, start: f32) -> f32 {
         let len = self.thumb(0.).0;
         (start / (self.room - len).max(1.) * self.max()).clamp(0., self.max())
+    }
+
+    /// The scroll that brings the px `from..to` of its text into its room from `at`, no further than it takes, as Monaco
+    /// reveals a match; `None` when it's in view.
+    pub(crate) fn reveal(&self, at: f32, from: f32, to: f32) -> Option<f32> {
+        let (room, at) = (self.room.max(crate::metrics::advance()), at.min(self.reach()));
+        if from < at {
+            Some(from)
+        } else if to > at + room - crate::metrics::advance() {
+            Some((to - room + crate::metrics::advance()).min(from))
+        } else {
+            None
+        }
     }
 }
 
@@ -504,11 +517,8 @@ impl DiffState {
             return;
         }
         let pane = self.hpane(width, old_side);
-        let (room, at) = (pane.room.max(crate::metrics::advance()), self.hscroll.min(pane.reach()));
-        if from < at {
-            self.hscroll = from;
-        } else if to > at + room - crate::metrics::advance() {
-            self.hscroll = (to - room + crate::metrics::advance()).min(from);
+        if let Some(to) = pane.reveal(self.hscroll, from, to) {
+            self.hscroll = to;
         }
     }
 

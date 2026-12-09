@@ -10,6 +10,13 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **The pointer's shape no longer sticks after it leaves text** in the native app: the I-beam over an MR's description or
   rendered Markdown, a diff's hand over hidden lines and arrow over its horizontal scrollbar, and the image viewer's open
   hand now end where the pointer leaves them, back to the arrow over the top bar and empty space.
+- **Ctrl+F works in the merge conflict view,** in both apps, in each of its editors: Current, Incoming or the output,
+  whichever has the keyboard, filled from its selection or the word at the caret. It searches that editor's text only,
+  marks the matches, Enter steps through them, a click in another editor moves the search there, the output's count
+  follows its edits, and Esc gives the keyboard back to the editor.
+- **The merge conflict view's minimap and scrollbars keep up with the pointer** in the native app: a held slider (the
+  minimap's, the overview ruler's, the sideways bar's) moves exactly as far as the pointer, on a long file too, as File
+  View's does.
 
 ## [2.0.5] - 2026-12-08
 

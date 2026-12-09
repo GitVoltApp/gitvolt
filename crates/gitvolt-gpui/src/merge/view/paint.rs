@@ -1,8 +1,12 @@
 //! The merge editors' canvases: the text with its tints, the hunk column and numbers, the minimap and the ruler.
 
-use super::{MIN_RULER_MARK, MINIMAP_GUTTER, MINIMAP_LINE, SCROLLBAR_H, Snapshot};
-use crate::diff::view::{mono, runs};
-use crate::merge::{COLOUR_CHUNK, HUNK_W, LANE_W, PaneDrag, RULER_W, minimap_width, out_gutter, pane_gutter};
+use super::{MIN_RULER_MARK, MINIMAP_GUTTER, SCROLLBAR_H, Snapshot};
+use crate::diff::model::slider_of;
+use crate::diff::view::{HPane, mono, runs};
+use crate::merge::{
+    COLOUR_CHUNK, HUNK_W, LANE_W, MINIMAP_LINE, PaneDrag, RULER_W, minimap_first, minimap_slider, minimap_width,
+    out_gutter, pane_gutter,
+};
 use crate::theme;
 use crate::ui::scrollbar::{minimap_slider_colour, pointer_on, thumb_colour};
 use gpui::*;
@@ -65,6 +69,15 @@ pub(super) fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, hitbox: Hitbox, wind
                     let gx = start + px(crate::metrics::advance() * ((usize::from(level) - 1) * crate::metrics::tab_size()) as f32);
                     window.paint_quad(fill(Bounds::new(point(gx, y), size(px(1.), px(crate::metrics::line_h()))), theme::editor().indent_guide));
                 }
+                // Find's matches, Monaco's colours, as the diff's.
+                let first = s.found.partition_point(|m| m.row < n);
+                for (k, m) in s.found.iter().enumerate().skip(first).take_while(|(_, m)| m.row == n) {
+                    let (a, z) = (m.from.min(line.text.len()), m.to.min(line.text.len()));
+                    if z > a {
+                        let color = if s.found_at == Some(k) { theme::editor().find_match } else { theme::editor().find_highlight };
+                        window.paint_quad(fill(Bounds::from_corners(point(start + shaped.x_for_index(a), y), point(start + shaped.x_for_index(z), y + px(crate::metrics::line_h()))), color));
+                    }
+                }
                 if let Some((from, to)) = s.selection
                     && from.0 <= n
                     && n <= to.0
@@ -102,13 +115,15 @@ pub(super) fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, hitbox: Hitbox, wind
         paint_minimap(s, b, view_right, window);
         paint_ruler(s, b, hovered_pointer, window);
         // Sideways: only while the pointer is over the text, or it's scrolled.
-        let content = s.widest as f32 * crate::metrics::advance();
-        let track = view_right - s.gutter;
-        let max_h = (content - track).max(0.);
+        let pane = HPane {
+            left: s.gutter,
+            room: view_right - s.gutter,
+            content: s.widest as f32 * crate::metrics::advance(),
+        };
         let held = s.drag == PaneDrag::Horizontal;
-        if max_h > 0. && (s.hscroll > 0. || hovered_pointer || held) {
-            let thumb = (track * (track / content)).max(24.);
-            let x = text_x + px((track - thumb) * (s.hscroll / max_h));
+        if pane.max() > 0. && (s.hscroll > 0. || hovered_pointer || held) {
+            let (thumb, start) = pane.thumb(s.hscroll);
+            let x = text_x + px(start);
             let at = Bounds::new(point(x, b.origin.y + px(height - SCROLLBAR_H)), size(px(thumb), px(SCROLLBAR_H)));
             let colour = thumb_colour(pointer_on(at, window), held);
             window.paint_quad(fill(at, colour));
@@ -148,16 +163,13 @@ fn paint_minimap(s: &Snapshot, b: Bounds<Pixels>, view_right: f32, window: &mut 
     let (height, x) = (b.size.height.as_f32(), b.origin.x + px(view_right + MINIMAP_GUTTER));
     let count = s.lines.lines.len().max(1);
     let shown = (height / MINIMAP_LINE) as usize;
-    let max = (count as f32 * crate::metrics::line_h() - height).max(0.);
-    let share = if max > 0. { s.scroll / max } else { 0. };
-    let first = (share * count.saturating_sub(shown) as f32) as usize;
+    let slider = minimap_slider(s.scroll, count, height, height);
+    let first = minimap_first(s.scroll, slider.top);
     let width = s.minimap - MINIMAP_GUTTER;
     let area = Bounds::new(point(x, b.origin.y), size(px(width), b.size.height));
     let held = s.drag == PaneDrag::Strip { minimap: true };
     if s.minimap_hover || held {
-        let lines_in_view = height / crate::metrics::line_h();
-        let top = (s.scroll / crate::metrics::line_h() - first as f32) * MINIMAP_LINE;
-        let at = Bounds::new(point(x, b.origin.y + px(top)), size(px(width), px(lines_in_view * MINIMAP_LINE)));
+        let at = Bounds::new(point(x, b.origin.y + px(slider.top)), size(px(width), px(slider.height)));
         let colour = minimap_slider_colour(pointer_on(at, window), held);
         window.paint_quad(fill(at, colour));
     }
@@ -220,13 +232,11 @@ fn paint_ruler(s: &Snapshot, b: Bounds<Pixels>, hovered: bool, window: &mut Wind
         window.paint_quad(fill(Bounds::new(point(x, b.origin.y + px(y.max(0.))), size(px(RULER_W), px(h))), color));
         at = end;
     }
-    let total = count * crate::metrics::line_h();
     let held = s.drag == PaneDrag::Strip { minimap: false };
-    if (hovered || held) && total > height {
-        let thumb = (height * height / total).max(20.);
-        let max = total - height;
-        let top = (height - thumb) * (s.scroll / max.max(1.));
-        let at = Bounds::new(point(x, b.origin.y + px(top)), size(px(RULER_W), px(thumb)));
+    if (hovered || held)
+        && let Some(thumb) = slider_of(height, count * crate::metrics::line_h(), s.scroll, height)
+    {
+        let at = Bounds::new(point(x, b.origin.y + px(thumb.top)), size(px(RULER_W), px(thumb.height)));
         let colour = thumb_colour(pointer_on(at, window), held);
         window.paint_quad(fill(at, colour));
     }

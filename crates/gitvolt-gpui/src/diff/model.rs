@@ -722,8 +722,14 @@ pub(super) fn minimap_slider(
     } else {
         (file_lines * map_line - height).max(0.)
     };
+    map_slider(scroll, height, furthest, strip, (content - visible).max(0.))
+}
+
+/// A minimap's slider `height` tall, going from the map's top to `furthest` (at most the strip's end) as the view scrolls
+/// through `max`: the slider and the view move together, so a held slider stays under the pointer.
+pub(crate) fn map_slider(scroll: f32, height: f32, furthest: f32, strip: f32, max: f32) -> Slider {
     let room = furthest.min(strip - height).max(0.);
-    let ratio = if content > visible { room / (content - visible) } else { 0. };
+    let ratio = if max > 0. { room / max } else { 0. };
     Slider { top: scroll * ratio, height, ratio }
 }
 
@@ -736,7 +742,7 @@ pub(crate) fn slider_grab(y: f32, visible: f32, content: f32, scroll: f32, strip
 }
 
 /// The scroll that keeps the slider's point `at` on `y`.
-pub(super) fn scroll_held(s: &Slider, y: f32, at: f32, max: f32) -> f32 {
+pub(crate) fn scroll_held(s: &Slider, y: f32, at: f32, max: f32) -> f32 {
     if s.ratio > 0. { ((y - s.height * at) / s.ratio).clamp(0., max) } else { 0. }
 }
 

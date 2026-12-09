@@ -48,7 +48,7 @@ pub(crate) fn left_edge(id: &'static str) -> Stateful<Div> {
 }
 
 /// A press on a strip: on its slider it holds the point it's on. Off it the view centres there: on the minimap on the line
-/// pressed, as Monaco's, elsewhere by how far along.
+/// pressed, as Monaco's, elsewhere by how far along. A held slider moves exactly as far as the pointer.
 pub(crate) fn strip_events(
     el: Stateful<Div>,
     cell: Rc<Cell<Bounds<Pixels>>>,
@@ -67,7 +67,9 @@ pub(crate) fn strip_events(
                     d.center_on(d.minimap_first(s.top) + (y / MINIMAP_LINE) as usize);
                 }
                 let s = d.strip_slider(minimap, strip).unwrap_or(s);
-                let at = if on_it || minimap { ((y - s.top) / s.height).clamp(0., 1.) } else { 0.5 };
+                // Off the minimap's slider once the view's centred, the pointer keeps its distance from it: it moves
+                // by the pointer's travel, as Monaco's, rather than jumping under it.
+                let at = if on_it || minimap { (y - s.top) / s.height.max(1.) } else { 0.5 };
                 d.drag = Drag::Ruler;
                 d.strip_held = Some((b, at, minimap));
                 if !minimap {

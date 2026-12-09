@@ -5,14 +5,16 @@
 //! (`GitVolt::ask_unsaved`), and a hidden tab keeps it. Saving marks the file resolved.
 
 mod actions;
+mod find;
 pub(crate) mod model;
 pub(crate) mod view;
 
 use crate::app::Tab;
 use crate::details::{FileChange, Origin};
 use crate::diff::edit::EditState;
-use crate::diff::model::Side as Lines;
+use crate::diff::model::{Side as Lines, Slider, map_slider, scroll_held, slider_of};
 use crate::diff::textmate::Span as TmSpan;
+use crate::diff::view::HPane;
 use crate::ui::arm::Origin as ArmOrigin;
 use crate::write::WriteCtx;
 use gpui::*;
@@ -42,10 +44,26 @@ fn out_gutter() -> f32 {
     crate::diff::view::num_w() + 10.
 }
 const MINIMAP_MAX: f32 = 120.;
+const MINIMAP_LINE: f32 = 2.;
 
 /// Monaco's minimap for an editor this wide: a character a pixel wide, 8 px of gutter, 120 columns at most.
 fn minimap_width(width: f32, gutter: f32) -> f32 {
     (((width - gutter - 12.) / 9.).floor().max(0.) + 8.).min(MINIMAP_MAX)
+}
+
+/// The minimap's slider over `count` lines, `visible` px of them in view, on a strip `strip` tall: the diff's
+/// (`MinimapLayout`), less the scrolling past the last line these editors don't do.
+fn minimap_slider(scroll: f32, count: usize, visible: f32, strip: f32) -> Slider {
+    let height = (visible / crate::metrics::line_h() * MINIMAP_LINE).floor();
+    let furthest = count as f32 * MINIMAP_LINE - height;
+    let max = (count as f32 * crate::metrics::line_h() - visible).max(0.);
+    map_slider(scroll, height, furthest, strip, max)
+}
+
+/// The minimap's first line, its slider at `top`: a long file's map moves slower than the file, so the slider lies over
+/// the lines it stands for (`MinimapLayout`'s start line).
+fn minimap_first(scroll: f32, top: f32) -> usize {
+    ((scroll / crate::metrics::line_h()) as usize).saturating_sub((top / MINIMAP_LINE) as usize)
 }
 
 /// The conflict's file, whichever side of the worktree shows it.
@@ -80,6 +98,8 @@ pub(crate) struct TextView {
     /// The pointer's over the minimap: its slider shows, Monaco's `showSlider: mouseover`.
     minimap_hover: bool,
     pub(crate) drag: PaneDrag,
+    /// The held slider's point: a share of the minimap's or the ruler's slider, or px into the sideways thumb.
+    grab: f32,
     focus: FocusHandle,
 }
 
@@ -100,6 +120,7 @@ impl TextView {
             pointer_in: false,
             minimap_hover: false,
             drag: PaneDrag::None,
+            grab: 0.,
             focus: cx.focus_handle(),
         }
     }
@@ -140,6 +161,51 @@ impl TextView {
     /// The line at `y` px from the editor's top.
     fn line_at(&self, y: f32) -> usize {
         (((y + self.scroll) / crate::metrics::line_h()).max(0.) as usize).min(self.line_count() - 1)
+    }
+
+    /// The minimap's slider (`minimap`) on a strip `strip` tall, the diff's, less the scrolling past the last line these
+    /// editors don't do; or the ruler's, Monaco's scrollbar's.
+    fn strip_slider(&self, minimap: bool, strip: f32) -> Option<Slider> {
+        if self.max_scroll() <= 0. {
+            return None;
+        }
+        if !minimap {
+            return slider_of(self.height, self.content(), self.scroll, strip);
+        }
+        Some(minimap_slider(self.scroll, self.line_count(), self.height, strip))
+    }
+
+    /// A press at `y` on the minimap or the ruler, `strip` tall: on its slider it holds the point it's on. Off it the view
+    /// centres there: on the minimap on the line pressed, as Monaco's, on the ruler by how far along (the diff's strips).
+    fn press_strip(&mut self, minimap: bool, y: f32, strip: f32) {
+        let Some(s) = self.strip_slider(minimap, strip) else { return };
+        let on_it = y >= s.top && y < s.top + s.height;
+        if minimap && !on_it {
+            let first = minimap_first(self.scroll, s.top);
+            self.scroll = self.centre_on(first + (y / MINIMAP_LINE) as usize);
+        }
+        let s = self.strip_slider(minimap, strip).unwrap_or(s);
+        // Off the minimap's slider, the pointer keeps its distance from it (the diff's).
+        self.grab = if on_it || minimap { (y - s.top) / s.height.max(1.) } else { 0.5 };
+        if !minimap {
+            self.scroll = scroll_held(&s, y, self.grab, self.max_scroll());
+        }
+    }
+
+    /// The held slider follows the pointer, at `y`: it moves exactly as far.
+    fn drag_strip(&mut self, minimap: bool, y: f32, strip: f32) {
+        if let Some(s) = self.strip_slider(minimap, strip) {
+            self.scroll = scroll_held(&s, y, self.grab, self.max_scroll());
+        }
+    }
+
+    /// The text's sideways room and reach, its gutter `gutter` wide: Split's panes' (`HPane`).
+    fn hpane(&self, gutter: f32) -> HPane {
+        HPane {
+            left: gutter,
+            room: self.width - RULER_W - minimap_width(self.width, gutter) - gutter,
+            content: self.widest as f32 * crate::metrics::advance(),
+        }
     }
 }
 
@@ -237,6 +303,12 @@ impl Output {
 
     fn caret_line(&self) -> usize {
         self.edit.line_col(self.edit.buffer.caret()).0
+    }
+
+    /// Buffer offset `at`, as (line, byte) of the lines shown.
+    fn shown(&self, at: usize) -> (usize, usize) {
+        let (n, col) = self.edit.line_col(at);
+        (n, self.view.lines.lines.get(n).map_or(col, |l| l.display(col as u32) as usize))
     }
 
     /// Each region's place, top to bottom.
@@ -433,7 +505,7 @@ impl MergeTool {
     }
 
     /// The others follow one that scrolled: down, to the same fraction of each one's range (their texts differ
-    /// in length); sideways, to the same px.
+    /// in length); sideways, to the same px, as far as each goes.
     pub(crate) fn sync_scroll(&mut self, from: usize) {
         let (top, left, max) = {
             let v = self.view(from);
@@ -444,9 +516,11 @@ impl MergeTool {
             if i == from || i >= self.editor_count() {
                 continue;
             }
+            let gutter = if i < self.panes.len() { pane_gutter() } else { out_gutter() };
             let v = self.view_mut(i);
             v.scroll = f * v.max_scroll();
-            v.hscroll = left;
+            // No further than its own text goes, as each Monaco clamps the scroll it's given.
+            v.hscroll = left.min(v.hpane(gutter).max());
         }
     }
 

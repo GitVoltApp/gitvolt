@@ -44,10 +44,11 @@ mod strip;
 pub(crate) use caret::{CaretMove, TextKey, text_key};
 pub(crate) use data::{DiffData, Texts, ViewKind, load_saved_prefs};
 pub(crate) use mouse::{text_menu_key, word_at};
+pub(crate) use occurrences::word_at as word_touching;
 pub(crate) use paint::runs;
 use paint::text_area;
 pub(crate) use paint::{mono, num_w};
-pub(crate) use state::{DiffState, Drag, MONACO_WHEEL, Notice, ReviewState, Selection, TextPos, ToolbarKind};
+pub(crate) use state::{DiffState, Drag, HPane, MONACO_WHEEL, Notice, ReviewState, Selection, TextPos, ToolbarKind};
 pub(crate) use strip::{left_edge, strip_drag, strip_events};
 use strip::{minimap, minimap_width, ruler, scrollbar};
 
@@ -609,7 +610,7 @@ pub(crate) fn diff_panel(
     let diff = tab.diff.as_ref()?;
     diff.has_keys.set(tab.keys == KeyArea::Diff);
     if crate::merge::is_conflict(&diff.file) {
-        return Some(crate::merge::view::merge_panel(tab, diff, tab.merge.as_ref(), cx));
+        return Some(crate::merge::view::merge_panel(tab, diff, tab.merge.as_ref(), window, cx));
     }
     let staging = tab.wip_ctx().map(|ctx| {
         crate::wip::staging_buttons(("diff-staging-undo", "diff-staging-redo"), ctx, undo, tab.wip.committing, cx)
@@ -626,7 +627,7 @@ pub(crate) fn diff_panel(
                 .max(RULER_W),
             _ => RULER_W,
         };
-        crate::find::editor_find(&tab.find, right, window, cx)
+        crate::find::editor_find(&tab.find, 74., right, window, cx)
     });
     Some(
         div()

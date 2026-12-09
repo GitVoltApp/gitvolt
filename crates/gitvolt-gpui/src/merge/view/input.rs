@@ -30,21 +30,25 @@ impl GitVolt {
         let (width, height) = (b.size.width.as_f32(), b.size.height.as_f32());
         let gutter = if index < 2 { pane_gutter() } else { out_gutter() };
         let mini = minimap_width(v.width, gutter);
-        // The minimap and the ruler: the view goes where the press is.
+        // The minimap and the ruler.
         if x >= width - RULER_W - mini {
+            let minimap = x < width - RULER_W;
             let v = m.view_mut(index);
-            v.scroll = (y / height).clamp(0., 1.) * v.max_scroll();
-            v.drag = PaneDrag::Strip { minimap: x < width - RULER_W };
+            v.press_strip(minimap, y, height);
+            v.drag = PaneDrag::Strip { minimap };
             m.sync_scroll(index);
             cx.notify();
             return;
         }
-        // The sideways scrollbar, along the bottom.
-        let content = v.widest as f32 * crate::metrics::advance();
-        let track = width - RULER_W - mini - gutter;
-        if content > track && y >= height - SCROLLBAR_H && x >= gutter {
+        // The sideways scrollbar, along the bottom: taken where it was pressed, as the diff's; a press on the track centres
+        // the thumb there first.
+        let pane = v.hpane(gutter);
+        if pane.max() > 0. && y >= height - SCROLLBAR_H && x >= gutter {
             let v = m.view_mut(index);
-            v.hscroll = ((x - gutter) / track).clamp(0., 1.) * (content - track);
+            let along = x - gutter;
+            let (len, start) = pane.thumb(v.hscroll);
+            v.grab = if (start..start + len).contains(&along) { along - start } else { len / 2. };
+            v.hscroll = pane.scroll_for(along - v.grab);
             v.drag = PaneDrag::Horizontal;
             m.sync_scroll(index);
             cx.notify();
@@ -137,6 +141,7 @@ impl GitVolt {
         }
         m.view_mut(index).drag = PaneDrag::Text;
         cx.notify();
+        self.find_follow_editor(index, cx);
     }
 
     /// The press drags, wherever the pointer's gone: the root sends it here.
@@ -163,18 +168,16 @@ impl GitVolt {
         let b = v.body.get();
         let (x, y) = ((e.position.x - b.origin.x).as_f32(), (e.position.y - b.origin.y).as_f32());
         let gutter = if index < 2 { pane_gutter() } else { out_gutter() };
-        let (width, height) = (b.size.width.as_f32(), b.size.height.as_f32());
+        let height = b.size.height.as_f32();
         match v.drag {
-            PaneDrag::Strip { .. } => {
-                let v = m.view_mut(index);
-                v.scroll = (y / height).clamp(0., 1.) * v.max_scroll();
+            PaneDrag::Strip { minimap } => {
+                m.view_mut(index).drag_strip(minimap, y, height);
                 m.sync_scroll(index);
             }
             PaneDrag::Horizontal => {
-                let track = width - RULER_W - minimap_width(v.width, gutter) - gutter;
-                let content = v.widest as f32 * crate::metrics::advance();
+                let pane = v.hpane(gutter);
                 let v = m.view_mut(index);
-                v.hscroll = ((x - gutter) / track).clamp(0., 1.) * (content - track).max(0.);
+                v.hscroll = pane.scroll_for(x - gutter - v.grab);
                 m.sync_scroll(index);
             }
             PaneDrag::Text => {
@@ -443,7 +446,7 @@ impl GitVolt {
             m.after_output_edit();
             m.sync_scroll(2);
         });
-        self.merge_colour_after_edit(cx);
+        self.merge_output_changed(cx);
     }
 
     pub(super) fn merge_copy_output(&mut self, cx: &mut Context<Self>) {
@@ -479,6 +482,7 @@ impl GitVolt {
             tab.put_merge(Some(tool));
         }
         self.colour_merge(repo, generation, cx);
+        self.find_after_merge_edit(cx);
         cx.notify();
     }
 }

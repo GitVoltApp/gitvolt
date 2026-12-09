@@ -459,3 +459,208 @@ fn another_file_and_back_opens_where_the_reader_was(cx: &mut TestAppContext) {
         })
         .unwrap();
 }
+
+fn conflicted(path: &str) -> crate::details::FileChange {
+    crate::details::FileChange {
+        path: path.into(),
+        old_path: None,
+        status: 'U',
+        additions: None,
+        deletions: None,
+        old: serde_json::Value::Null,
+        new: serde_json::Value::Null,
+        conflict: None,
+        submodule: None,
+        origin: Origin::Wip { worktree: "/w".into(), staged: false },
+    }
+}
+
+type Shown = (gpui::WindowHandle<crate::app::GitVolt>, gpui::VisualTestContext, tokio::runtime::Runtime);
+
+/// The tool on `f`, open in a window.
+fn shown(cx: &mut TestAppContext, f: ConflictFile) -> Shown {
+    let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.tabs[0].diff = Some(crate::diff::view::DiffState::new(conflicted(&f.path)));
+            let picks = empty_picks(&f.segments);
+            let mut t = MergeTool::build(Rc::new(f), picks, Some("h".into()), 1, "/w".into(), cx);
+            t.set_size(1158., 733.);
+            v.tabs[0].merge = Some(t);
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    (window, cx, rt)
+}
+
+/// Current has `kite` three times, Incoming twice (once far along its line), the output none until a side's taken.
+fn kites() -> ConflictFile {
+    let conflict = |id: u32, a: &str, b: &str| {
+        Segment::Conflict(ConflictSegment { id, current: vec![a.to_string()], incoming: vec![b.to_string()] })
+    };
+    let far = format!("dos{}kite\n", " ".repeat(300));
+    let regions = vec![PaneRegion { id: 1, start: 2, lines: 1 }, PaneRegion { id: 2, start: 4, lines: 1 }];
+    ConflictFile {
+        segments: vec![
+            Segment::Common("top\n".into()),
+            conflict(1, "kite kite kite\n", "kite\n"),
+            Segment::Common("mid\n".into()),
+            conflict(2, "two\n", &far),
+            Segment::Common("end\n".into()),
+        ],
+        current: Some(PaneData { text: "top\nkite kite kite\nmid\ntwo\nend\n".into(), regions: regions.clone() }),
+        incoming: Some(PaneData { text: format!("top\nkite\nmid\n{far}end\n"), regions }),
+        ..file()
+    }
+}
+
+/// A click on editor `i`'s line `line` at `byte`.
+fn click_in(
+    window: &gpui::WindowHandle<crate::app::GitVolt>,
+    cx: &mut gpui::VisualTestContext,
+    i: usize,
+    at: (usize, usize),
+) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let p = window
+        .read_with(cx, |v, _| {
+            let v = v.tabs[0].merge.as_ref().unwrap().view(i);
+            let b = v.body.get();
+            let gutter = if i < 2 { pane_gutter() } else { out_gutter() };
+            let y = (at.0 as f32 + 0.5) * crate::metrics::line_h() - v.scroll;
+            let x = gutter + (at.1 as f32 + 0.3) * crate::metrics::advance() - v.hscroll;
+            point(b.origin.x + px(x), b.origin.y + px(y))
+        })
+        .unwrap();
+    cx.simulate_mouse_down(p, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(p, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Ctrl+F in each editor searches its own text only, from its selection or the caret's word; Enter steps and reveals;
+/// a press in another editor moves the search there; the output's count follows its edits; Esc closes and gives the
+/// keyboard back to the editor.
+#[gpui::test]
+fn ctrl_f_searches_the_editor_with_the_keyboard(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = shown(cx, kites());
+    let found = |cx: &mut gpui::VisualTestContext| {
+        window
+            .read_with(cx, |v, cx| {
+                let f = &v.tabs[0].find;
+                (f.open, f.merge_editor, f.text_matches.len(), f.text_index, f.input.read(cx).text().to_string())
+            })
+            .unwrap()
+    };
+    let merge = |cx: &mut gpui::VisualTestContext, f: fn(&MergeTool) -> (usize, usize)| {
+        window.read_with(cx, |v, _| f(v.tabs[0].merge.as_ref().unwrap())).unwrap()
+    };
+    let focused = |cx: &mut gpui::VisualTestContext, i: usize| {
+        window
+            .update(cx, |v, window, _| v.tabs[0].merge.as_ref().unwrap().editor_focus(i).unwrap().is_focused(window))
+            .unwrap()
+    };
+    // The caret in Current's second `kite`: its word seeds the box, and Current's three are found.
+    click_in(&window, &mut cx, 0, (1, 6));
+    cx.simulate_keystrokes("ctrl-f");
+    assert_eq!(found(&mut cx), (true, 0, 3, Some(0), "kite".into()));
+    assert_eq!(merge(&mut cx, |m| m.panes[0].caret), (1, 0), "the first, from the top, is current");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(found(&mut cx).3, Some(1));
+    assert_eq!(merge(&mut cx, |m| m.panes[0].caret), (1, 5), "Enter steps to the next");
+    // A press in Incoming: the search moves there, to its two.
+    click_in(&window, &mut cx, 1, (0, 1));
+    assert_eq!(found(&mut cx), (true, 1, 2, Some(0), "kite".into()));
+    window.update(&mut cx, |v, _, cx| v.step_find(1, cx)).unwrap();
+    let (caret, hscroll) = window
+        .read_with(&cx, |v, _| {
+            let m = v.tabs[0].merge.as_ref().unwrap();
+            (m.panes[1].caret, m.view(1).hscroll)
+        })
+        .unwrap();
+    assert_eq!(caret, (3, 303), "the one far along its line");
+    assert!(hscroll > 0., "revealed sideways");
+    // The output: nothing, until Current's side is taken, then typed in.
+    click_in(&window, &mut cx, 2, (0, 0));
+    let f = found(&mut cx);
+    assert_eq!((f.1, f.2, f.3), (2, 0, None));
+    window.update(&mut cx, |v, _, cx| v.merge_toggle(1, Side::Current, None, cx)).unwrap();
+    assert_eq!(found(&mut cx).2, 3, "a tick's text counts");
+    click_in(&window, &mut cx, 2, (0, 3));
+    cx.simulate_input(" kite");
+    cx.run_until_parked();
+    assert_eq!(found(&mut cx).2, 4, "and what's typed");
+    // Esc in the output closes the box; the output keeps the keyboard.
+    cx.simulate_keystrokes("escape");
+    assert!(!found(&mut cx).0);
+    assert!(window.read_with(&cx, |v, _| v.tabs[0].diff.is_some()).unwrap(), "the file stays");
+    assert!(focused(&mut cx, 2));
+    // Esc in the box gives the keyboard back to the pane it searched.
+    click_in(&window, &mut cx, 0, (3, 1));
+    cx.simulate_keystrokes("ctrl-f");
+    assert_eq!(found(&mut cx), (true, 0, 1, Some(0), "two".into()));
+    assert!(!focused(&mut cx, 0), "the box has it");
+    cx.simulate_keystrokes("escape");
+    assert!(!found(&mut cx).0);
+    assert!(focused(&mut cx, 0));
+}
+
+/// A selection on one line seeds the box; one across lines doesn't, and Ctrl+F from the box keeps its editor.
+#[gpui::test]
+fn ctrl_f_in_a_pane_seeds_the_box_from_its_selection(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = shown(cx, kites());
+    click_in(&window, &mut cx, 0, (1, 0));
+    cx.simulate_keystrokes("shift-end ctrl-f");
+    let query = |cx: &mut gpui::VisualTestContext| {
+        window
+            .read_with(cx, |v, cx| {
+                (v.tabs[0].find.input.read(cx).text().to_string(), v.tabs[0].find.text_matches.len())
+            })
+            .unwrap()
+    };
+    assert_eq!(query(&mut cx), ("kite kite kite".into(), 1));
+    cx.simulate_keystrokes("ctrl-f");
+    assert_eq!(query(&mut cx), ("kite kite kite".into(), 1), "from the box, the same search");
+}
+
+/// A held slider, the minimap's or the ruler's, moves exactly as far as the pointer, step by step, on a file whose map
+/// scrolls too (3000 lines at 2 px a line, taller than the strip).
+#[gpui::test]
+fn a_held_minimap_or_ruler_slider_moves_as_far_as_the_pointer(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let long: String = (0..3000).map(|i| format!("line {i}\n")).collect();
+    let mut f = file();
+    f.segments.push(Segment::Common(long.clone()));
+    for p in [f.current.as_mut(), f.incoming.as_mut()].into_iter().flatten() {
+        p.text.push_str(&long);
+    }
+    let (window, mut cx, _rt) = shown(cx, f);
+    let b = window.read_with(&cx, |v, _| v.tabs[0].merge.as_ref().unwrap().view(0).body.get()).unwrap();
+    let strip = b.size.height.as_f32();
+    for minimap in [true, false] {
+        let x = if minimap { b.right() - px(RULER_W + 4.) } else { b.right() - px(RULER_W / 2.) };
+        let mut y = b.origin.y + px(150.);
+        cx.simulate_mouse_down(point(x, y), MouseButton::Left, Modifiers::none());
+        let top = |cx: &mut gpui::VisualTestContext| {
+            window
+                .read_with(cx, |v, _| {
+                    let v = v.tabs[0].merge.as_ref().unwrap().view(0);
+                    assert_eq!(v.drag, PaneDrag::Strip { minimap });
+                    assert!(v.line_count() as f32 * MINIMAP_LINE > strip * 2., "the map scrolls");
+                    b.origin.y.as_f32() + v.strip_slider(minimap, strip).unwrap().top
+                })
+                .unwrap()
+        };
+        let grab = y.as_f32() - top(&mut cx);
+        for dy in [7., 13., -5., 40., 3., -60.] {
+            y += px(dy);
+            cx.simulate_mouse_move(point(x, y), Some(MouseButton::Left), Modifiers::none());
+            let off = y.as_f32() - top(&mut cx);
+            assert!(
+                (off - grab).abs() < 0.01,
+                "{minimap}: {dy} px on, the slider's {off} px over the pointer, not {grab}"
+            );
+        }
+        cx.simulate_mouse_up(point(x, y), MouseButton::Left, Modifiers::none());
+    }
+}

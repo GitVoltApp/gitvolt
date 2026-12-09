@@ -265,7 +265,7 @@ impl GitVolt {
                 m.sync_scroll(2);
             }
             if changed {
-                self.merge_colour_after_edit(cx);
+                self.merge_output_changed(cx);
             }
             cx.notify();
             return;

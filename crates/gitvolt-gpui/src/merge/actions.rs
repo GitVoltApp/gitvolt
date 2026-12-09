@@ -256,8 +256,14 @@ impl GitVolt {
         .detach();
     }
 
+    /// The output's text changed: find's count in it at once, its colours once typing pauses.
+    pub(crate) fn merge_output_changed(&mut self, cx: &mut Context<Self>) {
+        self.find_after_merge_edit(cx);
+        self.merge_colour_after_edit(cx);
+    }
+
     /// Typing done: the output's colours, once it pauses.
-    pub(crate) fn merge_colour_after_edit(&mut self, cx: &mut Context<Self>) {
+    fn merge_colour_after_edit(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let repo = tab.id;
         let Some(tool) = tab.merge_shown_mut() else { return };
@@ -288,14 +294,14 @@ impl GitVolt {
         self.with_merge(cx, |m, _| {
             m.apply(next);
         });
-        self.merge_colour_after_edit(cx);
+        self.merge_output_changed(cx);
     }
 
     pub(super) fn merge_toggle(&mut self, id: u32, side: Side, line: Option<usize>, cx: &mut Context<Self>) {
         self.with_merge(cx, |m, _| {
             m.toggle(id, side, line);
         });
-        self.merge_colour_after_edit(cx);
+        self.merge_output_changed(cx);
     }
 
     pub(crate) fn merge_take_all(&mut self, side: Side, cx: &mut Context<Self>) {

@@ -18,7 +18,6 @@ use paint::paint_editor;
 const SCROLLBAR_H: f32 = 10.;
 /// Monaco's overview ruler draws a mark at least this tall.
 const MIN_RULER_MARK: f32 = 6.;
-const MINIMAP_LINE: f32 = 2.;
 /// What Monaco's minimap keeps clear on its left.
 const MINIMAP_GUTTER: f32 = 8.;
 
@@ -62,6 +61,9 @@ struct Snapshot {
     current_line: usize,
     caret: Option<(usize, usize)>,
     selection: Option<((usize, usize), (usize, usize))>,
+    /// Find's matches in this editor, in line order, and the current one.
+    found: Rc<Vec<crate::find::TextMatch>>,
+    found_at: Option<usize>,
     focus: FocusHandle,
     body: Rc<Cell<Bounds<Pixels>>>,
     input: Option<Entity<GitVolt>>,
@@ -476,9 +478,19 @@ fn output_bar(
         )
 }
 
-fn snapshot_pane(tool: &MergeTool, i: usize, cx: &mut Context<GitVolt>) -> Snapshot {
+/// Find's matches and the current one, for editor `i`: the box searches one at a time.
+fn found_in(find: &crate::find::FindState, i: usize) -> (Rc<Vec<crate::find::TextMatch>>, Option<usize>) {
+    if find.open && find.merge_editor == i {
+        (find.text_matches.clone(), find.text_index)
+    } else {
+        (Rc::default(), None)
+    }
+}
+
+fn snapshot_pane(tool: &MergeTool, i: usize, find: &crate::find::FindState, cx: &mut Context<GitVolt>) -> Snapshot {
     let p = &tool.panes[i];
     let selection = p.anchor.filter(|a| *a != p.caret).map(|a| if a < p.caret { (a, p.caret) } else { (p.caret, a) });
+    let (found, found_at) = found_in(find, i);
     let hover_button = p.view.hover.and_then(|n| {
         p.data
             .region_at(n + 1)
@@ -501,6 +513,8 @@ fn snapshot_pane(tool: &MergeTool, i: usize, cx: &mut Context<GitVolt>) -> Snaps
         current_line: p.caret.0,
         caret: Some(p.caret),
         selection,
+        found,
+        found_at,
         focus: p.view.focus.clone(),
         body: p.view.body.clone(),
         input: None,
@@ -508,16 +522,13 @@ fn snapshot_pane(tool: &MergeTool, i: usize, cx: &mut Context<GitVolt>) -> Snaps
     }
 }
 
-fn snapshot_output(tool: &MergeTool, cx: &mut Context<GitVolt>) -> Option<Snapshot> {
+fn snapshot_output(tool: &MergeTool, find: &crate::find::FindState, cx: &mut Context<GitVolt>) -> Option<Snapshot> {
     let o = tool.output.as_ref()?;
-    let pos = |at: usize| {
-        let (n, col) = o.edit.line_col(at);
-        let byte = o.view.lines.lines.get(n).map_or(col, |l| l.display(col as u32) as usize);
-        (n, byte)
-    };
+    let pos = |at: usize| o.shown(at);
     let caret = pos(o.edit.buffer.caret());
     let sel = &o.edit.buffer.sel;
     let selection = (!sel.is_empty()).then(|| (pos(sel.start), pos(sel.end)));
+    let (found, found_at) = found_in(find, 2);
     Some(Snapshot {
         index: 2,
         lines: o.view.lines.clone(),
@@ -535,6 +546,8 @@ fn snapshot_output(tool: &MergeTool, cx: &mut Context<GitVolt>) -> Option<Snapsh
         current_line: caret.0,
         caret: Some(caret),
         selection,
+        found,
+        found_at,
         focus: o.edit.focus.clone(),
         body: o.view.body.clone(),
         input: Some(cx.entity()),
@@ -693,9 +706,11 @@ pub(crate) fn merge_panel(
     tab: &Tab,
     diff: &DiffState,
     tool: Option<&MergeTool>,
+    window: &Window,
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
     let repo = tab.id;
+    let mut find = None;
     let body = match tool {
         None => message("Loading the conflict…"),
         Some(tool) => match &tool.loaded {
@@ -716,7 +731,7 @@ pub(crate) fn merge_panel(
             Loaded::Ready(Some(file)) if !file.textual() => non_text(tool, file, repo, cx),
             Loaded::Ready(Some(file)) => {
                 let pane = |i: usize, cx: &mut Context<GitVolt>| {
-                    let snapshot = snapshot_pane(tool, i, cx);
+                    let snapshot = snapshot_pane(tool, i, &tab.find, cx);
                     let side = tool.panes[i].side;
                     let boxes = hunk_boxes(tool, i, file, cx);
                     let line = line_button(tool, i, cx);
@@ -743,7 +758,10 @@ pub(crate) fn merge_panel(
                 };
                 let panes_h = tool.panes.first().map_or(0., |p| p.view.height) + BAR_H + 1.;
                 let (left, right) = (pane(0, cx), pane(1, cx));
-                let output = snapshot_output(tool, cx).map(|s| editor(s, cx));
+                let output = snapshot_output(tool, &tab.find, cx).map(|s| editor(s, cx));
+                if tab.find.open {
+                    find = Some(find_box(tool, &tab.find, panes_h, window, cx));
+                }
                 let bar = output_bar(tool, file, &tool.path, cx);
                 div()
                     .flex()
@@ -775,7 +793,29 @@ pub(crate) fn merge_panel(
         .bg(theme::app_bg())
         .child(crate::diff::view::header(diff, cx))
         .child(body)
+        .children(find)
         .into_any_element()
+}
+
+/// The find box over the top right of the editor it searches, as Monaco's widget is over its editor, left of its minimap.
+fn find_box(
+    tool: &MergeTool,
+    find: &crate::find::FindState,
+    panes_h: f32,
+    window: &Window,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
+    let i = find.merge_editor.min(tool.editor_count() - 1);
+    let (v, width) = (tool.view(i), tool.view(tool.editor_count() - 1).width);
+    let gutter = if i < tool.panes.len() { pane_gutter() } else { out_gutter() };
+    // The left pane's right edge is where the right one starts.
+    let beside = if i == 0 { width - v.width } else { 0. };
+    let right = (beside + minimap_width(v.width, gutter))
+        .min(width - crate::find::EDITOR_BOX_W - crate::find::EDITOR_BOX_GAP)
+        .max(0.);
+    // As far into the editor as the diff's box is into its text.
+    let top = crate::metrics::panel_bar_h() + if i < tool.panes.len() { BAR_H } else { panes_h + BAR_H } + 4.;
+    crate::find::editor_find(find, top, right, window, cx)
 }
 
 pub(crate) fn caret_bounds(m: &MergeTool, bounds: Bounds<Pixels>) -> Option<Bounds<Pixels>> {

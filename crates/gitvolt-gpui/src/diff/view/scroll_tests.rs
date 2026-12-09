@@ -492,6 +492,50 @@ fn a_drag_from_a_strips_left_edge_scrolls_and_keeps_the_selection(cx: &mut TestA
     }
 }
 
+/// File View's minimap slider, held, moves exactly as far as the pointer, step by step, on a file whose map scrolls too
+/// (3000 lines at 2 px a line, taller than the strip): the point taken stays under the pointer, as Monaco's.
+#[gpui::test]
+fn a_held_minimap_slider_moves_as_far_as_the_pointer(cx: &mut TestAppContext) {
+    let (old, new) = (harbour(3000, false), harbour(3000, true));
+    let mut f = shown(cx, &old, &new, Config { view: ViewKind::File, minimap: true, ..PLAIN }, 1000);
+    let body = f.diff(|d| d.body.get());
+    let x = body.right() + px(20.);
+    let mut y = body.origin.y + px(150.);
+    f.press(point(x, y), 1);
+    f.cx.run_until_parked();
+    // The slider's top, in the window.
+    let top = |f: &mut Fx| {
+        f.diff(|d| {
+            let (b, _, minimap) = d.strip_held.expect("the minimap's slider is held");
+            assert!(minimap);
+            let strip = b.size.height.as_f32();
+            assert!(d.layout.total() / crate::metrics::line_h() * MINIMAP_LINE > strip * 2., "the map scrolls");
+            let s = crate::diff::model::minimap_slider(
+                d.scroll,
+                crate::metrics::line_h(),
+                MINIMAP_LINE,
+                strip,
+                d.layout.height,
+                d.layout.total(),
+            );
+            b.origin.y.as_f32() + s.top
+        })
+    };
+    let grab = y.as_f32() - top(&mut f);
+    for dy in [7., 13., -5., 40., 3., -60.] {
+        y += px(dy);
+        f.cx.simulate_event(MouseMoveEvent {
+            position: point(x, y),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::none(),
+        });
+        f.cx.run_until_parked();
+        let off = y.as_f32() - top(&mut f);
+        assert!((off - grab).abs() < 0.01, "{dy} px on, the slider's {off} px over the pointer, not {grab}");
+    }
+    f.release(point(x, y));
+}
+
 /// Where a scroll frame's time goes, in each view with what can be on: run by hand, in a release build, with
 /// `cargo nextest run --release -p gitvolt-gpui --run-ignored only --no-capture scroll_frame_bench`. The platform's own
 /// text system shapes; nothing is rendered (no GPU), so a frame here is the app's CPU time before the GPU takes it, its
