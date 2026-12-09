@@ -10,6 +10,7 @@ import { usePresetSession } from '../../presets/store';
 import { DEFAULT_DENSITY, useDensity } from '../../theme/density';
 import { laneX } from '../geometry';
 import { GraphView } from '../GraphView';
+import { useTooltip } from '../../ui/tooltipStore';
 import { REVEAL_HOVER_MS } from './placement';
 import { cacheKey, closeReveal, openReveal, revealGraphChanged, seedReveal, tabReveal, useReveal } from './revealStore';
 
@@ -183,16 +184,62 @@ describe('acting on hidden commits', () => {
     act(() => openReveal(TAB, KEY, COLLAPSED_AT, false, true));
     const rowEl = container.querySelector<HTMLElement>(`#reveal-row-${sha(0x203)}`)!;
     fireEvent.mouseDown(rowEl, { button: 0 });
-    expect(onSelectRevealed).toHaveBeenLastCalledWith(payload().rows[3]);
+    const panel = { rows: payload().rows, at: COLLAPSED_AT };
+    const plain = { ctrl: false, shift: false };
+    expect(onSelectRevealed).toHaveBeenLastCalledWith(payload().rows[3], plain, panel);
     rerender(view({ onSelectRevealed, revealedId: sha(0x203) }));
     expect(container.querySelector(`#reveal-row-${sha(0x203)}`)).toHaveAttribute('aria-selected', 'true');
     // The panel's canvas draws the selection band.
     expect(canvasProps(12).selected).toBe(3);
     const list = container.querySelector<HTMLElement>('.reveal-list')!;
     fireEvent.keyDown(list, { key: 'ArrowDown' });
-    expect(onSelectRevealed).toHaveBeenLastCalledWith(payload().rows[4]);
+    expect(onSelectRevealed).toHaveBeenLastCalledWith(payload().rows[4], plain, panel);
     fireEvent.keyDown(list, { key: 'Home' });
-    expect(onSelectRevealed).toHaveBeenLastCalledWith(payload().rows[0]);
+    expect(onSelectRevealed).toHaveBeenLastCalledWith(payload().rows[0], plain, panel);
+  });
+
+  it("a panel row takes a graph row's clicks: Ctrl and Shift, a double-click; the panel stays open and shows the selection", () => {
+    seedReveal(TAB, false, payload());
+    const onSelectRevealed = vi.fn();
+    const onRowDoubleClick = vi.fn();
+    const { container, rerender } = render(view({ onSelectRevealed, onRowDoubleClick }));
+    act(() => openReveal(TAB, KEY, COLLAPSED_AT, false, false));
+    const rowEl = (n: number) => container.querySelector<HTMLElement>(`#reveal-row-${sha(0x200 + n)}`)!;
+    const panel = { rows: payload().rows, at: COLLAPSED_AT };
+    fireEvent.mouseDown(rowEl(2), { button: 0, ctrlKey: true });
+    expect(onSelectRevealed).toHaveBeenLastCalledWith(payload().rows[2], { ctrl: true, shift: false }, panel);
+    fireEvent.mouseDown(rowEl(5), { button: 0, metaKey: true });
+    expect(onSelectRevealed).toHaveBeenLastCalledWith(payload().rows[5], { ctrl: true, shift: false }, panel);
+    fireEvent.mouseDown(rowEl(7), { button: 0, shiftKey: true });
+    expect(onSelectRevealed).toHaveBeenLastCalledWith(payload().rows[7], { ctrl: false, shift: true }, panel);
+    // A middle press selects nothing, as on a graph row.
+    fireEvent.mouseDown(rowEl(8), { button: 1 });
+    expect(onSelectRevealed).toHaveBeenCalledTimes(3);
+    fireEvent.doubleClick(rowEl(7));
+    expect(onRowDoubleClick).toHaveBeenCalledWith(payload().rows[7]);
+    expect(tabReveal(TAB).open).not.toBeNull();
+    // Every selected commit shows as selected, the graph's too (by id); the keyboard's is the band's.
+    rerender(view({ onSelectRevealed, onRowDoubleClick, revealedId: sha(0x205), revealSelected: new Set([sha(0x202), sha(0x205), sha(1)]) }));
+    const selected = [...container.querySelectorAll('.reveal-panel .graph-row[aria-selected="true"]')].map((e) => e.id);
+    expect(selected).toEqual([`reveal-row-${sha(0x202)}`, `reveal-row-${sha(0x205)}`]);
+    expect(canvasProps(12).selected).toBe(5);
+    expect([...(canvasProps(12).alsoSelected as Set<number>)]).toEqual([2, 5]);
+    closeReveal(TAB);
+  });
+
+  it("a panel row's node shows its author, as a graph row's does, not the graph's node under it", () => {
+    seedReveal(TAB, false, payload({ rows: [row(sha(0x200), 1), row(sha(0x201), 1, { authorName: 'Grace Hopper', authorEmail: 'grace@example.com' })] }));
+    const { container } = render(view());
+    act(() => openReveal(TAB, KEY, COLLAPSED_AT, false, true));
+    const g = canvasProps(graph.rows.length);
+    const m = g.metrics as Parameters<typeof laneX>[1];
+    const cell = container.querySelector<HTMLElement>(`#reveal-row-${sha(0x201)} [data-col="graph"]`)!;
+    // jsdom lays nothing out: the panel's list is at (0, 0), its second row's node at its lane.
+    fireEvent.pointerMove(cell, { clientX: (g.left as number) + laneX(1, m), clientY: m.rowH * 1.5 });
+    expect(useTooltip.getState().tip?.text).toBe('Grace Hopper <grace@example.com>');
+    fireEvent.pointerMove(cell, { clientX: (g.left as number) + laneX(1, m) + 3 * m.rowH, clientY: m.rowH * 1.5 });
+    expect(useTooltip.getState().tip).toBeNull();
+    closeReveal(TAB);
   });
 
   it('the commit menu opens for a panel row, and pins the panel', () => {

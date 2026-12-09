@@ -17,6 +17,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **The merge conflict view's minimap and scrollbars keep up with the pointer** in the native app: a held slider (the
   minimap's, the overview ruler's, the sideways bar's) moves exactly as far as the pointer, on a long file too, as File
   View's does.
+- **A collapsed branch's or folded merge's panel takes every click a graph row does,** in both apps: Ctrl+click adds a
+  hidden commit to the selection or takes it out, Shift+click selects the range in graph order (hidden commits and graph
+  rows alike), a right-click in a selection of several commits gives the selection's menu, a double-click acts as on a
+  graph row, and a commit's node shows its author. The panel stays open and shows which of its commits are selected; a
+  compare or multi-selection may mix hidden and shown commits.
 
 ## [2.0.5] - 2026-12-08
 

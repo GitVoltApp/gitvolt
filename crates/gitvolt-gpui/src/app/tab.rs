@@ -85,6 +85,8 @@ pub(crate) struct Tab {
     pub(crate) reveal_over: bool,
     /// A hidden commit selected in a reveal panel: the details panel shows it, no row does.
     pub(crate) revealed: Option<String>,
+    /// The hidden commits of the reveal panels clicked in, by id: what the picks' hidden spots are.
+    pub(crate) hidden_picks: HashMap<SharedString, crate::selection::HiddenPick>,
     pub(crate) graph: Option<Rc<GraphView>>,
     pub(crate) side: SideState,
     /// Each MR/PR view's own state, by number: it outlives closing the view.
@@ -281,6 +283,7 @@ impl Tab {
             reveal_hover: 0,
             reveal_over: false,
             revealed: None,
+            hidden_picks: HashMap::new(),
             graph: None,
             side: SideState::new(id, cx),
             mr_views: HashMap::new(),

@@ -11,6 +11,8 @@ import { isEditableTarget } from '../../ui/keys';
 import { lanesWidth, type ColumnWidths } from '../columns';
 import type { Metrics } from '../geometry';
 import { GraphCanvas, type GraphCanvasHandle } from '../GraphCanvas';
+import type { SelectMods } from '../GraphRow';
+import type { PanelRows } from '../../repo/storeTypes';
 import { dottedAt, foldMarkAt } from '../stubs';
 import type { NodeGeometry } from '../draw';
 import { CLOSED, hoverStep, type HoverEvent, type HoverState } from './hoverIntent';
@@ -210,9 +212,11 @@ export function useRevealPayload(tabId: string, open: RevealOpen | null): Reveal
 }
 
 const NO_ROWS: Set<number> = new Set();
+const NO_IDS: ReadonlySet<string> = new Set();
+const PLAIN: SelectMods = { ctrl: false, shift: false };
 
 /** One panel row: GraphView's own row component, with the panel's selection and badges. */
-export type RenderRevealRow = (row: RowPayload, index: number, start: number, selected: boolean, onSelect: (index: number) => void, badges: readonly string[] | undefined) => ReactNode;
+export type RenderRevealRow = (row: RowPayload, index: number, start: number, selected: boolean, onSelect: (index: number, mods: SelectMods) => void, badges: readonly string[] | undefined) => ReactNode;
 
 export interface RevealPanelProps {
   tabId: string;
@@ -229,9 +233,12 @@ export interface RevealPanelProps {
   scrollX: number;
   avatar?: (email: string) => ImageBitmap | null;
   avatarVersion?: number;
-  /** The selected commit when it's one of the panel's (a hidden commit), else null. */
+  /** The keyboard's commit when it's one of the panel's (a hidden commit), else null. */
   selectedId: string | null;
-  onSelect(row: RowPayload): void;
+  /** Every selected commit, by id: the panel's rows among them show as selected. */
+  selectedIds?: ReadonlySet<string>;
+  /** A press on a row (with a graph row's modifiers) or a key: `panel`, its rows, for a Shift range. */
+  onSelect(row: RowPayload, mods: SelectMods, panel: PanelRows): void;
   onMenu?(e: MenuEventLike, row: RowPayload): void;
   renderRow: RenderRevealRow;
   /** Bumped by Enter on the panel's row; `takeFocus` then says whether the panel takes the
@@ -248,7 +255,7 @@ export interface RevealPanelProps {
  * draw.ts), so its lanes and columns line up with the graph's; its frame and shadow are outside
  * its content box.
  */
-export function RevealPanel({ tabId, open, payload, scrollRef, viewportW, viewportH, metrics, cols, clipped, scrollX, avatar, avatarVersion, selectedId, onSelect, onMenu, renderRow, focusRequest, takeFocus }: RevealPanelProps) {
+export function RevealPanel({ tabId, open, payload, scrollRef, viewportW, viewportH, metrics, cols, clipped, scrollX, avatar, avatarVersion, selectedId, selectedIds = NO_IDS, onSelect, onMenu, renderRow, focusRequest, takeFocus }: RevealPanelProps) {
   const rowH = metrics.rowH;
   const rows = payload.rows;
   const listRef = useRef<HTMLDivElement>(null);
@@ -261,6 +268,8 @@ export function RevealPanel({ tabId, open, payload, scrollRef, viewportW, viewpo
   }, [open.below, open.rowIndex, open.key, rowH, rows.length, viewportH, scrollRef]); // eslint-disable-line react-hooks/exhaustive-deps
   const listH = box.height - rowH;
   const sel = selectedId === null ? -1 : rows.findIndex((r) => r.id === selectedId);
+  // The canvas's selected nodes: the panel's rows in the selection besides the keyboard's.
+  const alsoSelected = useMemo(() => new Set(rows.flatMap((r, i) => (selectedIds.has(r.id) ? [i] : []))), [rows, selectedIds]);
   const badges = useMemo(() => {
     const m = new Map<number, string[]>();
     for (const t of payload.tags) m.set(t.row, [...(m.get(t.row) ?? []), t.text]);
@@ -269,7 +278,8 @@ export function RevealPanel({ tabId, open, payload, scrollRef, viewportW, viewpo
   const v = useVirtualizer({ count: rows.length, getScrollElement: () => listRef.current, estimateSize: () => rowH, overscan: 10, initialRect: { width: 1200, height: listH } });
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
-  const select = useCallback((i: number) => { const r = rowsRef.current[i]; if (r) onSelect(r); }, [onSelect]);
+  const at = open.rowIndex;
+  const select = useCallback((i: number, mods: SelectMods = PLAIN) => { const r = rowsRef.current[i]; if (r) onSelect(r, mods, { rows: rowsRef.current, at }); }, [onSelect, at]);
 
   useEffect(() => {
     if (takeFocus()) listRef.current?.focus({ preventScroll: true });
@@ -320,9 +330,9 @@ export function RevealPanel({ tabId, open, payload, scrollRef, viewportW, viewpo
       {!open.below && title}
       <div ref={listRef} className="reveal-list" role="grid" aria-label={`${payload.branch}: ${what}`} aria-rowcount={rows.length} tabIndex={0} style={{ height: listH }} onKeyDown={onKeyDown} onScroll={() => canvas.current?.sync()}>
         <div style={{ height: v.getTotalSize(), position: 'relative' }}>
-          {v.getVirtualItems().map((item) => renderRow(rows[item.index], item.index, item.start, item.index === sel, select, badges.get(item.index)))}
+          {v.getVirtualItems().map((item) => renderRow(rows[item.index], item.index, item.start, item.index === sel || alsoSelected.has(item.index), select, badges.get(item.index)))}
           <div className="graph-canvas-clip">
-            <GraphCanvas ref={canvas} scroller={listRef} rows={rows} width={cols.graph} height={listH} left={cols.labels} metrics={metrics} labeledRows={NO_ROWS} avatar={avatar} avatarVersion={avatarVersion} clipped={panelClipped} scrollX={scrollX} selected={sel} />
+            <GraphCanvas ref={canvas} scroller={listRef} rows={rows} width={cols.graph} height={listH} left={cols.labels} metrics={metrics} labeledRows={NO_ROWS} avatar={avatar} avatarVersion={avatarVersion} clipped={panelClipped} scrollX={scrollX} selected={sel} alsoSelected={alsoSelected} />
           </div>
         </div>
       </div>

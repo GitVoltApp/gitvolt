@@ -440,22 +440,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                             }
                         }
                     };
-                    let lane_x = node_x(row.lane, cols.graph, cols.clipped);
-                    // A packed merge is drawn as a commit, so it has the commit's tooltip (`draw.ts`'s `nodeAt`).
-                    let drawn_as_commit =
-                        row.kind == NodeKind::Commit || (row.kind == NodeKind::Merge && lane_x.is_none());
-                    let node_tip = (drawn_as_commit && !row.email.is_empty()).then(|| {
-                        let x = cols.labels + lane_x.unwrap_or_else(|| packed_x(cols.graph)) - crate::metrics::node_r();
-                        tip(
-                            format!("{} <{}>", row.author, row.email),
-                            div()
-                                .id(("node", ix))
-                                .absolute()
-                                .left(px(x))
-                                .top(px((crate::metrics::row_h() - 2. * crate::metrics::node_r()) / 2.))
-                                .size(px(2. * crate::metrics::node_r())),
-                        )
-                    });
+                    let node_tip = node_tip(row, ix, cols.labels, *cols);
                     let menu_key = crate::menus::row_target(&row.id);
                     let outlined = menu::is_target(&menu_key, cx);
                     let off = |c: Col| hidden.contains(&c);
@@ -504,15 +489,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                                if e.click_count == 2 {
-                                    // Each press selects with its modifiers, a double click's second too (`GraphRow`).
-                                    let m = e.modifiers;
-                                    if m.control || m.shift || m.platform {
-                                        this.select_row(ix, m.into(), cx);
-                                    }
-                                    this.double_click_row(ix, cx);
-                                } else {
-                                    this.select_row(ix, e.modifiers.into(), cx);
+                                if this.row_press(crate::selection::Spot::Row(ix), e, cx) {
                                     this.open_reveal(ix, true, cx);
                                 }
                             }),
@@ -610,7 +587,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     let find = tab.find.open.then(|| crate::find::find_box(&tab.find, window, cx));
     let thumb = crate::ui::anchor("graph-scrollbar", scrollbar(tab, this.dragging_scrollbar, cx));
     let reveal =
-        tab.reveal.as_ref().map(|r| crate::presets::reveal_panel(tab, r, cols, list_h, tab.revealed.as_deref(), cx));
+        tab.reveal.as_ref().map(|r| crate::presets::reveal_panel(tab, r, cols, list_h, tab.selected_ids(), cx));
     div()
         .relative()
         .flex()
@@ -654,6 +631,26 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
             )
         })
         .into_any_element()
+}
+
+/// Row `ix`'s commit node, its author in a tooltip, the Graph column starting at `graph_x`: a graph row's, or a reveal
+/// panel's. A packed merge is drawn as a commit, so it has the commit's tooltip (`draw.ts`'s `nodeAt`).
+pub(crate) fn node_tip(row: &RowView, ix: usize, graph_x: f32, cols: Columns) -> Option<AnyElement> {
+    let lane_x = node_x(row.lane, cols.graph, cols.clipped);
+    let drawn_as_commit = row.kind == NodeKind::Commit || (row.kind == NodeKind::Merge && lane_x.is_none());
+    (drawn_as_commit && !row.email.is_empty()).then(|| {
+        let x = graph_x + lane_x.unwrap_or_else(|| packed_x(cols.graph)) - crate::metrics::node_r();
+        tip(
+            format!("{} <{}>", row.author, row.email),
+            div()
+                .id(("node", ix))
+                .absolute()
+                .left(px(x))
+                .top(px((crate::metrics::row_h() - 2. * crate::metrics::node_r()) / 2.))
+                .size(px(2. * crate::metrics::node_r())),
+        )
+        .into_any_element()
+    })
 }
 
 /// The graph's scrollbar: its thumb follows the list; a press or a drag jumps the list there.

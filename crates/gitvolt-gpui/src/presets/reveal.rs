@@ -208,22 +208,25 @@ impl GitVolt {
         }
     }
 
-    /// A panel row's commit menu, the graph's (`RevealPanel.tsx`'s `onMenu`), and its row's key. The panel pins: it stays
-    /// while the pointer's on the menu.
+    /// A panel row's menu, the graph's (`RevealPanel.tsx`'s `onMenu`): in a selection of two or more commits the
+    /// selection's, else its commit's; and its row's key. The panel pins: it stays while the pointer's on the menu.
     fn reveal_menu(&mut self, ix: usize, cx: &mut Context<Self>) -> Option<(String, Vec<crate::ui::menu::MenuRow>)> {
         let weak = cx.weak_entity();
-        let r = self.tabs.get_mut(self.active)?.reveal.as_mut()?;
+        let tab = self.tabs.get_mut(self.active)?;
+        let r = tab.reveal.as_mut()?;
         let rows = r.rows.clone();
         let row = rows.get(ix).filter(|row| row.kind != gitvolt_graph::NodeKind::Collapsed)?;
         r.pinned = true;
-        let menu = self.commit_rows_of(row, None, &weak);
+        let spot = tab.spot_of(&row.id);
+        let menu = self.spot_menu(&spot, row, &weak);
         (!menu.is_empty()).then(|| (crate::menus::row_target(&row.id), menu))
     }
 
     /// The menu key or Shift+F10 with a panel's row selected: its menu, under the row.
     pub(crate) fn reveal_menu_key(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(tab) = self.tabs.get(self.active) else { return false };
-        let (Some(id), Some(r)) = (tab.revealed.as_deref(), tab.reveal.as_ref()) else { return false };
+        let id = tab.revealed.as_deref().or(tab.picks.hidden_cursor());
+        let (Some(id), Some(r)) = (id, tab.reveal.as_ref()) else { return false };
         let Some(ix) = r.rows.iter().position(|row| row.id.as_ref() == id) else { return false };
         let handle = r.list.0.borrow().base_handle.clone();
         let (list, row_h) = (handle.bounds(), px(crate::metrics::row_h()));
@@ -235,8 +238,20 @@ impl GitVolt {
         crate::menus::open_for_row(key, rows, at, px(0.), window, cx)
     }
 
-    /// A reveal panel's row: selected in the graph if it shows there, else in the details panel alone.
-    fn select_revealed(&mut self, id: String, cx: &mut Context<Self>) {
+    /// A left press on the open panel's row `ix`, as on a graph row (`row_press`): its modifiers select, Ctrl and Shift
+    /// across hidden commits and graph rows alike, and the panel stays.
+    fn reveal_press(&mut self, ix: usize, e: &MouseDownEvent, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let (Some(r), Some(g)) = (tab.reveal.as_ref(), tab.graph.clone()) else { return };
+        let Some(id) = r.rows.get(ix).map(|row| row.id.to_string()) else { return };
+        let known = crate::selection::hidden_of(&g, &r.rows, r.row);
+        tab.hidden_picks.extend(known);
+        let spot = tab.spot_of(&id);
+        self.row_press(spot, e, cx);
+    }
+
+    /// A hidden commit selected alone: in the graph if it shows there, else in the details panel alone.
+    pub(crate) fn show_hidden(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         if let Some(i) = tab.graph.as_ref().and_then(|g| g.by_sha.get(&id).copied()) {
             tab.revealed = None;
@@ -417,7 +432,7 @@ pub(crate) fn reveal_panel(
     r: &Reveal,
     cols: crate::model::Columns,
     view_h: f32,
-    selected: Option<&str>,
+    selected: std::collections::HashSet<String>,
     cx: &mut Context<GitVolt>,
 ) -> AnyElement {
     use crate::graph::{RowGeometry, paint_row};
@@ -483,7 +498,7 @@ pub(crate) fn reveal_panel(
         ));
     let rows = r.rows.clone();
     let tags = r.tags.clone();
-    let selected = selected.map(str::to_string);
+    let selected = Rc::new(selected);
     let hidden = tab.hidden_columns.clone();
     let list = uniform_list(
         "reveal-list",
@@ -494,7 +509,7 @@ pub(crate) fn reveal_panel(
             range
                 .map(|ix| {
                     let row = &rows[ix];
-                    let on = selected.as_deref() == Some(row.id.as_ref());
+                    let on = selected.contains(row.id.as_ref());
                     let geometry = RowGeometry {
                         chips_end: 0.,
                         graph_x: if hidden.contains(&Col::Labels) { 0. } else { cols.labels },
@@ -549,9 +564,9 @@ pub(crate) fn reveal_panel(
                         .cursor_pointer()
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.select_revealed(id.clone(), cx);
+                                this.reveal_press(ix, e, cx);
                             }),
                         )
                         // Its commit's menu, as the graph's rows; it doesn't select.
@@ -596,6 +611,7 @@ pub(crate) fn reveal_panel(
                             )
                         })
                         .child(div().flex_1().h(px(crate::metrics::row_h())).when(on, |d| d.bg(theme::selected_row())))
+                        .children(table::node_tip(row, ix, geometry.graph_x, cols))
                         .when(outlined, |d| {
                             d.child(
                                 div().absolute().top_0().left_0().size_full().border_1().border_color(theme::blue()),
@@ -673,6 +689,7 @@ pub(crate) fn reveal_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::selection::{Compare, CompareTo};
     use std::prelude::v1::test;
 
     fn opened(v: &mut GitVolt, row: usize, cx: &mut Context<GitVolt>) {
@@ -782,7 +799,7 @@ mod tests {
         window
             .update(&mut cx, |v, _, cx| {
                 opened(v, 3, cx);
-                let mut row = crate::app::tests::row(40);
+                let mut row = commit(40);
                 row.email = "ada@example.test".into();
                 row.time = 100;
                 row.author_time = authored;
@@ -796,12 +813,16 @@ mod tests {
         let tip_text = |cx: &mut VisualTestContext| cx.update(|_, cx| crate::ui::Ui::get(cx).tips.text());
         let mut seen = Vec::new();
         let mut sha_at = None;
+        let mut author_at = Vec::new();
         for x in (0..list.size.width.as_f32() as i32).step_by(8) {
             let at = point(list.origin.x + px(x as f32), y);
             cx.simulate_mouse_move(at, None, Modifiers::none());
             if let Some(t) = tip_text(&mut cx).map(|t| t.to_string()) {
                 if t == "Copy full SHA" && sha_at.is_none() {
                     sha_at = Some(at);
+                }
+                if t == "Ada <ada@example.test>" {
+                    author_at.push(x);
                 }
                 if !seen.contains(&t) {
                     seen.push(t);
@@ -810,6 +831,11 @@ mod tests {
         }
         let ago = crate::format::relative_time(authored, crate::format::now());
         assert!(seen.contains(&"Ada <ada@example.test>".to_string()), "the author in full: {seen:?}");
+        // On the Author cell, and on the commit's node in the Graph column, left of the message.
+        assert!(
+            author_at.first().is_some_and(|x| *x < 500) && author_at.last().is_some_and(|x| *x > 800),
+            "{author_at:?}"
+        );
         assert!(seen.contains(&ago), "the author time, how long ago: {seen:?}");
         let at = sha_at.expect("the SHA has its tooltip");
         cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
@@ -962,5 +988,129 @@ mod tests {
             cx.simulate_keystrokes("escape");
             assert!(!cx.update(|_, cx| menu::is_open(cx)));
         }
+    }
+
+    /// Graph rows that are commits, the ⋮ row 3 between them; row 1 selected, and the ⋮ row's panel open below it, its
+    /// rows the hidden 40, 41 and 42, then the graph's own row 4.
+    fn with_hidden(cx: &mut TestAppContext) -> (WindowHandle<GitVolt>, VisualTestContext, tokio::runtime::Runtime) {
+        let (window, mut cx, runtime) = crate::app::tests::with_rows(cx, 30);
+        window
+            .update(&mut cx, |v, _, _| {
+                let g = Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+                for (i, r) in g.rows.iter_mut().enumerate() {
+                    if i != 3 {
+                        r.kind = gitvolt_graph::NodeKind::Commit;
+                    }
+                }
+                // Selected as a press would, without reading the commit: no read runs here (they'd land off the test's
+                // thread), as a compare and a multi-selection read nothing in tests.
+                v.tabs[0].selected = Some(1);
+            })
+            .unwrap();
+        opened_with(&window, hidden_rows(), &mut cx);
+        (window, cx, runtime)
+    }
+
+    fn hidden_rows() -> Vec<crate::model::RowView> {
+        vec![commit(40), commit(41), commit(42), commit(4)]
+    }
+
+    fn sha(i: usize) -> String {
+        format!("{i:040}")
+    }
+
+    /// A press on the panel's row `j` (`Some`, `clicks` times) or the graph's row `i`, in the Message column: the details
+    /// panel takes the window's right once a row is selected.
+    fn press(cx: &mut VisualTestContext, window: &WindowHandle<GitVolt>, at: (Option<usize>, usize), m: Modifiers) {
+        let list = window.read_with(cx, |v, _| v.tabs[0].list.0.borrow().base_handle.bounds()).unwrap();
+        // Opened below row 3: its first row is the graph's fifth.
+        let row = match at.0 {
+            Some(j) => 4. + j as f32,
+            None => at.1 as f32,
+        };
+        let position = point(list.origin.x + px(400.), list.origin.y + px(crate::metrics::row_h() * (row + 0.5)));
+        let clicks = if at.0.is_some() { at.1 } else { 1 };
+        for click_count in 1..=clicks {
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                modifiers: m,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent { button: MouseButton::Left, position, modifiers: m, click_count });
+        }
+        cx.run_until_parked();
+    }
+
+    fn picks_of(window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext) -> Vec<Spot> {
+        window.read_with(cx, |v, _| v.tabs[0].picks.rows.clone()).unwrap()
+    }
+
+    use crate::selection::Spot;
+    fn hidden(i: usize) -> Spot {
+        Spot::Hidden(sha(i).into())
+    }
+
+    #[gpui::test]
+    fn ctrl_click_on_panel_rows_toggles_them_in_the_selection_and_the_panel_stays(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = with_hidden(cx);
+        press(&mut cx, &window, (Some(0), 1), Modifiers::control());
+        let compare = window.read_with(&cx, |v, _| v.tabs[0].compare.clone()).unwrap();
+        assert_eq!(compare, Some(Compare { from: sha(1), to: CompareTo::Commit(sha(40)) }), "the first picked is FROM");
+        press(&mut cx, &window, (Some(2), 1), Modifiers::control());
+        // The graph's row 4 in the panel is the graph's.
+        press(&mut cx, &window, (Some(3), 1), Modifiers::control());
+        let (multi, ids, open) = window
+            .read_with(&cx, |v, _| (v.tabs[0].multi_ids(), v.tabs[0].selected_ids(), v.tabs[0].reveal.is_some()))
+            .unwrap();
+        assert_eq!(multi, Some(vec![Spot::Row(1), hidden(40), hidden(42), Spot::Row(4)]), "newest first");
+        assert!(open, "the panel stays across the clicks");
+        for i in [1, 40, 42, 4] {
+            assert!(ids.contains(&sha(i)), "{i} shows as selected");
+        }
+        press(&mut cx, &window, (Some(0), 1), Modifiers::control());
+        assert_eq!(picks_of(&window, &mut cx), vec![Spot::Row(1), hidden(42), Spot::Row(4)], "out again");
+        // A Ctrl double click: each press toggles, as on a graph row.
+        press(&mut cx, &window, (Some(1), 2), Modifiers::control());
+        assert_eq!(picks_of(&window, &mut cx), vec![Spot::Row(1), hidden(42), Spot::Row(4)]);
+    }
+
+    #[gpui::test]
+    fn shift_click_takes_the_range_in_graph_order_across_hidden_and_shown_commits(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = with_hidden(cx);
+        press(&mut cx, &window, (Some(1), 1), Modifiers::shift());
+        // The ⋮ row is no commit: the range goes around it.
+        assert_eq!(picks_of(&window, &mut cx), vec![Spot::Row(1), Spot::Row(2), hidden(40), hidden(41)]);
+        // From a hidden anchor (the row Ctrl+clicked last) down to a graph row: the panel's commits in between too.
+        press(&mut cx, &window, (Some(2), 1), Modifiers::control());
+        press(&mut cx, &window, (None, 12), Modifiers::shift());
+        let mut want = vec![hidden(42)];
+        want.extend((4..=12).map(Spot::Row));
+        assert_eq!(picks_of(&window, &mut cx), want);
+    }
+
+    #[gpui::test]
+    fn a_right_click_on_a_panel_row_in_a_selection_opens_the_selections_menu(cx: &mut TestAppContext) {
+        use crate::ui::menu;
+        let (window, mut cx, _runtime) = with_hidden(cx);
+        press(&mut cx, &window, (Some(0), 1), Modifiers::control());
+        press(&mut cx, &window, (Some(2), 1), Modifiers::control());
+        let list = window.read_with(&cx, |v, _| v.tabs[0].list.0.borrow().base_handle.bounds()).unwrap();
+        let at = point(list.origin.x + px(400.), list.origin.y + px(crate::metrics::row_h() * 6.5));
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        let shown: Vec<String> = cx.update(|_, cx| {
+            assert!(menu::is_open(cx));
+            menu::shown(cx)[0].iter().map(|l| l.trim_start_matches('*').to_string()).collect()
+        });
+        // The same as a right-click on the selection's graph row.
+        let graphs = window.update(&mut cx, |v, _, cx| menu::labels(&v.row_menu(1, &cx.weak_entity()))).unwrap();
+        let graphs: Vec<&str> = graphs.iter().map(|l| l.split(" [").next().unwrap_or(l)).collect();
+        assert!(graphs.iter().any(|l| l.starts_with("Cherry-pick 3 commits")), "the selection's menu: {graphs:?}");
+        assert!(graphs.iter().all(|l| shown.iter().any(|s| s == l)), "{graphs:?}: {shown:?}");
+        assert!(!shown.iter().any(|s| s == "Create branch here"), "not the commit's own: {shown:?}");
+        let picks = picks_of(&window, &mut cx);
+        assert_eq!(picks.len(), 3, "a right-click doesn't change the selection");
     }
 }

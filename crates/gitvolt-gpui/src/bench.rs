@@ -646,7 +646,10 @@ impl GitVolt {
             "forge": self.tabs.get(self.active).map(crate::forge::dump),
             "settings": { "open": self.settings_ui.open, "floating": self.settings_ui.floating, "page": self.settings_ui.page, "theme": self.settings["theme"], "themeShown": crate::theme::applied().id, "themeLabel": crate::theme::applied().label, "appBg": crate::theme::applied().colors.get("app-bg0").map(|c| c.css()), "customs": self.settings["customThemes"].as_array().map(|l| l.iter().map(|c| c["name"].clone()).collect::<Vec<_>>()), "density": self.prefs["density"], "rowH": crate::metrics::row_h(), "editorFontSize": crate::metrics::editor_font_size(), "lineH": crate::metrics::line_h(), "advance": crate::metrics::advance(), "tabSize": crate::metrics::tab_size(), "uiFont": self.font, "fetchSecs": self.fetch_schedule.as_ref().map(|f| f.0), "dateFormat": crate::metrics::date_format(), "relative": crate::metrics::relative_dates(), "firstDate": self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).and_then(|g| g.rows.iter().find(|r| r.time > 0)).map(|r| if crate::metrics::relative_dates() { crate::model::date_cell(r.time) } else { crate::model::format_date(r.time) }), "colourOpen": crate::ui::colour::is_open(cx), "fontPicker": self.settings_ui.font_picker.is_some(), "scopes": self.tabs.get(self.active).and_then(|t| t.info["commonDir"].as_str()).map(|d| self.profile["fileColours"][d].clone()), "presets": self.settings["branchPresets"].as_array().map(|l| l.iter().map(|p| p["name"].clone()).collect::<Vec<_>>()), "defaultOpener": self.default_opener_id() },
             "recent": self.profile["recent"].as_array().map(|l| l.iter().map(|r| r["name"].clone()).collect::<Vec<_>>()),
-            "picks": tab.map(|t| t.picks.rows.clone()),
+            "picks": tab.map(|t| t.picks.rows.iter().map(|p| match p {
+                crate::selection::Spot::Row(i) => serde_json::json!(i),
+                crate::selection::Spot::Hidden(id) => serde_json::json!(id.as_ref()),
+            }).collect::<Vec<_>>()),
             "compare": tab.and_then(|t| t.compare.as_ref()).map(|c| format!("{c:?}")),
             "busy": tab.and_then(|t| t.busy_reason()),
             "operation": tab.and_then(|t| t.operation()).map(|o| (o.title, o.hint, o.detail)),

@@ -219,7 +219,7 @@ mod tests {
             .update(&mut cx, |v, window, cx| {
                 let open = |v: &GitVolt| v.tabs[v.active].forge.open_mr.is_some();
                 v.tabs[v.active].forge.open_mr = Some(7);
-                v.tabs[v.active].picks.rows = vec![0, 2];
+                v.tabs[v.active].picks.rows = vec![crate::selection::Spot::Row(0), crate::selection::Spot::Row(2)];
                 assert!(!v.flyout_escape(window, cx), "the picked rows' Esc");
                 assert!(open(v));
                 v.tabs[v.active].picks.rows.clear();

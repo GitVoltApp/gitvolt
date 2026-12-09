@@ -4,6 +4,7 @@ import type { CommitMessageCache } from '../api/commitMessages';
 import type { GraphPayload } from '../api/gen/GraphPayload';
 import type { RefLabel } from '../api/gen/RefLabel';
 import type { RowPayload } from '../api/gen/RowPayload';
+import type { PanelRows } from '../repo/storeTypes';
 import { copyText } from '../api/transport';
 import { avatars } from '../avatars/avatarStore';
 import { useAppState } from '../app/state';
@@ -60,6 +61,7 @@ const avatarBitmap = (email: string) => avatars.get(email)?.bitmap ?? null;
 
 const PLAIN: SelectMods = { ctrl: false, shift: false };
 const NO_SELECTED: ReadonlySet<number> = new Set();
+const NO_IDS: ReadonlySet<string> = new Set();
 
 
 export interface GraphViewProps {
@@ -103,16 +105,19 @@ export interface GraphViewProps {
   rebasing?: string | null;
   /** An inline editor open on one row (rowEditor.ts): GraphView only places it. */
   rowEditor?: RowEditor | null;
-  /** The selected commit when it's one a branch preset hides (shown in a reveal panel), and how a
-   * reveal panel's row is selected. Keep `onSelectRevealed` stable. */
+  /** The selected commit (the keyboard's, in a compare or multi-selection) when it's one a branch
+   * preset hides (shown in a reveal panel); every selected commit by id, which a reveal panel's
+   * rows show; and how a reveal panel's row is selected, with a graph row's modifiers and the
+   * panel's rows (`PanelRows`). Keep `onSelectRevealed` stable. */
   revealedId?: string | null;
-  onSelectRevealed?: (row: RowPayload) => void;
+  revealSelected?: ReadonlySet<string>;
+  onSelectRevealed?: (row: RowPayload, mods: SelectMods, panel: PanelRows) => void;
   /** A local branch chip dragged onto another's (branchDrag.ts), released at (x, y). Omitted: a
    * chip drag starts nothing. */
   onLabelDrop?: (from: DroppedLabel, onto: DroppedLabel, x: number, y: number) => void;
 }
 
-export function GraphView({ graph, repoId, messages, selected: controlled, alsoSelected = NO_SELECTED, onSelect, onUnhandledKey, gridRef, gridProps, rowDim = null, onContextMenu, onLabelContextMenu, onLabelDoubleClick, onRowDoubleClick, onWipContextMenu, rebasing = null, rowEditor = null, revealTip = null, revealedId = null, onSelectRevealed, onLabelDrop }: GraphViewProps) {
+export function GraphView({ graph, repoId, messages, selected: controlled, alsoSelected = NO_SELECTED, onSelect, onUnhandledKey, gridRef, gridProps, rowDim = null, onContextMenu, onLabelContextMenu, onLabelDoubleClick, onRowDoubleClick, onWipContextMenu, rebasing = null, rowEditor = null, revealTip = null, revealedId = null, revealSelected = NO_IDS, onSelectRevealed, onLabelDrop }: GraphViewProps) {
   const commitLimit = useAppState((s) => s.settings.commitLimit);
   const ownRef = useRef<HTMLDivElement>(null);
   const scrollRef = gridRef ?? ownRef;
@@ -224,19 +229,30 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
     // own tooltip, and wins.
     const cell = e.target instanceof Element ? e.target.closest('[data-col], .reveal-panel') : null;
     if (cell && cell.getAttribute('data-col') !== 'graph') { hideNodeTip(); ghostPop.hover(null); return; }
+    // Over a reveal panel's Graph cell: its own nodes, as a graph row's (no stubs).
+    const list = cell?.closest('.reveal-list');
+    if (list && revealPayload) {
+      ghostPop.hover(null);
+      const at = list.getBoundingClientRect();
+      const panelGeo = { ...geo, rows: revealPayload.rows, scrollTop: list.scrollTop, clipped: clipped || cols.graph < lanesWidth(revealPayload.maxLanes, metrics) };
+      return nodeTipAt(panelGeo, e.clientX - at.left - cols.labels, e.clientY - at.top, at.left + cols.labels, at.top);
+    }
     // A hidden-branch stub lists those branches in a popover.
     const gi = stubAt(geo, x, e.clientY - box.top);
     if (gi === null) ghostPop.hover(null);
     else ghostPop.hover(graph.rows[gi], ghostAnchor(geo, gi, box, el.scrollLeft));
-    const i = nodeAt(geo, x, e.clientY - box.top);
-    const row = i === null ? null : graph.rows[i];
-    if (!row || i === null) { if (nodeTip.current !== null) { nodeTip.current = null; hideTooltip(); } return; }
+    nodeTipAt(geo, x, e.clientY - box.top, box.left - el.scrollLeft + cols.labels, box.top);
+  };
+  /** The author of the commit node at (x, y) in `geo`'s canvas, whose left top is at (left, top) on screen. */
+  const nodeTipAt = (geo: Parameters<typeof nodeAt>[0], x: number, y: number, left: number, top: number) => {
+    const i = nodeAt(geo, x, y);
+    const row = i === null ? null : geo.rows[i];
+    if (!row || i === null) { hideNodeTip(); return; }
     if (nodeTip.current === row.id) return;
     nodeTip.current = row.id;
     const c = nodeCentre(geo, row, i);
     const r = nodeRadius(metrics);
-    const left = box.left - el.scrollLeft + cols.labels + c.x - r;
-    showTooltip(new DOMRect(left, box.top + c.y - r, 2 * r, 2 * r), `${row.authorName} <${row.authorEmail}>`);
+    showTooltip(new DOMRect(left + c.x - r, top + c.y - r, 2 * r, 2 * r), `${row.authorName} <${row.authorEmail}>`);
   };
   const ghostAnchor = (geo: Parameters<typeof nodeCentre>[0], i: number, box: DOMRect, scrollLeft: number) => {
     const c = nodeCentre(geo, graph.rows[i], i);
@@ -413,10 +429,11 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
     copyText(id).then(() => toast('Copied'), () => toast('Copy failed'));
   }, [toast]);
 
-  // The reveal panel's rows: the graph's own row component, its columns and callbacks.
+  // The reveal panel's rows: the graph's own row component, its columns and callbacks (a press
+  // selects with its modifiers, a double-click and a right-click do what they do on a graph row).
   const revealSelect = useRef(onSelectRevealed);
   revealSelect.current = onSelectRevealed;
-  const selectRevealed = useCallback((row: RowPayload) => revealSelect.current?.(row), []);
+  const selectRevealed = useCallback((row: RowPayload, mods: SelectMods, panel: PanelRows) => revealSelect.current?.(row, mods, panel), []);
   const pinReveal = reveal.pin;
   const panelMenu = useCallback((e: MenuEventLike, row: RowPayload) => { pinReveal(); rowMenu(e, row); }, [pinReveal, rowMenu]);
   const panelRow = useCallback<RenderRevealRow>((row, index, start, isSelected, onPanelSelect, badges) => (
@@ -439,11 +456,12 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
       dimmed={false}
       onBranchHover={noBranchHover}
       onContextMenu={onContextMenu && panelMenu}
+      onRowDoubleClick={onRowDoubleClick}
       context={row.id === contextRow}
       badges={badges}
       domId={revealRowId(row.id)}
     />
-  ), [repoId, metrics.rowH, dpr, cols, messages, copySha, onContextMenu, panelMenu, contextRow]);
+  ), [repoId, metrics.rowH, dpr, cols, messages, copySha, onContextMenu, panelMenu, onRowDoubleClick, contextRow]);
 
   return (
     <div className="graph-panel">
@@ -504,7 +522,7 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
               <GraphCanvas ref={canvas} scroller={scrollRef} rows={graph.rows} width={cols.graph} height={viewportH} left={cols.labels} metrics={metrics} labeledRows={canvasLabeledRows} avatar={avatarBitmap} avatarVersion={avatarVersion} clipped={clipped} scrollX={scrollX} id={canvasId} selected={selected} alsoSelected={alsoSelected} headRow={headRow} foldOpen={foldOpen} />
             </div>
             {reveal.open && revealPayload && (
-              <RevealPanel tabId={tabId} open={reveal.open} payload={revealPayload} scrollRef={scrollRef} viewportW={viewportW} viewportH={viewportH} metrics={metrics} cols={cols} clipped={clipped} scrollX={scrollX} avatar={avatarBitmap} avatarVersion={avatarVersion} selectedId={revealedId} onSelect={selectRevealed} onMenu={onContextMenu && panelMenu} renderRow={panelRow} focusRequest={reveal.focusRequest} takeFocus={reveal.takeFocus} />
+              <RevealPanel tabId={tabId} open={reveal.open} payload={revealPayload} scrollRef={scrollRef} viewportW={viewportW} viewportH={viewportH} metrics={metrics} cols={cols} clipped={clipped} scrollX={scrollX} avatar={avatarBitmap} avatarVersion={avatarVersion} selectedId={revealedId} selectedIds={revealSelected} onSelect={selectRevealed} onMenu={onContextMenu && panelMenu} renderRow={panelRow} focusRequest={reveal.focusRequest} takeFocus={reveal.takeFocus} />
             )}
           </div>
         </div>

@@ -6,6 +6,7 @@ import type { DiffSpec } from '../api/gen/DiffSpec';
 import type { FileChange } from '../api/gen/FileChange';
 import type { FileListPayload } from '../api/gen/FileListPayload';
 import type { GraphPayload } from '../api/gen/GraphPayload';
+import type { RowPayload } from '../api/gen/RowPayload';
 import type { DiffLine } from '../diff/monaco/host';
 import type { RepoServices } from './services';
 
@@ -54,19 +55,33 @@ export interface PanelContent {
   message: Loadable<CommitMessage>;
   sections: FileSection[];
 }
+/** A picked row: a graph row's index, or the id of a commit a branch preset hides (a reveal
+ * panel's row, `RepoViewState.hidden` knows where it sits). */
+export type Spot = number | string;
+
+/** A commit a branch preset hides, as a reveal panel showed it: its row, its place in graph
+ * order, the `k`th after graph row `after` (by id: a commit's, or the ⋮ row's of its run), and
+ * the panel's (the id of the row it opens on). */
+export interface HiddenPick { row: RowPayload; after: string; k: number; panel: string }
+
+/** A reveal panel's rows, as a click in it hands them to the selection: its Shift ranges take the
+ * hidden ones in between. `at`: the graph row it's open on (its ⋮ row or folded merge). */
+export interface PanelRows { rows: readonly RowPayload[]; at: number }
+
 /**
- * The selected rows of a compare or a multi-selection, as row indexes. Empty
- * for a single selection (its row is the selection's `index`). All of them show as selected.
+ * The selected rows of a compare or a multi-selection, graph rows by index and hidden commits by
+ * id. Empty for a single selection (its row is the selection's `index`). All of them show as
+ * selected.
  */
 export interface Picks {
   /** In the order they were picked: a click, then each Ctrl+click; a Shift range from its anchor
    * out. A compare's FROM is the first, its TO the second. */
-  rows: readonly number[];
+  rows: readonly Spot[];
   /** Where a Shift+click range starts: the row plain- or Ctrl+clicked last. `null`: not in the
    * loaded graph. */
-  anchor: number | null;
+  anchor: Spot | null;
   /** The keyboard's position: the row clicked last. `null`: not in the loaded graph. */
-  cursor: number | null;
+  cursor: Spot | null;
 }
 
 /** Row-click modifiers: `ctrl` toggles the row in or out, `shift` selects a range. */
@@ -91,6 +106,8 @@ export interface RepoViewState {
   selection: Selection;
   /** A compare's or multi-selection's rows; empty for a single selection. */
   picks: Picks;
+  /** The hidden commits of the reveal panels clicked in, by id: what the picks' string spots are. */
+  hidden: ReadonlyMap<string, HiddenPick>;
   parent: number;
   /** The selected commit's header; `idle` unless a single commit is selected. */
   details: Loadable<CommitDetailsPayload>;
@@ -159,12 +176,13 @@ export interface RepoViewState {
   selectRow(index: number, mods?: SelectMods): void;
   selectCommitById(id: string): boolean;
   /**
-   * Selects a commit a branch preset hides (a reveal panel's row): a single selection with
-   * `index: -1`, as it has no graph row. It's kept across `setGraph` while a preset is on (the
-   * commit may still be in the window), and takes its row's index once it has one ("Expand in
-   * graph"). A commit that is a row is selected as one.
+   * A click on a reveal panel's row (`panel`: its rows), with `mods` as on a graph row
+   * (`selectRow`). A commit a branch preset hides, selected alone, is a single selection with
+   * `index: -1`, as it has no graph row; it joins a compare or multi-selection by id. It's kept
+   * across `setGraph` while a preset is on (the commit may still be in the window), and takes its
+   * row's index once it has one ("Expand in graph"). A commit that is a row is selected as one.
    */
-  selectRevealed(id: string): void;
+  selectRevealed(id: string, mods?: SelectMods, panel?: PanelRows): void;
   /** The selection as it is now, by row id. */
   snapshotSelection(): SelectionSnapshot;
   /** Selects `snap`'s rows again, those still in the graph; none left, nothing is selected. With

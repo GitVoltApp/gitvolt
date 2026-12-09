@@ -1,7 +1,8 @@
 //! Selecting rows of the graph (`ui/src/repo/store.ts`' `selectRow` and `pick`; `details/CompareHeader.tsx`,
 //! `details/MultiSummary.tsx`; the `selection` menu): a click selects a row, Ctrl+click toggles one, Shift+click and
 //! Shift+arrows take a range from the anchor. Two rows are a compare, the first picked as FROM; three or more a
-//! multi-selection, with nothing to load.
+//! multi-selection, with nothing to load. A reveal panel's rows take the same clicks: the commits a branch preset hides
+//! join a selection by id, where the graph's order has them.
 
 use crate::app::{GitVolt, KeyArea, Tab, icon};
 use crate::details::{Files, Origin, avatar, file_changes};
@@ -14,15 +15,91 @@ use gitvolt_core::api::Request;
 use gitvolt_graph::NodeKind;
 use gpui::prelude::*;
 use gpui::*;
+use std::collections::HashMap;
 use std::rc::Rc;
+
+/// A picked row: a graph row, or a commit a branch preset hides (a reveal panel's row), by id (web: `Spot`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Spot {
+    Row(usize),
+    Hidden(SharedString),
+}
+
+impl Spot {
+    pub(crate) fn row(&self) -> Option<usize> {
+        match self {
+            Spot::Row(i) => Some(*i),
+            Spot::Hidden(_) => None,
+        }
+    }
+}
+
+/// A commit a branch preset hides, as a reveal panel showed it (web: `HiddenPick`): its row (the panel's `rows[ix]`), its
+/// place in graph order, the `k`th after graph row `after` (by id: a commit's, or its run's ⋮ row's), and its panel's
+/// (the id of the row that opens it).
+#[derive(Clone)]
+pub(crate) struct HiddenPick {
+    rows: Rc<Vec<RowView>>,
+    ix: usize,
+    after: SharedString,
+    k: usize,
+    panel: SharedString,
+}
+
+impl HiddenPick {
+    pub(crate) fn row(&self) -> &RowView {
+        &self.rows[self.ix]
+    }
+}
+
+/// A reveal panel's commits that have no graph row, each with its place in graph order: after the nearest of the panel's
+/// rows above it that is a graph row, else after the row it opens on (its ⋮ row, or its folded merge, whose commits all
+/// come after it). Web: `hiddenOf`.
+pub(crate) fn hidden_of(
+    g: &crate::model::GraphView,
+    rows: &Rc<Vec<RowView>>,
+    at: usize,
+) -> Vec<(SharedString, HiddenPick)> {
+    let panel = g.rows.get(at).map(|r| r.id.clone()).unwrap_or_default();
+    let (mut after, mut k) = (panel.clone(), 0);
+    let mut out = Vec::new();
+    for (ix, row) in rows.iter().enumerate() {
+        if g.by_sha.contains_key(row.id.as_ref()) {
+            after = row.id.clone();
+            k = 0;
+        } else {
+            k += 1;
+            out.push((
+                row.id.clone(),
+                HiddenPick { rows: rows.clone(), ix, after: after.clone(), k, panel: panel.clone() },
+            ));
+        }
+    }
+    out
+}
 
 /// The rows of a compare or a multi-selection, in the order they were picked; a compare's FROM is the first, its TO the
 /// second. Empty for a single selection. `cursor` is the keyboard's row, `anchor` where a Shift range starts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Picks {
-    pub(crate) rows: Vec<usize>,
-    anchor: Option<usize>,
-    cursor: Option<usize>,
+    pub(crate) rows: Vec<Spot>,
+    anchor: Option<Spot>,
+    cursor: Option<Spot>,
+}
+
+impl Picks {
+    /// The keyboard's row, when it's a graph row.
+    pub(crate) fn cursor_row(&self) -> Option<usize> {
+        self.cursor.as_ref().and_then(Spot::row)
+    }
+
+    /// The keyboard's commit, when it's one a preset hides.
+    pub(crate) fn hidden_cursor(&self) -> Option<&str> {
+        match &self.cursor {
+            Some(Spot::Hidden(id)) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -65,57 +142,134 @@ pub(crate) struct Compare {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Step {
     Nothing,
-    One(usize),
-    Pick { rows: Vec<usize>, anchor: Option<usize>, cursor: usize },
+    One(Spot),
+    Pick { rows: Vec<Spot>, anchor: Option<Spot>, cursor: Spot },
 }
 
 /// What `rows` (pick order) are, by their kinds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Shape {
-    One(usize),
-    Compare(usize, usize),
+    One(Spot),
+    Compare(Spot, Spot),
     /// A commit's row and a WIP row's, in that order.
-    Worktree(usize, usize),
-    Multi(Vec<usize>),
+    Worktree(Spot, Spot),
+    Multi(Vec<Spot>),
+}
+
+/// What a press and a pick go by: each row's kind (a hidden commit's, a commit's even when no panel placed it; `None`:
+/// no such row), and a Shift range from one to another (web: `spanOf`).
+trait Order {
+    fn kind(&self, spot: &Spot) -> Option<NodeKind>;
+    /// From `from` out to `to`, in graph order; `None` when a hidden end's place isn't known.
+    fn span(&self, from: &Spot, to: &Spot) -> Option<Vec<Spot>>;
+}
+
+/// The tab's rows and the hidden commits its panels showed.
+struct TabOrder<'a> {
+    g: &'a crate::model::GraphView,
+    hidden: &'a HashMap<SharedString, HiddenPick>,
+}
+
+impl TabOrder<'_> {
+    /// Where `spot` sits in graph order: a graph row at `(row, 0)`, a hidden commit `k` places after the row it follows.
+    fn place(&self, spot: &Spot) -> Option<(usize, usize)> {
+        match spot {
+            Spot::Row(i) => Some((*i, 0)),
+            Spot::Hidden(id) => {
+                let h = self.hidden.get(id)?;
+                Some((*self.g.by_sha.get(h.after.as_ref())?, h.k))
+            }
+        }
+    }
+
+    /// `spots` newest first; one with no place known, last.
+    fn sorted(&self, spots: &[Spot]) -> Vec<Spot> {
+        let mut out = spots.to_vec();
+        out.sort_by_key(|p| self.place(p).unwrap_or((usize::MAX, 0)));
+        out
+    }
+
+    fn row<'b>(&'b self, spot: &Spot) -> Option<&'b RowView> {
+        match spot {
+            Spot::Row(i) => self.g.rows.get(*i),
+            Spot::Hidden(id) => self.hidden.get(id).map(HiddenPick::row),
+        }
+    }
+
+    fn id(&self, spot: &Spot) -> Option<String> {
+        match spot {
+            Spot::Row(i) => self.g.rows.get(*i).map(|r| r.id.to_string()),
+            Spot::Hidden(id) => Some(id.to_string()),
+        }
+    }
+}
+
+impl Order for TabOrder<'_> {
+    fn kind(&self, spot: &Spot) -> Option<NodeKind> {
+        match spot {
+            Spot::Row(i) => self.g.rows.get(*i).map(|r| r.kind),
+            Spot::Hidden(_) => Some(self.row(spot).map_or(NodeKind::Commit, |r| r.kind)),
+        }
+    }
+
+    /// The graph rows between them, and the hidden commits between them of the panels either end is in.
+    fn span(&self, from: &Spot, to: &Spot) -> Option<Vec<Spot>> {
+        let (a, b) = (self.place(from)?, self.place(to)?);
+        let (lo, hi) = (a.min(b), a.max(b));
+        let mut spots: Vec<Spot> = (lo.0..=hi.0).filter(|i| (*i, 0) >= lo && (*i, 0) <= hi).map(Spot::Row).collect();
+        let panel = |p: &Spot| match p {
+            Spot::Hidden(id) => self.hidden.get(id).map(|h| h.panel.clone()),
+            Spot::Row(_) => None,
+        };
+        let panels = [panel(from), panel(to)];
+        for (id, h) in self.hidden {
+            let spot = Spot::Hidden(id.clone());
+            if panels.contains(&Some(h.panel.clone())) && self.place(&spot).is_some_and(|p| p >= lo && p <= hi) {
+                spots.push(spot);
+            }
+        }
+        let mut sorted = self.sorted(&spots);
+        if b < a {
+            sorted.reverse();
+        }
+        Some(sorted)
+    }
 }
 
 /// `pick`: a ⋮ row never joins. One row is a single selection; two are a compare, a commit with a WIP row against that
 /// working tree, and two WIP rows can't be compared, so the cursor's is selected alone.
-fn shape_of(picked: &[usize], cursor: usize, kind: &dyn Fn(usize) -> Option<NodeKind>) -> Shape {
-    let rows: Vec<usize> = picked.iter().copied().filter(|i| kind(*i) != Some(NodeKind::Collapsed)).collect();
+fn shape_of(picked: &[Spot], cursor: &Spot, order: &dyn Order) -> Shape {
+    let rows: Vec<Spot> = picked.iter().filter(|p| order.kind(p) != Some(NodeKind::Collapsed)).cloned().collect();
     match rows.as_slice() {
-        [] => Shape::One(cursor),
-        [one] => Shape::One(*one),
+        [] => Shape::One(cursor.clone()),
+        [one] => Shape::One(one.clone()),
         [a, b] => {
-            let wip = |i: usize| kind(i) == Some(NodeKind::Wip);
-            match (wip(*a), wip(*b)) {
-                (false, false) => Shape::Compare(*a, *b),
-                (true, true) => Shape::One(cursor),
-                (false, true) => Shape::Worktree(*a, *b),
-                (true, false) => Shape::Worktree(*b, *a),
+            let wip = |p: &Spot| order.kind(p) == Some(NodeKind::Wip);
+            match (wip(a), wip(b)) {
+                (false, false) => Shape::Compare(a.clone(), b.clone()),
+                (true, true) => Shape::One(cursor.clone()),
+                (false, true) => Shape::Worktree(a.clone(), b.clone()),
+                (true, false) => Shape::Worktree(b.clone(), a.clone()),
             }
         }
         _ => Shape::Multi(rows),
     }
 }
 
-/// From the selection as it is, what a press on `index` with `mods` does (web: `selectRow`).
-fn step(
-    selected: Option<usize>,
-    picks: &Picks,
-    kind: &dyn Fn(usize) -> Option<NodeKind>,
-    index: usize,
-    mods: SelectMods,
-) -> Step {
-    let Some(here) = kind(index) else { return Step::Nothing };
+/// From the selection as it is (`selected`: a single selection's row, a hidden commit's too), what a press on `index` with
+/// `mods` does (web: `press`).
+fn step(selected: Option<Spot>, picks: &Picks, order: &dyn Order, index: Spot, mods: SelectMods) -> Step {
+    let Some(here) = order.kind(&index) else { return Step::Nothing };
     if here == NodeKind::Collapsed && !mods.shift {
         return Step::One(index);
     }
-    let current: Vec<usize> = if picks.rows.is_empty() { selected.into_iter().collect() } else { picks.rows.clone() };
-    let anchor = if picks.rows.is_empty() { selected } else { picks.anchor.or(picks.cursor) };
+    let current: Vec<Spot> =
+        if picks.rows.is_empty() { selected.clone().into_iter().collect() } else { picks.rows.clone() };
+    let anchor = if picks.rows.is_empty() { selected } else { picks.anchor.clone().or(picks.cursor.clone()) };
     if mods.shift {
-        let Some(from) = anchor else { return Step::One(index) };
-        let span: Vec<usize> = if index >= from { (from..=index).collect() } else { (index..=from).rev().collect() };
+        let Some((from, span)) = anchor.and_then(|from| Some((from.clone(), order.span(&from, &index)?))) else {
+            return Step::One(index);
+        };
         let rows = if mods.ctrl {
             let mut rows = current.clone();
             rows.extend(span.into_iter().filter(|i| !current.contains(i)));
@@ -129,22 +283,19 @@ fn step(
         if current.len() == 1 {
             return Step::Nothing;
         }
-        let rows: Vec<usize> = current.into_iter().filter(|i| *i != index).collect();
-        let last = *rows.last().unwrap_or(&index);
-        let cursor = match picks.cursor {
-            Some(c) if c != index => c,
-            _ => last,
+        let rows: Vec<Spot> = current.into_iter().filter(|i| *i != index).collect();
+        let last = rows.last().cloned().unwrap_or_else(|| index.clone());
+        let cursor = match &picks.cursor {
+            Some(c) if *c != index => c.clone(),
+            _ => last.clone(),
         };
-        return Step::Pick {
-            rows,
-            anchor: Some(if anchor == Some(index) { last } else { anchor.unwrap_or(last) }),
-            cursor,
-        };
+        let anchor = if anchor.as_ref() == Some(&index) { last } else { anchor.unwrap_or(last) };
+        return Step::Pick { rows, anchor: Some(anchor), cursor };
     }
     if mods.ctrl && !current.is_empty() {
         let mut rows = current;
-        rows.push(index);
-        return Step::Pick { rows, anchor: Some(index), cursor: index };
+        rows.push(index.clone());
+        return Step::Pick { rows, anchor: Some(index.clone()), cursor: index };
     }
     Step::One(index)
 }
@@ -158,12 +309,11 @@ pub(crate) struct CommitRef {
 }
 
 /// The rows a selection's menu goes by: commits only (no WIP, no stash), newest first.
-fn commit_refs(rows: &[usize], all: &[RowView]) -> Vec<CommitRef> {
-    let mut sorted = rows.to_vec();
-    sorted.sort_unstable();
-    sorted
-        .into_iter()
-        .filter_map(|i| all.get(i))
+fn commit_refs(spots: &[Spot], order: &TabOrder) -> Vec<CommitRef> {
+    order
+        .sorted(spots)
+        .iter()
+        .filter_map(|p| order.row(p))
         .filter(|r| matches!(r.kind, NodeKind::Commit | NodeKind::Merge))
         .map(|r| CommitRef { oid: r.id.to_string(), summary: r.summary.to_string(), merge: r.parents.len() > 1 })
         .collect()
@@ -172,47 +322,87 @@ fn commit_refs(rows: &[usize], all: &[RowView]) -> Vec<CommitRef> {
 impl Tab {
     /// The selected rows as a set, for painting.
     pub(crate) fn picked(&self) -> Rc<std::collections::HashSet<usize>> {
-        Rc::new(self.picks.rows.iter().copied().collect())
+        Rc::new(self.picks.rows.iter().filter_map(Spot::row).collect())
+    }
+
+    /// Every selected commit by id, hidden ones too: what a reveal panel's rows show.
+    pub(crate) fn selected_ids(&self) -> std::collections::HashSet<String> {
+        let Some(g) = self.graph.as_deref() else { return Default::default() };
+        let order = TabOrder { g, hidden: &self.hidden_picks };
+        self.selected_spots().iter().filter_map(|p| order.id(p)).collect()
+    }
+
+    /// A single selection's row (a hidden commit's too), else the picks.
+    fn selected_spots(&self) -> Vec<Spot> {
+        if !self.picks.rows.is_empty() {
+            return self.picks.rows.clone();
+        }
+        self.single().into_iter().collect()
+    }
+
+    /// A single selection's row: a hidden commit's, or a graph row's.
+    fn single(&self) -> Option<Spot> {
+        match &self.revealed {
+            Some(id) => Some(Spot::Hidden(id.clone().into())),
+            None => self.selected.map(Spot::Row),
+        }
     }
 
     /// A multi-selection's commits, newest first: more than a compare holds.
-    pub(crate) fn multi_ids(&self) -> Option<Vec<usize>> {
+    pub(crate) fn multi_ids(&self) -> Option<Vec<Spot>> {
         if self.picks.rows.len() < 3 {
             return None;
         }
-        let mut rows = self.picks.rows.clone();
-        rows.sort_unstable();
-        Some(rows)
+        let g = self.graph.as_deref()?;
+        Some(TabOrder { g, hidden: &self.hidden_picks }.sorted(&self.picks.rows))
     }
 
     /// The selected commits, however many: a single commit's, a compare's two, a multi-selection's.
     fn selected_commits(&self) -> Vec<CommitRef> {
-        let Some(g) = self.graph.as_ref() else { return Vec::new() };
-        if self.picks.rows.is_empty() {
-            commit_refs(&self.selected.into_iter().collect::<Vec<_>>(), &g.rows)
-        } else {
-            commit_refs(&self.picks.rows, &g.rows)
-        }
+        let Some(g) = self.graph.as_deref() else { return Vec::new() };
+        commit_refs(&self.selected_spots(), &TabOrder { g, hidden: &self.hidden_picks })
     }
 
     /// Whether the row belongs to a selection of two or more commits: its right-click is the selection's.
-    fn in_commit_selection(&self, row: usize) -> bool {
-        self.picks.rows.contains(&row) && self.selected_commits().len() >= 2
+    fn in_commit_selection(&self, spot: &Spot) -> bool {
+        self.picks.rows.contains(spot) && self.selected_commits().len() >= 2
+    }
+
+    /// The spot of commit `id`: its graph row, or itself, hidden.
+    pub(crate) fn spot_of(&self, id: &str) -> Spot {
+        match self.graph.as_ref().and_then(|g| g.by_sha.get(id)) {
+            Some(i) => Spot::Row(*i),
+            None => Spot::Hidden(SharedString::from(id.to_string())),
+        }
     }
 }
 
 impl GitVolt {
     /// A press on a graph row, or a keyboard move with `mods`.
     pub(crate) fn select_row(&mut self, index: usize, mods: SelectMods, cx: &mut Context<Self>) {
+        self.press(Spot::Row(index), mods, cx);
+    }
+
+    /// A press on a graph row or a reveal panel's (web: `press`).
+    pub(crate) fn press(&mut self, spot: Spot, mods: SelectMods, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(g) = tab.graph.clone() else { return };
-        let kind = |i: usize| g.rows.get(i).map(|r| r.kind);
-        match step(tab.selected, &tab.picks, &kind, index, mods) {
+        let order = TabOrder { g: &g, hidden: &tab.hidden_picks };
+        match step(tab.single(), &tab.picks, &order, spot, mods) {
             Step::Nothing => {}
             // A press on what's already selected alone changes nothing.
-            Step::One(i) if tab.selected == Some(i) && tab.picks.rows.is_empty() && tab.compare.is_none() => {}
-            Step::One(i) => self.select(i, cx),
+            Step::One(p) if tab.single().as_ref() == Some(&p) && tab.picks.rows.is_empty() && tab.compare.is_none() => {
+            }
+            Step::One(p) => self.select_spot(p, cx),
             Step::Pick { rows, anchor, cursor } => self.pick(rows, anchor, cursor, cx),
+        }
+    }
+
+    /// Selects `spot` alone: a graph row, or a hidden commit, in the details panel alone.
+    fn select_spot(&mut self, spot: Spot, cx: &mut Context<Self>) {
+        match spot {
+            Spot::Row(i) => self.select(i, cx),
+            Spot::Hidden(id) => self.show_hidden(id.to_string(), cx),
         }
     }
 
@@ -346,23 +536,44 @@ impl GitVolt {
     /// A right-click on a row: in a selection of two or more commits, the selection's menu (the row's own when none of
     /// its rows applies); elsewhere its commit's. A ⋮ row has none.
     pub(crate) fn row_menu(&self, ix: usize, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+        let row = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).and_then(|g| g.rows.get(ix));
+        row.map_or_else(Vec::new, |row| self.spot_menu(&Spot::Row(ix), row, this))
+    }
+
+    /// `row_menu` for any row, a reveal panel's too: `row` is `spot`'s.
+    pub(crate) fn spot_menu(&self, spot: &Spot, row: &RowView, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
-        if tab.graph.as_ref().and_then(|g| g.rows.get(ix)).is_some_and(|r| r.kind == NodeKind::Collapsed) {
+        if row.kind == NodeKind::Collapsed {
             return Vec::new();
         }
-        if tab.in_commit_selection(ix) {
+        if tab.in_commit_selection(spot) {
             let rows = self.selection_rows(this);
             if !rows.is_empty() {
                 return rows;
             }
         }
-        self.commit_rows(ix, None, this)
+        self.commit_rows_of(row, None, this)
     }
 
-    /// A double click on a row: another worktree's WIP row becomes the active one.
-    pub(crate) fn double_click_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+    /// A left press on a row, the graph's or a reveal panel's: it selects with its modifiers, a double click's second press
+    /// too (`GraphRow`), and a double click does what it does on that row. True for a first press.
+    pub(crate) fn row_press(&mut self, spot: Spot, e: &MouseDownEvent, cx: &mut Context<Self>) -> bool {
+        let m = e.modifiers;
+        if e.click_count != 2 {
+            self.press(spot, m.into(), cx);
+            return true;
+        }
+        if m.control || m.shift || m.platform {
+            self.press(spot.clone(), m.into(), cx);
+        }
+        self.double_click(&spot, cx);
+        false
+    }
+
+    /// A double click on a row: another worktree's WIP row becomes the active one. A hidden commit is no WIP row.
+    fn double_click(&mut self, spot: &Spot, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
-        let Some(row) = tab.graph.as_ref().and_then(|g| g.rows.get(ix)) else { return };
+        let Some(row) = spot.row().and_then(|ix| tab.graph.as_ref()?.rows.get(ix)) else { return };
         if row.kind == NodeKind::Wip
             && let Some(w) = row.worktree.clone().filter(|w| *w != tab.worktree)
         {
@@ -371,33 +582,37 @@ impl GitVolt {
     }
 
     /// `pick`: the rows, shown as selected, and what they come to.
-    fn pick(&mut self, rows: Vec<usize>, anchor: Option<usize>, cursor: usize, cx: &mut Context<Self>) {
+    fn pick(&mut self, rows: Vec<Spot>, anchor: Option<Spot>, cursor: Spot, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(g) = tab.graph.clone() else { return };
+        let (hidden, moves) = (tab.hidden_picks.clone(), tab.single().as_ref() != Some(&cursor));
         let again = rows.clone();
-        if tab.selected != Some(cursor) && self.ask_unsaved(move |v, cx| v.pick(again.clone(), anchor, cursor, cx), cx)
+        let (again_anchor, again_cursor) = (anchor.clone(), cursor.clone());
+        if moves
+            && self.ask_unsaved(move |v, cx| v.pick(again.clone(), again_anchor.clone(), again_cursor.clone(), cx), cx)
         {
             return;
         }
-        let kind = |i: usize| g.rows.get(i).map(|r| r.kind);
-        let shape = shape_of(&rows, cursor, &kind);
-        let kept: Vec<usize> = rows.into_iter().filter(|i| kind(*i) != Some(NodeKind::Collapsed)).collect();
-        let picks = Picks { rows: kept, anchor, cursor: Some(cursor) };
+        let order = TabOrder { g: &g, hidden: &hidden };
+        let shape = shape_of(&rows, &cursor, &order);
+        let kept: Vec<Spot> = rows.into_iter().filter(|p| order.kind(p) != Some(NodeKind::Collapsed)).collect();
+        let picks = Picks { rows: kept, anchor, cursor: Some(cursor.clone()) };
+        let id = |p: &Spot| order.id(p).unwrap_or_default();
         match shape {
-            Shape::One(i) => self.select(i, cx),
+            Shape::One(p) => self.select_spot(p, cx),
             Shape::Compare(a, b) => {
-                let compare =
-                    Compare { from: g.rows[a].id.to_string(), to: CompareTo::Commit(g.rows[b].id.to_string()) };
+                let compare = Compare { from: id(&a), to: CompareTo::Commit(id(&b)) };
                 self.start_compare(compare, picks, None, cx);
             }
             Shape::Worktree(commit, wip) => {
-                let worktree = g.rows[wip].worktree.clone().unwrap_or_default();
-                let compare = Compare { from: g.rows[commit].id.to_string(), to: CompareTo::Worktree(worktree) };
+                let worktree = order.row(&wip).and_then(|r| r.worktree.clone()).unwrap_or_default();
+                let compare = Compare { from: id(&commit), to: CompareTo::Worktree(worktree) };
                 self.start_compare(compare, picks, None, cx);
             }
             Shape::Multi(_) => {
                 let Some(tab) = self.tabs.get_mut(self.active) else { return };
-                tab.selected = Some(cursor);
+                tab.selected = cursor.row();
+                tab.revealed = None;
                 tab.picks = picks;
                 tab.compare = None;
                 tab.keys = KeyArea::Graph;
@@ -405,7 +620,9 @@ impl GitVolt {
                 tab.files = None;
                 tab.diff = None;
                 tab.history = None;
-                tab.list.scroll_to_item(cursor, ScrollStrategy::Nearest);
+                if let Some(c) = cursor.row() {
+                    tab.list.scroll_to_item(c, ScrollStrategy::Nearest);
+                }
                 cx.notify();
             }
         }
@@ -422,10 +639,11 @@ impl GitVolt {
     ) {
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
         let repo = tab.id;
-        if let Some(c) = picks.cursor {
-            tab.selected = Some(c);
+        tab.selected = picks.cursor_row();
+        if let Some(c) = picks.cursor_row() {
             tab.list.scroll_to_item(c, ScrollStrategy::Nearest);
         }
+        tab.revealed = None;
         tab.picks = picks;
         tab.history = None;
         if reopen.is_none() {
@@ -515,7 +733,7 @@ impl GitVolt {
         let Some(g) = self.tabs.get(self.active).and_then(|t| t.graph.clone()) else { return };
         let (i, j) = (g.by_sha.get(&from).copied(), g.by_sha.get(&to).copied());
         if let (Some(i), Some(j)) = (i, j) {
-            return self.pick(vec![i, j], Some(i), i, cx);
+            return self.pick(vec![Spot::Row(i), Spot::Row(j)], Some(Spot::Row(i)), Spot::Row(i), cx);
         }
         self.start_compare(Compare { from, to: CompareTo::Commit(to) }, Picks::default(), None, cx);
     }
@@ -529,10 +747,11 @@ impl GitVolt {
             .graph
             .as_ref()
             .and_then(|g| g.rows.iter().position(|r| r.worktree.as_deref() == Some(worktree.as_str())));
-        let rows: Vec<usize> = [commit, wip].into_iter().flatten().collect();
+        let rows: Vec<Spot> = [commit, wip].into_iter().flatten().map(Spot::Row).collect();
+        let at = commit.map(Spot::Row);
         self.start_compare(
             Compare { from, to: CompareTo::Worktree(worktree) },
-            Picks { rows, anchor: commit, cursor: commit },
+            Picks { rows, anchor: at.clone(), cursor: at },
             None,
             cx,
         );
@@ -555,16 +774,16 @@ impl GitVolt {
         if tab.compare.is_none() && tab.picks.rows.is_empty() {
             return false;
         }
-        let target = tab.picks.anchor.or(tab.picks.rows.last().copied());
+        let target = tab.picks.anchor.clone().or(tab.picks.rows.last().cloned());
         tab.compare = None;
         tab.picks = Picks::default();
         tab.keys = KeyArea::Graph;
         tab.files = None;
         tab.diff = None;
         match target {
-            Some(i) => {
+            Some(p) => {
                 tab.selected = None;
-                self.select(i, cx);
+                self.select_spot(p, cx);
             }
             None => {
                 tab.selected = None;
@@ -576,22 +795,35 @@ impl GitVolt {
     }
 
     /// A new graph: the picked rows follow their commits; those gone leave, so two left are a compare and one a single
-    /// selection. `before`: the old rows' ids.
+    /// selection. A hidden commit takes its row once it has one, and stays while a preset is on. `before`: the old rows'
+    /// ids.
     pub(crate) fn remap_picks(&mut self, repo: u32, before: &[SharedString], cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        let Some(g) = tab.graph.clone() else { return };
+        if g.view.is_none() {
+            tab.hidden_picks.clear();
+        }
         if tab.picks.rows.is_empty() {
             return;
         }
-        let Some(g) = tab.graph.clone() else { return };
-        let at = |i: Option<usize>| i.and_then(|i| before.get(i)).and_then(|id| g.by_sha.get(id.as_ref()).copied());
+        let at = |p: &Spot| -> Option<Spot> {
+            let id = match p {
+                Spot::Row(i) => before.get(*i)?.clone(),
+                Spot::Hidden(id) => id.clone(),
+            };
+            match g.by_sha.get(id.as_ref()) {
+                Some(i) => Some(Spot::Row(*i)),
+                None => matches!(p, Spot::Hidden(_)).then_some(p.clone()).filter(|_| g.view.is_some()),
+            }
+        };
         let was = tab.picks.rows.len();
-        let rows: Vec<usize> = tab.picks.rows.iter().filter_map(|i| at(Some(*i))).collect();
-        let (anchor, cursor) = (at(tab.picks.anchor), at(tab.picks.cursor));
-        let last = rows.last().copied();
-        tab.picks = Picks { rows: rows.clone(), anchor, cursor };
+        let rows: Vec<Spot> = tab.picks.rows.iter().filter_map(at).collect();
+        let (anchor, cursor) = (tab.picks.anchor.as_ref().and_then(at), tab.picks.cursor.as_ref().and_then(at));
+        let last = rows.last().cloned();
+        tab.picks = Picks { rows: rows.clone(), anchor: anchor.clone(), cursor: cursor.clone() };
         if rows.len() == was {
-            if cursor.is_some() {
-                tab.selected = cursor;
+            if let Some(c) = &cursor {
+                tab.selected = c.row();
             }
             return;
         }
@@ -605,7 +837,7 @@ impl GitVolt {
             return cx.notify();
         };
         if self.tabs.get(self.active).is_some_and(|t| t.id == repo) {
-            self.pick(rows, anchor.or(Some(last)), cursor.unwrap_or(last), cx);
+            self.pick(rows, anchor.or(Some(last.clone())), cursor.unwrap_or(last), cx);
         }
     }
 
@@ -813,7 +1045,11 @@ fn compare_worktree(row: Option<&RowView>) -> AnyElement {
 /// The bar `Comparing a1b2c3 → e4f5g6 [⇄] [×]`, then the two sides (web: `CompareHeader`).
 pub(crate) fn compare_header(tab: &Tab, c: &Compare, cx: &mut Context<GitVolt>) -> AnyElement {
     let g = tab.graph.as_deref();
-    let row_of = |id: &str| g.and_then(|g| g.by_sha.get(id).and_then(|i| g.rows.get(*i)));
+    // A hidden commit's from the panel it was picked in.
+    let row_of = |id: &str| {
+        g.and_then(|g| g.by_sha.get(id).and_then(|i| g.rows.get(*i)))
+            .or_else(|| tab.hidden_picks.get(id).map(HiddenPick::row))
+    };
     let code = |t: String| div().flex_none().font_family("JetBrains Mono").text_color(theme::text_selected()).child(t);
     let short = |s: &str| s.chars().take(SHORT_SHA).collect::<String>();
     let to_text: AnyElement = match &c.to {
@@ -913,9 +1149,10 @@ pub(crate) fn compare_header(tab: &Tab, c: &Compare, cx: &mut Context<GitVolt>) 
 }
 
 /// Three or more selected rows: the bar, then one row per commit, newest first. No diff and no file list (web: `MultiSummary`).
-pub(crate) fn multi_summary(tab: &Tab, rows: Vec<usize>, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(crate) fn multi_summary(tab: &Tab, rows: Vec<Spot>, cx: &mut Context<GitVolt>) -> AnyElement {
     const ROW_H: f32 = 30.;
     let Some(g) = tab.graph.clone() else { return div().into_any_element() };
+    let hidden = tab.hidden_picks.clone();
     let count = rows.len();
     let list = uniform_list(
         "multi-commits",
@@ -923,11 +1160,12 @@ pub(crate) fn multi_summary(tab: &Tab, rows: Vec<usize>, cx: &mut Context<GitVol
         cx.processor(move |_, range: std::ops::Range<usize>, _, _| {
             range
                 .map(|i| {
-                    let row = g.rows.get(rows[i]);
-                    let inner = match row {
-                        Some(r) if r.kind == NodeKind::Wip => compare_worktree(Some(r)),
-                        Some(r) => compare_commit(&r.id, Some(r)),
-                        None => div().into_any_element(),
+                    let order = TabOrder { g: &g, hidden: &hidden };
+                    let inner = match (order.row(&rows[i]), &rows[i]) {
+                        (Some(r), _) if r.kind == NodeKind::Wip => compare_worktree(Some(r)),
+                        (Some(r), _) => compare_commit(&r.id, Some(r)),
+                        (None, Spot::Hidden(id)) => compare_commit(id, None),
+                        (None, Spot::Row(_)) => div().into_any_element(),
                     };
                     div().h(px(ROW_H)).min_w_0().child(inner).into_any_element()
                 })
@@ -999,77 +1237,93 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
-    fn kinds(wip: &'static [usize], collapsed: &'static [usize]) -> impl Fn(usize) -> Option<NodeKind> {
-        move |i| {
+    /// Graph rows only: their kinds, and a range by row.
+    struct Kinds(&'static [usize], &'static [usize]);
+
+    impl Order for Kinds {
+        fn kind(&self, spot: &Spot) -> Option<NodeKind> {
+            let i = spot.row()?;
             (i < 100).then(|| {
-                if wip.contains(&i) {
+                if self.0.contains(&i) {
                     NodeKind::Wip
-                } else if collapsed.contains(&i) {
+                } else if self.1.contains(&i) {
                     NodeKind::Collapsed
                 } else {
                     NodeKind::Commit
                 }
             })
         }
+
+        fn span(&self, from: &Spot, to: &Spot) -> Option<Vec<Spot>> {
+            let (a, b) = (from.row()?, to.row()?);
+            let rows: Vec<usize> = if b >= a { (a..=b).collect() } else { (b..=a).rev().collect() };
+            Some(rows.into_iter().map(Spot::Row).collect())
+        }
+    }
+
+    fn kinds(wip: &'static [usize], collapsed: &'static [usize]) -> Kinds {
+        Kinds(wip, collapsed)
+    }
+    fn r(i: usize) -> Spot {
+        Spot::Row(i)
+    }
+    fn rs(rows: &[usize]) -> Vec<Spot> {
+        rows.iter().copied().map(Spot::Row).collect()
+    }
+    fn picks(rows: &[usize], anchor: usize, cursor: usize) -> Picks {
+        Picks { rows: rs(rows), anchor: Some(r(anchor)), cursor: Some(r(cursor)) }
+    }
+    fn picked(rows: &[usize], anchor: usize, cursor: usize) -> Step {
+        Step::Pick { rows: rs(rows), anchor: Some(r(anchor)), cursor: r(cursor) }
     }
     const SHIFT: SelectMods = SelectMods { ctrl: false, shift: true };
     const CTRL: SelectMods = SelectMods { ctrl: true, shift: false };
 
     #[test]
     fn a_plain_press_selects_one_row() {
-        let picks = Picks { rows: vec![1, 2, 3], anchor: Some(1), cursor: Some(3) };
-        assert_eq!(step(Some(3), &picks, &kinds(&[], &[]), 7, SelectMods::default()), Step::One(7));
+        assert_eq!(
+            step(Some(r(3)), &picks(&[1, 2, 3], 1, 3), &kinds(&[], &[]), r(7), SelectMods::default()),
+            Step::One(r(7))
+        );
     }
 
     #[test]
     fn ctrl_adds_a_row_and_takes_it_out_but_never_the_only_one() {
         let k = kinds(&[], &[]);
-        assert_eq!(
-            step(Some(2), &Picks::default(), &k, 5, CTRL),
-            Step::Pick { rows: vec![2, 5], anchor: Some(5), cursor: 5 }
-        );
-        assert_eq!(step(Some(2), &Picks::default(), &k, 2, CTRL), Step::Nothing);
-        let picks = Picks { rows: vec![2, 5, 7], anchor: Some(7), cursor: Some(7) };
-        assert_eq!(step(Some(7), &picks, &k, 7, CTRL), Step::Pick { rows: vec![2, 5], anchor: Some(5), cursor: 5 });
-        assert_eq!(step(Some(7), &picks, &k, 2, CTRL), Step::Pick { rows: vec![5, 7], anchor: Some(7), cursor: 7 });
+        assert_eq!(step(Some(r(2)), &Picks::default(), &k, r(5), CTRL), picked(&[2, 5], 5, 5));
+        assert_eq!(step(Some(r(2)), &Picks::default(), &k, r(2), CTRL), Step::Nothing);
+        let p = picks(&[2, 5, 7], 7, 7);
+        assert_eq!(step(Some(r(7)), &p, &k, r(7), CTRL), picked(&[2, 5], 5, 5));
+        assert_eq!(step(Some(r(7)), &p, &k, r(2), CTRL), picked(&[5, 7], 7, 7));
     }
 
     #[test]
     fn shift_takes_the_range_from_the_anchor_out() {
         let k = kinds(&[], &[]);
-        assert_eq!(
-            step(Some(4), &Picks::default(), &k, 7, SHIFT),
-            Step::Pick { rows: vec![4, 5, 6, 7], anchor: Some(4), cursor: 7 }
-        );
-        assert_eq!(
-            step(Some(4), &Picks::default(), &k, 2, SHIFT),
-            Step::Pick { rows: vec![4, 3, 2], anchor: Some(4), cursor: 2 }
-        );
-        assert_eq!(step(None, &Picks::default(), &k, 2, SHIFT), Step::One(2));
+        assert_eq!(step(Some(r(4)), &Picks::default(), &k, r(7), SHIFT), picked(&[4, 5, 6, 7], 4, 7));
+        assert_eq!(step(Some(r(4)), &Picks::default(), &k, r(2), SHIFT), picked(&[4, 3, 2], 4, 2));
+        assert_eq!(step(None, &Picks::default(), &k, r(2), SHIFT), Step::One(r(2)));
         // Ctrl with it: the range joins what's selected.
-        let picks = Picks { rows: vec![1, 2], anchor: Some(2), cursor: Some(2) };
-        assert_eq!(
-            step(Some(2), &picks, &k, 4, SelectMods { ctrl: true, shift: true }),
-            Step::Pick { rows: vec![1, 2, 3, 4], anchor: Some(2), cursor: 4 }
-        );
+        let p = picks(&[1, 2], 2, 2);
+        assert_eq!(step(Some(r(2)), &p, &k, r(4), SelectMods { ctrl: true, shift: true }), picked(&[1, 2, 3, 4], 2, 4));
     }
 
     #[test]
     fn a_collapsed_row_stands_alone_and_a_range_goes_around_it() {
         let k = kinds(&[], &[3]);
-        assert_eq!(step(Some(1), &Picks::default(), &k, 3, CTRL), Step::One(3));
-        assert_eq!(shape_of(&[2, 3, 4], 4, &k), Shape::Compare(2, 4));
+        assert_eq!(step(Some(r(1)), &Picks::default(), &k, r(3), CTRL), Step::One(r(3)));
+        assert_eq!(shape_of(&rs(&[2, 3, 4]), &r(4), &k), Shape::Compare(r(2), r(4)));
     }
 
     #[test]
     fn what_rows_come_to() {
         let k = kinds(&[0, 9], &[]);
-        assert_eq!(shape_of(&[5], 5, &k), Shape::One(5));
-        assert_eq!(shape_of(&[3, 5], 5, &k), Shape::Compare(3, 5));
-        assert_eq!(shape_of(&[0, 5], 5, &k), Shape::Worktree(5, 0));
-        assert_eq!(shape_of(&[5, 0], 0, &k), Shape::Worktree(5, 0));
-        assert_eq!(shape_of(&[0, 9], 9, &k), Shape::One(9));
-        assert_eq!(shape_of(&[1, 2, 3], 3, &k), Shape::Multi(vec![1, 2, 3]));
+        assert_eq!(shape_of(&rs(&[5]), &r(5), &k), Shape::One(r(5)));
+        assert_eq!(shape_of(&rs(&[3, 5]), &r(5), &k), Shape::Compare(r(3), r(5)));
+        assert_eq!(shape_of(&rs(&[0, 5]), &r(5), &k), Shape::Worktree(r(5), r(0)));
+        assert_eq!(shape_of(&rs(&[5, 0]), &r(0), &k), Shape::Worktree(r(5), r(0)));
+        assert_eq!(shape_of(&rs(&[0, 9]), &r(9), &k), Shape::One(r(9)));
+        assert_eq!(shape_of(&rs(&[1, 2, 3]), &r(3), &k), Shape::Multi(rs(&[1, 2, 3])));
     }
 
     #[test]

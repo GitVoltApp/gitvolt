@@ -1,5 +1,6 @@
 import type { GraphPayload } from '../api/gen/GraphPayload';
-import type { RepoViewState } from './storeTypes';
+import type { RowPayload } from '../api/gen/RowPayload';
+import type { HiddenPick, PanelRows, RepoViewState, Spot } from './storeTypes';
 
 export function selectedIndex(s: RepoViewState): number {
   switch (s.selection.kind) {
@@ -10,7 +11,7 @@ export function selectedIndex(s: RepoViewState): number {
     case 'compare':
     case 'compareWorktree':
     case 'multi':
-      return s.picks.cursor ?? -1;
+      return typeof s.picks.cursor === 'number' ? s.picks.cursor : -1;
     default:
       return -1;
   }
@@ -20,24 +21,64 @@ export function selectedIndex(s: RepoViewState): number {
 export interface CommitRef { oid: string; summary: string; merge: boolean }
 
 /** The selected commits in graph order (newest first): a single commit, a compare's two, a
- * multi-selection's. WIP rows and stash nodes are left out; empty when no commit is selected. */
-export function selectedCommits(s: Pick<RepoViewState, 'selection' | 'picks' | 'graph'>): CommitRef[] {
+ * multi-selection's, hidden ones included. WIP rows and stash nodes are left out; empty when no
+ * commit is selected. */
+export function selectedCommits(s: Pick<RepoViewState, 'selection' | 'picks' | 'graph' | 'indexById' | 'hidden'>): CommitRef[] {
   const k = s.selection.kind;
-  const rows = k === 'commit' ? [s.selection.index] : k === 'compare' || k === 'compareWorktree' || k === 'multi' ? s.picks.rows : [];
-  return [...rows]
-    .sort((a, b) => a - b)
-    .map((i) => s.graph.rows[i])
+  const spots: readonly Spot[] = s.selection.kind === 'commit' ? [s.selection.index >= 0 ? s.selection.index : s.selection.id] : k === 'compare' || k === 'compareWorktree' || k === 'multi' ? s.picks.rows : [];
+  return inGraphOrder(s, spots)
+    .map((p) => rowOf(s, p))
     .filter((r) => r !== undefined && (r.kind === 'commit' || r.kind === 'merge'))
-    .map((r) => ({ oid: r.id, summary: r.summary, merge: r.parents.length > 1 }));
+    .map((r) => ({ oid: r!.id, summary: r!.summary, merge: r!.parents.length > 1 }));
 }
 
-/** Whether commit `id`'s row is part of a selection holding two or more commits: a right-click
- * there opens the selection's menu. */
-export function inCommitSelection(s: Pick<RepoViewState, 'selection' | 'picks' | 'graph' | 'indexById'>, id: string): boolean {
-  const i = s.indexById.get(id);
+/** Whether commit `id`'s row (a hidden commit's too) is part of a selection holding two or more
+ * commits: a right-click there opens the selection's menu. */
+export function inCommitSelection(s: Pick<RepoViewState, 'selection' | 'picks' | 'graph' | 'indexById' | 'hidden'>, id: string): boolean {
   const k = s.selection.kind;
-  if (i === undefined || (k !== 'compare' && k !== 'compareWorktree' && k !== 'multi') || !s.picks.rows.includes(i)) return false;
+  if ((k !== 'compare' && k !== 'compareWorktree' && k !== 'multi') || !s.picks.rows.includes(s.indexById.get(id) ?? id)) return false;
   return selectedCommits(s).length >= 2;
+}
+
+type Places = Pick<RepoViewState, 'indexById' | 'hidden'>;
+
+/** Where `spot` sits in graph order: a graph row at `[row, 0]`, a hidden commit `k` places after
+ * the row it follows; one whose row is gone (or unknown), last. */
+export function placeOf(s: Places, spot: Spot): readonly [number, number] {
+  if (typeof spot === 'number') return [spot, 0];
+  const h = s.hidden.get(spot);
+  return [h ? s.indexById.get(h.after) ?? Infinity : Infinity, h?.k ?? 0];
+}
+
+/** `spots` sorted in graph order, newest first. */
+export function inGraphOrder(s: Places, spots: readonly Spot[]): Spot[] {
+  const at = new Map(spots.map((p) => [p, placeOf(s, p)] as const));
+  return [...spots].sort((a, b) => at.get(a)![0] - at.get(b)![0] || at.get(a)![1] - at.get(b)![1]);
+}
+
+/** The row behind `spot`: a graph row, or a hidden commit's panel row. */
+export function rowOf(s: Pick<RepoViewState, 'graph' | 'hidden'>, spot: Spot): RowPayload | undefined {
+  return typeof spot === 'number' ? s.graph.rows[spot] : s.hidden.get(spot)?.row;
+}
+
+/** `spot`'s commit id. */
+export const spotId = (s: Pick<RepoViewState, 'graph'>, spot: Spot): string | undefined => (typeof spot === 'number' ? s.graph.rows[spot]?.id : spot);
+
+/** A reveal panel's commits that have no graph row, each with its place in graph order: after
+ * the nearest of the panel's rows above it that is a graph row, else after the row the panel is
+ * open on (its ⋮ row, or its folded merge, whose commits all come after it). */
+export function hiddenOf(s: Pick<RepoViewState, 'graph' | 'indexById'>, panel: PanelRows): Map<string, HiddenPick> {
+  const out = new Map<string, HiddenPick>();
+  const at = s.graph.rows[panel.at]?.id ?? '';
+  let after = at;
+  let k = 0;
+  for (const row of panel.rows) {
+    if (s.indexById.has(row.id)) {
+      after = row.id;
+      k = 0;
+    } else out.set(row.id, { row, after, k: ++k, panel: at });
+  }
+  return out;
 }
 
 /** The open worktree (the tab's own, dirty or not), spelled as its WIP row's `worktreePath`:
@@ -52,21 +93,40 @@ export function openWipIndex(s: Pick<RepoViewState, 'graph' | 'repoPath'>): numb
   return s.graph.rows.findIndex((r) => r.kind === 'wip' && r.wip?.worktreePath === open);
 }
 
-/** The selected rows, in pick order: a single selection's one row, or the picks. */
-export function pickedRows(s: RepoViewState): readonly number[] {
-  if (s.selection.kind === 'commit' || s.selection.kind === 'wip') return s.selection.index >= 0 ? [s.selection.index] : [];
+/** The selected rows, in pick order: a single selection's one row (a hidden commit's id), or the
+ * picks. */
+export function pickedRows(s: RepoViewState): readonly Spot[] {
+  if (s.selection.kind === 'commit') return [s.selection.index >= 0 ? s.selection.index : s.selection.id];
+  if (s.selection.kind === 'wip') return [s.selection.index];
   return s.picks.rows;
 }
 
-/** Where a Shift range starts: a single selection's row (a ⋮ row's too), else the picks'
- * anchor. */
-export function anchorOf(s: RepoViewState): number | null {
-  if (s.selection.kind === 'commit' || s.selection.kind === 'wip' || s.selection.kind === 'collapsed') return s.selection.index >= 0 ? s.selection.index : null;
+/** Where a Shift range starts: a single selection's row (a ⋮ row's, a hidden commit's too), else
+ * the picks' anchor. */
+export function anchorOf(s: RepoViewState): Spot | null {
+  if (s.selection.kind === 'commit') return s.selection.index >= 0 ? s.selection.index : s.selection.id;
+  if (s.selection.kind === 'wip' || s.selection.kind === 'collapsed') return s.selection.index;
   return s.picks.anchor ?? s.picks.cursor;
 }
 
 /** Rows `from` to `to`, inclusive, from `from` out. */
 export const range = (from: number, to: number) => Array.from({ length: Math.abs(to - from) + 1 }, (_, k) => from + (to >= from ? k : -k));
+
+/** A Shift range from `from` to `to`, from `from` out, in graph order: the graph rows between
+ * them, and the hidden commits between them of the panels either end is in. `null`: a hidden
+ * end's place isn't known (no panel click placed it). */
+export function spanOf(s: Places, from: Spot, to: Spot): Spot[] | null {
+  const [a, b] = [placeOf(s, from), placeOf(s, to)];
+  if (a[0] === Infinity || b[0] === Infinity) return null;
+  const down = a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]);
+  const [lo, hi] = down ? [a, b] : [b, a];
+  const within = (p: readonly [number, number]) => (p[0] > lo[0] || (p[0] === lo[0] && p[1] >= lo[1])) && (p[0] < hi[0] || (p[0] === hi[0] && p[1] <= hi[1]));
+  const spots: Spot[] = range(lo[0], hi[0]).filter((i) => within([i, 0]));
+  const panels = new Set([from, to].map((p) => (typeof p === 'string' ? s.hidden.get(p)?.panel : undefined)));
+  for (const [id, h] of s.hidden) if (panels.has(h.panel) && within(placeOf(s, id))) spots.push(id);
+  const sorted = inGraphOrder(s, spots);
+  return down ? sorted : sorted.reverse();
+}
 
 /**
  * The row of the commit that took worktree `worktree`'s vanished WIP row's place: its HEAD moved,

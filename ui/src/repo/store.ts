@@ -14,8 +14,8 @@ import { contentKey, filesKey, isMutableKey, type RepoServices } from './service
 import { wipKey } from './wipLists';
 import { contentsRequest, sameFile, targetFor } from './diffTargets';
 import { openWip, panelFor, sectionSpecs, sourceFor, type Source } from './panelContent';
-import { anchorOf, commitAfterWip, pickedRows, range } from './selection';
-import type { DiffTarget, FileOrder, FocusZone, Loadable, Picks, RepoViewState, RepoViewStore, Selection } from './storeTypes';
+import { anchorOf, commitAfterWip, hiddenOf, inGraphOrder, pickedRows, rowOf, spanOf, spotId } from './selection';
+import type { DiffTarget, FileOrder, FocusZone, HiddenPick, Loadable, Picks, RepoViewState, RepoViewStore, Selection, SelectMods, Spot } from './storeTypes';
 
 export type { DiffTarget, FileOrder, FileSection, FocusZone, Loadable, PanelContent, Picks, RepoViewState, RepoViewStore, Selection, SelectionSnapshot, SelectMods, StickyHistory } from './storeTypes';
 export { contentsRequest, fileViewTarget, sameFile, targetFor, worktreeViewTarget } from './diffTargets';
@@ -35,6 +35,7 @@ export function registerStickyOpener(fn: StickyOpener): () => void {
 const backendOrder: FileOrder = (files, spec) => files.map((f) => targetFor(f, spec));
 
 const NO_PICKS: Picks = { rows: [], anchor: null, cursor: null };
+const NO_HIDDEN: ReadonlyMap<string, HiddenPick> = new Map();
 const IDLE = { status: 'idle' } as const;
 const indexGraph = (g: GraphPayload) => new Map(g.rows.map((r, i) => [r.id, i] as const));
 
@@ -157,8 +158,16 @@ export function createRepoViewStore(repo: number, repoPath: string, graph: Graph
       else services.details.get(id, 'prefetch').then(ask, () => {});
     }
 
-    /** Selects row `index` alone. */
-    function selectOne(index: number) {
+    /** Selects `spot` alone: a graph row, or a hidden commit (no row: `index: -1`). */
+    function selectOne(spot: Spot) {
+      if (typeof spot === 'string') {
+        const i = get().indexById.get(spot);
+        if (i !== undefined) return selectOne(i);
+        const sel = get().selection;
+        if (sel.kind === 'commit' && sel.id === spot && get().picks.rows.length === 0) return;
+        return showCommit(-1, spot);
+      }
+      const index = spot;
       const row = get().graph.rows[index];
       if (row.kind === 'wip' && row.wip) {
         const w = row.wip;
@@ -223,29 +232,61 @@ export function createRepoViewStore(repo: number, repoPath: string, graph: Graph
      * Selects `rows` (pick order) with `anchor` and `cursor`. One row is a single
      * selection. Two are a compare, the first as FROM: a commit with a WIP row compares it with
      * that working tree; two WIP rows can't be compared, so the cursor's is selected alone.
-     * Three or more are a multi-selection, with nothing to load.
+     * Three or more are a multi-selection, with nothing to load. Hidden commits (string spots)
+     * join as any commit does.
      */
-    function pick(picked: readonly number[], anchor: number | null, cursor: number) {
-      const g = get().graph.rows;
+    function pick(picked: readonly Spot[], anchor: Spot | null, cursor: Spot) {
+      const s = get();
       // A ⋮ row is never picked (it's no commit); a range across it, or ending on it with the
       // cursor there, picks the commits around it.
-      const rows = picked.filter((i) => g[i]?.kind !== 'collapsed');
+      const rows = picked.filter((p) => rowOf(s, p)?.kind !== 'collapsed');
       if (rows.length === 0) return selectOne(cursor);
       if (rows.length === 1) return selectOne(rows[0]);
       const picks: Picks = { rows, anchor, cursor };
       if (rows.length === 2) {
-        const [from, to] = [g[rows[0]], g[rows[1]]];
-        if (from.kind !== 'wip' && to.kind !== 'wip') startCompare({ kind: 'compare', from: from.id, to: to.id }, picks);
-        else if (from.kind !== 'wip' || to.kind !== 'wip') {
-          const [commit, wip] = from.kind === 'wip' ? [to, from] : [from, to];
+        // A hidden commit is a commit (its row may be unknown: no panel placed it).
+        const [from, to] = rows.map((p) => ({ id: spotId(s, p)!, wip: rowOf(s, p)?.wip ?? null }));
+        if (!from.wip && !to.wip) startCompare({ kind: 'compare', from: from.id, to: to.id }, picks);
+        else if (!from.wip || !to.wip) {
+          const [commit, wip] = from.wip ? [to, from] : [from, to];
           startCompare({ kind: 'compareWorktree', from: commit.id, worktree: wip.wip!.worktreePath }, picks);
         } else selectOne(cursor);
         return;
       }
       ++seq;
-      const ids = [...rows].sort((a, b) => a - b).map((i) => g[i].id);
-      const anchorId = g[anchor ?? cursor]?.id ?? ids[0];
+      const ids = inGraphOrder(s, rows).map((p) => spotId(s, p)!);
+      const anchorId = spotId(s, anchor ?? cursor) ?? ids[0];
       set({ selection: { kind: 'multi', ids, anchor: anchorId }, picks, parent: 0, diff: null, details: IDLE, message: IDLE, sections: [] });
+    }
+
+    /** A press on `spot` with `mods` (`selectRow`, `selectRevealed`). */
+    function press(spot: Spot, mods: SelectMods) {
+      const s = get();
+      const here = rowOf(s, spot);
+      if (typeof spot === 'number' && !here) return;
+      // A ⋮ row alone takes a click or Ctrl+click (it can't join a selection of commits).
+      if (here?.kind === 'collapsed' && !mods.shift) return selectOne(spot);
+      const current = pickedRows(s);
+      if (mods.shift) {
+        const anchor = anchorOf(s);
+        const span = anchor === null ? null : spanOf(s, anchor, spot);
+        if (anchor === null || span === null) return selectOne(spot);
+        // With Ctrl, the range joins what's selected (after it, in range order).
+        const have = new Set(current);
+        pick(mods.ctrl ? [...current, ...span.filter((p) => !have.has(p))] : span, anchor, spot);
+      } else if (mods.ctrl && current.includes(spot)) {
+        // Remove it, never the only one. The anchor and cursor, if it was either, move to the
+        // row picked last of those left.
+        if (current.length === 1) return;
+        const rows = current.filter((p) => p !== spot);
+        const last = rows[rows.length - 1];
+        const anchor = anchorOf(s);
+        pick(rows, anchor === spot ? last : anchor, s.picks.cursor === spot || s.picks.cursor === null ? last : s.picks.cursor);
+      } else if (mods.ctrl && current.length > 0) {
+        pick([...current, spot], spot, spot);
+      } else {
+        selectOne(spot);
+      }
     }
 
     /** The payload `setGraph` last took (the store keeps a copy holding the old rows it reuses). */
@@ -261,6 +302,7 @@ export function createRepoViewStore(repo: number, repoPath: string, graph: Graph
       indexById: indexGraph(graph),
       selection: { kind: 'none' },
       picks: NO_PICKS,
+      hidden: NO_HIDDEN,
       parent: 0,
       details: IDLE,
       message: IDLE,
@@ -312,7 +354,14 @@ export function createRepoViewStore(repo: number, repoPath: string, graph: Graph
         if (moved || (headWatch?.done && --headWatch.left <= 0)) headWatch = null;
         const reveal: Partial<RepoViewState> = moved ? { revealHead: { id: tip } } : {};
         const indexById = next.rows === prev.graph.rows ? prev.indexById : indexGraph(next);
-        const remap = (i: number | null) => (i === null ? null : indexById.get(prev.graph.rows[i]?.id ?? '') ?? null);
+        // A hidden commit takes its row once it has one; without a preset (All, every loaded
+        // commit a row) one without is gone.
+        const remap = (p: Spot | null): Spot | null => {
+          if (p === null) return null;
+          const id = typeof p === 'number' ? prev.graph.rows[p]?.id ?? '' : p;
+          return indexById.get(id) ?? (typeof p === 'string' && next.view != null ? p : null);
+        };
+        const hidden = next.view == null ? NO_HIDDEN : prev.hidden;
         let selection: Selection = prev.selection;
         if (selection.kind === 'commit' || selection.kind === 'collapsed') {
           const i = indexById.get(selection.id);
@@ -324,8 +373,10 @@ export function createRepoViewStore(repo: number, repoPath: string, graph: Graph
           const i = next.rows.findIndex((r) => r.wip?.worktreePath === worktree);
           selection = i < 0 ? { kind: 'none' } : { ...selection, index: i };
         } else if (selection.kind === 'multi') {
-          // The rows still there, by commit id, in their new order.
-          const ids = selection.ids.filter((id) => indexById.has(id)).sort((a, b) => indexById.get(a)! - indexById.get(b)!);
+          // The rows still there (hidden commits kept as `remap` keeps them), by commit id, in
+          // their new order.
+          const spots = selection.ids.map((id) => indexById.get(id) ?? (next.view != null && hidden.has(id) ? id : null)).filter((p) => p !== null);
+          const ids = inGraphOrder({ indexById, hidden }, spots).map((p) => (typeof p === 'number' ? next.rows[p].id : p));
           selection = ids.length === 0 ? { kind: 'none' } : { kind: 'multi', ids, anchor: ids.includes(selection.anchor) ? selection.anchor : ids[0] };
         }
         const p = prev.picks;
@@ -346,7 +397,7 @@ export function createRepoViewStore(repo: number, repoPath: string, graph: Graph
         }
         // The selected commit or worktree is gone: clear what was shown for it.
         if (selection.kind === 'none' && prev.selection.kind !== 'none') return clearSelection({ graph: next, indexById, ...reveal });
-        set({ graph: next, indexById, selection, picks, ...reveal });
+        set({ graph: next, indexById, selection, picks, hidden, ...reveal });
         services.wip.prefetch(openWip(next, repoPath));
         // Picked rows gone: select those left anew, so two left are a compare and one a
         // single selection. The anchor and cursor, if gone, move to the row picked last.
@@ -363,31 +414,7 @@ export function createRepoViewStore(repo: number, repoPath: string, graph: Graph
       },
 
       selectRow(index, mods = {}) {
-        const s = get();
-        if (!s.graph.rows[index]) return;
-        // A ⋮ row alone takes a click or Ctrl+click (it can't join a selection of commits).
-        if (s.graph.rows[index].kind === 'collapsed' && !mods.shift) return selectOne(index);
-        const current = pickedRows(s);
-        if (mods.shift) {
-          const anchor = anchorOf(s);
-          if (anchor === null) return selectOne(index);
-          const span = range(anchor, index);
-          // With Ctrl, the range joins what's selected (after it, in range order).
-          const have = new Set(current);
-          pick(mods.ctrl ? [...current, ...span.filter((i) => !have.has(i))] : span, anchor, index);
-        } else if (mods.ctrl && current.includes(index)) {
-          // Remove it, never the only one. The anchor and cursor, if it was either, move to the
-          // row picked last of those left.
-          if (current.length === 1) return;
-          const rows = current.filter((i) => i !== index);
-          const last = rows[rows.length - 1];
-          const anchor = anchorOf(s);
-          pick(rows, anchor === index ? last : anchor, s.picks.cursor === index || s.picks.cursor === null ? last : s.picks.cursor);
-        } else if (mods.ctrl && current.length > 0) {
-          pick([...current, index], index, index);
-        } else {
-          selectOne(index);
-        }
+        press(index, mods);
       },
 
       selectCommitById(id) {
@@ -397,26 +424,25 @@ export function createRepoViewStore(repo: number, repoPath: string, graph: Graph
         return true;
       },
 
-      selectRevealed(id) {
+      selectRevealed(id, mods = {}, panel) {
         const s = get();
-        const i = s.indexById.get(id);
-        if (i !== undefined) return state.selectRow(i);
-        const sel = s.selection;
-        if (sel.kind === 'commit' && sel.id === id) return;
-        showCommit(-1, id);
+        const known = panel ? hiddenOf(s, panel) : new Map<string, HiddenPick>();
+        if (known.size > 0) set({ hidden: new Map([...s.hidden, ...known]) });
+        press(s.indexById.get(id) ?? id, mods);
       },
 
       snapshotSelection() {
         const s = get();
-        const id = (i: number | null) => (i === null ? null : s.graph.rows[i]?.id ?? null);
-        const cursor = s.selection.kind === 'commit' || s.selection.kind === 'wip' ? s.selection.index : s.picks.cursor;
-        return { rows: pickedRows(s).map((i) => s.graph.rows[i].id), anchor: id(anchorOf(s)), cursor: id(cursor), parent: s.parent, diff: s.diff };
+        const id = (p: Spot | null) => (p === null ? null : spotId(s, p) ?? null);
+        const cursor = s.selection.kind === 'commit' || s.selection.kind === 'wip' ? pickedRows(s)[0] : s.picks.cursor;
+        return { rows: pickedRows(s).map((p) => spotId(s, p)!), anchor: id(anchorOf(s)), cursor: id(cursor), parent: s.parent, diff: s.diff };
       },
 
       restoreSelection(snap) {
-        const { indexById } = get();
-        const at = (id: string | null) => (id === null ? undefined : indexById.get(id));
-        const rows = snap.rows.map((id) => indexById.get(id)).filter((i) => i !== undefined);
+        const { indexById, graph: g } = get();
+        // A hidden commit comes back as one while a preset is on.
+        const at = (id: string | null): Spot | undefined => (id === null ? undefined : indexById.get(id) ?? (g.view != null ? id : undefined));
+        const rows = snap.rows.map(at).filter((i) => i !== undefined);
         // Rows rewritten later (a rebase's refresh after its editor closed) go then: `setGraph`
         // re-resolves the selection by id.
         if (rows.length === 0) return clearSelection();

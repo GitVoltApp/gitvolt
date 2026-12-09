@@ -25,7 +25,8 @@ import { useFocusZone } from './focus';
 import { LazyDiffPanel } from './LazyDiffPanel';
 import { PanelResizer } from './PanelResizer';
 import { createServices, type RepoServices } from './services';
-import { createRepoViewStore, RepoViewContext, selectedIndex, useRepoView, useRepoViewStore, openWorktree, type DiffTarget, type RepoViewStore } from './store';
+import { createRepoViewStore, RepoViewContext, selectedIndex, useRepoView, useRepoViewStore, openWorktree, type DiffTarget, type RepoViewStore, type SelectMods } from './store';
+import type { PanelRows } from './storeTypes';
 import './repo.css';
 
 export const RIGHT_PANEL = { min: 280, max: 720, default: 400 } as const;
@@ -92,12 +93,20 @@ function ConnectedGraph() {
   // A compare's or multi-selection's rows; GraphView hands each row only its own boolean,
   // so a change re-renders just the rows that join or leave.
   const pickedRows = useRepoView((s) => s.picks.rows);
-  const alsoSelected = useMemo(() => new Set(pickedRows), [pickedRows]);
+  const alsoSelected = useMemo(() => new Set(pickedRows.filter((p) => typeof p === 'number')), [pickedRows]);
   const selectRow = useRepoView((s) => s.selectRow);
   const store = useRepoViewStore();
-  // A commit a branch preset hides, selected in a reveal panel (no graph row).
-  const revealedId = useRepoView((s) => (s.selection.kind === 'commit' && s.selection.index < 0 ? s.selection.id : null));
-  const onSelectRevealed = useCallback((row: RowPayload) => store.getState().selectRevealed(row.id), [store]);
+  // A commit a branch preset hides, selected in a reveal panel (no graph row): the selection, or
+  // the cursor of a compare or multi-selection.
+  const revealedId = useRepoView((s) => (s.selection.kind === 'commit' && s.selection.index < 0 ? s.selection.id : typeof s.picks.cursor === 'string' ? s.picks.cursor : null));
+  // Every selected commit, by id: an open reveal panel's rows show theirs, hidden or not.
+  const selection = useRepoView((s) => s.selection);
+  const selectedIds = useMemo(() => {
+    const g = store.getState().graph;
+    if (selection.kind === 'commit') return new Set([selection.id]);
+    return new Set(pickedRows.map((p) => (typeof p === 'number' ? g.rows[p]?.id : p)).filter((id) => id !== undefined));
+  }, [selection, pickedRows, store]);
+  const onSelectRevealed = useCallback((row: RowPayload, mods?: SelectMods, panel?: PanelRows) => store.getState().selectRevealed(row.id, mods, panel), [store]);
   const revealHead = useRepoView((s) => s.revealHead);
   // --- the chip of a branch being rebased in the active worktree (refetched with the graph) ---
   const worktree = useRepoView(openWorktree);
@@ -159,6 +168,7 @@ function ConnectedGraph() {
       revealTip={revealHead}
       rowEditor={rowEditor}
       revealedId={revealedId}
+      revealSelected={selectedIds}
       onSelectRevealed={onSelectRevealed}
     />
   );
