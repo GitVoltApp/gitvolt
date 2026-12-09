@@ -3,7 +3,7 @@
 use super::data::{DiffData, Highlight, ViewKind};
 use super::layout::Layout;
 use super::mouse::{on_mouse_down, on_mouse_move, on_text_menu, selection_settled};
-use super::state::{DiffState, Drag, MONACO_WHEEL, Selection, TextPos};
+use super::state::{DiffState, Drag, HPane, MONACO_WHEEL, Selection, TextPos};
 use super::{COLOUR_CHUNK, FOLD_W, FONT, SCROLLBAR_W, SIGN_W, SPLIT_LEFT_MARGIN, edit_keys_of, message};
 use crate::app::GitVolt;
 use crate::diff::model::{Line, Row, RowKind};
@@ -683,7 +683,15 @@ fn paint_inline(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut
 }
 
 /// A hunk mode region's row: in the gutter what opens it, at the text how many lines it holds.
-fn paint_hidden(b: Bounds<Pixels>, ix: usize, count: u32, p: &Painter, window: &mut Window, cx: &mut App) {
+fn paint_hidden(
+    b: Bounds<Pixels>,
+    ix: usize,
+    count: u32,
+    p: &Painter,
+    body: &Hitbox,
+    window: &mut Window,
+    cx: &mut App,
+) {
     // Monaco's unchanged region has no ground of its own: a shadow fades in from its top and bottom, 3 px.
     for (i, alpha) in [0.15, 0.08, 0.04].into_iter().enumerate() {
         let shade = Hsla { a: alpha, ..black() };
@@ -697,8 +705,9 @@ fn paint_hidden(b: Bounds<Pixels>, ix: usize, count: u32, p: &Painter, window: &
         ));
     }
     let hovered = p.hover == Some(ix);
+    // On the body's hitbox: a move over the body repaints when the row it's over changes, one off it may not.
     if hovered {
-        window.set_window_cursor_style(CursorStyle::PointingHand);
+        crate::ui::cursor::over(window, CursorStyle::PointingHand, body);
     }
     let color = if hovered { theme::text_selected() } else { theme::text_normal() };
     let icon_at = Bounds::new(point(b.origin.x + px(2. * num_w() - 16.), b.origin.y + px(5.)), size(px(14.), px(14.)));
@@ -780,6 +789,52 @@ fn paint_split(b: Bounds<Pixels>, ix: usize, r: &Row, p: &Painter, window: &mut 
     pane(b.origin.x, r.old, true, window, cx);
     pane(b.origin.x + half, r.new, false, window, cx);
     window.paint_quad(fill(Bounds::new(point(b.origin.x + half, y), size(px(1.), height)), theme::section_border()));
+}
+
+/// A pane's horizontal bar that shows: how far it's scrolled, and its track along the pane's bottom.
+#[derive(Clone, Copy)]
+struct HBar {
+    old_side: bool,
+    pane: HPane,
+    at: f32,
+    track: Bounds<Pixels>,
+}
+
+/// Each pane's own, at its bottom, sized by its widest line: Split's two are Monaco's two editors'. As Monaco's, only while
+/// the pointer is over its text, or it's scrolled.
+#[allow(clippy::too_many_arguments)]
+fn hbars(
+    bounds: Bounds<Pixels>,
+    split: bool,
+    gutter: f32,
+    widest: (usize, usize),
+    wrap: bool,
+    hscroll: f32,
+    held: Option<bool>,
+    mouse: Point<Pixels>,
+) -> Vec<HBar> {
+    let sides = if split { &[true, false][..] } else { &[false][..] };
+    sides
+        .iter()
+        .filter_map(|&old_side| {
+            let pane = super::state::hpane(split, gutter, widest, bounds.size.width.as_f32(), old_side);
+            let at = if wrap { 0. } else { hscroll.min(pane.reach()) };
+            let over = if split {
+                let half = bounds.size.width / 2.;
+                let left = if old_side { bounds.origin.x } else { bounds.origin.x + half };
+                Bounds::new(point(left, bounds.origin.y), size(half, bounds.size.height))
+            } else {
+                bounds
+            };
+            if wrap || pane.max() <= 0. || !(at > 0. || held == Some(old_side) || over.contains(&mouse)) {
+                return None;
+            }
+            let bottom = bounds.origin.y + bounds.size.height - px(SCROLLBAR_W);
+            let track =
+                Bounds::new(point(bounds.origin.x + px(pane.left), bottom), size(px(pane.room), px(SCROLLBAR_W)));
+            Some(HBar { old_side, pane, at, track })
+        })
+        .collect()
 }
 
 pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyElement {
@@ -873,8 +928,14 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
         .on_mouse_up_out(MouseButton::Left, cx.listener(selection_settled))
         .child(
             canvas(
-                move |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                move |bounds, hitbox, window, cx| {
+                move |bounds, window, _| {
+                    let body = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                    let bars = hbars(bounds, split, gutter, widest, wrap, hscroll, hbar_held, window.mouse_position());
+                    let bars: Vec<_> =
+                        bars.into_iter().map(|b| (b, window.insert_hitbox(b.track, HitboxBehavior::Normal))).collect();
+                    (body, bars)
+                },
+                move |bounds, (hitbox, bars), window, cx| {
                     // Review cards are placed by the body's last width: a width that changed under them (a panel opened
                     // or closed beside, a mode's switch) draws again, so none stays as narrow as the body was.
                     if body_cell.replace(bounds).size.width != bounds.size.width && has_zones {
@@ -903,7 +964,9 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                                         size(bounds.size.width, px(end - top)),
                                     );
                                     match rows[ix].kind {
-                                        RowKind::Hidden { count, .. } => paint_hidden(b, ix, count, &p, window, cx),
+                                        RowKind::Hidden { count, .. } => {
+                                            paint_hidden(b, ix, count, &p, &hitbox, window, cx)
+                                        }
                                         RowKind::HunkHeader { .. } | RowKind::Zone { .. } => {}
                                         _ if p.split => paint_split(b, ix, &rows[ix], &p, window, cx),
                                         _ => paint_inline(b, ix, &rows[ix], &p, window, cx),
@@ -944,35 +1007,21 @@ pub(super) fn text_area(diff: &DiffState, cx: &mut Context<GitVolt>) -> AnyEleme
                         );
                         super::timed("ruler", || super::occurrences::paint_ruler_marks(rows, &p.layout, strip, window));
                     }
-                    // Each pane's own, at its bottom, sized by its widest line: Split's two are Monaco's two editors'.
-                    for &old_side in if split { &[true, false][..] } else { &[false][..] } {
-                        let (h, held) = (pane(old_side), hbar_held == Some(old_side));
-                        let over = if split {
-                            let half = bounds.size.width / 2.;
-                            let left = if old_side { bounds.origin.x } else { bounds.origin.x + half };
-                            Bounds::new(point(left, bounds.origin.y), size(half, bounds.size.height))
-                        } else {
-                            bounds
-                        };
-                        let at = p.hscroll(old_side).as_f32();
-                        // As Monaco's: only while the pointer is over its text, or it's scrolled.
-                        if wrap || h.max() <= 0. || !(at > 0. || held || over.contains(&window.mouse_position())) {
-                            continue;
-                        }
-                        let (len, start) = h.thumb(at);
-                        let bottom = bounds.origin.y + bounds.size.height - px(SCROLLBAR_W);
+                    for (bar, track) in &bars {
+                        let held = hbar_held == Some(bar.old_side);
+                        let (len, start) = bar.pane.thumb(bar.at);
                         let thumb = Bounds::new(
-                            point(bounds.origin.x + px(h.left + start), bottom),
+                            point(bounds.origin.x + px(bar.pane.left + start), bar.track.origin.y),
                             size(px(len), px(SCROLLBAR_W)),
                         );
                         // Over the bar, or holding it, the pointer is the arrow, as over the app's other scrollbars.
-                        let track =
-                            Bounds::new(point(bounds.origin.x + px(h.left), bottom), size(px(h.room), px(SCROLLBAR_W)));
-                        if held || track.contains(&window.mouse_position()) {
-                            window.set_window_cursor_style(CursorStyle::Arrow);
+                        if held {
+                            crate::ui::cursor::held(window, CursorStyle::Arrow);
+                        } else {
+                            crate::ui::cursor::over(window, CursorStyle::Arrow, track);
                         }
                         #[cfg(test)]
-                        PAINTED.with_borrow_mut(|p| p.push(Painted::HThumb(old_side, thumb)));
+                        PAINTED.with_borrow_mut(|p| p.push(Painted::HThumb(bar.old_side, thumb)));
                         let colour = thumb_colour(pointer_on(thumb, window), held);
                         window.paint_quad(fill(thumb, colour));
                     }

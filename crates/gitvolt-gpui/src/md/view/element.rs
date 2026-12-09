@@ -25,7 +25,8 @@ impl IntoElement for MdElement {
 
 impl Element for MdElement {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    /// Where the pointer's over the text, for its cursor.
+    type PrepaintState = Hitbox;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -72,7 +73,7 @@ impl Element for MdElement {
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) {
+    ) -> Hitbox {
         #[cfg(test)]
         let started = std::time::Instant::now();
         let more = self.state.borrow_mut().ensure(bounds, window);
@@ -104,6 +105,7 @@ impl Element for MdElement {
             let view = self.view.clone();
             window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
         }
+        window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
     fn paint(
@@ -112,7 +114,7 @@ impl Element for MdElement {
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
-        _: &mut (),
+        hitbox: &mut Hitbox,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -159,8 +161,11 @@ impl Element for MdElement {
                     scrollbar::thumb_colour(scrollbar::pointer_on(at, window), matches!(st.drag, Drag::Pane { .. }));
                 rq(window, x, bounds.origin.y.as_f32() + top + 2., BAR - 4., thumb - 4., 3., colour);
             }
-            if bounds.contains(&window.mouse_position()) {
-                window.set_window_cursor_style(st.cursor);
+            // A drag's follows the pointer out of the text; it ends with a frame (`on_up`).
+            if st.drag == Drag::None {
+                crate::ui::cursor::over(window, st.cursor, hitbox);
+            } else {
+                crate::ui::cursor::held(window, st.cursor);
             }
         });
     }

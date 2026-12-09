@@ -243,17 +243,18 @@ pub(crate) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         )
     };
     let percent: SharedString = format!("{}%", (view.scale * 100.).round() as u32).into();
+    let at = move |b: Bounds<Pixels>| {
+        Bounds::new(b.origin + point(px(view.x), px(view.y)), size(px(w * view.scale), px(h * view.scale)))
+    };
     let picture = canvas(
-        |_, _, _| {},
-        move |b, _, window, _| {
-            let at =
-                Bounds::new(b.origin + point(px(view.x), px(view.y)), size(px(w * view.scale), px(h * view.scale)));
-            crate::bordered::paint(window, b, at, image.clone());
+        move |b, window, _| window.insert_hitbox(at(b), HitboxBehavior::Normal),
+        move |b, over, window, _| {
+            crate::bordered::paint(window, b, at(b), image.clone());
             // Grabbing while a drag pans, as the web's `:active`.
             if dragging {
-                window.set_window_cursor_style(CursorStyle::ClosedHand);
-            } else if pannable && at.contains(&window.mouse_position()) {
-                window.set_window_cursor_style(CursorStyle::OpenHand);
+                crate::ui::cursor::held(window, CursorStyle::ClosedHand);
+            } else if pannable {
+                crate::ui::cursor::over(window, CursorStyle::OpenHand, &over);
             }
         },
     )
@@ -371,4 +372,40 @@ pub(crate) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 /// For a script: its zoom, while it's open.
 pub(crate) fn shown_percent(cx: &App) -> Option<u32> {
     Ui::get(cx).lightbox.as_ref().map(|s| (s.view.scale * 100.).round() as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::cursor::{forget, shown_at};
+    use gitvolt_core::git::GitCli;
+    use gitvolt_core::log::CommandLog;
+    use std::prelude::v1::test;
+
+    /// The open hand over a picture larger than the window ends where the pointer leaves it, though nothing paints as the
+    /// pointer moves: it's the picture's hitbox's, not the window's.
+    #[gpui::test]
+    fn the_open_hand_ends_where_the_pointer_leaves_the_picture(cx: &mut TestAppContext) {
+        let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 1);
+        let api = Arc::new(Api::new(GitCli::new(Arc::new(CommandLog::new(10))), None));
+        let (w, h) = (3000, 200);
+        let image = Arc::new(crate::bordered::from_rgba(&::image::RgbaImage::new(w, h)));
+        let item = Item { image, w: w as f32, h: h as f32, browser_url: None, api, rt: rt.handle().clone() };
+        window
+            .update(&mut cx, |_, window, cx| {
+                open(item, window, cx);
+                zoom_to(1., None, window, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        // At 100%, 3000 px across the 1600 px window, 200 px high in its middle.
+        let (on_picture, above) = (point(px(800.), px(450.)), point(px(800.), px(150.)));
+        cx.simulate_mouse_move(on_picture, None, Modifiers::none());
+        forget();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let shown = |at, cx: &mut VisualTestContext| cx.update(|window, _| shown_at(at, window));
+        assert_eq!(shown(on_picture, &mut cx), Some(CursorStyle::OpenHand), "over the picture");
+        assert_eq!(shown(above, &mut cx), None, "over the backdrop, the arrow, with nothing painted since");
+    }
 }

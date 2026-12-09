@@ -17,6 +17,7 @@ pub(crate) mod arm;
 pub(crate) mod banner;
 pub(crate) mod colour;
 pub(crate) mod controls;
+pub(crate) mod cursor;
 pub(crate) mod ease;
 pub(crate) mod fuzzy;
 pub(crate) mod input;

@@ -18,6 +18,8 @@ use std::cell::Cell;
 mod actions;
 mod bands;
 mod caret;
+#[cfg(test)]
+mod cursor_tests;
 mod data;
 #[cfg(test)]
 mod hscroll_tests;

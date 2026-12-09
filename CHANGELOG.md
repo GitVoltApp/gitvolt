@@ -5,6 +5,12 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Fixed
+
+- **The pointer's shape no longer sticks after it leaves text** in the native app: the I-beam over an MR's description or
+  rendered Markdown, a diff's hand over hidden lines and arrow over its horizontal scrollbar, and the image viewer's open
+  hand now end where the pointer leaves them, back to the arrow over the top bar and empty space.
+
 ## [2.0.5] - 2026-12-08
 
 ### Added

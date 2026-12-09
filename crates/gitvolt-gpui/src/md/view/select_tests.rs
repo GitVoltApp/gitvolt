@@ -27,6 +27,16 @@ pub(super) fn rendered_at(
     text: &str,
     top: Rc<Cell<f32>>,
 ) -> (Entity<MdView>, VisualTestContext, tokio::runtime::Runtime) {
+    rendered_in(cx, text, top, false)
+}
+
+/// The document `top` px down its window, in a pane (a file's) or as tall as it is (a comment's, an MR's description).
+pub(super) fn rendered_in(
+    cx: &mut TestAppContext,
+    text: &str,
+    top: Rc<Cell<f32>>,
+    pane: bool,
+) -> (Entity<MdView>, VisualTestContext, tokio::runtime::Runtime) {
     cx.update(crate::ui::init);
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
     let handle = runtime.handle().clone();
@@ -35,8 +45,9 @@ pub(super) fn rendered_at(
     let window = cx
         .update(|cx| {
             cx.open_window(WindowOptions::default(), |_, cx| {
-                let opts =
+                let mut opts =
                     MdOptions::for_comment(0, Default::default(), crate::md::ast::Flavor::Github, Default::default());
+                opts.pane = pane;
                 let view = cx.new(|cx| {
                     let mut v = MdView::new(opts, api, handle, Rc::default(), cx);
                     v.set_content(Content::Text(text), false, cx);

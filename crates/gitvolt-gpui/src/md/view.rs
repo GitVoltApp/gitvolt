@@ -23,6 +23,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(test)]
+mod cursor_tests;
 mod element;
 mod focus;
 mod hit;
