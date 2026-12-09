@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RowPayload } from '../../api/gen/RowPayload';
-import { BranchFlow, FlowStrip } from './BranchFlow';
+import { BranchFlow, FlowStrip, flowFit } from './BranchFlow';
 import { commitsBetween, type RangeState } from './rangeStats';
 
 const LONG = 'feature/a-very-long-branch-name-that-cannot-fit-in-half-of-the-card';
@@ -43,16 +46,20 @@ describe('BranchFlow', () => {
     expect(within(bar).queryAllByRole('button')).toEqual([]);
   });
 
-  it("Compare and review is the bar's right part, past a divider, its own Tab stop after the toggle; its click doesn't toggle the list", () => {
+  it("Compare and review is the bar's other flat segment, past the divider, its own Tab stop after the toggle; its click doesn't toggle the list", () => {
     const run = vi.fn();
     const { rerender } = render(<BranchFlow from={{ branch: 'dev', sub: 'o' }} into={{ branch: 'main', sub: 'o' }} stats={ready([{ sha: 'a1f3c9e00', summary: 'One' }])} compare={{ run, busy: false, kind: 'gitlab' }} />);
     const card = screen.getByRole('region', { name: 'Branches' });
     const compare = within(card).getByRole('button', { name: 'Compare and review' });
     expect(compare).toHaveTextContent('Compare and review');
-    expect(compare.closest('.flow-bar')).toHaveClass('split');
-    expect(compare.closest('.flow-compare-cell')!.previousElementSibling).toHaveClass('flow-divider');
-    expect(compare.closest('.flow-toggle')).toBeNull();
+    // Two whole buttons side by side in the bar: the toggle as it was, then the divider and Compare, nothing between.
+    const bar = compare.parentElement!;
+    expect(bar).toHaveClass('flow-bar', 'split');
     const toggle = within(card).getByRole('button', { name: /Show commits/ });
+    expect([...bar.children]).toEqual([toggle, bar.querySelector('.flow-divider'), compare]);
+    expect(toggle).toHaveTextContent('1 commit5 files+128−41Show commits');
+    // The label and its chevron: no ellipsizing wrapper, only the sizer that keeps Show and Hide the same width.
+    expect([...toggle.querySelector('.flow-more')!.children].map((c) => c.getAttribute('class') ?? c.tagName)).toEqual(['flow-more-text', expect.stringMatching(/lucide/)]);
     expect(toggle.compareDocumentPosition(compare) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.mouseEnter(compare);
     expect(screen.getByRole('tooltip')).toHaveTextContent("Open the merge request's changes in the diff view, where you can add inline comments on any line and send them together as a review");
@@ -61,24 +68,101 @@ describe('BranchFlow', () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     // Fetching the head: the spinner for the icon, the label kept, and no second click; with no commits to
-    // list, the plain counts take the left part.
+    // list, the plain counts are the left segment.
     rerender(<BranchFlow from={{ branch: 'dev', sub: 'o' }} into={{ branch: 'main', sub: 'o' }} stats={{ status: 'none' }} none="Its commits aren't fetched into this repository" compare={{ run, busy: true, kind: 'github' }} />);
     const busy = within(card).getByRole('button', { name: 'Compare and review' });
     expect(busy).toHaveAttribute('aria-busy', 'true');
     expect(busy.querySelector('.spin')).toBeTruthy();
     expect(busy).toHaveTextContent('Compare and review');
-    expect(busy.closest('.flow-compare-cell')!.parentElement!.firstElementChild).toHaveClass('flow-meta');
+    expect(busy.parentElement!.firstElementChild).toHaveClass('flow-meta');
+    expect(busy.parentElement!.firstElementChild!.tagName).toBe('DIV');
     fireEvent.click(busy);
     expect(run).toHaveBeenCalledTimes(1);
     fireEvent.mouseEnter(busy);
     expect(screen.getByRole('tooltip')).toHaveTextContent("Open the pull request's changes");
   });
 
+  it("flowFit: the toggle's content whole, then Compare's label if it fits beside it, and the files only past its icon alone", () => {
+    // A 300px toggle and a 126px label (with its gap): 335px for the toggle, the divider and the icon alone.
+    expect(flowFit(533, 300, 126)).toEqual({ labelled: true, files: true });
+    expect(flowFit(461, 300, 126)).toEqual({ labelled: true, files: true });
+    expect(flowFit(460, 300, 126)).toEqual({ labelled: false, files: true });
+    expect(flowFit(335, 300, 126)).toEqual({ labelled: false, files: true });
+    expect(flowFit(334, 300, 126)).toEqual({ labelled: false, files: false });
+  });
+
+  describe('measured, as the bar narrows', () => {
+    // jsdom lays nothing out: a bar of `width`, and each element as wide as its text at 6px a character.
+    let width = 0;
+    const restore: Array<() => void> = [];
+    const stub = (prop: 'clientWidth' | 'scrollWidth', get: (el: HTMLElement) => number) => {
+      Object.defineProperty(HTMLElement.prototype, prop, { configurable: true, get() { return get(this as HTMLElement); } });
+      restore.push(() => { delete (HTMLElement.prototype as unknown as Record<string, unknown>)[prop]; });
+    };
+    beforeEach(() => {
+      stub('clientWidth', (el) => (el.classList.contains('flow-bar') ? width : 0));
+      stub('scrollWidth', (el) => (el.textContent ?? '').length * 6);
+    });
+    afterEach(() => { while (restore.length) restore.pop()!(); });
+    const show = (w: number) => {
+      width = w;
+      render(<BranchFlow from={{ branch: 'dev', sub: 'o' }} into={{ branch: 'main', sub: 'o' }} stats={ready([{ sha: 'a1f3c9e00', summary: 'One' }])} compare={{ run() {}, busy: false, kind: 'gitlab' }} />);
+      return { label: document.querySelector('.flow-compare-label')!, files: document.querySelector('.flow-files')! };
+    };
+
+    // The toggle's parts, "1 commit", "5 files", "+128", "−41" and "Show commits ", are 210px; "Compare and review", 108px.
+    it('wide enough, all of it shows', () => {
+      const { label, files } = show(210 + 1 + 34 + 108);
+      expect(label).not.toHaveClass('flow-gone');
+      expect(files).not.toHaveClass('flow-gone');
+      expect(label.closest('.flow-bar')).not.toHaveClass('tight');
+    });
+    it("narrower, Compare's label goes first (the button keeps its name); the toggle's text stays whole", () => {
+      const { label, files } = show(210 + 1 + 34 + 107);
+      expect(label).toHaveClass('flow-gone');
+      expect(files).not.toHaveClass('flow-gone');
+      expect(label.closest('.flow-bar')).toHaveClass('tight');
+      expect(screen.getByRole('button', { name: 'Compare and review' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Show commits/ }).querySelector('.flow-gone')).toBeNull();
+    });
+    it('narrower than the toggle and the icon alone, the counts drop their files, and nothing else', () => {
+      const { label, files } = show(210 + 1 + 33);
+      expect(label).toHaveClass('flow-gone');
+      expect(files).toHaveClass('flow-gone');
+      expect(screen.getByRole('button', { name: /Show commits/ }).querySelectorAll('.flow-gone')).toHaveLength(1);
+    });
+  });
+
+  it('the two segments are halves, the left never narrower than its whole content; tight, the plain counts give way', () => {
+    // jsdom applies no stylesheet: the rule itself, as the bar's classes select it.
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'forgeUi.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rule = (sel: string) => [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].find((m) => m[1].split(',').map((x) => x.trim()).includes(sel))?.[2] ?? '';
+    expect(rule('.flow-bar.split > button.flow-meta.flow-toggle')).toMatch(/flex: 1 1 0;.*min-width: max-content/);
+    expect(rule('.flow-bar.split > .flow-meta')).toMatch(/flex: 1 1 0;.*min-width: max-content/);
+    expect(rule('button.flow-compare')).toMatch(/flex: 1 1 0;/);
+    expect(rule('.flow-bar.split.tight > div.flow-meta')).toMatch(/flex: 0 1 auto; min-width: 0/);
+  });
+
+  it('Show and Hide commits take the same room, so opening the list moves nothing', () => {
+    render(flow(ready([{ sha: 'a1f3c9e00', summary: 'One' }])));
+    const text = () => screen.getByRole('button', { name: /(Show|Hide) commits/ }).querySelector('.flow-more-text')!;
+    expect(text()).toHaveTextContent(/^Show commits$/);
+    expect(text()).toHaveAttribute('data-other', 'Hide commits');
+    fireEvent.click(screen.getByRole('button', { name: /Show commits/ }));
+    expect(text()).toHaveTextContent(/^Hide commits$/);
+    expect(text()).toHaveAttribute('data-other', 'Show commits');
+    // jsdom applies no stylesheet: the rule that stacks the other label, hidden, in the same cell.
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'forgeUi.css'), 'utf8');
+    expect(css).toMatch(/\.flow-more-text::after \{ content: attr\(data-other\); visibility: hidden; \}/);
+    expect(css).toMatch(/\.flow-more-text > span, \.flow-more-text::after \{ grid-area: 1 \/ 1; \}/);
+    expect(css).toMatch(/\.flow-more-text > span \{ justify-self: end; \}/);
+  });
+
   it('without Compare (Create), the counts take the whole bar', () => {
     render(flow(ready([{ sha: 'a1f3c9e00', summary: 'One' }])));
     const bar = screen.getByRole('button', { name: /Show commits/ }).closest('.flow-bar')!;
     expect(bar).not.toHaveClass('split');
-    expect(bar.querySelector('.flow-compare-cell')).toBeNull();
+    expect(bar.querySelector('.flow-compare')).toBeNull();
   });
 
   it('says Counting… while it loads, a fallback count or the note when the repository lacks the commits', () => {
@@ -124,7 +208,7 @@ describe("commitsBetween (what the tip has and the base hasn't: git's base..tip)
 describe("BranchFlow's commit rows jump to the graph", () => {
   const commits = [{ sha: 'a1f3c9e00', summary: 'Build the request' }, { sha: '7be2d1000', summary: 'Resolve the currency' }];
   const show = (open: (sha: string) => void) => {
-    render(<BranchFlow from={{ branch: 'dev', sub: 'origin' }} into={{ branch: 'main', sub: 'origin' }} stats={ready(commits)} jump={{ inGraph: (sha) => sha === 'a1f3c9e00', open }} />);
+    render(<BranchFlow from={{ branch: 'dev', sub: 'origin' }} into={{ branch: 'main', sub: 'origin' }} stats={ready(commits)} jump={{ open }} />);
     fireEvent.click(screen.getByRole('button', { name: /Show commits/ }));
     return within(screen.getByRole('list', { name: 'Commits' }));
   };
@@ -141,17 +225,25 @@ describe("BranchFlow's commit rows jump to the graph", () => {
     expect(open).toHaveBeenCalledWith('a1f3c9e00');
   });
 
-  it("one the graph hasn't loaded isn't clickable: dim, with why in its tooltip", async () => {
+  it("every row is one, the list read from the repository when the graph doesn't show the branch: the jump reveals it", async () => {
     const open = vi.fn();
     const list = show(open);
-    expect(list.queryByRole('button', { name: /7be2d10/ })).toBeNull();
-    const row = list.getByText('Resolve the currency').closest('.flow-commit')!;
-    expect(row).toHaveClass('missing');
-    expect(row).toHaveAttribute('aria-disabled', 'true');
+    const row = list.getByRole('button', { name: /7be2d10/ });
     fireEvent.click(row);
-    expect(open).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledWith('7be2d1000');
     fireEvent.mouseEnter(row);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Not in the graph yet: fetch first');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Show 7be2d10 in the graph');
+  });
+
+  it('past the read\'s bound the count says "1000+ commits" and the list ends with a note', () => {
+    const many = Array.from({ length: 1000 }, (_, i) => ({ sha: `${i}`.padStart(9, 'c'), summary: `Commit ${i}` }));
+    render(<BranchFlow from={{ branch: 'dev', sub: 'origin' }} into={{ branch: 'main', sub: 'origin' }} stats={{ status: 'ready', stats: { commits: many, more: true, files: 5, added: 128, deleted: 41 } }} jump={{ open() {} }} />);
+    const toggle = screen.getByRole('button', { name: /Show commits/ });
+    expect(toggle).toHaveTextContent('1000+ commits5 files');
+    fireEvent.click(toggle);
+    const list = screen.getByRole('list', { name: 'Commits' });
+    expect(list.lastElementChild).toHaveTextContent('Only the newest 1000 are listed');
+    expect(within(list).getAllByRole('button')).toHaveLength(1000);
   });
 
   it('the "not fetched" footer is a button: it asks again with a spinner, then says it is still missing', async () => {

@@ -27,42 +27,41 @@ button.flow-meta.flow-toggle { all: unset; display: flex; align-items: center; g
 button.flow-toggle:hover { background: var(--control-hover-bg); }
 button.flow-toggle:hover .flow-more { color: var(--text-normal); }
 button.flow-toggle:focus-visible { outline: 2px solid var(--focus-outline); outline-offset: -2px; }
-.flow-more { display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin-left: auto; color: var(--text-secondary); }
-.flow-more svg { flex: none; }
-/* Squeezed, the toggle's words give way first (the chevron stays); the counts don't wrap. */
-.flow-more-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-more { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--text-secondary); }
 .flow-meta > span:not(.flow-wait):not(.flow-more) { flex: none; white-space: nowrap; }
-/* The bar: the counts (or the toggle) take the row; in the MR view, they take 55% and Compare and review,
-   past a thin divider, the rest. */
+/* Show and Hide commits take the wider one's room, so toggling the list doesn't move the bar's divider. */
+.flow-more-text { display: inline-grid; white-space: nowrap; }
+.flow-more-text > span, .flow-more-text::after { grid-area: 1 / 1; }
+/* Right-aligned in it, so "commits" stays put and only Show / Hide changes. */
+.flow-more-text > span { justify-self: end; }
+.flow-more-text::after { content: attr(data-other); visibility: hidden; }
+/* The bar: the counts (or the toggle) take the row. In the MR view it's two flat halves past a thin divider: the
+   counts or the toggle, never narrower than their whole content (then Compare takes what's left), and Compare and
+   review. Tight (Compare's label gone, `flowFit`), plain counts give way with an ellipsis; the toggle never does. */
 .flow-bar { display: flex; align-items: stretch; border-top: 1px solid var(--section-border); background: var(--panel-bg0); }
 .flow-bar > .flow-meta, .flow-bar > button.flow-meta.flow-toggle { flex: 1 1 auto; width: auto; min-width: 0; border-top: 0; }
-.flow-bar.split > .flow-meta, .flow-bar.split > button.flow-meta.flow-toggle { flex: 11 1 0; gap: 10px; }
+.flow-bar.split { position: relative; }
+.flow-bar.split > button.flow-meta.flow-toggle, .flow-bar.split > .flow-meta { flex: 1 1 0; min-width: max-content; }
+.flow-bar.split.tight > div.flow-meta { flex: 0 1 auto; min-width: 0; }
+.flow-bar.split span.flow-wait { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flow-divider { flex: none; width: 1px; margin: 0; align-self: stretch; background: var(--section-border); }
-.flow-bar.split { container-type: inline-size; }
-.flow-compare-cell { flex: 9 1 0; min-width: 0; display: flex; align-items: center; padding: 3px 6px; }
-button.flow-compare { all: unset; box-sizing: border-box; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; height: 24px; padding: 0 10px; border: 1px solid var(--section-border); border-radius: 4px; background: var(--control-bg); color: var(--text-normal); font-size: 12px; white-space: nowrap; cursor: pointer; transition: background-color var(--motion-fast); }
+button.flow-compare { all: unset; box-sizing: border-box; flex: 1 1 0; min-width: 34px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; font-size: 12px; white-space: nowrap; color: var(--text-secondary); cursor: pointer; transition: background-color var(--motion-fast), color var(--motion-fast); }
 button.flow-compare svg { flex: none; }
-button.flow-compare:hover { background: var(--control-hover-bg); }
-button.flow-compare:focus-visible { outline: 1px solid var(--focus-outline); outline-offset: 1px; }
+button.flow-compare:hover { background: var(--control-hover-bg); color: var(--text-normal); }
+button.flow-compare:focus-visible { outline: 2px solid var(--focus-outline); outline-offset: -2px; }
 button.flow-compare[aria-busy='true'] { cursor: progress; }
-.flow-compare-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* Below 400px, 45% of the bar can't hold the label whole (icon, gap, label, padding and border: 158px in
-   a 12px-padded cell, so 379px, and a margin for wider fonts): the button's the icon alone and the
-   counts get the room back. The tooltip and the accessible name stay. Native: compare_labelled. */
-@container (max-width: 399.98px) {
-  .flow-compare-cell { flex: none; }
-  button.flow-compare { padding: 0 8px; }
-  .flow-compare-label { display: none; }
-}
+/* What doesn't fit (`flowFit`: Compare and review's label, then the counts' files) leaves the flow but stays
+   measurable, so the bar knows when it fits again. */
+.flow-bar.split .flow-gone { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; }
 .flow-commits { margin: 0; padding: 4px 0; list-style: none; max-height: 200px; overflow: auto; border-top: 1px solid var(--section-border); }
 .flow-commits li { display: block; }
-/* A row: a button that selects the commit in the graph (the MR/PR view, Create), or a dim span
-   when the graph hasn't loaded it (or nothing to jump to). */
+/* A row: a button that selects the commit in the graph (the MR/PR view, Create), or a plain span with nothing to
+   jump to. */
 .flow-commit { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: baseline; gap: 8px; padding: 3px 12px; font-size: 12px; color: var(--text-normal); }
 button.flow-commit { cursor: pointer; }
 button.flow-commit:hover { background: var(--hover-row); }
 button.flow-commit:focus-visible { outline: 1px solid var(--focus-outline); outline-offset: -1px; }
-.flow-commit.missing { color: var(--text-secondary); cursor: default; }
+.flow-commits li.flow-commits-more { padding: 3px 12px; font-size: 12px; color: var(--text-disabled); }
 .flow-commits code { flex: none; font: 11px var(--font-mono); color: var(--text-disabled); }
 .flow-commit-msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flow-strip { display: flex; align-items: center; gap: 10px; min-height: 42px; box-sizing: border-box; padding: 6px 10px 6px 12px; border-top: 1px solid color-mix(in srgb, var(--orange) 35%, transparent); background: color-mix(in srgb, var(--orange) 10%, transparent); color: var(--orange); font-size: 12px; }

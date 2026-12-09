@@ -110,6 +110,7 @@ impl GitVolt {
             stats: None,
             counting: true,
             commits: Vec::new(),
+            commits_more: false,
             commits_open: false,
             stats_for: None,
             limits: None,
@@ -348,7 +349,8 @@ impl GitVolt {
         crate::md::field::PeopleSource { participants: Vec::new(), search, avatar: None }
     }
 
-    /// What the branch brings over its target: counted locally, its merge base, then the compare list.
+    /// What the branch brings over its target: counted locally, its merge base, then the compare list; the commits from the
+    /// loaded graph, else the core's walk.
     fn create_recount(&mut self, tab: u32, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
         let target =
@@ -365,8 +367,9 @@ impl GitVolt {
         }
         ui.stats_for = Some(key);
         ui.counting = true;
-        let (api, repo) = (self.api.clone(), core_repo(tab));
-        let job = self.rt.spawn(async move {
+        let (api, rt, repo) = (self.api.clone(), self.rt.clone(), core_repo(tab));
+        let api2 = api.clone();
+        let job = rt.spawn(async move {
             let base = api.dispatch(Request::MergeBase { repo, a: base_ref, b: tip.clone() }).await.ok()?;
             let spec: gitvolt_core::diff::DiffSpec = serde_json::from_value(
                 serde_json::json!({ "kind": "compare", "from": base.as_str()?, "to": tip.clone() }),
@@ -376,23 +379,26 @@ impl GitVolt {
             Some((base.as_str()?.to_string(), tip, list))
         });
         cx.spawn(async move |this, cx| {
+            use crate::forge::mrview::header::{graph_range, range_list};
             let answer = job.await.ok().flatten();
+            let shown = this
+                .update(cx, |v, _| {
+                    let (base, tip, _) = answer.as_ref()?;
+                    graph_range(v.tabs.iter().find(|t| t.id == tab)?, tip, base)
+                })
+                .ok()
+                .flatten();
+            let listed = match &answer {
+                Some((base, tip, _)) => {
+                    rt.spawn(range_list(api2, repo, base.clone(), tip.clone(), shown)).await.ok().flatten()
+                }
+                None => None,
+            };
             this.update(cx, |v, cx| {
                 let Some(t) = v.tabs.iter_mut().find(|t| t.id == tab) else { return };
-                let commits = answer.as_ref().and_then(|(base, tip, _)| {
-                    let g = t.graph.as_ref()?;
-                    crate::forge::mrview::header::commits_between(
-                        g.rows
-                            .iter()
-                            .filter(|r| r.wip.is_none())
-                            .map(|r| (r.id.as_ref(), r.summary.as_ref(), r.parents.as_slice())),
-                        tip,
-                        base,
-                    )
-                });
                 if let Some(ui) = t.create.as_mut() {
                     ui.counting = false;
-                    ui.commits = commits.unwrap_or_default();
+                    (ui.commits, ui.commits_more) = listed.unwrap_or_default();
                     ui.stats = answer.map(|(_, _, l)| {
                         (
                             l["files"].as_array().map_or(0, |f| f.len() as u64),

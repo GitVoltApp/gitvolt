@@ -497,6 +497,8 @@ export const api = {
   forgeSetDraft: (repo: number, number: number, draft: boolean) => call('forgeSetDraft', { repo, number, draft }),
   /** The common ancestor of two commits; null when the repo lacks one of them. */
   mergeBase: (repo: number, a: string, b: string) => call('mergeBase', { repo, a, b }),
+  /** The commits `tip` has that `base` hasn't (`base..tip`), oldest first, at most `limit` (`truncated`: there are more, these the newest); null when the repo lacks either. */
+  rangeCommits: (repo: number, base: string, tip: string, limit: number) => call('rangeCommits', { repo, base, tip, limit }),
   // --- the Create flyout ---
   forgeCreateContext: (repo: number, remote: string, sourceRemote: string, branch: string, target: string) =>
     call('forgeCreateContext', { repo, remote, sourceRemote, branch, target }),

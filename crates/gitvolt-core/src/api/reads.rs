@@ -6,7 +6,7 @@ use crate::blob::{Side, diff_contents_renamed, safe_join, worktree_attrs};
 use crate::commit::{parse_commit, parse_oid, read_commit_message};
 use crate::details::{commit_details, read_commit, remotes};
 use crate::diff::{DiffSpec, file_list_kept};
-use crate::error::{GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::hunks::HunksPayload;
 use crate::lfs::LfsStatusPayload;
 use crate::payload::{
@@ -42,22 +42,77 @@ pub enum GraphRead {
 /// resolved and peeled to its commit; no rev-parse expressions); `None` when the repository lacks one of them (an MR's
 /// commits not fetched yet) or they share no history.
 pub(super) fn merge_base(repo: &gix::Repository, a: &str, b: &str) -> Result<Option<String>, GbError> {
-    let oid = |s: &str| -> Result<gix::ObjectId, GbError> {
-        let s = s.trim();
-        if s.starts_with("refs/") {
-            let mut r = repo
-                .find_reference(s)
-                .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{s} doesn't exist")))?;
-            return r
-                .peel_to_id()
-                .map(|id| id.detach())
-                .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{s} doesn't point at a commit")));
-        }
-        gix::ObjectId::from_hex(s.as_bytes())
-            .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("{s} isn't a commit id")))
-    };
-    let (a, b) = (oid(a)?, oid(b)?);
+    let (a, b) = (commit_oid(repo, a)?, commit_oid(repo, b)?);
     Ok(repo.merge_base(a, b).ok().flatten().map(|m| m.detach().to_string()))
+}
+
+/// A commit of `rangeCommits`' list.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct RangeCommit {
+    pub sha: String,
+    pub summary: String,
+}
+
+/// `rangeCommits`' reply: the commits, oldest first, and whether there were more than the limit (then they're
+/// the newest `limit`).
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[ts(export)]
+pub struct RangeCommits {
+    pub commits: Vec<RangeCommit>,
+    pub truncated: bool,
+}
+
+/// The commits `tip` has that `base` hasn't (git's `base..tip`, what a forge lists for an MR), oldest first, at most
+/// `limit` of them, the newest (by commit time, as `git rev-list` orders them). `base` and `tip` as `merge_base` takes
+/// them; `None` when the repository lacks either (an MR's commits not fetched yet).
+pub(super) fn range_commits(
+    repo: &gix::Repository,
+    base: &str,
+    tip: &str,
+    limit: u32,
+) -> Result<Option<RangeCommits>, GbError> {
+    let (base, tip) = (commit_oid(repo, base)?, commit_oid(repo, tip)?);
+    if repo.find_commit(base).is_err() || repo.find_commit(tip).is_err() {
+        return Ok(None);
+    }
+    let walk = repo
+        .rev_walk([tip])
+        .with_hidden([base])
+        .sorting(gix::revision::walk::Sorting::ByCommitTime(Default::default()))
+        .all()
+        .map_err(gix_err)?;
+    let mut commits = Vec::new();
+    let mut truncated = false;
+    for info in walk {
+        let info = info.map_err(gix_err)?;
+        if commits.len() == limit as usize {
+            truncated = true;
+            break;
+        }
+        let summary = match info.object() {
+            Ok(c) => c.message().map(|m| m.summary().to_string()).unwrap_or_default(),
+            Err(_) => String::new(),
+        };
+        commits.push(RangeCommit { sha: info.id.to_string(), summary });
+    }
+    commits.reverse();
+    Ok(Some(RangeCommits { commits, truncated }))
+}
+
+/// A full hex object id, or a full ref name resolved and peeled to its commit (no rev-parse expressions).
+fn commit_oid(repo: &gix::Repository, s: &str) -> Result<gix::ObjectId, GbError> {
+    let s = s.trim();
+    if s.starts_with("refs/") {
+        let mut r =
+            repo.find_reference(s).map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{s} doesn't exist")))?;
+        return r
+            .peel_to_id()
+            .map(|id| id.detach())
+            .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{s} doesn't point at a commit")));
+    }
+    gix::ObjectId::from_hex(s.as_bytes())
+        .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("{s} isn't a commit id")))
 }
 
 impl Api {

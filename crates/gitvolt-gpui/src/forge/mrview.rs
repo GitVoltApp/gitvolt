@@ -80,6 +80,8 @@ enum RangeState {
     Loading,
     Ready {
         commits: Option<Vec<(String, String)>>,
+        /// More than `header::MAX_WALK`: `commits` are the newest of them.
+        more: bool,
         files: u64,
         added: u64,
         deleted: u64,

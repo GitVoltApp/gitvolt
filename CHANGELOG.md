@@ -29,9 +29,10 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **Ctrl+F in a file fills the find box** as the web UI's editor does: with the selection when it's on one line,
   else with the word at the caret, and searches for it at once.
 - **An MR/PR's branch card has a "Compare and review" button**, in both apps, where a small icon was: the bar under
-  From and Into splits, the counts and Show commits on the left, the button on the right, and its tooltip says it
-  opens the changes in the diff view, where you add inline comments and send them as a review. In a narrow view it's
-  the icon alone.
+  From and Into stays one flat strip of two halves, the counts and Show commits on the left, never narrower than
+  they need, and Compare and review on the right, and its tooltip says it opens the changes in the diff view, where
+  you add inline comments and send them as a review. When the bar can't hold its label beside the counts, it's the
+  icon alone; Show commits is never cut, and takes Hide commits' room, so opening the list moves nothing.
 
 ### Fixed
 
@@ -41,7 +42,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   Windows, it lets the app (or the running VS Code that `code` forwards to) take the foreground.
 - **A submodule's "Open in file manager" opens its folder** in both apps, and a file-list folder's Show in Files in
   the native app: both asked the core for a folder that isn't a worktree, and it refused.
-
+- **Show commits is there whenever the MR/PR has commits, even when the graph doesn't show the MR's branch,** in
+  both apps. The list came from the graph alone, so a branch preset hiding the branch ("Mine" hides others'), a
+  graph window short of the base or a long branch left the bar with plain counts and no commits. The repository
+  lists them then, up to 1000 ("1000+ commits", the list saying only the newest are listed), and a commit the
+  graph hides is revealed when you pick it.
 - **People's pictures are smooth** in the native app: the graph's, the panels', the cards' and the remotes' were
   drawn from the forge's full-size picture, scaled down by the GPU without filtering, and looked jagged. Each is now
   resampled once to the pixels it's drawn at, and the graph's sits on whole pixels, centred in its ring.

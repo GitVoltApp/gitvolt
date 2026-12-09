@@ -1,6 +1,6 @@
 //! Every request to its handler, with the type it replies: `Api::call`'s one match.
 
-use super::reads::{GraphRead, merge_base};
+use super::reads::{GraphRead, RangeCommits, merge_base, range_commits};
 use super::reply::{Bytes, reply};
 use super::{Api, Reply, Request, blocking};
 use crate::avatar::AvatarPayload;
@@ -217,6 +217,7 @@ routes! { self, req;
     // --- end auto-merge ---
     ForgeUpdateBranch { repo, number, how, expected_sha } -> ForgeMr => self.forge_update_branch(repo, number, how, expected_sha).await,
     MergeBase { repo, a, b } -> Option<String> => merge_base(&self.handle(repo)?.repo.to_thread_local(), &a, &b),
+    RangeCommits { repo, base, tip, limit } -> Option<RangeCommits> => range_commits(&self.handle(repo)?.repo.to_thread_local(), &base, &tip, limit),
     ForgeCreateContext { repo, remote, source_remote, branch, target } -> CreateContext => self.forge_create_context(repo, remote, source_remote, branch, target).await,
     ForgeSearchUsers { repo, remote, query } -> Vec<ForgeUser> => self.forge_search_users(repo, remote, query).await,
     ForgeLabels { repo, remote, query } -> Vec<ForgeLabel> => self.forge_labels(repo, remote, query).await,

@@ -3,8 +3,8 @@ import type { PersonPayload } from '../../api/gen/PersonPayload';
 import type { SignaturePayload } from '../../api/gen/SignaturePayload';
 import type { HandlerTable } from '../transport';
 import { parseReflog } from '../engine/reflog';
-import { coAuthors, commitMessage, parseOid, readCommit, type Person } from '../engine/read/commitText';
-import { mergeBaseOf, peelToCommit, resolveRefName } from '../engine/read/revs';
+import { coAuthors, commitMessage, parseOid, readCommit, readCommitOrNull, type Person } from '../engine/read/commitText';
+import { ancestors, mergeBaseOf, peelToCommit, resolveRefName } from '../engine/read/revs';
 import { fail, readRepoOf, readTextOrNull, type ReadRepo } from '../engine/read/seam';
 import { remotePayloads } from './repo';
 
@@ -25,7 +25,7 @@ async function commitOf(repo: ReadRepo, s: string): Promise<string> {
   return name.toLowerCase();
 }
 
-export const detailsHandlers: Pick<HandlerTable, 'commitDetails' | 'commitMessage' | 'signature' | 'remotes' | 'mergeBase' | 'lastPush'> = {
+export const detailsHandlers: Pick<HandlerTable, 'commitDetails' | 'commitMessage' | 'signature' | 'remotes' | 'mergeBase' | 'rangeCommits' | 'lastPush'> = {
   commitDetails: async ({ repo: id, id: commit }, ctx) => {
     const oid = parseOid(commit);
     const c = await readCommit(readRepoOf(ctx, id), oid);
@@ -46,6 +46,17 @@ export const detailsHandlers: Pick<HandlerTable, 'commitDetails' | 'commitMessag
     const x = await commitOf(repo, a);
     const y = await commitOf(repo, b);
     return mergeBaseOf(repo, x, y);
+  },
+  // The core's `range_commits`: `base..tip`, the newest `limit` by commit time, listed oldest first.
+  rangeCommits: async ({ repo: id, base, tip, limit }, ctx) => {
+    const repo = readRepoOf(ctx, id);
+    const b = await commitOf(repo, base);
+    const t = await commitOf(repo, tip);
+    if (!(await readCommitOrNull(repo, b)) || !(await readCommitOrNull(repo, t))) return null;
+    const behind = await ancestors(repo, b);
+    const ahead = await Promise.all([...(await ancestors(repo, t))].filter((c) => !behind.has(c)).map(async (sha) => ({ sha, c: await readCommit(repo, sha) })));
+    ahead.sort((x, y) => y.c.committer.time - x.c.committer.time);
+    return { commits: ahead.slice(0, limit).reverse().map(({ sha, c }) => ({ sha, summary: c.summary })), truncated: ahead.length > limit };
   },
   lastPush: async ({ repo: id, remoteRef }, ctx) => {
     if (!remoteRef.startsWith('refs/remotes/') || remoteRef.split('/').some((c) => c === '..' || c === '')) fail('InvalidInput', `not a remote-tracking ref: ${remoteRef}`);

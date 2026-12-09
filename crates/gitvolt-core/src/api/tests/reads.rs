@@ -276,6 +276,53 @@ async fn signature_cache_drops_unknown_key_on_a_config_change_and_keeps_a_verifi
     assert_eq!(api.command_log().entries().len(), before_cached, "a verified verdict is served from the cache");
 }
 
+/// The MR/PR view's commit list when the graph doesn't show the branch: git's `base..tip`, oldest first, a merged
+/// side's commits included, bounded to the newest `limit`.
+#[tokio::test]
+async fn range_commits_lists_base_to_tip_oldest_first_and_bounded() {
+    let r = TestRepo::new();
+    let base = r.commit("Base");
+    r.git(&["switch", "-q", "-c", "feature"]);
+    let one = r.commit("Build the request");
+    r.git(&["switch", "-q", "-c", "side", &base]);
+    let side = r.commit("Side work");
+    r.git(&["switch", "-q", "feature"]);
+    r.git(&["merge", "-q", "--no-ff", "-m", "Merge side", "side"]);
+    let merge = r.git(&["rev-parse", "HEAD"]);
+    let tip = r.commit("Resolve the currency");
+    let api = api();
+    let id = open(&api, &r).await as u32;
+    let ask = |base: &str, tip: &str, limit: u32| {
+        api.dispatch(req(
+            serde_json::json!({"method": "rangeCommits", "params": {"repo": id, "base": base, "tip": tip, "limit": limit}}),
+        ))
+    };
+    let shas = |v: &serde_json::Value| -> Vec<String> {
+        v["commits"].as_array().unwrap().iter().map(|c| c["sha"].as_str().unwrap().to_string()).collect()
+    };
+    let all = ask(&base, &tip, 1000).await.unwrap();
+    assert_eq!(
+        shas(&all),
+        [one.clone(), side, merge.clone(), tip.clone()],
+        "oldest first, the base left out, the merged side's in"
+    );
+    assert_eq!(all["commits"][0]["summary"], "Build the request");
+    assert_eq!(all["truncated"], false);
+    let expected: Vec<String> =
+        r.git(&["rev-list", "--reverse", &format!("{base}..{tip}")]).lines().map(String::from).collect();
+    assert_eq!(shas(&all), expected, "what git lists");
+    let two = ask("refs/heads/main", "refs/heads/feature", 2).await.unwrap();
+    assert_eq!(
+        (shas(&two), &two["truncated"]),
+        (vec![merge.clone(), tip.clone()], &serde_json::json!(true)),
+        "the newest two"
+    );
+    assert_eq!(shas(&ask(&tip, &base, 1000).await.unwrap()), Vec::<String>::new(), "nothing the base lacks");
+    assert!(ask(&base, &"0".repeat(40), 1000).await.unwrap().is_null(), "a commit the repository doesn't have");
+    assert_eq!(ask("HEAD", &tip, 1000).await.unwrap_err().kind, GbErrorKind::InvalidInput, "no rev-parse expressions");
+    assert_eq!(ask("refs/heads/nope", &tip, 1000).await.unwrap_err().kind, GbErrorKind::NotFound);
+}
+
 #[tokio::test]
 async fn merge_base_answers_the_common_ancestor_or_null() {
     let r = TestRepo::new();

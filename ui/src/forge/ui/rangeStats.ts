@@ -7,8 +7,10 @@ export interface RangeCommit { sha: string; summary: string }
 
 /** What a branch brings over its target: BranchFlow's footer. */
 export interface RangeStats {
-  /** Oldest first; null when the loaded graph doesn't reach from the tip down to the base. */
+  /** Oldest first, from the loaded graph or else the repository; null when neither could list them. */
   commits: RangeCommit[] | null;
+  /** More than `MAX_WALK`: `commits` are the newest of them. */
+  more?: boolean;
   files: number;
   added: number;
   deleted: number;
@@ -53,10 +55,24 @@ export function commitsBetween(rows: readonly RowPayload[], tip: string, base: s
 }
 
 /**
+ * `base..tip`'s commits: the loaded graph's when it holds the whole range (instant), else the
+ * repository's (`rangeCommits`: a branch preset hiding the branch, a graph window that stops short
+ * of the base, a range past MAX_WALK). Null when neither has them.
+ */
+export async function rangeCommitsOf(repoId: number, rows: readonly RowPayload[], tip: string, base: string): Promise<{ commits: RangeCommit[] | null; more: boolean }> {
+  const shown = commitsBetween(rows, tip, base);
+  if (shown) return { commits: shown, more: false };
+  try {
+    const read = await api.rangeCommits(repoId, base, tip, MAX_WALK);
+    if (read) return { commits: read.commits, more: read.truncated };
+  } catch { /* the counts without a list */ }
+  return { commits: null, more: false };
+}
+
+/**
  * The commits, files and line totals from `tip` (an oid) over its merge base with `baseRef` (a
  * full ref, the target branch's remote-tracking ref): local reads only (`mergeBase`, then the
- * compare file list; the commits come from the loaded graph). Asked again when the tip or the
- * base changes.
+ * compare file list and `rangeCommitsOf`). Asked again when the tip or the base changes.
  */
 /** The last stats per repo, tip and base (a bounded cache, kept across tab switches): a view shown
  * again starts with them instead of a loading state, and refreshes them quietly. */
@@ -115,7 +131,8 @@ export function useRangeStatsRecheck(tabId: string, tip: string | null, baseRef:
       if (!base) return { status: 'none' } as const;
       const list = await api.fileList(repoId, { kind: 'compare', from: base, to: tip });
       const rows = useRuntime.getState().tabs[tabId]?.graph?.rows ?? [];
-      return { status: 'ready', stats: { commits: commitsBetween(rows, tip, base), files: list.files.length, added: list.added, deleted: list.deleted } } as const;
+      const { commits, more } = await rangeCommitsOf(repoId, rows, tip, base);
+      return { status: 'ready', stats: { commits, more, files: list.files.length, added: list.added, deleted: list.deleted } } as const;
     })().then(
       (s): RangeState => { remember(key, s); if (live) setState(s); return s; },
       (): RangeState => { const s = seen.get(key) ?? { status: 'none' }; if (live) setState(s); return s; },

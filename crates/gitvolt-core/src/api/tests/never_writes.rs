@@ -87,6 +87,7 @@ fn read_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
         json!({"method": "forgeDeleteNote", "params": {"repo": id, "number": 1, "note": {"discussion": "d1", "note": "1"}}}),
         json!({"method": "forgeResolve", "params": {"repo": id, "number": 1, "discussion": "d1", "resolved": true}}),
         json!({"method": "mergeBase", "params": {"repo": id, "a": r.git(&["rev-parse", "HEAD"]), "b": r.git(&["rev-parse", "HEAD~1"])}}),
+        json!({"method": "rangeCommits", "params": {"repo": id, "base": r.git(&["rev-parse", "HEAD~1"]), "tip": r.git(&["rev-parse", "HEAD"]), "limit": 1000}}),
         // --- review comments ---
         json!({"method": "forgeReviewDiff", "params": {"repo": id, "number": 1}}),
         json!({"method": "forgeReviewDrafts", "params": {"repo": id, "number": 1}}),

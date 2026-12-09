@@ -52,6 +52,32 @@ describe('details handlers', () => {
     await expect(ask('refs/heads/nope', root)).rejects.toMatchObject({ kind: 'NotFound', message: "refs/heads/nope doesn't exist" });
   });
 
+  it("lists base..tip oldest first, a merged side's commits included, the newest `limit` of them; null for a commit the repo lacks", async () => {
+    const { t, root, second, ctx } = await repo();
+    await t.branch('side', root);
+    await t.checkout('side');
+    await t.write('s.txt', 's\n');
+    const side = await t.commit('Side work');
+    await t.checkout('main');
+    const merge = await t.commit('Merge side', undefined, { parents: [second, side] });
+    await t.write('c.txt', 'c\n');
+    const tip = await t.commit('After the merge');
+    const ask = (base: string, limit = 1000) => detailsHandlers.rangeCommits({ repo: 1, base, tip, limit }, ctx);
+    expect(await ask(root)).toEqual({
+      commits: [
+        { sha: second, summary: 'Rename guide and update assets' },
+        { sha: side, summary: 'Side work' },
+        { sha: merge, summary: 'Merge side' },
+        { sha: tip, summary: 'After the merge' },
+      ],
+      truncated: false,
+    });
+    expect(await ask('refs/remotes/origin/main', 2)).toEqual({ commits: [{ sha: merge, summary: 'Merge side' }, { sha: tip, summary: 'After the merge' }], truncated: true });
+    expect(await ask(tip)).toEqual({ commits: [], truncated: false });
+    expect(await ask('0'.repeat(40))).toBeNull();
+    await expect(ask('HEAD')).rejects.toMatchObject({ kind: 'InvalidInput' });
+  });
+
   it('says when a remote ref was last pushed or fetched, from its reflog', async () => {
     const { t, root, ctx } = await repo();
     await expect(detailsHandlers.lastPush({ repo: 1, remoteRef: 'refs/heads/main' }, ctx)).rejects.toMatchObject({ kind: 'InvalidInput', message: 'not a remote-tracking ref: refs/heads/main' });

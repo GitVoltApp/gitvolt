@@ -126,27 +126,12 @@ fn fact_v(color: Hsla) -> Div {
 }
 
 impl GitVolt {
-    /// What the branch brings: local reads only (`mergeBase`, then the compare's file list; the commits come from the loaded graph). Read
-    /// again when the tip, the base or the tab's commits change.
+    /// What the branch brings: local reads only (`mergeBase`, then the compare's file list; the commits from the loaded graph, else
+    /// the core's walk). Read again when the tip, the base or the tab's commits change.
     pub(crate) fn mr_recount(&mut self, tab: u32, number: u64, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
         let Some(mr) = t.forge.details.get(&number).map(|d| &d.mr).or_else(|| t.forge.known_mr(number)) else { return };
-        let open = matches!(mr.state, MrState::Open | MrState::Draft);
-        let tip = if open { mr.head_sha.clone() } else { None };
-        let base_ref =
-            t.forge.remote.as_ref().filter(|_| open).map(|r| format!("refs/remotes/{r}/{}", mr.target_branch));
-        // What a fetch changes and a status reload doesn't: the commit rows and where the target's ref is (web:
-        // `graphFingerprint`).
-        let print = {
-            let rows = t.graph.as_ref().map(|g| g.rows.iter().filter(|r| r.wip.is_none()));
-            let (n, first) = rows.map_or((0, None), |mut r| {
-                let first = r.next().map(|r| r.id.clone());
-                (r.count() + first.is_some() as usize, first)
-            });
-            let at = t.forge.remote.as_deref().and_then(|r| remote_tip(t, r, &mr.target_branch));
-            format!("{n}\0{}\0{}", first.unwrap_or_default(), at.unwrap_or_default())
-        };
-        let (Some(tip), Some(base_ref)) = (tip, base_ref) else {
+        let Some(key) = range_key(t, mr) else {
             if let Some(ui) = self.mr_ui(tab, number) {
                 ui.stats = RangeState::None;
                 ui.stats_for = None;
@@ -154,7 +139,7 @@ impl GitVolt {
             }
             return;
         };
-        let key = (tip.clone(), base_ref.clone(), print);
+        let (tip, base_ref) = (key.0.clone(), key.1.clone());
         let Some(ui) = self.mr_ui(tab, number) else { return };
         if ui.stats_for.as_ref() == Some(&key) {
             return;
@@ -166,7 +151,7 @@ impl GitVolt {
             ui.stats = RangeState::Loading;
         }
         let (api, rt, repo) = (self.api.clone(), self.rt.clone(), core_repo(tab));
-        let t2 = tip.clone();
+        let (t2, api2) = (tip.clone(), api.clone());
         let job = rt.spawn(async move {
             let base = api.dispatch(Request::MergeBase { repo, a: base_ref, b: t2.clone() }).await.ok()?;
             let base = base.as_str()?.to_string();
@@ -177,23 +162,25 @@ impl GitVolt {
         });
         cx.spawn(async move |this, cx| {
             let answer = job.await.ok().flatten();
+            let shown = this
+                .update(cx, |v, _| {
+                    let (base, _) = answer.as_ref()?;
+                    graph_range(v.tabs.iter().find(|t| t.id == tab)?, &tip, base)
+                })
+                .ok()
+                .flatten();
+            let listed = match &answer {
+                Some((base, _)) => rt.spawn(range_list(api2, repo, base.clone(), tip, shown)).await.ok().flatten(),
+                None => None,
+            };
             this.update(cx, |v, cx| {
-                let Some(t) = v.tabs.iter().find(|t| t.id == tab) else { return };
                 let state = match answer {
                     None => RangeState::None,
-                    Some((base, list)) => {
-                        let commits = t.graph.as_ref().and_then(|g| {
-                            commits_between(
-                                g.rows
-                                    .iter()
-                                    .filter(|r| r.wip.is_none())
-                                    .map(|r| (r.id.as_ref(), r.summary.as_ref(), r.parents.as_slice())),
-                                &tip,
-                                &base,
-                            )
-                        });
+                    Some((_, list)) => {
+                        let more = listed.as_ref().is_some_and(|l| l.1);
                         RangeState::Ready {
-                            commits,
+                            commits: listed.map(|l| l.0),
+                            more,
                             files: list["files"].as_array().map_or(0, |f| f.len() as u64),
                             added: list["added"].as_u64().unwrap_or(0),
                             deleted: list["deleted"].as_u64().unwrap_or(0),
@@ -213,7 +200,55 @@ impl GitVolt {
     }
 }
 
+/// What an open MR's counts are read for: its tip, its target's remote ref, and what a fetch changes and a status reload
+/// doesn't, the commit rows and where the target's ref is (web: `graphFingerprint`). `None`: nothing to count.
+fn range_key(t: &Tab, mr: &ForgeMr) -> Option<(String, String, String)> {
+    let open = matches!(mr.state, MrState::Open | MrState::Draft);
+    let tip = mr.head_sha.clone().filter(|_| open)?;
+    let remote = t.forge.remote.as_deref().filter(|_| open)?;
+    let rows = t.graph.as_ref().map(|g| g.rows.iter().filter(|r| r.wip.is_none()));
+    let (n, first) = rows.map_or((0, None), |mut r| {
+        let first = r.next().map(|r| r.id.clone());
+        (r.count() + first.is_some() as usize, first)
+    });
+    let at = remote_tip(t, remote, &mr.target_branch);
+    let print = format!("{n}\0{}\0{}", first.unwrap_or_default(), at.unwrap_or_default());
+    Some((tip, format!("refs/remotes/{remote}/{}", mr.target_branch), print))
+}
+
 const MAX_WALK: usize = 1000;
+
+/// `base..tip`'s commits as the loaded graph lists them, when it holds the whole range (instant).
+pub(crate) fn graph_range(t: &Tab, tip: &str, base: &str) -> Option<Vec<(String, String)>> {
+    let g = t.graph.as_ref()?;
+    commits_between(
+        g.rows.iter().filter(|r| r.wip.is_none()).map(|r| (r.id.as_ref(), r.summary.as_ref(), r.parents.as_slice())),
+        tip,
+        base,
+    )
+}
+
+/// `base..tip`'s commits, oldest first, and whether there are more: `shown`, the loaded graph's list (`graph_range`), when
+/// it has one; else the core's walk (a branch preset hiding the branch, a window that stops short of the base, a range
+/// past `MAX_WALK`), at most `MAX_WALK`, the newest (web: `rangeCommitsOf`).
+pub(crate) async fn range_list(
+    api: std::sync::Arc<gitvolt_core::api::Api>,
+    repo: u32,
+    base: String,
+    tip: String,
+    shown: Option<Vec<(String, String)>>,
+) -> Option<(Vec<(String, String)>, bool)> {
+    if let Some(c) = shown {
+        return Some((c, false));
+    }
+    let v = api.dispatch(Request::RangeCommits { repo, base, tip, limit: MAX_WALK as u32 }).await.ok()?;
+    let commits = v["commits"]
+        .as_array()?
+        .iter()
+        .map(|c| Some((c["sha"].as_str()?.to_string(), c["summary"].as_str()?.to_string())))
+        .collect::<Option<Vec<_>>>()?;
+    Some((commits, v["truncated"].as_bool().unwrap_or(false)))
+}
 
 /// The commits `tip` has that `base` hasn't (git's `base..tip`, what the forge lists), oldest first, so a branch
 /// that merged its target in still lists its own; `None` when that range leaves what's loaded or passes `MAX_WALK` commits (web: `commitsBetween`).
@@ -258,6 +293,11 @@ pub(crate) fn commits_between<'a>(
     )
 }
 
+/// The commit count's number and word: past the core's bound (`more`), "1000+ commits" (web: `BranchFlow`'s `countText`).
+pub(crate) fn commit_count(n: usize, more: bool) -> (String, &'static str) {
+    (format!("{n}{}", if more { "+" } else { "" }), if n == 1 && !more { "commit" } else { "commits" })
+}
+
 /// The branch card's button that opens the MR's changes in review mode, and what its tooltip says (web: `compareTip`).
 pub(crate) const COMPARE: &str = "Compare and review";
 
@@ -268,11 +308,21 @@ pub(crate) fn compare_tip(kind: ForgeKind) -> String {
     )
 }
 
-/// Below a 400px bar, its 45% can't hold the label whole (icon, gap, label, padding and border: 158px in a 12px-padded
-/// cell, so 379px, and a margin for wider fonts): the button's the icon alone and the counts get the room back (web:
-/// `forgeUi.css`'s container query).
-pub(crate) fn compare_labelled(bar: f32) -> bool {
-    bar >= 400.
+/// Compare and review's segment alone: its 14px icon between 10px paddings (web: `ICON_SEGMENT`).
+const ICON_SEGMENT: f32 = 34.;
+
+/// What the bar shows, `bar` px wide (web: `flowFit`): the left segment's whole content (`left`: the toggle with its
+/// counts and "Show commits") always; Compare and review labelled when its label (`label`, with its gap) fits beside
+/// it, else its icon alone; and only when even that doesn't fit, the counts without their files.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FlowFit {
+    pub(crate) labelled: bool,
+    pub(crate) files: bool,
+}
+
+pub(crate) fn flow_fit(bar: f32, left: f32, label: f32) -> FlowFit {
+    let icon = left + 1. + ICON_SEGMENT;
+    FlowFit { labelled: bar >= icon + label, files: bar >= icon }
 }
 
 /// `BranchFlow`, without Create's parts (`create.rs` draws its own ends).
@@ -317,9 +367,7 @@ fn flow_ends(from: (String, String), into: (String, String)) -> Div {
         .child(end("Into", into.0, into.1))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn branch_card(
-    this: &mut GitVolt,
     tab: u32,
     kind: ForgeKind,
     mr: &ForgeMr,
@@ -336,11 +384,63 @@ fn branch_card(
         MrState::Closed => "Closed".to_string(),
         _ => "Its commits aren't fetched into this repository".to_string(),
     };
-    let in_graph = this.tabs.iter().find(|t| t.id == tab).and_then(|t| t.graph.clone());
+    let has_commits = matches!(&ui.stats, RangeState::Ready { commits: Some(c), .. } if !c.is_empty());
+    let has_head = detail.and_then(|d| d.mr.head_sha.as_ref()).or(mr.head_sha.as_ref()).is_some();
+    let more = if ui.commits_open { "Hide commits" } else { "Show commits" };
+    let more_w = ["Show commits", "Hide commits"]
+        .map(|t| crate::ui::text_width(t, 12., FontWeight::NORMAL, cx))
+        .into_iter()
+        .fold(0., f32::max)
+        .ceil();
+    // The left segment's content laid out on one line, from the shaped widths: the counts' parts, then "Show commits"
+    // and its chevron, 12px apart and in 12px paddings (web: `natural`, measured).
+    let fit = has_head.then(|| {
+        let w = |t: &str, bold: bool| {
+            crate::ui::text_width(t, 12., if bold { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }, cx)
+        };
+        let count =
+            |n: u64, one: &str, many: &str| w(&n.to_string(), true) + 3. + w(if n == 1 { one } else { many }, false);
+        let parts: Vec<f32> = match &ui.stats {
+            RangeState::Loading => vec![w("Counting…", false)],
+            RangeState::None => {
+                let mut p = vec![w(&none, false)];
+                if ui.rechecking {
+                    p.push(12.);
+                }
+                p
+            }
+            RangeState::Ready { commits, more: past, files, added, deleted } => {
+                let mut p: Vec<f32> = commits
+                    .iter()
+                    .map(|c| {
+                        let (n, word) = commit_count(c.len(), *past);
+                        w(&n, true) + 3. + w(word, false)
+                    })
+                    .collect();
+                p.extend([
+                    count(*files, "file", "files"),
+                    w(&format!("+{added}"), false),
+                    w(&format!("−{deleted}"), false),
+                ]);
+                if has_commits {
+                    p.push(w("Show commits", false).max(w("Hide commits", false)) + 4. + 12.);
+                }
+                p
+            }
+        };
+        let left = (24. + parts.iter().sum::<f32>() + 12. * parts.len().saturating_sub(1) as f32).ceil();
+        (flow_fit(width - 2., left, 6. + w(COMPARE, false)), left)
+    });
+    // Beside Compare and review, the left segment is half the bar (Compare's 1px border the divider), or its whole
+    // content when that's wider (web: `flex: 1 1 0; min-width: max-content`).
+    let half = fit.filter(|(f, _)| f.labelled).map(|(_, left)| left.max((width - 3.) / 2.));
+    let fit = fit.map_or(FlowFit { labelled: true, files: true }, |f| f.0);
     let counts = |d: Div| match &ui.stats {
-        RangeState::Loading => d.child(div().min_w_0().text_color(theme::text_disabled()).child("Counting…")),
-        RangeState::None => d.child(div().min_w_0().text_color(theme::text_disabled()).child(none.clone())),
-        RangeState::Ready { commits, files, added, deleted } => {
+        RangeState::Loading => {
+            d.child(div().min_w_0().truncate().text_color(theme::text_disabled()).child("Counting…"))
+        }
+        RangeState::None => d.child(div().min_w_0().truncate().text_color(theme::text_disabled()).child(none.clone())),
+        RangeState::Ready { commits, more: past, files, added, deleted } => {
             let bold = |n: String, word: &str| {
                 div()
                     .flex()
@@ -350,21 +450,31 @@ fn branch_card(
                     .child(word.to_string())
             };
             d.when_some(commits.as_ref(), |d, c| {
-                d.child(bold(c.len().to_string(), if c.len() == 1 { "commit" } else { "commits" }))
+                let (n, word) = commit_count(c.len(), *past);
+                d.child(bold(n, word).debug_selector(|| "mr-flow-count".into()))
             })
-            .child(bold(files.to_string(), if *files == 1 { "file" } else { "files" }))
+            .when(fit.files, |d| {
+                d.child(
+                    bold(files.to_string(), if *files == 1 { "file" } else { "files" })
+                        .debug_selector(|| "mr-flow-files".into()),
+                )
+            })
             .child(div().flex_none().text_color(theme::green()).child(format!("+{added}")))
             .child(div().flex_none().text_color(theme::red()).child(format!("−{deleted}")))
         }
     };
-    let has_commits = matches!(&ui.stats, RangeState::Ready { commits: Some(c), .. } if !c.is_empty());
-    let has_head = detail.and_then(|d| d.mr.head_sha.as_ref()).or(mr.head_sha.as_ref()).is_some();
+    // Beside Compare and review, the left half; once Compare is its icon alone, as wide as its content: the toggle
+    // never shrinks, the plain text may, with an ellipsis.
+    let tight = has_head && half.is_none();
     let meta = div()
         .flex()
-        .flex_1()
+        .when(!has_head, |d| d.flex_1())
+        .when_some(half, |d, w| d.flex_none().w(px(w)))
+        .when(tight && has_commits, |d| d.flex_none())
+        .when(tight && !has_commits, |d| d.flex_initial())
         .min_w_0()
         .items_center()
-        .gap(px(if has_head { 10. } else { 12. }))
+        .gap(px(12.))
         .min_h(px(31.))
         .px(px(12.))
         .py(px(6.))
@@ -374,26 +484,31 @@ fn branch_card(
     let meta_el: AnyElement = if has_commits {
         let toggle = counts(meta)
             .child(
-                // Squeezed, its words give way first; the chevron stays.
                 div()
                     .flex()
-                    .min_w_0()
+                    .flex_none()
                     .ml_auto()
                     .items_center()
                     .gap(px(4.))
                     .text_color(theme::text_secondary())
-                    .child(div().min_w_0().truncate().child(if ui.commits_open {
-                        "Hide commits"
-                    } else {
-                        "Show commits"
-                    }))
-                    .child(icon(
-                        if ui.commits_open { "chevron-up" } else { "chevron-down" },
-                        12.,
-                        theme::text_secondary(),
-                    )),
+                    .group_hover("mr-flow-toggle", |d| d.text_color(theme::text_normal()))
+                    // The wider of Show and Hide commits, the label at its right: toggling the list moves neither the
+                    // bar's divider nor "commits".
+                    .child(
+                        div()
+                            .debug_selector(|| "mr-flow-more".into())
+                            .flex()
+                            .justify_end()
+                            .min_w(px(more_w))
+                            .child(div().debug_selector(|| "mr-flow-more-text".into()).child(more)),
+                    )
+                    .child(
+                        icon(if ui.commits_open { "chevron-up" } else { "chevron-down" }, 12., theme::text_secondary())
+                            .group_hover("mr-flow-toggle", |d| d.text_color(theme::text_normal())),
+                    ),
             )
             .id("mr-flow-toggle")
+            .group("mr-flow-toggle")
             .cursor_pointer()
             .hover(|d| d.bg(theme::control_hover_bg()))
             .on_click(cx.listener(move |v, _, _, cx| {
@@ -428,22 +543,34 @@ fn branch_card(
         counts(meta).into_any_element()
     };
     let comparing = ui.comparing;
-    let labelled = compare_labelled(width - 2.);
     let (m2, d2) = (mr.clone(), detail.cloned());
-    // The bar's right 45%, past a divider; the label kept while it fetches, so it keeps its width.
+    // The bar's rest, past the divider: a flat segment as the toggle is, its content centred; the spinner takes the
+    // icon's place while it fetches, so nothing moves.
     let compare = has_head.then(|| {
         let glyph: AnyElement = if comparing {
-            crate::commit_box::spinner("mr-compare-spin", 14., theme::text_normal()).into_any_element()
+            crate::commit_box::spinner("mr-compare-spin", 14., theme::text_secondary()).into_any_element()
         } else {
-            icon("git-compare-arrows", 14., theme::text_normal()).into_any_element()
+            icon("git-compare-arrows", 14., theme::text_secondary())
+                .group_hover("mr-compare", |d| d.text_color(theme::text_normal()))
+                .into_any_element()
         };
-        let button = mr_button_unhovered("mr-compare", true)
+        let segment = div()
+            .id("mr-compare")
+            .group("mr-compare")
+            .flex()
+            .flex_1()
+            .min_w(px(ICON_SEGMENT))
+            .items_center()
             .justify_center()
-            .h(px(24.))
-            .py(px(0.))
-            .when(labelled, |d| d.flex_1().min_w_0())
-            .when(!labelled, |d| d.px(px(8.)))
-            .hover(|d| d.bg(theme::control_hover_bg()))
+            .gap(px(6.))
+            .px(px(10.))
+            .border_l_1()
+            .border_color(theme::section_border())
+            .text_size(px(12.))
+            .text_color(theme::text_secondary())
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(|d| d.bg(theme::control_hover_bg()).text_color(theme::text_normal()))
             .on_click(cx.listener(move |v, _, _, cx| {
                 if v.mr_ui(tab, number).is_some_and(|u| u.comparing) {
                     return;
@@ -453,20 +580,15 @@ fn branch_card(
                 cx.notify();
             }))
             .child(glyph)
-            .when(labelled, |d| d.child(div().min_w_0().truncate().child(COMPARE)));
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .when(labelled, |d| d.w(relative(0.45)))
-            .px(px(6.))
-            .py(px(3.))
-            .border_l_1()
-            .border_color(theme::section_border())
-            .child(tip(compare_tip(kind), crate::ui::anchor("mr-compare", button)))
+            .when(fit.labelled, |d| d.child(div().debug_selector(|| "mr-compare-label".into()).child(COMPARE)));
+        tip(compare_tip(kind), crate::ui::anchor("mr-compare", segment))
     });
     let commit_list = (ui.commits_open).then(|| {
-        let commits = if let RangeState::Ready { commits: Some(c), .. } = &ui.stats { c.clone() } else { Vec::new() };
+        let (commits, past) = match &ui.stats {
+            RangeState::Ready { commits: Some(c), more, .. } => (c.clone(), *more),
+            _ => (Vec::new(), false),
+        };
+        let listed = commits.len();
         let mut list = div()
             .id("mr-commits")
             .flex()
@@ -477,8 +599,9 @@ fn branch_card(
             .restrict_scroll_to_axis()
             .border_t_1()
             .border_color(theme::section_border());
+        // Each row goes to its commit in the graph, what hides it there unfolded first: the list may be the core's, the
+        // graph not showing the branch.
         for (i, (sha, summary)) in commits.into_iter().enumerate() {
-            let shown = in_graph.as_ref().is_some_and(|g| g.by_sha.contains_key(&sha));
             let short = sha.chars().take(7).collect::<String>();
             let body = div()
                 .flex()
@@ -488,7 +611,7 @@ fn branch_card(
                 .px(px(12.))
                 .py(px(3.))
                 .text_size(px(12.))
-                .text_color(if shown { theme::text_normal() } else { theme::text_secondary() })
+                .text_color(theme::text_normal())
                 .child(
                     div()
                         .flex_none()
@@ -498,26 +621,33 @@ fn branch_card(
                         .child(short.clone()),
                 )
                 .child(div().min_w_0().truncate().child(summary));
-            list = list.child(if shown {
-                tip(
-                    format!("Show {short} in the graph"),
-                    crate::ui::anchor(
-                        format!("mr-commit:{i}"),
-                        body.id(("mr-commit", i))
-                            .cursor_pointer()
-                            .hover(|d| d.bg(theme::hover_row()))
-                            .on_click(cx.listener(move |v, _, _, cx| v.go_to_sha_place(&sha, cx))),
-                    ),
-                )
-                .into_any_element()
-            } else {
-                tip("Not in the graph yet: fetch first", body).into_any_element()
-            });
+            list = list.child(tip(
+                format!("Show {short} in the graph"),
+                crate::ui::anchor(
+                    format!("mr-commit:{i}"),
+                    body.id(("mr-commit", i))
+                        .cursor_pointer()
+                        .hover(|d| d.bg(theme::hover_row()))
+                        .on_click(cx.listener(move |v, _, _, cx| v.go_to_sha_place(&sha, cx))),
+                ),
+            ));
         }
+        let list = list.when(past, |d| {
+            d.child(
+                div()
+                    .px(px(12.))
+                    .py(px(3.))
+                    .text_size(px(12.))
+                    .text_color(theme::text_disabled())
+                    .debug_selector(|| "mr-commits-more".into())
+                    .child(format!("Only the newest {listed} are listed")),
+            )
+        });
         crate::ui::anchor(COMMIT_LIST, list)
     });
     div()
         .id("mr-flow")
+        .debug_selector(|| "mr-flow".into())
         .flex_none()
         .rounded(px(8.))
         .border_1()
@@ -581,7 +711,7 @@ pub(crate) fn mr_header(
     };
     let mode = ui.mode;
     let width = this.mr_body_width(window);
-    let flow = branch_card(this, tab, kind, mr, detail, &ui, width, cx);
+    let flow = branch_card(tab, kind, mr, detail, &ui, width, cx);
     if let Some(t) = this.tabs.iter_mut().find(|t| t.id == tab) {
         t.mr_views.insert(number, ui);
     }
@@ -683,7 +813,7 @@ type _Unused = Value;
 
 #[cfg(test)]
 mod tests {
-    use super::commits_between;
+    use super::{commits_between, range_list};
 
     fn between(rows: &[(&str, &[&str])], tip: &str, base: &str) -> Option<Vec<String>> {
         let rows: Vec<(String, String, Vec<String>)> = rows
@@ -709,6 +839,35 @@ mod tests {
     }
 
     #[test]
+    fn a_preset_hiding_the_branch_or_a_window_short_of_the_base_leaves_the_graph_without_a_list() {
+        // main: b ← n; the MR's branch: b ← f ← t. "Mine" shows main alone: the tip isn't a row.
+        let main: &[(&str, &[&str])] = &[("n", &["b"]), ("b", &["o"]), ("o", &[])];
+        assert_eq!(between(main, "t", "b"), None, "the branch hidden");
+        // The window stops at f: its parent, the base, isn't loaded.
+        assert_eq!(
+            between(&[("t", &["f"]), ("f", &["b"])], "t", "b").unwrap(),
+            ["f", "t"],
+            "the base by name is enough"
+        );
+        assert_eq!(between(&[("t", &["f"]), ("f", &["e"])], "t", "b"), None, "a window short of the base");
+    }
+
+    /// When the graph can't list the range the core's walk does; when it can, its list is kept, unread.
+    #[tokio::test]
+    async fn a_range_the_graph_cant_list_comes_from_the_core() {
+        let f = crate::write::testing::Fixture::new().await;
+        let (base, tip) = (f.git(&["rev-parse", "HEAD~1"]), f.git(&["rev-parse", "HEAD"]));
+        let rows = [(base.clone(), "Base".to_string(), Vec::<String>::new())];
+        let shown = commits_between(rows.iter().map(|(id, s, p)| (id.as_str(), s.as_str(), p.as_slice())), &tip, &base);
+        assert_eq!(shown, None, "the graph without the branch");
+        let listed = range_list(f.api.clone(), f.repo, base.clone(), tip.clone(), shown).await;
+        assert_eq!(listed, Some((vec![(tip.clone(), "Second".to_string())], false)));
+        // A repository the core doesn't know would give nothing: the graph's list is what comes back.
+        let graph = vec![(tip.clone(), "From the graph".to_string())];
+        assert_eq!(range_list(f.api.clone(), 999, base, tip, Some(graph.clone())).await, Some((graph, false)));
+    }
+
+    #[test]
     fn a_branch_that_merged_its_target_in_lists_its_own_commits() {
         // main: o ← b ← n; the branch forked at o, merged b in, then committed on: the merge base is b, a second parent.
         let rows: &[(&str, &[&str])] =
@@ -723,24 +882,27 @@ mod compare_tests {
     use std::prelude::v1::test;
 
     #[test]
-    fn its_tooltip_says_review_in_the_forges_words_and_the_label_goes_below_a_400px_bar() {
+    fn its_tooltip_says_review_in_the_forges_words() {
         assert_eq!(
             compare_tip(ForgeKind::GitLab),
             "Open the merge request's changes in the diff view, where you can add inline comments on any line and send them together as a review"
         );
         assert!(compare_tip(ForgeKind::GitHub).starts_with("Open the pull request's changes"));
-        assert!(compare_labelled(533.), "the flyout's default");
-        assert!(compare_labelled(400.));
-        assert!(!compare_labelled(399.), "the narrowest flyout: the icon alone");
     }
 
-    /// Compare and review takes the bar's right part, after the counts (here "not fetched", Check again's button) in
-    /// Tab's ring; Enter on it starts it, and its spinner keeps its place and width (web: `BranchFlow.test.tsx`). No
-    /// remote: nothing's counted off the test's thread.
-    #[gpui::test]
-    fn compare_and_review_is_the_bars_right_part_and_tabs_stop_after_the_counts(cx: &mut gpui::TestAppContext) {
-        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
-        let detail: ForgeMrDetail = serde_json::from_value(serde_json::json!({
+    #[test]
+    fn the_toggle_stays_whole_compares_label_goes_first_then_the_files() {
+        // A 300px toggle and a 126px label (with its gap): 335px for the toggle, the divider and the icon alone.
+        let fit = |labelled, files| FlowFit { labelled, files };
+        assert_eq!(flow_fit(533., 300., 126.), fit(true, true));
+        assert_eq!(flow_fit(461., 300., 126.), fit(true, true));
+        assert_eq!(flow_fit(460., 300., 126.), fit(false, true));
+        assert_eq!(flow_fit(335., 300., 126.), fit(false, true));
+        assert_eq!(flow_fit(334., 300., 126.), fit(false, false));
+    }
+
+    fn detail() -> ForgeMrDetail {
+        serde_json::from_value(serde_json::json!({
             "mr": {
                 "number": 7, "title": "T", "state": "open", "sourceBranch": "x", "targetBranch": "main", "sourceProject": "g/p", "targetProject": "g/p",
                 "author": {"id": 1, "username": "ada", "name": "Ada"},
@@ -750,7 +912,190 @@ mod compare_tests {
             "description": "", "reviewers": [], "assignees": [],
             "mergeStatus": {"kind": "mergeable"}, "squash": null, "deleteSourceBranch": null,
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    /// The bar with commits to list, at the flyout's default width and its narrowest: two flat segments the bar's
+    /// height, side by side, the toggle as wide as its whole text; Compare and review labelled where it fits, else its
+    /// icon alone, the toggle's text whole either way (web: `BranchFlow.test.tsx`). Counted already: nothing's counted
+    /// off the test's thread.
+    #[gpui::test]
+    fn the_toggle_is_whole_at_any_flyout_width_and_compare_is_the_rest(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut vcx, |v, _, cx| {
+                let t = &mut v.tabs[0];
+                t.forge.kind = Some(ForgeKind::GitLab);
+                t.forge.remote = Some("origin".into());
+                let d = detail();
+                let key = range_key(t, &d.mr);
+                assert!(key.is_some());
+                std::rc::Rc::make_mut(&mut t.forge.details).insert(7, d);
+                t.forge.open_mr = Some(7);
+                let stats = RangeState::Ready {
+                    commits: Some(vec![("a1f3c9e00".into(), "Build the request".into())]),
+                    more: false,
+                    files: 5,
+                    added: 128,
+                    deleted: 41,
+                };
+                t.mr_views.insert(7, MrUi { stats, stats_for: key, ..Default::default() });
+                cx.notify();
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        let at = |vcx: &mut VisualTestContext, key: &str| {
+            vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor(key)).unwrap_or_else(|| panic!("{key} drawn"))
+        };
+        let w = |vcx: &mut VisualTestContext, t: &str, weight| {
+            vcx.update(|_, cx| crate::ui::text_width(t, 12., weight, cx))
+        };
+        let count = |vcx: &mut VisualTestContext, n: &str, word: &str| {
+            w(vcx, n, FontWeight::SEMIBOLD) + 3. + w(vcx, word, FontWeight::NORMAL)
+        };
+        // The toggle's whole text, its paddings and gaps: then its files, and Compare's label with its gap.
+        let files = count(&mut vcx, "5", "files") + 12.;
+        let whole = 24.
+            + count(&mut vcx, "1", "commit")
+            + files
+            + w(&mut vcx, "+128", FontWeight::NORMAL)
+            + 12.
+            + w(&mut vcx, "−41", FontWeight::NORMAL)
+            + 12.
+            + 12.
+            + w(&mut vcx, "Show commits", FontWeight::NORMAL).max(w(&mut vcx, "Hide commits", FontWeight::NORMAL))
+            + 4.
+            + 12.;
+        let label = 6. + w(&mut vcx, COMPARE, FontWeight::NORMAL);
+        for flyout in [None, Some(crate::forge::mrview::FLYOUT_MAX), Some(crate::forge::mrview::FLYOUT_MIN)] {
+            window
+                .update(&mut vcx, |v, _, cx| {
+                    v.profile["flyoutWidth"] = serde_json::json!(flyout);
+                    cx.notify();
+                })
+                .unwrap();
+            vcx.run_until_parked();
+            let (toggle, compare) = (at(&mut vcx, "mr-flow-toggle"), at(&mut vcx, "mr-compare"));
+            let card = vcx.debug_bounds("mr-flow").expect("the card drawn");
+            let bar = (card.size.width - px(2.)).as_f32();
+            let fit = flow_fit(bar, whole.ceil(), label);
+            if flyout != Some(crate::forge::mrview::FLYOUT_MIN) {
+                assert_eq!(fit, FlowFit { labelled: true, files: true }, "the flyout's default holds it all");
+                // Halves (Compare's border the divider), the toggle never narrower than its whole text.
+                let half = (bar - 1.) / 2.;
+                let left = half.max(whole.ceil());
+                assert!((toggle.size.width.as_f32() - left).abs() <= 1., "{flyout:?}: {left}px: {toggle:?}");
+                if flyout.is_some() {
+                    assert!(half > whole, "the widest: true halves");
+                }
+            } else {
+                assert!(!fit.labelled, "the narrowest: Compare is its icon alone");
+            }
+            let more = vcx.debug_bounds("mr-flow-more").expect("Show commits drawn");
+            let shown = whole - if fit.files { 0. } else { files };
+            assert!(
+                toggle.size.width.as_f32() >= shown - 1.,
+                "{flyout:?}: the toggle's text whole, {shown}px: {toggle:?}"
+            );
+            assert!(more.right() <= toggle.right() - px(12.), "{flyout:?}: Show commits whole: {more:?} in {toggle:?}");
+            assert_eq!(vcx.debug_bounds("mr-flow-files").is_some(), fit.files, "{flyout:?}");
+            // Flat and full-height, side by side, Compare to the bar's end.
+            assert_eq!((compare.top(), compare.size.height), (toggle.top(), toggle.size.height), "{flyout:?}");
+            assert_eq!(compare.left(), toggle.right(), "{flyout:?}");
+            assert_eq!(compare.right(), card.right() - px(1.), "{flyout:?}");
+            assert!(compare.size.width >= px(34.), "{flyout:?}: {compare:?}");
+            let shown = vcx.debug_bounds("mr-compare-label");
+            assert_eq!(shown.is_some(), fit.labelled, "{flyout:?}: the label where it fits: {compare:?}");
+            if let Some(l) = shown {
+                assert!(l.left() >= compare.left() && l.right() <= compare.right(), "{l:?} in {compare:?}");
+            }
+            // Show and Hide commits take the same room: opening the list doesn't move the divider.
+            for open in [true, false] {
+                window
+                    .update(&mut vcx, |v, _, cx| {
+                        v.tabs[0].mr_views.get_mut(&7).unwrap().commits_open = open;
+                        cx.notify();
+                    })
+                    .unwrap();
+                vcx.run_until_parked();
+                let now = (at(&mut vcx, "mr-flow-toggle"), at(&mut vcx, "mr-compare"));
+                assert_eq!(now, (toggle, compare), "{flyout:?}: with the list open {open}");
+                // The label's right edge stays put, so "commits" doesn't move.
+                let text = vcx.debug_bounds("mr-flow-more-text").expect("the label drawn");
+                assert_eq!(text.right(), more.right(), "{flyout:?}: with the list open {open}");
+            }
+        }
+        // Tab: the toggle, then Compare.
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            let k = Keystroke::parse("tab").unwrap();
+            let Some(k) = window
+                .update(&mut vcx, |v, window, cx| {
+                    v.flyout_key(&k, window, cx);
+                    v.flyout_kb.clone()
+                })
+                .unwrap()
+            else {
+                break;
+            };
+            if seen.contains(&k) {
+                break;
+            }
+            seen.push(k);
+        }
+        let pos = |k: &str| seen.iter().position(|s| s == k).unwrap_or_else(|| panic!("{k} in {seen:?}"));
+        assert_eq!(pos("mr-compare"), pos("mr-flow-toggle") + 1, "{seen:?}");
+    }
+
+    /// A list the graph couldn't give (the core's, its commits not rows): the toggle with its count ("1000+" past the
+    /// bound), each row a way to its commit, and past the bound the list's note at its end (web: `BranchFlow.test.tsx`).
+    #[gpui::test]
+    fn the_cores_list_gets_the_toggle_its_rows_and_past_the_bound_a_note(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut vcx, |v, _, cx| {
+                let t = &mut v.tabs[0];
+                t.forge.kind = Some(ForgeKind::GitLab);
+                t.forge.remote = Some("origin".into());
+                let d = detail();
+                let key = range_key(t, &d.mr);
+                std::rc::Rc::make_mut(&mut t.forge.details).insert(7, d);
+                t.forge.open_mr = Some(7);
+                let commits: Vec<(String, String)> =
+                    (0..3).map(|i| (format!("c{i:0>39}"), format!("Commit {i}"))).collect();
+                assert!(commits.iter().all(|c| !t.graph.as_ref().unwrap().by_sha.contains_key(&c.0)), "none a row");
+                let stats = RangeState::Ready { commits: Some(commits), more: true, files: 5, added: 128, deleted: 41 };
+                t.mr_views.insert(7, MrUi { stats, stats_for: key, ..Default::default() });
+                cx.notify();
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        let toggle = vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor("mr-flow-toggle")).expect("the toggle");
+        let count = vcx.debug_bounds("mr-flow-count").expect("the count");
+        assert!(count.left() >= toggle.left() && count.right() <= toggle.right());
+        assert_eq!(commit_count(MAX_WALK, true), ("1000+".to_string(), "commits"));
+        assert_eq!(commit_count(1, false), ("1".to_string(), "commit"));
+        window
+            .update(&mut vcx, |v, _, cx| {
+                v.tabs[0].mr_views.get_mut(&7).unwrap().commits_open = true;
+                cx.notify();
+            })
+            .unwrap();
+        vcx.run_until_parked();
+        assert!(
+            vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor("mr-commit:0")).is_some(),
+            "the row goes to its commit"
+        );
+        assert!(vcx.debug_bounds("mr-commits-more").is_some(), "the note ends the list");
+    }
+
+    /// Compare and review takes the bar's rest, after the counts (here "not fetched", Check again's button) in
+    /// Tab's ring; Enter on it starts it, and its spinner keeps its place and width (web: `BranchFlow.test.tsx`). No
+    /// remote: nothing's counted off the test's thread.
+    #[gpui::test]
+    fn compare_and_review_is_the_bars_right_part_and_tabs_stop_after_the_counts(cx: &mut gpui::TestAppContext) {
+        let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+        let detail = detail();
         window
             .update(&mut vcx, |v, _, cx| {
                 let t = &mut v.tabs[0];
@@ -766,9 +1111,7 @@ mod compare_tests {
             vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor(key)).unwrap_or_else(|| panic!("{key} drawn"))
         };
         let (counts, compare) = (at(&mut vcx, "mr-flow-recheck"), at(&mut vcx, "mr-compare"));
-        let half = counts.left() + (compare.right() - counts.left()) / 2.;
-        assert!(counts.right() <= compare.left() && compare.left() > half, "{counts:?} then {compare:?}");
-        assert!(compare.size.width > px(150.), "the label shows: {compare:?}");
+        assert!(counts.right() <= compare.left() && compare.size.width >= px(34.), "{counts:?} then {compare:?}");
         let key = |vcx: &mut VisualTestContext, k: &'static str| {
             let k = Keystroke::parse(k).unwrap();
             window

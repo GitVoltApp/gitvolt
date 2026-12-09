@@ -1597,6 +1597,15 @@ pub enum Request {
         a: String,
         b: String,
     },
+    /// The commits `tip` has that `base` hasn't (`base..tip`), oldest first, at most `limit`; `base` and `tip` as
+    /// `MergeBase` takes them (the MR/PR view's commit list when the graph doesn't show the branch):
+    /// `RangeCommits | null`, null when the repository lacks either.
+    RangeCommits {
+        repo: u32,
+        base: String,
+        tip: String,
+        limit: u32,
+    },
     /// What the Create flyout needs: `CreateContext`. `remote`: the target
     /// project's remote; `source_remote`: where `branch` is pushed; `target`: the target branch.
     ForgeCreateContext {
@@ -1684,7 +1693,7 @@ impl Request {
             // --- forge calls and a read, never a repository write ---
             Request::ForgeMrList { .. } | Request::ForgeBranchMrs { .. } | Request::ForgeCachedMrs { .. } | Request::ForgeMrDetail { .. } | Request::ForgeMrCard { .. } | Request::ForgeMrDiscussions { .. } | Request::ForgeRefresh { .. }
             | Request::ForgeProjectByPath { .. } | Request::ForgeReply { .. } | Request::ForgeApprove { .. } | Request::ForgeRequestChanges { .. }
-            | Request::ForgeMerge { .. } | Request::ForgeEditMr { .. } | Request::ForgeSetDraft { .. } | Request::MergeBase { .. } => false,
+            | Request::ForgeMerge { .. } | Request::ForgeEditMr { .. } | Request::ForgeSetDraft { .. } | Request::MergeBase { .. } | Request::RangeCommits { .. } => false,
             Request::ForgeSetAutoMerge { .. } | Request::ForgeCancelAutoMerge { .. } | Request::ForgeUpdateBranch { .. } => false,
             Request::ForgeReview { .. } | Request::ForgePeopleLimits { .. } | Request::ForgeSetSubscribed { .. } => false,
             Request::ForgeReact { .. } | Request::ForgeEditNote { .. } | Request::ForgeDeleteNote { .. } | Request::ForgeResolve { .. } => false,

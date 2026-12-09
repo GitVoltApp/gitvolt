@@ -2,7 +2,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const api = vi.hoisted(() => ({ mergeBase: vi.fn(), fileList: vi.fn() }));
+const api = vi.hoisted(() => ({ mergeBase: vi.fn(), fileList: vi.fn(), rangeCommits: vi.fn() }));
 vi.mock('../../api/client', () => ({ api }));
 
 const { useRangeStats, useRangeStatsRecheck, clearRangeStats } = await import('./rangeStats');
@@ -15,6 +15,7 @@ beforeEach(() => {
   clearRangeStats();
   api.mergeBase.mockReset().mockResolvedValue(BASE);
   api.fileList.mockReset().mockResolvedValue({ files: [{}, {}], added: 10, deleted: 3 });
+  api.rangeCommits.mockReset().mockResolvedValue(null);
   useRuntime.setState({ tabs: { t: { repo: { id: 4 }, graph: { rows: [], labels: [] } } as never } } as never);
 });
 
@@ -74,5 +75,31 @@ describe('useRangeStats', () => {
     expect(api.mergeBase.mock.calls.length).toBe(calls);
     await set(graph(true, [{ name: 'origin/f', row: 0 }]));
     expect(api.mergeBase.mock.calls.length).toBe(calls + 1);
+  });
+
+  it("lists the commits from the graph when it holds the range, else from the repository (a preset hiding the branch)", async () => {
+    const row = (id: string, parents: string[]) => ({ id, parents, summary: `s-${id}`, wip: null });
+    const set = (rows: unknown[]) => act(async () => { useRuntime.setState({ tabs: { t: { repo: { id: 4 }, graph: { rows, labels: [] } } as never } } as never); });
+    // The graph shows the branch: its rows, no read.
+    await set([row(TIP, [BASE]), row(BASE, [])]);
+    const a = renderHook(() => useRangeStats('t', TIP, 'refs/remotes/origin/main'));
+    await act(async () => {});
+    expect(a.result.current).toMatchObject({ status: 'ready', stats: { commits: [{ sha: TIP, summary: `s-${TIP}` }], more: false } });
+    expect(api.rangeCommits).not.toHaveBeenCalled();
+    a.unmount();
+    // "Mine" hides it: the graph has only the base; the repository lists base..tip.
+    clearRangeStats();
+    api.rangeCommits.mockResolvedValue({ commits: [{ sha: TIP, summary: 'Tip' }], truncated: true });
+    await set([row(BASE, [])]);
+    const b = renderHook(() => useRangeStats('t', TIP, 'refs/remotes/origin/main'));
+    await act(async () => {});
+    expect(api.rangeCommits).toHaveBeenCalledWith(4, BASE, TIP, 1000);
+    expect(b.result.current).toMatchObject({ status: 'ready', stats: { commits: [{ sha: TIP, summary: 'Tip' }], more: true, files: 2 } });
+    // Neither has them: the counts without a list.
+    clearRangeStats();
+    api.rangeCommits.mockRejectedValue({ kind: 'Other', message: 'gone' });
+    const c = renderHook(() => useRangeStats('t', TIP, 'refs/remotes/origin/main'));
+    await act(async () => {});
+    expect(c.result.current).toMatchObject({ status: 'ready', stats: { commits: null, files: 2 } });
   });
 });

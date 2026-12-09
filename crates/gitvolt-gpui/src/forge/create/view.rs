@@ -662,7 +662,12 @@ fn create_form(
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text_normal()).child(n))
             .child(word)
     };
-    let commits = |n: u64| bold(n.to_string(), if n == 1 { "commit" } else { "commits" });
+    // Past the core's bound, the count says so: "1000+ commits".
+    let more = ui.commits_more;
+    let commits = |n: u64| {
+        let (n, word) = crate::forge::mrview::header::commit_count(n as usize, more);
+        bold(n, word)
+    };
     // The graph's list, else the first commit's count when the graph can't list them.
     let count = if ui.commits.is_empty() {
         c.first_commit.as_ref().map(|f| u64::from(f.count))
@@ -718,8 +723,9 @@ fn create_form(
             .restrict_scroll_to_axis()
             .border_t_1()
             .border_color(theme::section_border());
+        // Each row goes to its commit in the graph, what hides it there unfolded first: the list may be the core's, the
+        // graph not showing the branch.
         for (i, (sha, summary)) in ui.commits.iter().enumerate() {
-            let shown = t.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(sha));
             let short = sha.chars().take(7).collect::<String>();
             let body = div()
                 .id(("create-commit", i))
@@ -729,7 +735,7 @@ fn create_form(
                 .px(px(12.))
                 .py(px(3.))
                 .text_size(px(12.))
-                .text_color(if shown { theme::text_normal() } else { theme::text_secondary() })
+                .text_color(theme::text_normal())
                 .child(
                     div()
                         .flex_none()
@@ -738,20 +744,24 @@ fn create_form(
                         .child(short.clone()),
                 )
                 .child(div().min_w_0().truncate().child(summary.clone()));
-            list = list.child(if shown {
-                let s2 = sha.clone();
-                tip(
-                    format!("Show {short} in the graph"),
-                    body.cursor_pointer()
-                        .hover(|d| d.bg(theme::hover_row()))
-                        .on_click(cx.listener(move |v, _, _, cx| v.go_to_sha_place(&s2, cx))),
-                )
-                .into_any_element()
-            } else {
-                tip("Not in the graph yet: fetch first", body).into_any_element()
-            });
+            let s2 = sha.clone();
+            list = list.child(tip(
+                format!("Show {short} in the graph"),
+                body.cursor_pointer()
+                    .hover(|d| d.bg(theme::hover_row()))
+                    .on_click(cx.listener(move |v, _, _, cx| v.go_to_sha_place(&s2, cx))),
+            ));
         }
-        list
+        list.when(more, |d| {
+            d.child(
+                div()
+                    .px(px(12.))
+                    .py(px(3.))
+                    .text_size(px(12.))
+                    .text_color(theme::text_disabled())
+                    .child(format!("Only the newest {} are listed", ui.commits.len())),
+            )
+        })
     });
     // Not there, or not all of it: what's in the MR/PR is what's on the remote.
     let strip: Option<AnyElement> = if !state.on_remote {

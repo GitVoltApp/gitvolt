@@ -205,6 +205,7 @@ export const COVERAGE = {
   forgeCancelAutoMerge: 'real',
   forgeUpdateBranch: 'real',
   mergeBase: 'real',
+  rangeCommits: 'real',
   forgeCreateContext: 'real',
   forgeSearchUsers: 'real',
   forgeLabels: 'real',

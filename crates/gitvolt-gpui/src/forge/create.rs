@@ -44,6 +44,8 @@ pub(crate) struct CreateUi {
     /// The counts are being read: `stats` is the last answer's.
     counting: bool,
     commits: Vec<(String, String)>,
+    /// More than `MAX_WALK`: `commits` are the newest of them.
+    commits_more: bool,
     commits_open: bool,
     stats_for: Option<(String, String)>,
     limits: Option<gitvolt_core::forge::types::PeopleLimits>,
