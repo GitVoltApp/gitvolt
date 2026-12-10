@@ -22,6 +22,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   rows alike), a right-click in a selection of several commits gives the selection's menu, a double-click acts as on a
   graph row, and a commit's node shows its author. The panel stays open and shows which of its commits are selected; a
   compare or multi-selection may mix hidden and shown commits.
+- **Editing a commit's message saves again** in the native app: Save and Ctrl+Enter did nothing, for HEAD's message and
+  an older commit's alike. A failure (a `commit-msg` hook's, say) shows as other failed writes do, and the edit stays
+  open to retry.
 
 ## [2.0.5] - 2026-12-08
 

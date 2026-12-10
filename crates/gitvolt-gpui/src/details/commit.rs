@@ -706,7 +706,7 @@ impl GitVolt {
             c.summary.to_string(),
             c.body.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n"),
             tab.id,
-            tab.wip_worktree().unwrap_or_default().to_string(),
+            tab.worktree.clone(),
         );
         let summary = cx.new(|cx| {
             let mut i = crate::ui::input::TextInput::new(cx)
@@ -803,7 +803,8 @@ impl GitVolt {
         if summary.is_empty() {
             return;
         }
-        let Some(ctx) = tab.wip_ctx() else { return };
+        // The tab's worktree: the selected row is the commit, never the WIP row.
+        let ctx = tab.write_target();
         let message = if body.is_empty() { summary } else { format!("{summary}\n\n{body}") };
         let (id, older, worktree) = (e.id.clone(), e.older, ctx.worktree.clone());
         let head = tab.graph.as_ref().and_then(|g| g.head_sha.clone()).unwrap_or_else(|| id.clone());

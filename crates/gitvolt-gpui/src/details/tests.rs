@@ -953,3 +953,111 @@ fn tab_moves_on_from_a_panel_edge_and_shift_tab_comes_back(cx: &mut TestAppConte
     cx.run_until_parked();
     assert_eq!(focus(&mut cx), (false, false, true), "and on back from it");
 }
+
+/// A tab on `topic` with HEAD at `c` over `b` and `a`, in worktree `/w`, the commit `id` selected and shown.
+fn reword_window(
+    cx: &mut TestAppContext,
+    id: &str,
+) -> (WindowHandle<GitVolt>, VisualTestContext, tokio::runtime::Runtime) {
+    use crate::model::{GraphView, RowView};
+    let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 0);
+    let row = |id: &str, parent: &str| RowView {
+        id: id.to_string().into(),
+        kind: gitvolt_graph::NodeKind::Commit,
+        parents: [parent].iter().filter(|p| !p.is_empty()).map(|p| p.to_string()).collect(),
+        ..crate::app::tests::row(0)
+    };
+    let rows = vec![row("c", "b"), row("b", "a"), row("a", "")];
+    let at = rows.iter().position(|r| r.id.as_ref() == id).unwrap();
+    let by_sha = rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
+    let g = GraphView {
+        reword: Default::default(),
+        rows,
+        max_lanes: 1,
+        head_row: Some(0),
+        head_branch: "topic".into(),
+        truncated: false,
+        by_sha,
+        head_sha: Some("c".into()),
+        worktrees: Vec::new(),
+        in_progress: Default::default(),
+        membership: Vec::new(),
+        pinned_refs: Vec::new(),
+        open_worktree: None,
+        view: None,
+        fork: None,
+    };
+    let details = serde_json::json!({ "id": id, "parents": [], "author": { "name": "A" }, "committer": { "time": 0 } });
+    window
+        .update(&mut cx, |v, _, cx| {
+            let tab = &mut v.tabs[0];
+            tab.worktree = "/w".into();
+            tab.graph = Some(Rc::new(g));
+            tab.selected = Some(at);
+            tab.commit = Some(commit_of(&details, &serde_json::json!({ "summary": format!("Old {id}") })));
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    (window, cx, rt)
+}
+
+fn click_anchor(cx: &mut VisualTestContext, key: &str) {
+    let at = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(key)).unwrap_or_else(|| panic!("{key} is drawn"));
+    cx.simulate_click(at.center(), Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Save sends the edit for the tab's worktree: the selected row is the commit, not the WIP row, so it once sent nothing.
+#[gpui::test]
+fn heads_message_saves_from_the_button_and_its_failure_shows(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = reword_window(cx, "c");
+    click_anchor(&mut cx, "message-edit");
+    window
+        .update(&mut cx, |v, _, cx| {
+            let e = v.tabs[0].message_edit.as_ref().expect("the editor opens");
+            e.summary.update(cx, |i, cx| i.set_text("Reworded", cx));
+            e.body.update(cx, |i, cx| i.set_text("Line one\nLine two", cx));
+        })
+        .unwrap();
+    cx.run_until_parked();
+    click_anchor(&mut cx, "message-save");
+    let sent = window.read_with(&cx, |v, _| v.sent.borrow().clone()).unwrap();
+    let edit = sent.iter().find(|b| b["method"] == "editHeadMessage").expect("Save sends the edit");
+    assert_eq!(edit["params"]["worktree"], "/w");
+    assert_eq!(edit["params"]["message"], "Reworded\n\nLine one\nLine two");
+    assert_eq!(edit["params"]["expect"]["head"], "c");
+    use gitvolt_core::error::{ErrorDetail, GbError, GbErrorKind};
+    let hook = GbError {
+        kind: GbErrorKind::HookFailed,
+        message: "commit-msg hook failed".into(),
+        command_id: None,
+        stderr: None,
+        detail: Some(ErrorDetail::Hook { hook: "commit-msg".into() }),
+    };
+    window.update(&mut cx, |v, _, cx| v.answer_write(Err(hook), cx)).unwrap();
+    cx.run_until_parked();
+    let toast = cx.update(|_, cx| crate::ui::toast::current(cx)).map(|t| t.0.to_string());
+    assert!(toast.is_some_and(|t| t.contains("commit-msg")), "the failure shows");
+    window
+        .read_with(&cx, |v, cx| {
+            let e = v.tabs[0].message_edit.as_ref().expect("the edit stays open to retry");
+            assert_eq!(e.summary.read(cx).text(), "Reworded");
+        })
+        .unwrap();
+}
+
+/// An older commit's, unchanged, from Ctrl+Enter: a reword through the tab's worktree, expecting HEAD where it is.
+#[gpui::test]
+fn an_older_commits_message_saves_from_ctrl_enter(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = reword_window(cx, "b");
+    click_anchor(&mut cx, "message-edit");
+    cx.simulate_keystrokes("ctrl-enter");
+    cx.run_until_parked();
+    let sent = window.read_with(&cx, |v, _| v.sent.borrow().clone()).unwrap();
+    let reword = sent.iter().find(|b| b["method"] == "rewordCommit").expect("Ctrl+Enter sends the reword");
+    assert_eq!(reword["params"]["worktree"], "/w");
+    assert_eq!(reword["params"]["oid"], "b");
+    assert_eq!(reword["params"]["message"], "Old b");
+    assert_eq!(reword["params"]["expect"]["head"], "c");
+}
