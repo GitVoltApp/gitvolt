@@ -209,6 +209,13 @@ impl Render for MdView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right))
             .on_mouse_move(cx.listener(Self::on_move))
+            // Moves reach `on_move` only over the view: leaving it (to something that doesn't repaint, as the MR
+            // panel's header above a first-line link) would keep a link's hover and tooltip.
+            .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                if !*hovered {
+                    this.pointer_left(window, cx);
+                }
+            }))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_up))
             .on_scroll(cx.listener(Self::on_wheel))

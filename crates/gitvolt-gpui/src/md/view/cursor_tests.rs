@@ -59,3 +59,27 @@ fn the_i_beam_ends_where_the_pointer_leaves_the_text(cx: &mut TestAppContext) {
         assert_eq!(shown(&mut cx, above), None, "and after it, the arrow out of the text (pane: {pane})");
     }
 }
+
+/// A link on the first line, as an MR description can start: the pointer leaving the view upward (to the panel's header,
+/// which paints nothing) lets the link's hover and tooltip go.
+#[gpui::test]
+fn leaving_the_view_from_a_link_drops_its_hover_and_tooltip(cx: &mut TestAppContext) {
+    let text = "[Harbour notes](https://harbour.example/notes) for the quay.\n";
+    let (view, mut cx, _rt) = super::select_tests::rendered_in(cx, text, Rc::new(Cell::new(60.)), false);
+    let on_link = view.read_with(&cx, |v, _| {
+        let st = v.state.borrow();
+        let b = st.view_bounds();
+        (0..b.size.height.as_f32() as i32)
+            .flat_map(|y| (0..200).map(move |x| point(b.origin.x + px(x as f32), b.origin.y + px(y as f32))))
+            .find(|p| st.hit(*p).link.is_some())
+            .expect("the link on screen")
+    });
+    cx.simulate_mouse_move(on_link, None, Modifiers::none());
+    repaint(&mut cx);
+    assert!(view.read_with(&cx, |v, _| v.state.borrow().hover_link.is_some()), "hovering the link");
+    assert!(cx.update(|_, cx| crate::ui::tooltip::shown_from_code(cx)).is_some(), "its tooltip shows");
+    cx.simulate_mouse_move(point(on_link.x, px(20.)), None, Modifiers::none());
+    assert!(view.read_with(&cx, |v, _| v.state.borrow().hover_link.is_none()), "the hover lets go");
+    assert!(cx.update(|_, cx| crate::ui::tooltip::shown_from_code(cx)).is_none(), "and the tooltip goes");
+    assert_eq!(shown(&mut cx, point(on_link.x, px(20.))), None, "the arrow above");
+}

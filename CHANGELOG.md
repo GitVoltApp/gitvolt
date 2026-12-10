@@ -7,6 +7,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **A link's hover and tooltip let go when the pointer leaves rendered Markdown** in the native app: from a link on an
+  MR description's first line, moving up onto the panel's header kept the link underlined and its tooltip up.
 - **The pointer's shape no longer sticks after it leaves text** in the native app: the I-beam over an MR's description or
   rendered Markdown, a diff's hand over hidden lines and arrow over its horizontal scrollbar, and the image viewer's open
   hand now end where the pointer leaves them, back to the arrow over the top bar and empty space.

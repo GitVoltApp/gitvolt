@@ -119,6 +119,17 @@ impl MdView {
         cx.notify();
     }
 
+    /// The pointer left the view: what it hovered (a link, its tooltip or card, a copy or load button) lets go, as a
+    /// move outside it would.
+    pub(crate) fn pointer_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let away = point(px(f32::MIN / 2.), px(f32::MIN / 2.));
+        self.on_move(
+            &MouseMoveEvent { position: away, pressed_button: None, modifiers: Modifiers::default() },
+            window,
+            cx,
+        );
+    }
+
     pub(crate) fn on_move(&mut self, e: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let mut st = self.state.borrow_mut();
         let pressed = e.pressed_button == Some(MouseButton::Left);
