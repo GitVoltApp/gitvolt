@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/gitvolt-graph", "crates/gitvolt-graph-wasm", "crates/gitvolt-core", "crates/gitvolt-forge", "crates/gitvolt-harness", "crates/gitvolt-gpui"]
 
 [workspace.package]
-version = "2.0.5"
+version = "2.0.6"
 edition = "2024"
 publish = false
 license = "MIT"

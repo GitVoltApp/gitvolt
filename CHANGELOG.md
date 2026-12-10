@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [2.0.6] - 2026-12-10
+
 ### Fixed
 
 - **A link's hover and tooltip let go when the pointer leaves rendered Markdown** in the native app: from a link on an
