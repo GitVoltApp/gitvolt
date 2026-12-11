@@ -45,3 +45,7 @@ else
   echo "test-workflows: actionlint isn't installed; skipped linting the site's workflows"
 fi
 echo "test-workflows: OK"
+rerun=$wf/rerun-failed.yml
+[ -f "$rerun" ] || fail "rerun-failed.yml is missing"
+grep -q 'run_attempt == 1' "$rerun" || fail "rerun-failed.yml: re-runs more than a first attempt"
+if grep -q 'actions/checkout' "$rerun"; then fail "rerun-failed.yml: checks code out with a write token"; fi

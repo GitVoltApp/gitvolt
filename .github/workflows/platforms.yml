@@ -57,9 +57,26 @@ jobs:
           key: gpui-${{ matrix.os }}
           cache-bin: false
 
-      - uses: taiki-e/install-action@183e4297cca2404691e9380e1307288dced5c82a # v2.87.25
+      - if: runner.os != 'Windows'
+        uses: taiki-e/install-action@183e4297cca2404691e9380e1307288dced5c82a # v2.87.25
         with:
           tool: nextest
+
+      # On Windows, nextest pinned and hash-checked, without install-action: its installer runs
+      # bash, which the Windows runner sometimes fails to start (actions/partner-runner-images#169).
+      - name: Install nextest
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          NEXTEST_VERSION: 0.9.152
+          NEXTEST_SHA256: cc6bf4b6a7ac18e462cd6c9bae67e26921b888249c2988c6acabf3df387ed9d6
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'nextest.zip'
+          Invoke-WebRequest "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$env:NEXTEST_VERSION/cargo-nextest-$env:NEXTEST_VERSION-x86_64-pc-windows-msvc.zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:NEXTEST_SHA256) { throw "nextest's zip has SHA-256 $hash, not $env:NEXTEST_SHA256" }
+          Expand-Archive $zip -DestinationPath (Join-Path $env:USERPROFILE '.cargo\bin') -Force
+          cargo nextest --version
 
       - name: Versions
         run: |
