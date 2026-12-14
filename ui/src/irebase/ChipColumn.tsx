@@ -7,7 +7,7 @@ import { HoverTooltip } from '../ui/HoverTooltip';
 import type { ChipTarget } from './chipMenu';
 import { startChipDrag, useChipDrag } from './chipDrag';
 import { laneStyle, useChipColor } from './colors';
-import { addChip, chipRow, moveChip, rebasedRow, removeChip, type EditorChip, type EditorState, type Grouping } from './model';
+import { addChip, chipRow, moveChip, rebasedRow, removeChip, STAYS, type EditorChip, type EditorState, type Grouping } from './model';
 import { editState, sessionOf } from './session';
 
 /** A chip's tooltip: what it does. Its full name is its hover expansion. */
@@ -50,7 +50,7 @@ const noteOf = (it: ChipItem): string => {
   if (it.kind === 'base') return 'The base: read-only';
   if (it.kind === 'rebased') return 'Ends here: git moves it';
   const c = it.chip!;
-  return c.locked ? `Can't move: ${c.locked}` : c.deleted ? 'Will be deleted when the rebase completes' : 'Drag it to another commit to move it';
+  return c.locked === STAYS ? STAYS : c.locked ? `Can't move: ${c.locked}` : c.deleted ? 'Will be deleted when the rebase completes' : 'Drag it to another commit to move it';
 };
 
 const kindClass = (it: ChipItem): string => {

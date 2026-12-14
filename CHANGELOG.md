@@ -5,6 +5,21 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Added
+
+- **History edits can leave stacked branches where they are,** in both apps, with Rebase's "Also move N stacked
+  branches" checkbox: under Drop commit's armed row, under Squash's (which then arms first), beside Edit message's Save
+  for an older commit, and in the interactive rebase's footer, where unticked the stacked chips show staying. It shows
+  only when the edit would move a branch stacked below the tip, ticked unless `rebase.updateRefs` is false. Undo still
+  puts everything back.
+
+### Fixed
+
+- **Editing a branch's history leaves another branch on the same commit where it is,** in both apps: Drop commit,
+  Squash, Edit message, the interactive rebase and Rebase moved every branch at the edited branch's tip along with it.
+  Such a branch is a sibling, not a stack: it keeps the old commits, whatever `rebase.updateRefs` says, and Rebase's
+  "stacked branches" no longer lists it. Branches stacked below the tip still move along.
+
 ## [2.0.6] - 2026-12-10
 
 ### Fixed

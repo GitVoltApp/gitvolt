@@ -4,7 +4,7 @@ import { ICONS } from '../menu/icons';
 import type { MenuRow } from '../menu/types';
 import { confirmAction } from '../ui/ConfirmDialog';
 import { useToast } from '../ui/toastStore';
-import { chipChange, deleteChip, revertChip } from './model';
+import { chipChange, chipView, deleteChip, revertChip } from './model';
 import { editState, sessionOf } from './session';
 
 /** The rebase editor's chip menu target: the chip's branch in tab `tabId`'s editor.
@@ -14,9 +14,10 @@ export interface ChipTarget { tabId: string; branch: string }
 const short = (oid: string) => oid.slice(0, 7);
 
 /** "Delete branch" (armed in place) and "Remove from this plan's changes" / "Restore". Moving the
- * chip is its drag. A locked chip, the rebased branch's and the base's get none. */
+ * chip is its drag. A locked chip (or one the stacked-branches checkbox holds), the rebased branch's and the base's get none. */
 export function chipManageRows({ tabId, branch }: ChipTarget): MenuRow[] {
-  const c = sessionOf(tabId)?.state.chips.find((x) => x.branch === branch);
+  const s = sessionOf(tabId)?.state;
+  const c = s && chipView(s).chips.find((x) => x.branch === branch);
   if (!c || c.locked) return [];
   const change = chipChange(c);
   const rows: MenuRow[] = [];

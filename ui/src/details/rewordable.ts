@@ -31,9 +31,10 @@ function trunkOf(g: RewordInput['graph'], remotes: readonly BaseRemote[]): strin
  * or the first commit (the core refuses it), and not a commit the trunk has: rewording one
  * would copy trunk history into the branch. On the trunk itself, any ancestor of HEAD goes.
  * The trunk is the core's (`trunkOf`), so the pencil shows where the core allows it. `pushed`: HEAD's
- * upstream, when it already has the commit (the force-push note).
+ * upstream, when it already has the commit (the force-push note); `branch`: HEAD's (short), whose
+ * plan says which stacked branches the reword would move.
  */
-export function rewordableOlder(input: RewordInput, id: string): { head: string; pushed: string | null } | null {
+export function rewordableOlder(input: RewordInput, id: string): { head: string; pushed: string | null; branch: string } | null {
   const { graph: g, indexById } = input;
   const target = g.head.target;
   const branch = g.head.branch;
@@ -51,5 +52,5 @@ export function rewordableOlder(input: RewordInput, id: string): { head: string;
   const up = upstream ? findBase(g.labels, upstream) : null;
   const upTip = up ? g.rows[up.row]?.id : undefined;
   const pushed = upstream && upTip && isAncestorIn(g.rows, indexById, id, upTip) === true ? upstream.replace(/^refs\/remotes\//, '') : null;
-  return { head: target, pushed };
+  return { head: target, pushed, branch: branch.replace(/^refs\/heads\//, '') };
 }

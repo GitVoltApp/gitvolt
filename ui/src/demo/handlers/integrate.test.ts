@@ -47,10 +47,12 @@ describe('integrate preview', () => {
     await t.write('s.txt', 's\n');
     await t.commit('Merge side', undefined, { parents: [a1, side] });
     await t.branch('at-merge');
+    await t.branch('at-a1', a1);
     await t.branch('old-main', base);
     const ctx = fakeCtx(t.repo);
     const rebase = await integrateHandlers.integratePreview({ repo: 1, worktree: t.dir, kind: 'rebase', target: 'main' }, ctx);
-    expect(rebase.stacked).toEqual([{ name: 'at-merge', worktree: null }]);
+    // at-merge sits on the tip itself: a sibling, which the rebase leaves where it is.
+    expect(rebase.stacked).toEqual([{ name: 'at-a1', worktree: null }]);
     expect(rebase).toMatchObject({ ahead: 3, behind: 1, conflicts: [] });
     await git.checkout({ ...igNoCache(t.repo), dir: t.dir, ref: a1, force: true });
     expect(await integrateHandlers.integratePreview({ repo: 1, worktree: t.dir, kind: 'rebase', target: 'main' }, ctx)).toMatchObject({ ahead: 1, stacked: [] });

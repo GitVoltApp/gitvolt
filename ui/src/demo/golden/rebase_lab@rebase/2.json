@@ -83,6 +83,7 @@
         "summary": "L1 Add parser",
         "upstream": false
       }
-    ]
+    ],
+    "updateRefsDefault": true
   }
 }

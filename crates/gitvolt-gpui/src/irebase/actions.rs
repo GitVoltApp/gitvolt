@@ -1,9 +1,9 @@
 //! The rebase editor's GitVolt handlers: open, show, close and cancel, Start and its answers, messages, selection, keys, drags.
 
 use super::model::{
-    ChipChange, OpenRebase, RowAction, chip_change, choose_action, delete_chip, dirty, edit_message, focus_of,
-    from_plan, group_target, grouping, move_chip, move_rows, move_selected, prediction_key, problems, reload,
-    revert_chip, select, target_message, to_request,
+    ChipChange, OpenRebase, RowAction, chip_change, chip_view, choose_action, delete_chip, dirty, edit_message,
+    focus_of, from_plan, group_target, grouping, move_chip, move_rows, move_selected, prediction_key, problems, reload,
+    revert_chip, select, target_message, to_request, update_refs,
 };
 use super::{DRAG_THRESHOLD, PredictionView, RebaseSession, prediction_view, short};
 use crate::app::{GitVolt, Tab};
@@ -273,6 +273,7 @@ impl GitVolt {
             return;
         }
         let (rows, chips) = to_request(&s.state);
+        let refs = update_refs(&s.state);
         let (ctx, branch, base, expect) =
             (s.ctx.clone(), s.state.branch.clone(), s.state.base.name.clone(), s.state.expect.clone());
         s.moved = None;
@@ -281,7 +282,13 @@ impl GitVolt {
         self.close_rebase_view(repo, cx);
         let (done_branch, done_base) = (branch.clone(), base.clone());
         let worktree = ctx.worktree.clone();
-        let w = Write::new(&ctx, move |asked| call("interactiveRebase", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "branch": branch, "base": base, "expect": expect, "rows": rows, "chips": chips, "confirm": { "autostash": asked.autostash } })))
+        let w = Write::new(&ctx, move |asked| {
+            let mut params = json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "branch": branch, "base": base, "expect": expect, "rows": rows, "chips": chips, "confirm": { "autostash": asked.autostash } });
+            if let Some(u) = refs {
+                params["updateRefs"] = json!(u);
+            }
+            call("interactiveRebase", params)
+        })
             .origin(origin)
             .on_success(move |this, out, cx| {
                 if let Some(tab) = this.rebase_tab(repo) {
@@ -656,9 +663,9 @@ impl GitVolt {
             .tabs
             .get(self.active)
             .and_then(Tab::rebase_shown)
-            .and_then(|s| s.state.chips.iter().find(|c| c.branch == branch))
+            .and_then(|s| chip_view(&s.state).into_iter().find(|c| c.branch == branch))
             .filter(|c| c.locked.is_none());
-        if let Some(c) = chip {
+        if let Some(c) = &chip {
             let change = chip_change(c);
             if change != ChipChange::Deleted {
                 let added = change == ChipChange::Added;

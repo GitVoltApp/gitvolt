@@ -16,8 +16,8 @@ async fn undo(env: &WriteEnv, id: u32, r: &TestRepo) {
 }
 
 /// "Drop commit" on the branch's head: the plan from its parent, its one row dropped. The branch
-/// and a chip on that commit end at the parent, the user's changes come back through the
-/// autostash, and one Undo restores all of it.
+/// ends at the parent; another branch at the head (a sibling, not a stack) isn't a chip and keeps
+/// the commit; the user's changes come back through the autostash, and one Undo restores all of it.
 #[tokio::test(flavor = "multi_thread")]
 async fn dropping_the_head_commit_ends_the_branch_at_its_parent() {
     let r = TestRepo::new();
@@ -46,20 +46,19 @@ async fn dropping_the_head_commit_ends_the_branch_at_its_parent() {
     .await
     .unwrap();
     assert_eq!(p["rows"].as_array().unwrap().len(), 1);
-    assert_eq!((&p["chips"][0]["branch"], &p["chips"][0]["at"]), (&json!("feature/lexer-copy"), &json!(head)));
-    // As the editor sends it: the chip on the dropped row lands on the base, where it shows.
+    assert_eq!(p["chips"], json!([]), "a sibling isn't a chip");
     let res = send(
         &env.api,
         json!({ "method": "interactiveRebase", "params": {
             "repo": id, "worktree": wt(&r), "branch": "feature/lexer", "base": parent, "expect": p["expect"],
             "rows": [{ "oid": head, "action": "drop" }],
-            "chips": [{ "branch": "feature/lexer-copy", "at": { "kind": "row", "oid": parent } }],
+            "chips": [],
         } }),
     )
     .await
     .unwrap();
     assert_eq!(res["outcome"]["status"], "done", "{res}");
-    assert_eq!(r.git(&["rev-parse", "feature/lexer", "feature/lexer-copy"]), format!("{parent}\n{parent}"));
+    assert_eq!(r.git(&["rev-parse", "feature/lexer", "feature/lexer-copy"]), format!("{parent}\n{head}"));
     assert_eq!(r.git(&["branch", "--show-current"]), "feature/lexer");
     assert!(!r.path().join(r.git(&["rev-parse", "--git-path", "rebase-merge"])).exists(), "no rebase left in progress");
     assert_eq!(std::fs::read_to_string(r.path().join("notes.txt")).unwrap(), "one\n");
@@ -69,5 +68,5 @@ async fn dropping_the_head_commit_ends_the_branch_at_its_parent() {
     assert_eq!(r.git(&["stash", "list"]), "", "the autostash was applied and dropped");
 
     undo(&env, id, &r).await;
-    assert_eq!(RepoState::capture(&r), before, "one Undo restores the commit, the chip and the changes");
+    assert_eq!(RepoState::capture(&r), before, "one Undo restores the commit and the changes");
 }

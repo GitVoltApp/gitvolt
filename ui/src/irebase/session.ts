@@ -38,8 +38,9 @@ export interface RebaseSession {
   future?: PlanSnapshot[];
 }
 
-/** A plan as Undo/Redo restore it: the rows (order, actions, messages) and the chips. */
-export interface PlanSnapshot { rows: EditorRow[]; chips: EditorChip[] }
+/** A plan as Undo/Redo restore it: the rows (order, actions, messages), the chips and the
+ * stacked-branches checkbox. */
+export interface PlanSnapshot { rows: EditorRow[]; chips: EditorChip[]; moveStacked: boolean }
 /** How many plan changes Undo goes back. */
 export const UNDO_LIMIT = 200;
 
@@ -56,7 +57,7 @@ export function editSession(tabId: string, f: (s: RebaseSession) => RebaseSessio
   if (s) setSession(tabId, f(s));
 }
 
-const snap = (s: EditorState): PlanSnapshot => ({ rows: s.rows, chips: s.chips });
+const snap = (s: EditorState): PlanSnapshot => ({ rows: s.rows, chips: s.chips, moveStacked: s.moveStacked });
 
 /** Edits the plan. A change to it (not the selection alone) is one Undo step, and clears Redo. */
 export const editState = (tabId: string, f: (s: EditorState) => EditorState): void => editSession(tabId, (s) => {
@@ -74,7 +75,7 @@ function step(tabId: string, back: boolean): boolean {
   const to = from[from.length - 1];
   const rest = from.slice(0, -1);
   const other = [...((back ? s.future : s.past) ?? []), snap(s.state)];
-  const state = { ...s.state, rows: to.rows, chips: to.chips };
+  const state = { ...s.state, rows: to.rows, chips: to.chips, moveStacked: to.moveStacked };
   setSession(tabId, { ...s, state, past: back ? rest : other, future: back ? other : rest });
   return true;
 }

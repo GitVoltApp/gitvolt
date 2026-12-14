@@ -7,8 +7,6 @@ import { dropRows, fromHereRows, ontoRows, paletteRebase, paletteUsable, selecti
 const open = vi.hoisted(() => vi.fn(async () => true));
 const squash = vi.hoisted(() => vi.fn(async () => {}));
 const drop = vi.hoisted(() => vi.fn(async () => {}));
-const confirm = vi.hoisted(() => vi.fn(async () => true));
-vi.mock('../ui/ConfirmDialog', () => ({ confirmAction: confirm }));
 vi.mock('./open', () => ({ openRebaseEditor: open, REBASE_VIEW: 'irebase' }));
 vi.mock('./squash', () => ({ squashSelection: squash, dropCommit: drop }));
 const rows = new Map<string, { parents: string[] }>([['c1', { parents: ['p1'] }], ['c2', { parents: ['c1'] }], ['m', { parents: ['a', 'b'] }], ['root', { parents: [] }]]);
@@ -25,7 +23,7 @@ const commit = (sha: string): CommitTarget => ({ sha, mrRefs: [], isWip: false, 
 const act = (r: MenuRow[]) => r.filter((x): x is Extract<MenuRow, { kind: 'action' }> => x.kind === 'action');
 const sel: SelectionTarget = { commits: [{ oid: 'c2', summary: 'two', merge: false }, { oid: 'c1', summary: 'one', merge: false }] };
 
-beforeEach(() => { open.mockClear(); squash.mockClear(); drop.mockClear(); confirm.mockClear(); wts.list = []; });
+beforeEach(() => { open.mockClear(); squash.mockClear(); drop.mockClear(); wts.list = []; });
 
 describe('interactive rebase menu rows', () => {
   it('a branch chip: "Interactive rebase X onto Y", greyed while busy, hidden when there is nothing to rebase', () => {
@@ -146,21 +144,12 @@ describe('the palette\'s "Interactive rebase…"', () => {
 });
 
 describe('Drop commit row', () => {
-  it("on a commit in HEAD's branch: arms, then drops it from its parent; the tooltip names the branch", async () => {
+  it("on a commit in HEAD's branch: drops it from its parent (dropCommit arms it); the tooltip names the branch", () => {
     const [row] = act(dropRows(commit('c2'), env()));
     expect(row.label).toBe('Drop commit');
     expect(row.tooltip).toBe('Rebase topic without this commit');
     row.run();
-    await vi.waitFor(() => expect(drop).toHaveBeenCalled());
-    expect((confirm.mock.calls[0] as unknown[])[0]).toMatchObject({ danger: true, arm: 'Click again to drop c2' });
     expect((drop.mock.calls[0] as unknown[]).slice(0, 4)).toEqual(['t1', 'topic', 'c2', 'c1']);
-  });
-
-  it('a cancelled arm drops nothing', async () => {
-    confirm.mockResolvedValueOnce(false);
-    act(dropRows(commit('c2'), env()))[0].run();
-    await vi.waitFor(() => expect(confirm).toHaveBeenCalled());
-    expect(drop).not.toHaveBeenCalled();
   });
 
   it("hidden off HEAD's branch, on WIP and stash rows, a merge, a root and a detached HEAD; greyed while busy", () => {

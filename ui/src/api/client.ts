@@ -420,9 +420,10 @@ export const api = {
     call('pushTags', { repo, worktree, remote, tag: tag ?? undefined }),
   /** The interactive rebase editor's plan: `branch`'s commits since `base`, its chips, the tips it expects. */
   rebasePlan: (repo: number, worktree: string, branch: string, base: string) => call('rebasePlan', { repo, worktree, branch, base }),
-  /** Start the interactive rebase: rows newest first; `expect` from the plan. */
-  interactiveRebase: (repo: number, worktree: string, req: { branch: string; base: string; expect: Record<string, string>; rows: RebaseRow[]; chips: ChipPlan[]; confirmAutostash?: boolean }) =>
-    call('interactiveRebase', { repo, worktree, branch: req.branch, base: req.base, expect: req.expect, rows: req.rows, chips: req.chips, confirm: { autostash: req.confirmAutostash ?? false } }),
+  /** Start the interactive rebase: rows newest first; `expect` from the plan. `updateRefs`: the
+   * stacked-branches checkbox (false: the existing branches the chips would move stay). */
+  interactiveRebase: (repo: number, worktree: string, req: { branch: string; base: string; expect: Record<string, string>; rows: RebaseRow[]; chips: ChipPlan[]; updateRefs?: boolean; confirmAutostash?: boolean }) =>
+    call('interactiveRebase', { repo, worktree, branch: req.branch, base: req.base, expect: req.expect, rows: req.rows, chips: req.chips, updateRefs: req.updateRefs, confirm: { autostash: req.confirmAutostash ?? false } }),
   /** Conflict prediction for a plan (a read). */
   predictRebase: (repo: number, worktree: string, base: string, rows: RebaseRow[]) => call('predictRebase', { repo, worktree, base, rows }),
   /** The active profile's forge accounts and their last known status (no network). */
@@ -437,8 +438,8 @@ export const api = {
   /** The forge `host` runs: by its name, else asked without a token; `generic` when neither says. */
   detectForge: (host: string) => call('detectForge', { host }),
   /** Reword an older commit of HEAD's branch in place; `confirmAutostash` after the clean-restore question. */
-  rewordCommit: (repo: number, worktree: string, oid: string, message: string, expect: Expect, confirmAutostash = false) =>
-    call('rewordCommit', { repo, worktree, oid, message, expect, confirm: { autostash: confirmAutostash } }),
+  rewordCommit: (repo: number, worktree: string, oid: string, message: string, expect: Expect, confirmAutostash = false, updateRefs?: boolean) =>
+    call('rewordCommit', { repo, worktree, oid, message, updateRefs, expect, confirm: { autostash: confirmAutostash } }),
   // --- cherry-pick and revert ---
   /** Cherry-pick `oids` (newest first, as the graph lists them) onto HEAD's branch, oldest first. */
   cherryPick: (repo: number, worktree: string, oids: string[], opts: { noCommit: boolean; confirmAutostash?: boolean; expect?: Expect }) =>

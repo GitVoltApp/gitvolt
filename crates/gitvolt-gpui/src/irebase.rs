@@ -132,9 +132,16 @@ impl RebaseSession {
 
     /// Edits the plan. A change to it (not the selection alone) is one Undo step, and clears Redo.
     pub(crate) fn edit(&mut self, f: impl FnOnce(&mut EditorState)) {
-        let before = Plan { rows: self.state.rows.clone(), chips: self.state.chips.clone() };
+        let before = Plan {
+            rows: self.state.rows.clone(),
+            chips: self.state.chips.clone(),
+            move_stacked: self.state.move_stacked,
+        };
         f(&mut self.state);
-        if before.rows != self.state.rows || before.chips != self.state.chips {
+        if before.rows != self.state.rows
+            || before.chips != self.state.chips
+            || before.move_stacked != self.state.move_stacked
+        {
             self.past.push(before);
             if self.past.len() > UNDO_LIMIT {
                 self.past.remove(0);
@@ -154,6 +161,7 @@ impl RebaseSession {
         let now = Plan {
             rows: std::mem::replace(&mut self.state.rows, to.rows),
             chips: std::mem::replace(&mut self.state.chips, to.chips),
+            move_stacked: std::mem::replace(&mut self.state.move_stacked, to.move_stacked),
         };
         if back {
             self.future.push(now)

@@ -42,6 +42,20 @@ describe('plain rebase', () => {
     expect(r.journal.paused).toBeNull();
   });
 
+  it('leaves a sibling at the tip on the old commits, and the preview doesn\'t list it', async () => {
+    const t = await makeTestRepo();
+    await stackShape(t);
+    await t.branch('feature/c-twin');
+    const twin = await t.rev('feature/c-twin');
+    const { ctx, id, wt } = await openForWrite(t);
+    const p = await integrateHandlers.integratePreview({ repo: id, worktree: wt, kind: 'rebase', target: 'main' }, ctx);
+    expect(p.stacked.map((b) => b.name)).toEqual(['feature/a', 'feature/b']);
+    const r = await rebaseIntegrate(ctx, { repo: id, worktree: wt, target: 'main', updateRefs: true, expect: NO_EXPECT, confirm: { autostash: false } });
+    expect(r.outcome).toMatchObject({ status: 'done' });
+    expect(await subjects(t, 'main', 'feature/a')).toEqual(['Work on feature/a']);
+    expect(await t.rev('feature/c-twin')).toBe(twin);
+  });
+
   // The core's: the request's choice, else `rebase.updateRefs`, else none (the UI always sends one).
   it('unasked, moves the stack only when rebase.updateRefs says so; unticked, only the checked-out branch moves', async () => {
     const t = await makeTestRepo();

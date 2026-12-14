@@ -1061,3 +1061,38 @@ fn an_older_commits_message_saves_from_ctrl_enter(cx: &mut TestAppContext) {
     assert_eq!(reword["params"]["message"], "Old b");
     assert_eq!(reword["params"]["expect"]["head"], "c");
 }
+
+/// An older commit below stacked branches: Rebase's checkbox once the plan at its parent says which (web:
+/// HeadMessageEditor.test.tsx), ticked by default; unticked, the reword leaves them where they are.
+#[gpui::test]
+fn an_older_commits_reword_can_leave_the_stacked_branches_where_they_are(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = reword_window(cx, "b");
+    click_anchor(&mut cx, "message-edit");
+    assert!(cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("message-stacked")).is_none(), "not before the plan");
+    let plan = serde_json::json!({ "chips": [{ "branch": "lower", "at": "b", "locked": null }, { "branch": "away", "at": "b", "locked": "checked out in /x" }], "updateRefsDefault": true });
+    window
+        .update(&mut cx, |v, _, cx| {
+            let repo = v.tabs[0].id;
+            v.message_edit_planned(repo, "b", &plan, cx);
+            let e = v.tabs[0].message_edit.as_ref().unwrap();
+            assert_eq!(e.stacked, Some((vec!["lower".to_string()], true)), "the locked one isn't listed");
+        })
+        .unwrap();
+    cx.run_until_parked();
+    click_anchor(&mut cx, "message-stacked");
+    click_anchor(&mut cx, "message-save");
+    let sent = window.read_with(&cx, |v, _| v.sent.borrow().clone()).unwrap();
+    let reword = sent.iter().find(|b| b["method"] == "rewordCommit").expect("sent");
+    assert_eq!(reword["params"]["updateRefs"], false);
+}
+
+/// With no stacked branch to move: no checkbox, and the request leaves `updateRefs` out.
+#[test]
+fn a_plan_with_no_free_chip_has_no_stacked_checkbox() {
+    assert_eq!(super::commit::plan_stacked(&serde_json::json!({ "chips": [], "updateRefsDefault": true })), None);
+    let locked = serde_json::json!({ "chips": [{ "branch": "away", "at": "b", "locked": "checked out in /x" }] });
+    assert_eq!(super::commit::plan_stacked(&locked), None);
+    let off =
+        serde_json::json!({ "chips": [{ "branch": "lower", "at": "b", "locked": null }], "updateRefsDefault": false });
+    assert_eq!(super::commit::plan_stacked(&off), Some((vec!["lower".to_string()], false)));
+}

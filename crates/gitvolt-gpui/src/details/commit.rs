@@ -640,7 +640,23 @@ pub(crate) struct MessageEdit {
     upstream: Option<String>,
     /// An older commit's: HEAD's upstream, when it has the commit already.
     pushed: Option<String>,
+    /// An older commit's: the stacked branches the reword would move, from the plan at its parent, and Rebase's
+    /// checkbox ("Also move N stacked branches"); `None`: none, or the plan's not in yet.
+    pub(crate) stacked: Option<(Vec<String>, bool)>,
+    /// The checkbox's Tab stop.
+    stacked_focus: FocusHandle,
     busy: bool,
+}
+
+/// The stacked branches a plan's chips would move (not locked), and the checkbox's default; `None`: none.
+pub(crate) fn plan_stacked(plan: &Value) -> Option<(Vec<String>, bool)> {
+    let names: Vec<String> = plan["chips"]
+        .as_array()?
+        .iter()
+        .filter(|c| c["locked"].is_null())
+        .filter_map(|c| c["branch"].as_str().map(str::to_string))
+        .collect();
+    (!names.is_empty()).then(|| (names, plan["updateRefsDefault"].as_bool() != Some(false)))
 }
 
 /// `rewordable_older`, kept on the graph: the panel asks it each frame while a commit is selected, and its walks are the
@@ -701,6 +717,7 @@ impl GitVolt {
         let Some(c) = tab.commit.as_ref() else { return };
         let upstream = tab.head_branch().and_then(|b| tab.local_branch(&b)).and_then(|l| l.upstream);
         let pushed = tab.graph.as_ref().filter(|_| older).and_then(|g| pushed_on(g, upstream.as_deref(), &c.full_id));
+        let branch = tab.head_branch();
         let (id, summary_text, body_text, repo, worktree) = (
             c.full_id.to_string(),
             c.summary.to_string(),
@@ -773,9 +790,23 @@ impl GitVolt {
         let first_focus = summary.read(cx).focus.clone();
         window.focus(&first_focus, cx);
         let Some(tab) = self.tabs.get_mut(self.active) else { return };
-        tab.message_edit = Some(MessageEdit { id, summary, body, older, upstream: None, pushed, busy: false });
+        let stacked_focus = cx.focus_handle().tab_stop(true);
+        tab.message_edit = Some(MessageEdit {
+            id: id.clone(),
+            summary,
+            body,
+            older,
+            upstream: None,
+            pushed,
+            stacked: None,
+            stacked_focus,
+            busy: false,
+        });
         if cfg!(test) {
             return;
+        }
+        if older && let Some(branch) = branch {
+            self.read_message_edit_plan(repo, worktree.clone(), branch, id, cx);
         }
         let api = self.api.clone();
         let read = self.rt.spawn(async move {
@@ -796,6 +827,45 @@ impl GitVolt {
         cx.notify();
     }
 
+    /// An older commit's plan from its parent: which stacked branches the reword would move.
+    fn read_message_edit_plan(
+        &mut self,
+        repo: u32,
+        worktree: String,
+        branch: String,
+        id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let api = self.api.clone();
+        let base = format!("{id}^");
+        let read = self.rt.spawn(async move {
+            api.dispatch(Request::RebasePlan { repo: crate::app::core_repo(repo), worktree, branch, base }).await
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(plan)) = read.await {
+                this.update(cx, |this, cx| this.message_edit_planned(repo, &id, &plan, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// The plan came: the checkbox shows when the reword would move stacked branches.
+    pub(crate) fn message_edit_planned(&mut self, repo: u32, id: &str, plan: &Value, cx: &mut Context<Self>) {
+        let Some(e) = self.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.message_edit.as_mut()) else { return };
+        if e.id == id {
+            e.stacked = plan_stacked(plan);
+            cx.notify();
+        }
+    }
+
+    fn toggle_message_edit_stacked(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let Some(e) = self.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.message_edit.as_mut()) else { return };
+        if let Some((_, on)) = e.stacked.as_mut() {
+            *on = !*on;
+            cx.notify();
+        }
+    }
+
     fn save_message_edit(&mut self, repo: u32, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == repo) else { return };
         let Some(e) = tab.message_edit.as_ref().filter(|e| !e.busy) else { return };
@@ -807,13 +877,18 @@ impl GitVolt {
         let ctx = tab.write_target();
         let message = if body.is_empty() { summary } else { format!("{summary}\n\n{body}") };
         let (id, older, worktree) = (e.id.clone(), e.older, ctx.worktree.clone());
+        let refs = e.stacked.as_ref().map(|(_, on)| *on);
         let head = tab.graph.as_ref().and_then(|g| g.head_sha.clone()).unwrap_or_else(|| id.clone());
         if let Some(e) = self.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.message_edit.as_mut()) {
             e.busy = true;
         }
         let w = crate::write::Write::new(&ctx, move |asked| {
             if older {
-                call("rewordCommit", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "oid": id, "message": message, "expect": { "head": head, "refs": {} }, "confirm": { "autostash": asked.autostash } }))
+                let mut params = json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "oid": id, "message": message, "expect": { "head": head, "refs": {} }, "confirm": { "autostash": asked.autostash } });
+                if let Some(u) = refs {
+                    params["updateRefs"] = json!(u);
+                }
+                call("rewordCommit", params)
             } else {
                 call("editHeadMessage", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "message": message, "expect": { "head": head, "refs": {} } }))
             }
@@ -878,7 +953,14 @@ fn message_editor(e: &MessageEdit, repo: u32, window: &Window, cx: &mut Context<
             div()
                 .flex()
                 .justify_end()
+                .items_center()
                 .gap(px(6.))
+                .children(
+                    e.stacked
+                        .as_ref()
+                        .filter(|_| e.older)
+                        .map(|(names, on)| stacked_check(names, *on, &e.stacked_focus, repo, cx)),
+                )
                 .child(crate::ui::anchor(
                     "message-cancel",
                     button("message-cancel", "Cancel", ButtonKind::Plain, true).on_click(cx.listener(
@@ -897,6 +979,41 @@ fn message_editor(e: &MessageEdit, repo: u32, window: &Window, cx: &mut Context<
                 )),
         )
         .into_any_element()
+}
+
+/// Rebase's checkbox in the actions row's free left side, so nothing shifts when the plan comes: off, the stacked
+/// branches stay where they are.
+fn stacked_check(names: &[String], on: bool, focus: &FocusHandle, repo: u32, cx: &mut Context<GitVolt>) -> AnyElement {
+    let el = div()
+        .id("message-stacked")
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(6.))
+        .border_1()
+        .border_color(transparent_black())
+        .rounded(px(3.))
+        .focus_visible(|d| d.border_color(theme::focus_outline()))
+        .cursor_pointer()
+        .text_size(px(12.))
+        .whitespace_nowrap()
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_message_edit_stacked(repo, cx)))
+        .child(crate::ui::controls::check_box(on, 13.).mt_0())
+        .child(div().flex_none().child(crate::irebase::model::move_stacked_label(names.len())))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_color(theme::text_secondary())
+                .child(format!("({})", names.join(", "))),
+        );
+    let weak = cx.weak_entity();
+    let el = crate::ui::controls::tabbable_bare(el, focus, move |_, cx| {
+        weak.update(cx, |this, cx| this.toggle_message_edit_stacked(repo, cx)).ok();
+    });
+    tip(names.join(", "), el).key("message-stacked").into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]

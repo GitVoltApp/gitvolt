@@ -30,4 +30,8 @@ branches: Array<string>,
 /**
  * Full ref → oid: the branch, every chip's branch, and the base's ref when it names one.
  */
-expect: { [key in string]: string }, };
+expect: { [key in string]: string }, 
+/**
+ * The stacked-branches checkbox's default, as Rebase's: ticked unless `rebase.updateRefs=false`.
+ */
+updateRefsDefault: boolean, };

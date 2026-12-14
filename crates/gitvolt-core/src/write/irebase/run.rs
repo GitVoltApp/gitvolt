@@ -34,10 +34,11 @@ pub(crate) const GIT_PINS: [&str; 12] = [
 ];
 
 pub(crate) enum Source {
-    /// The editor's Start: its rows and chips.
-    Plan { rows: Vec<RebaseRow>, chips: Vec<ChipPlan> },
-    /// "Edit message" on an older commit.
-    Reword { oid: String, message: String },
+    /// The editor's Start: its rows and chips. `update_refs`: the stacked-branches checkbox
+    /// (`Some(false)`: every existing branch a chip would move stays where it is).
+    Plan { rows: Vec<RebaseRow>, chips: Vec<ChipPlan>, update_refs: Option<bool> },
+    /// "Edit message" on an older commit. `update_refs`: as `Plan`'s.
+    Reword { oid: String, message: String, update_refs: Option<bool> },
 }
 
 /// What `plan` found, for `run`.
@@ -484,6 +485,21 @@ fn check_expect(branch: &str, range: &Range, expect: &Expect) -> Result<(), GbEr
     Ok(())
 }
 
+/// The stacked-branches checkbox off (`Some(false)`): every branch of the range a chip would move
+/// stays where it is (no `update-ref` line). Deleted and new chips are the user's own edits: kept.
+fn stacked_choice(range: &Range, chips: &[ChipPlan], update_refs: Option<bool>) -> Vec<ChipPlan> {
+    let ours: HashSet<&str> = range.chips.iter().map(|c| c.branch.as_str()).collect();
+    chips
+        .iter()
+        .map(|c| match &c.at {
+            ChipAt::Row(_) if update_refs == Some(false) && ours.contains(c.branch.as_str()) => {
+                ChipPlan { branch: c.branch.clone(), at: ChipAt::Stay }
+            }
+            _ => c.clone(),
+        })
+        .collect()
+}
+
 /// The chips reach `build` as the request sent them. Every chip of the range must be there (one
 /// left out would stay on the old commits), and only the range's chips move or go: any other
 /// existing branch is refused rather than moved.
@@ -537,7 +553,7 @@ impl WriteIntent for IrebaseIntent {
         }
         let range = read_range(&pre.api.cli, pre.root, &self.branch, &self.base, MAX_ROWS).await?;
         let (rows, chips) = match &self.source {
-            Source::Plan { rows, chips } => {
+            Source::Plan { rows, chips, update_refs } => {
                 check_expect(&self.branch, &range, pre.expect)?;
                 let want: HashSet<&str> = range.rows.iter().map(|r| r.oid.as_str()).collect();
                 let got: HashSet<&str> = rows.iter().map(|r| r.oid.as_str()).collect();
@@ -548,11 +564,13 @@ impl WriteIntent for IrebaseIntent {
                     )));
                 }
                 check_chips(&self.branch, &range, chips)?;
-                (rows.clone(), chips.clone())
+                (rows.clone(), stacked_choice(&range, chips, *update_refs))
             }
             // The rows and chips are the range's own, read under the lock: preflight's HEAD check
             // (`expect.head`) is what the request vouches for.
-            Source::Reword { oid, message } => super::reword::rows_for(&range, &self.branch, oid, message)?,
+            Source::Reword { oid, message, update_refs } => {
+                super::reword::rows_for(&range, &self.branch, oid, message, *update_refs)?
+            }
         };
         let by_oid: HashMap<&str, &super::plan::RangeRow> = range.rows.iter().map(|r| (r.oid.as_str(), r)).collect();
         let planned_rows = rows
@@ -682,6 +700,7 @@ pub(crate) async fn interactive_rebase(
     expect: BTreeMap<String, String>,
     rows: Vec<RebaseRow>,
     chips: Vec<ChipPlan>,
+    update_refs: Option<bool>,
     confirm: Confirm,
 ) -> Result<WriteResult<IntegrateOutcome>, GbError> {
     let expect = Expect { head: None, refs: expect.into_iter().map(|(k, v)| (k, Some(v))).collect() };
@@ -691,11 +710,22 @@ pub(crate) async fn interactive_rebase(
         repo,
         worktree,
         expect,
-        IrebaseIntent { branch, base, source: Source::Plan { rows, chips }, confirm, label, planned: OnceLock::new() },
+        IrebaseIntent {
+            branch,
+            base,
+            source: Source::Plan { rows, chips, update_refs },
+            confirm,
+            label,
+            planned: OnceLock::new(),
+        },
     )
     .await
 }
 
+#[cfg(test)]
+mod sibling_tests;
+#[cfg(test)]
+mod stacked_tests;
 /// Shared with `split.rs`, `reword.rs` and `predict.rs`'s tests (`super::run::tests::*`).
 #[cfg(test)]
 pub(crate) mod tests;

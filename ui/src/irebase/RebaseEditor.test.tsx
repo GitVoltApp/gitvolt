@@ -44,6 +44,24 @@ describe('the interactive rebase editor', () => {
     expect(document.querySelector('.irebase-base')!.textContent).toContain('Base');
   });
 
+  it('"Also move N stacked branches" shows only with a stacked branch to move, ticked by default; off, the chip stays, locked; Undo brings it back', () => {
+    const view = show({ chips: [{ branch: 'y', at: oid('d'), locked: 'checked out in /w' }] });
+    expect(document.querySelector('.irebase-stacked')).toBeNull();
+    view.unmount();
+    show();
+    const box = screen.getByRole('checkbox', { name: /Also move 1 stacked branch/ }) as HTMLInputElement;
+    expect(box.closest('label')!.textContent).toBe('Also move 1 stacked branch (x)');
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    expect(sessionOf('t1')!.state.moveStacked).toBe(false);
+    expect(box.checked).toBe(false);
+    const chip = document.querySelector('.irebase-chip-wrap[data-branch="x"] .irebase-chip')!;
+    expect(chip.className).toContain('is-locked');
+    expect(chip.closest('[data-irebase-row]')!.getAttribute('data-oid')).toBe(oid('b'));
+    key('z', { ctrlKey: true });
+    expect(sessionOf('t1')!.state.moveStacked).toBe(true);
+  });
+
   it('the footer hints are key caps, one unbreakable item each', () => {
     show();
     const hints = [...document.querySelectorAll('.irebase-keys .irebase-hint')];

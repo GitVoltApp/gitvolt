@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::GitVolt;
+use crate::ui::arm::ArmRequest;
 use crate::write::call;
 use crate::write::testing::Fixture;
 use serde_json::json;
@@ -295,4 +296,102 @@ fn the_chips_controls_take_enter_and_shift_f10(cx: &mut TestAppContext) {
     let back =
         window.update(&mut vcx, |v, window, _| v.tabs[0].rebase.as_ref().unwrap().focus.is_focused(window)).unwrap();
     assert!(back);
+}
+
+fn stacked_plan(update_refs_default: bool) -> Value {
+    let row = |o: &str| json!({ "oid": o, "summary": o, "message": format!("{o}\n"), "authorName": "x", "authorEmail": "x@example.com" });
+    json!({ "branch": "main", "base": "t", "baseOid": "base", "baseSummary": "B", "baseChips": [], "merges": 0, "rows": [row("c"), row("b1"), row("a")], "chips": [{ "branch": "lower", "at": "a", "locked": null }], "branches": ["main", "lower"], "expect": { "refs/heads/main": "c", "refs/heads/lower": "a" }, "updateRefsDefault": update_refs_default })
+}
+
+/// Drop commit always arms; Squash only when stacked branches would move. Either way, with any, Rebase's checkbox
+/// rides under the armed row, its default the plan's (web: squash.test.ts).
+#[test]
+fn a_one_shot_edit_asks_about_stacked_branches_only_when_it_would_move_some() {
+    let mut drop = Preset::default();
+    drop.rows.insert("a".into(), RowAction::Drop);
+    let s = from_plan(&stacked_plan(true), Some(&drop));
+    let req = entry::preset_confirm(
+        &s,
+        &entry::Ask { always: true, req: ArmRequest::danger("Click again to drop a", "Drop a?", "Drop") },
+    )
+    .expect("Drop arms");
+    let opt = req.option.expect("the checkbox");
+    assert_eq!(
+        (opt.label.as_ref(), opt.checked, opt.detail.as_deref()),
+        ("Also move 1 stacked branch", true, Some("lower"))
+    );
+    let s = from_plan(&stacked_plan(false), Some(&drop));
+    let ask = entry::Ask { always: false, req: ArmRequest::danger("x", "x", "x") };
+    assert_eq!(
+        entry::preset_confirm(&s, &ask).and_then(|r| r.option).map(|o| o.checked),
+        Some(false),
+        "rebase.updateRefs=false"
+    );
+    let mut bare = stacked_plan(true);
+    bare["chips"] = json!([]);
+    let s = from_plan(&bare, Some(&drop));
+    assert!(entry::preset_confirm(&s, &ask).is_none(), "nothing stacked: Squash just runs");
+    let always = entry::Ask { always: true, ..ask };
+    assert!(
+        entry::preset_confirm(&s, &always).is_some_and(|r| r.option.is_none()),
+        "Drop still arms, with no checkbox"
+    );
+}
+
+/// With no row to arm, the confirm's a popover: its checkbox unticked, the request keeps the stacked branch where it
+/// is.
+#[gpui::test]
+fn dropping_below_a_stacked_branch_can_leave_it_where_it_is(cx: &mut TestAppContext) {
+    let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut vcx, |v, _, cx| {
+            let mut drop = Preset::default();
+            drop.rows.insert("a".into(), RowAction::Drop);
+            let ask = entry::Ask { always: true, req: ArmRequest::danger("Click again to drop a", "Drop a?", "Drop") };
+            let ctx = WriteCtx { repo: 1, worktree: "/w".into() };
+            v.preset_planned(ctx, "t".into(), &stacked_plan(true), &drop, "Dropped a".into(), ask, Origin::None, cx);
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| crate::ui::popover::is_open(cx)), "it asks");
+    for anchor in ["popover:option", "popover:confirm"] {
+        vcx.update(|_, cx| crate::ui::popover::age_for_test(cx));
+        let at = vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor(anchor)).unwrap_or_else(|| panic!("{anchor}"));
+        vcx.simulate_click(at.center(), Modifiers::none());
+        vcx.run_until_parked();
+    }
+    let sent = window.read_with(&vcx, |v, _| v.sent.borrow().clone()).unwrap();
+    let req = sent.iter().find(|b| b["method"] == "interactiveRebase").expect("sent");
+    assert_eq!(req["params"]["updateRefs"], false);
+    assert_eq!(req["params"]["chips"], json!([{ "branch": "lower", "at": { "kind": "stay" } }]));
+}
+
+/// The editor's footer: the checkbox only with a stacked branch to move; a click is one Undo step.
+#[gpui::test]
+fn the_editor_footer_toggles_moving_the_stacked_branches(cx: &mut TestAppContext) {
+    let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+    open_plan(&window, &mut vcx);
+    assert!(vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor("rebase-stacked")).is_none(), "no stacked branch: none");
+    window
+        .update(&mut vcx, |v, _, cx| {
+            let ctx = WriteCtx { repo: 1, worktree: "/w".into() };
+            v.show_rebase_plan(
+                1,
+                ctx,
+                OpenRebase { branch: "main".into(), base: "t".into(), preset: None },
+                &stacked_plan(true),
+                cx,
+            );
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    let at = vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor("rebase-stacked")).expect("the checkbox");
+    vcx.simulate_click(at.center(), Modifiers::none());
+    vcx.run_until_parked();
+    let on = |window: &WindowHandle<GitVolt>, vcx: &mut VisualTestContext| {
+        window.read_with(vcx, |v, _| v.tabs[0].rebase.as_ref().unwrap().state.move_stacked).unwrap()
+    };
+    assert!(!on(&window, &mut vcx));
+    window.update(&mut vcx, |v, _, cx| v.rebase_undo(true, cx)).unwrap();
+    assert!(on(&window, &mut vcx), "Undo ticks it again");
 }

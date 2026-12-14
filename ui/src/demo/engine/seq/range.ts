@@ -55,21 +55,23 @@ export async function firstParentChain(read: ReadRepo, tip: string, hidden: Set<
 }
 
 /** The core's `branch_sets`: the local branches (full names, sorted) other than `branchFull` with
- *  tips in base..tip, by how tip reaches them: on its first-parent chain (stacked, which
- *  `--update-refs` moves along) or only through a merge's later parent (merged in). */
-export async function branchSets(read: ReadRepo, branchFull: string, tip: string, base: string): Promise<{ stacked: [string, string][]; mergedIn: [string, string][] }> {
+ *  tips in base..tip, by how tip reaches them: on its first-parent chain below tip (stacked, which
+ *  `--update-refs` moves along), only through a merge's later parent (merged in), or at tip itself
+ *  (siblings: an edit of the branch leaves them on the old commits). */
+export async function branchSets(read: ReadRepo, branchFull: string, tip: string, base: string): Promise<{ stacked: [string, string][]; mergedIn: [string, string][]; siblings: [string, string][] }> {
   const hidden = await ancestors(read, base);
   const range = await ancestors(read, tip);
   const chain = await firstParentChain(read, tip, hidden);
   const stacked: [string, string][] = [];
   const mergedIn: [string, string][] = [];
+  const siblings: [string, string][] = [];
   // refsUnder lists them bytewise already.
   for (const h of await refsUnder(read, 'refs/heads')) {
     if (h.name === branchFull || hidden.has(h.oid) || !range.has(h.oid)) continue;
-    (chain.has(h.oid) ? stacked : mergedIn).push([h.name, h.oid]);
+    (h.oid === tip ? siblings : chain.has(h.oid) ? stacked : mergedIn).push([h.name, h.oid]);
   }
   const by = (a: [string, string], b: [string, string]) => compareBytewise(a[0], b[0]);
-  return { stacked: stacked.sort(by), mergedIn: mergedIn.sort(by) };
+  return { stacked: stacked.sort(by), mergedIn: mergedIn.sort(by), siblings: siblings.sort(by) };
 }
 
 /** Full branch name → the other worktree it's checked out in (`here`: this worktree's path). */

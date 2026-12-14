@@ -354,7 +354,10 @@ pub(super) fn element(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .when(body.is_some() || !links.is_empty(), |d| d.child(body_with_links(body, links, cx)))
         .when_some(note, |d, t| d.child(div().mt(px(8.)).child(t)))
         .when_some(option, |d, o| {
-            d.child(check_row("popover-option", checked, o.label, |on, _, cx| set_option(on, cx)))
+            d.child(super::anchor(
+                "popover:option",
+                check_row("popover-option", checked, o.label, |on, _, cx| set_option(on, cx)),
+            ))
         })
         .child(row);
     Some(

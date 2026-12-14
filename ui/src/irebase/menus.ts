@@ -7,7 +7,6 @@ import { useToast } from '../ui/toastStore';
 import { writeCtx } from '../write/ctx';
 import { predictedHeadOf } from '../pending/head';
 import { openRebaseEditor } from './open';
-import { confirmAction } from '../ui/ConfirmDialog';
 import { currentOrigin } from '../ui/arm/origin';
 import { dropCommit, squashSelection } from './squash';
 
@@ -71,7 +70,8 @@ export function fromHereRows(t: CommitTarget, env: MenuEnv): MenuRow[] {
 }
 
 /** "Drop commit": the interactive rebase from the commit's parent, it alone dropped, no editor.
- * Arms in place (the branch is rewritten; Undo brings the commit back). */
+ * Arms in place once the plan loaded (the branch is rewritten; Undo brings the commit back), with
+ * Rebase's stacked-branches checkbox when it would move any (`dropCommit`). */
 export function dropRows(t: CommitTarget, env: MenuEnv): MenuRow[] {
   const x = headName(env);
   if (!env.write || t.isWip || t.isStash || !x || !env.headSha) return [];
@@ -82,14 +82,7 @@ export function dropRows(t: CommitTarget, env: MenuEnv): MenuRow[] {
   return [{
     kind: 'action', id: 'irebase.drop', label: 'Drop commit', icon: Trash2,
     tooltip: `Rebase ${x} without this commit`, disabledReason: busy(env),
-    run: () => void (async () => {
-      const origin = currentOrigin();
-      const ok = await confirmAction({
-        title: `Drop ${short(oid)}?`, body: `${x} is rebased without it. You can undo this.`, confirmLabel: 'Drop',
-        arm: `Click again to drop ${short(oid)}`, danger: true,
-      }, origin);
-      if (ok && env.headBranch) await dropCommit(tabId, env.headBranch, oid, base, origin);
-    })(),
+    run: () => { if (env.headBranch) void dropCommit(tabId, env.headBranch, oid, base, currentOrigin()); },
   }];
 }
 

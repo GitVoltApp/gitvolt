@@ -248,3 +248,46 @@ fn what_fits_shows_and_the_rest_goes_behind_the_pill() {
     assert_eq!(share_widths(&[(40., 20.), (500., 62.)], 201.), [40., 155.], "a short name keeps its width");
     assert_eq!(share_widths(&[(79., 62.), (79., 62.)], 201.), [79., 79.]);
 }
+
+/// "Also move N stacked branches" (web: model.test.ts's): the free existing chips, ticked as the plan says; off, they
+/// stay (their moves and deletes kept for later), new chips still go.
+#[test]
+fn the_stacked_checkbox_holds_the_existing_branches_where_they_are() {
+    let mut s = st();
+    assert_eq!(stacked_branches(&s), ["feature/x"], "the locked one isn't listed");
+    assert!(s.move_stacked);
+    let mut off_plan = plan();
+    off_plan["updateRefsDefault"] = json!(false);
+    assert!(!from_plan(&off_plan, None).move_stacked, "rebase.updateRefs=false");
+    let mut bare = plan();
+    bare["chips"] = json!([]);
+    assert_eq!(update_refs(&from_plan(&bare, None)), None, "no checkbox, no updateRefs");
+    move_chip(&mut s, "feature/x", "c");
+    add_chip(&mut s, "new", "c").unwrap();
+    assert_eq!(update_refs(&s), Some(true));
+    let mut off = s.clone();
+    off.move_stacked = false;
+    assert!(dirty(&off));
+    assert_eq!(update_refs(&off), Some(false));
+    let (_, chips) = to_request(&off);
+    assert_eq!(
+        chips,
+        [
+            json!({ "branch": "feature/x", "at": { "kind": "stay" } }),
+            json!({ "branch": "locked", "at": { "kind": "row", "oid": "a" } }),
+            json!({ "branch": "new", "at": { "kind": "new", "oid": "c" } }),
+        ]
+    );
+    // Shown on its own row, locked; the drag's and the menu's edits leave it alone.
+    let x = chip_view(&off).into_iter().find(|c| c.branch == "feature/x").unwrap();
+    assert_eq!((x.at.as_str(), x.locked.as_deref(), x.deleted), ("b", Some(STAYS), false));
+    let before = off.clone();
+    move_chip(&mut off, "feature/x", "a");
+    remove_chip(&mut off, "feature/x");
+    revert_chip(&mut off, "feature/x");
+    assert_eq!(off, before);
+    off.move_stacked = true;
+    assert_eq!(off.chips[0].at, "c", "ticked again: its move is back");
+    reset(&mut off);
+    assert!(off.move_stacked);
+}

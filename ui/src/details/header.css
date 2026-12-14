@@ -45,3 +45,6 @@
 .head-message-editor .commit-description { flex: 1; max-height: none; }
 .head-message-note { margin: 0; color: var(--status-modified); font-size: 12px; }
 .head-message-actions { display: flex; justify-content: flex-end; gap: 6px; }
+/* The stacked-branches checkbox: the row's left side, one line, its list ellipsized. */
+.head-message-actions .head-message-stacked { margin: 0 auto 0 0; min-width: 0; font-size: 12px; white-space: nowrap; user-select: none; }
+.head-message-stacked-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

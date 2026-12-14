@@ -68,6 +68,8 @@ pub struct RebasePlanPayload {
     pub branches: Vec<String>,
     /// Full ref → oid: the branch, every chip's branch, and the base's ref when it names one.
     pub expect: BTreeMap<String, String>,
+    /// The stacked-branches checkbox's default, as Rebase's: ticked unless `rebase.updateRefs=false`.
+    pub update_refs_default: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +102,7 @@ pub(crate) struct Range {
     pub base_chips: Vec<String>,
     pub tips: BTreeMap<String, String>,
     pub locked: BTreeMap<String, String>,
+    pub update_refs_default: bool,
 }
 
 const FORMAT: &str = "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%ae %at %s%x1f%B%x1e";
@@ -133,45 +136,47 @@ pub(crate) async fn read_range(
 ) -> Result<Range, GbError> {
     let (r, b, s) = (root.to_path_buf(), branch.to_string(), base.to_string());
     // gix first: the tips, the base and the branch sets (no git process).
-    let (head, base_oid, base_ref, base_ref_target, base_summary, sets, tips) = blocking(move || {
-        let repo = gix::open(&r).map_err(gix_err)?;
-        let head = repo
-            .find_reference(format!("refs/heads/{b}").as_str())
-            .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("No branch {b}")))?
-            .peel_to_id()
-            .map_err(gix_err)?
-            .detach();
-        let commit = repo
-            .rev_parse_single(format!("{s}^{{commit}}").as_str())
-            .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{s}: {e}")))?
-            .object()
-            .map_err(gix_err)?
-            .into_commit();
-        let base_summary =
-            commit.message_raw_sloppy().lines().next().map(|l| l.to_str_lossy().to_string()).unwrap_or_default();
-        let base = commit.id;
-        // The ref's own value, unpeeled (an annotated tag: the tag object): what the write's ref
-        // check reads, so the CAS compares like with like.
-        let (base_ref, base_ref_target) = match repo.find_reference(s.as_str()) {
-            Ok(mut r) => {
-                let name = r.name().as_bstr().to_string();
-                let id = r.follow_to_object().map_err(gix_err)?.detach();
-                (Some(name), Some(id))
+    let (head, base_oid, base_ref, base_ref_target, base_summary, sets, tips, update_refs_default) =
+        blocking(move || {
+            let repo = gix::open(&r).map_err(gix_err)?;
+            let head = repo
+                .find_reference(format!("refs/heads/{b}").as_str())
+                .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("No branch {b}")))?
+                .peel_to_id()
+                .map_err(gix_err)?
+                .detach();
+            let commit = repo
+                .rev_parse_single(format!("{s}^{{commit}}").as_str())
+                .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{s}: {e}")))?
+                .object()
+                .map_err(gix_err)?
+                .into_commit();
+            let base_summary =
+                commit.message_raw_sloppy().lines().next().map(|l| l.to_str_lossy().to_string()).unwrap_or_default();
+            let base = commit.id;
+            // The ref's own value, unpeeled (an annotated tag: the tag object): what the write's ref
+            // check reads, so the CAS compares like with like.
+            let (base_ref, base_ref_target) = match repo.find_reference(s.as_str()) {
+                Ok(mut r) => {
+                    let name = r.name().as_bstr().to_string();
+                    let id = r.follow_to_object().map_err(gix_err)?.detach();
+                    (Some(name), Some(id))
+                }
+                Err(_) => (None, None),
+            };
+            let sets = branch_sets(&repo, &b, base)?;
+            let mut tips = BTreeMap::new();
+            for full in local_branches(&repo)? {
+                if let Ok(mut rf) = repo.find_reference(full.as_str())
+                    && let Ok(id) = rf.peel_to_id()
+                {
+                    tips.insert(short_ref(&full).to_string(), id.to_string());
+                }
             }
-            Err(_) => (None, None),
-        };
-        let sets = branch_sets(&repo, &b, base)?;
-        let mut tips = BTreeMap::new();
-        for full in local_branches(&repo)? {
-            if let Ok(mut rf) = repo.find_reference(full.as_str())
-                && let Ok(id) = rf.peel_to_id()
-            {
-                tips.insert(short_ref(&full).to_string(), id.to_string());
-            }
-        }
-        Ok((head, base, base_ref, base_ref_target, base_summary, sets, tips))
-    })
-    .await?;
+            let update_refs_default = repo.config_snapshot().boolean("rebase.updateRefs") != Some(false);
+            Ok((head, base, base_ref, base_ref_target, base_summary, sets, tips, update_refs_default))
+        })
+        .await?;
     // git: the rows (one log, capped one past the limit), the merge count, the worktrees.
     let span = format!("{base_oid}..{head}");
     let cap = format!("--max-count={}", max + 1);
@@ -216,7 +221,9 @@ pub(crate) async fn read_range(
         .filter_map(|w| Some((short_ref(&w.branch?).to_string(), w.path.display().to_string())))
         .collect();
     // Chips: each branch with a tip in range sits on its row, or (a merge commit) on the newest
-    // row that's an ancestor of it.
+    // row that's an ancestor of it. A sibling (a branch at `branch`'s own tip) isn't one: an
+    // edit of `branch` leaves it on the old commits, so it gets no `update-ref` line, whatever
+    // `rebase.updateRefs` says (the run pins it off and hands git this todo verbatim).
     let (r, row_oids) = (root.to_path_buf(), rows.iter().map(|x| x.oid.clone()).collect::<Vec<_>>());
     let in_range: Vec<(String, ObjectId, bool)> = sets
         .stacked
@@ -266,6 +273,7 @@ pub(crate) async fn read_range(
         base_chips,
         tips,
         locked,
+        update_refs_default,
     })
 }
 
@@ -311,6 +319,7 @@ pub(crate) async fn rebase_plan(
         chips: range.chips,
         branches: range.tips.keys().cloned().collect(),
         expect,
+        update_refs_default: range.update_refs_default,
     })
 }
 

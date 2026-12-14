@@ -974,6 +974,8 @@ pub enum Request {
     },
     /// The interactive rebase editor's Start: `WriteResult<IntegrateOutcome>`. `rows`
     /// newest first; `expect`: full ref → oid of every branch involved and of the base's ref.
+    /// `updateRefs`: the stacked-branches checkbox; `false` leaves every existing branch a chip
+    /// would move where it is (absent: the chips as sent).
     InteractiveRebase {
         repo: u32,
         worktree: String,
@@ -985,14 +987,22 @@ pub enum Request {
         #[serde(default)]
         chips: Vec<crate::write::irebase::types::ChipPlan>,
         #[serde(default)]
+        #[ts(optional)]
+        update_refs: Option<bool>,
+        #[serde(default)]
         confirm: crate::write::types::Confirm,
     },
     /// "Edit message" on an older commit of the current branch: `WriteResult<IntegrateOutcome>`.
+    /// `updateRefs`: the stacked-branches checkbox; `false` leaves the branches stacked above it
+    /// where they are (absent: they move along).
     RewordCommit {
         repo: u32,
         worktree: String,
         oid: String,
         message: String,
+        #[serde(default)]
+        #[ts(optional)]
+        update_refs: Option<bool>,
         #[serde(default)]
         expect: crate::write::types::Expect,
         #[serde(default)]

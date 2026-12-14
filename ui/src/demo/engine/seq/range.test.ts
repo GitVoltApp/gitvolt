@@ -25,6 +25,15 @@ describe('range', () => {
     expect((await branchSets(t.repo, 'refs/heads/feature/c', await t.rev('feature/c'), await t.rev('main'))).mergedIn).toEqual([]);
   });
 
+  it('puts a branch at the tip with the siblings, not the stack', async () => {
+    const t = await makeTestRepo();
+    await stackShape(t);
+    await t.branch('feature/c-twin');
+    const sets = await branchSets(t.repo, 'refs/heads/feature/c', await t.rev('feature/c'), await t.rev('main'));
+    expect(sets.stacked.map(([n]) => n)).toEqual(['refs/heads/feature/a', 'refs/heads/feature/b']);
+    expect(sets.siblings.map(([n]) => n)).toEqual(['refs/heads/feature/c-twin']);
+  });
+
   it('knows ancestry', async () => {
     const t = await makeTestRepo();
     await stackShape(t);

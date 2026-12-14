@@ -22,7 +22,8 @@ import { isAncestor, shortRef } from './range';
 import { stoppedOutcome } from './rebase';
 import { buildTodo, type Todo } from './todo';
 
-type Source = { kind: 'plan'; rows: RebaseRow[]; chips: ChipPlan[] } | { kind: 'reword'; oid: string; message: string };
+/** `updateRefs`: the stacked-branches checkbox (`false`: every existing branch a chip would move stays where it is). */
+type Source = { kind: 'plan'; rows: RebaseRow[]; chips: ChipPlan[]; updateRefs?: boolean } | { kind: 'reword'; oid: string; message: string; updateRefs?: boolean };
 const invalid = (m: string): never => fail('InvalidInput', m);
 
 /** The core's `check_expect`: the refs the plan was made against (the branch, every chip's, the
@@ -45,15 +46,24 @@ function checkChips(branch: string, range: Range, chips: ChipPlan[]): void {
   if (missing) invalid(`The plan doesn't match ${branch}'s branches any more (${missing.branch} is missing): reload it`);
 }
 
-/** The core's reword.rs `rows_for`: every row Pick but that one, every chip on its own row. */
-function rowsFor(range: Range, branch: string, oid: string, message: string): { rows: RebaseRow[]; chips: ChipPlan[] } {
+/** The core's `stacked_choice`: the checkbox off, every branch of the range a chip would move
+ *  stays where it is. Deleted and new chips are the user's own edits: kept. */
+function stackedChoice(range: Range, chips: ChipPlan[], updateRefs: boolean | undefined): ChipPlan[] {
+  const ours = new Set(range.chips.map((c) => c.branch));
+  return chips.map((c) => (updateRefs === false && c.at.kind === 'row' && ours.has(c.branch) ? { branch: c.branch, at: { kind: 'stay' } } : c));
+}
+
+/** The core's reword.rs `rows_for`: every row Pick but that one, every chip on its own row
+ *  (`updateRefs` false: every chip stays where it is). */
+function rowsFor(range: Range, branch: string, oid: string, message: string, updateRefs: boolean | undefined): { rows: RebaseRow[]; chips: ChipPlan[] } {
+  const stay = updateRefs === false;
   if (!range.rows.some((r) => r.oid === oid)) invalid(`That commit isn't in ${branch}'s history any more`);
   if (range.merges > 0) invalid(`This would flatten ${range.merges} merge commit${range.merges === 1 ? '' : 's'}: use the interactive rebase editor`);
-  const locked = range.chips.find((c) => c.locked !== null);
+  const locked = range.chips.find((c) => c.locked !== null && !stay);
   if (locked) invalid(`${locked.branch} can't move with the reword: ${locked.locked}`);
   return {
     rows: range.rows.map((r): RebaseRow => (r.oid === oid ? { oid: r.oid, action: 'reword', message } : { oid: r.oid, action: 'pick' })),
-    chips: range.chips.map((c): ChipPlan => ({ branch: c.branch, at: { kind: 'row', oid: c.at } })),
+    chips: range.chips.map((c): ChipPlan => ({ branch: c.branch, at: stay ? { kind: 'stay' } : { kind: 'row', oid: c.at } })),
   };
 }
 
@@ -77,11 +87,12 @@ export function irebaseIntent(o: { branch: string; base: string; source: Source;
         const got = new Set(o.source.rows.map((r) => r.oid));
         if (o.source.rows.length !== range.rows.length || got.size !== want.size || [...got].some((x) => !want.has(x))) invalid(`The plan doesn't match ${o.branch}'s commits any more: reload it`);
         checkChips(o.branch, range, o.source.chips);
-        ({ rows, chips } = o.source);
+        rows = o.source.rows;
+        chips = stackedChoice(range, o.source.chips, o.source.updateRefs);
       } else {
         // The rows and chips are the range's own, read under the lock: preflight's HEAD check is
         // what the request vouches for.
-        ({ rows, chips } = rowsFor(range, o.branch, o.source.oid, o.source.message));
+        ({ rows, chips } = rowsFor(range, o.branch, o.source.oid, o.source.message, o.source.updateRefs));
       }
       const by = new Map(range.rows.map((r) => [r.oid, r]));
       const todo = buildTodo({
@@ -142,7 +153,7 @@ async function trunk(ctx: DemoContext, repo: number): Promise<{ name: string; lo
 
 /** The core's `reword_commit`: "Edit message" on an older commit of HEAD's branch, a background
  *  interactive rebase from its parent, every row Pick but that one. */
-export async function rewordCommit(ctx: DemoContext, p: { repo: number; worktree: string; oid: string; message: string; expect: Expect; confirm: Confirm }): Promise<WriteResult<IntegrateOutcome>> {
+export async function rewordCommit(ctx: DemoContext, p: { repo: number; worktree: string; oid: string; message: string; updateRefs?: boolean; expect: Expect; confirm: Confirm }): Promise<WriteResult<IntegrateOutcome>> {
   const summary = trimRust((p.message.split('\n')[0] ?? '').replace(/\r$/, ''));
   if (summary === '') invalid('Write a commit summary');
   const read = readRepoOf(ctx, p.repo);
@@ -157,5 +168,5 @@ export async function rewordCommit(ctx: DemoContext, p: { repo: number; worktree
   if (t !== null && t.local !== branch && here.head !== null && (await isAncestor(read, p.oid, here.head)) && (await isAncestor(read, p.oid, t.tip))) {
     invalid(`That commit is on ${t.name} too. Rewording it here would copy ${t.name}'s history into this branch.`);
   }
-  return runWrite(ctx, p.repo, p.worktree, p.expect, irebaseIntent({ branch, base: `${p.oid}^`, source: { kind: 'reword', oid: p.oid, message: p.message }, confirm: p.confirm, label: `reword "${summary}"` }));
+  return runWrite(ctx, p.repo, p.worktree, p.expect, irebaseIntent({ branch, base: `${p.oid}^`, source: { kind: 'reword', oid: p.oid, message: p.message, updateRefs: p.updateRefs }, confirm: p.confirm, label: `reword "${summary}"` }));
 }

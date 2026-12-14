@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addChip, applyPreset, chipChange, chipRow, deleteChip, dirty, editMessage, fromPlan, grouping, mergedMessage, moveChip, moveRow, moveRows, moveSelected,
-  bottomRow, chooseAction, NOTHING_BELOW, predictionKey, problems, rebasedRow, reload, removeChip, reset, revertChip, samePlan, select, setActions, startHint, targetMessage, toRequest, type EditorState,
+  bottomRow, chipView, chooseAction, NOTHING_BELOW, setMoveStacked, stackedBranches, STAYS, predictionKey, problems, rebasedRow, reload, removeChip, reset, revertChip, samePlan, select, setActions, startHint, targetMessage, toRequest, type EditorState,
 } from './model';
 import { oid, plan } from './testPlan';
 
@@ -189,6 +189,37 @@ describe('the rebase editor model', () => {
     expect(chipChange(added.chips[2])).toBe('added');
     expect(deleteChip(added, 'n').chips).toHaveLength(2);
     expect(revertChip(s, 'x')).toBe(s);
+  });
+
+  it('"Also move N stacked branches": the free existing chips, ticked as the plan says; off, they stay (moves and deletes kept for later), new chips still go', () => {
+    let s = fromPlan(plan());
+    expect(stackedBranches(s)).toEqual(['x']); // y is locked
+    expect(s.moveStacked).toBe(true);
+    expect(fromPlan(plan({ updateRefsDefault: false })).moveStacked).toBe(false);
+    expect(stackedBranches(fromPlan(plan({ chips: [] })))).toEqual([]);
+    expect(toRequest(fromPlan(plan({ chips: [] }))).updateRefs).toBeUndefined();
+    s = moveChip(s, 'x', oid('c'));
+    s = addChip(s, 'new', oid('e')) as EditorState;
+    expect(toRequest(s).updateRefs).toBe(true);
+    const off = setMoveStacked(s, false);
+    expect(dirty(off)).toBe(true);
+    expect(samePlan(s, off)).toBe(false);
+    const req = toRequest(off);
+    expect(req.updateRefs).toBe(false);
+    expect(req.chips).toEqual([
+      { branch: 'x', at: { kind: 'stay' } },
+      { branch: 'y', at: { kind: 'row', oid: oid('d') } },
+      { branch: 'new', at: { kind: 'new', oid: oid('e') } },
+    ]);
+    // Shown on its own row, locked; the menu's and the drag's edits leave it alone.
+    const x = chipView(off).chips.find((c) => c.branch === 'x')!;
+    expect(x).toMatchObject({ at: oid('b'), locked: STAYS, deleted: false });
+    expect(moveChip(off, 'x', oid('a'))).toEqual(off);
+    expect(removeChip(off, 'x')).toEqual(off);
+    expect(revertChip(off, 'x')).toEqual(off);
+    // Ticked again: its move is back.
+    expect(setMoveStacked(off, true).chips.find((c) => c.branch === 'x')!.at).toBe(oid('c'));
+    expect(reset(off).moveStacked).toBe(true);
   });
 
   it('samePlan: the selection aside', () => {

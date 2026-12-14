@@ -159,18 +159,37 @@ describe('the interactive rebase\'s stops', () => {
     expect(readInProgress(t.memfs, t.repo.gitdir)).toMatchObject({ step: 4, total: 6, gitvolt: true });
   });
 
-  it("drops the branch's head: the branch and a chip on it end at the parent", async () => {
+  it("drops the branch's head: the branch ends at the parent, a sibling on the head stays", async () => {
     const t = await makeTestRepo();
     await stackShape(t);
     await t.branch('feature/c-copy');
     const [head, parent] = [await t.rev('feature/c'), await t.rev('feature/b')];
     const p = await rebasePlan(t.repo, t.dir, 'feature/c', parent);
     expect(p.rows.map((r) => r.oid)).toEqual([head]);
+    expect(p.chips).toEqual([]);
     const { ctx, id, wt } = await openForWrite(t);
-    const r = await rebaseHandlers.interactiveRebase({ repo: id, worktree: wt, branch: 'feature/c', base: parent, expect: p.expect, rows: [{ oid: head, action: 'drop' }], chips: [{ branch: 'feature/c-copy', at: { kind: 'row', oid: parent } }], confirm: { autostash: false } }, ctx);
+    const r = await rebaseHandlers.interactiveRebase({ repo: id, worktree: wt, branch: 'feature/c', base: parent, expect: p.expect, rows: [{ oid: head, action: 'drop' }], chips: [], confirm: { autostash: false } }, ctx);
     expect(r.outcome).toMatchObject({ status: 'done' });
-    expect([await t.rev('feature/c'), await t.rev('feature/c-copy')]).toEqual([parent, parent]);
+    expect([await t.rev('feature/c'), await t.rev('feature/c-copy')]).toEqual([parent, head]);
     expect(readInProgress(t.memfs, t.repo.gitdir)).toBeNull();
+  });
+
+  it('updateRefs false: the stacked branches stay where they are, as the core leaves them; absent or true, they move', async () => {
+    for (const updateRefs of [false, true, undefined]) {
+      const t = await makeTestRepo();
+      await stackShape(t);
+      const [a, b, base] = [await t.rev('feature/a'), await t.rev('feature/b'), await revOf(t, 'feature/a~1')];
+      const p = await rebasePlan(t.repo, t.dir, 'feature/c', base);
+      expect(p.updateRefsDefault).toBe(true);
+      const { ctx, id, wt } = await openForWrite(t);
+      const rows: RebaseRow[] = p.rows.map((r) => ({ oid: r.oid, action: r.oid === a ? 'drop' : 'pick' }));
+      const chips = p.chips.map((c) => ({ branch: c.branch, at: { kind: 'row' as const, oid: c.at } }));
+      const r = await rebaseHandlers.interactiveRebase({ repo: id, worktree: wt, branch: 'feature/c', base, expect: p.expect, rows, chips, updateRefs, confirm: { autostash: false } }, ctx);
+      expect(r.outcome).toMatchObject({ status: 'done' });
+      expect(await subjects(t, base, 'feature/c')).toEqual(['Work on feature/b', 'Work on feature/c']);
+      if (updateRefs === false) expect([await t.rev('feature/a'), await t.rev('feature/b')]).toEqual([a, b]);
+      else expect([await t.rev('feature/a'), await revOf(t, 'feature/b~1')]).toEqual([base, base]);
+    }
   });
 
   it('deletes a chip and makes a new one once it completes', async () => {
@@ -267,6 +286,17 @@ describe('rewordCommit', () => {
     expect(r.outcome).toMatchObject({ status: 'done', rewritten: await t.rev('feature/a') });
     expect(await subjects(t, 'main~1', 'feature/c')).toEqual(['Work on A, reworded', 'Work on feature/b', 'Work on feature/c']);
     expect(await t.rev('main')).toBe(main);
+  });
+
+  it('updateRefs false: the branches above it stay on the old commits', async () => {
+    const t = await makeTestRepo();
+    await stackShape(t);
+    const before = [await t.rev('feature/a'), await t.rev('feature/b')];
+    const { ctx, id, wt } = await openForWrite(t);
+    const r = await rewordCommit(ctx, { repo: id, worktree: wt, oid: before[0], message: 'Work on A, reworded\n', updateRefs: false, expect: { head: await t.rev('HEAD'), refs: {} }, confirm: { autostash: false } });
+    expect(r.outcome).toMatchObject({ status: 'done' });
+    expect(await subjects(t, 'main~1', 'feature/c')).toEqual(['Work on A, reworded', 'Work on feature/b', 'Work on feature/c']);
+    expect([await t.rev('feature/a'), await t.rev('feature/b')]).toEqual(before);
   });
 
   it('refuses a root commit, an empty summary, and a commit on the trunk from another branch', async () => {

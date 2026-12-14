@@ -9,10 +9,11 @@ const rebasePlan = vi.hoisted(() => vi.fn());
 const interactiveRebase = vi.hoisted(() => vi.fn());
 const open = vi.hoisted(() => vi.fn(async () => true));
 const confirmAction = vi.hoisted(() => vi.fn(async () => true));
+const confirmWith = vi.hoisted(() => vi.fn(async (req: { option?: { checked: boolean } }) => ({ ok: true, checked: req.option?.checked ?? false })));
 vi.mock('../api/client', async (orig) => ({ ...(await orig<typeof import('../api/client')>()), api: { rebasePlan, interactiveRebase } }));
 vi.mock('../write/ctx', () => ({ writeCtx: (tabId: string) => ({ tabId, repoId: 1, worktree: '/r' }) }));
 vi.mock('./open', () => ({ openRebaseEditor: open, REBASE_VIEW: 'irebase' }));
-vi.mock('../ui/ConfirmDialog', async (orig) => ({ ...(await orig<typeof import('../ui/ConfirmDialog')>()), confirmAction }));
+vi.mock('../ui/ConfirmDialog', async (orig) => ({ ...(await orig<typeof import('../ui/ConfirmDialog')>()), confirmAction, confirmWith }));
 
 const ok = { outcome: { status: 'done', commits: 3, fastForward: false }, journal: { undo: null, redo: null }, staging: {}, wip: null };
 afterEach(() => { vi.clearAllMocks(); setOrigin(null); });
@@ -62,6 +63,21 @@ describe('multi-select Squash', () => {
     expect(row.holds).toBe(0);
   });
 
+  it('with no stacked branch to move it asks nothing; with one, it arms with Rebase\'s checkbox and sends the choice', async () => {
+    rebasePlan.mockResolvedValue(plan({ chips: [] }));
+    interactiveRebase.mockResolvedValue(ok);
+    await squashSelection('t1', 'topic', [oid('e'), oid('b')], oid('a'), false);
+    expect(confirmWith).not.toHaveBeenCalled();
+    expect(interactiveRebase.mock.calls[0][2].updateRefs).toBeUndefined();
+    rebasePlan.mockResolvedValue(plan());
+    confirmWith.mockResolvedValueOnce({ ok: true, checked: false });
+    await squashSelection('t1', 'topic', [oid('e'), oid('b')], oid('a'), false);
+    expect(confirmWith.mock.calls[0][0]).toMatchObject({ arm: 'Click again to squash 2 commits', option: { label: 'Also move 1 stacked branch', checked: true, detail: 'x' } });
+    const req = interactiveRebase.mock.calls[1][2];
+    expect(req.updateRefs).toBe(false);
+    expect(req.chips).toContainEqual({ branch: 'x', at: { kind: 'stay' } });
+  });
+
   it('a plan with a problem: refused with an error toast, nothing sent', async () => {
     rebasePlan.mockResolvedValue(plan({ chips: [] }));
     // The oldest isn't in the plan: the gather is ignored, and A has nothing below to squash into.
@@ -72,6 +88,45 @@ describe('multi-select Squash', () => {
 });
 
 describe('Drop commit', () => {
+  it('arms first (red), with no checkbox when nothing stacked would move', async () => {
+    rebasePlan.mockResolvedValue(plan({ chips: [] }));
+    interactiveRebase.mockResolvedValue(ok);
+    await dropCommit('t1', 'topic', oid('c'), oid('a'));
+    expect(confirmWith.mock.calls[0][0]).toMatchObject({ danger: true, arm: 'Click again to drop ccccccc', option: undefined });
+    expect(interactiveRebase.mock.calls[0][2].updateRefs).toBeUndefined();
+  });
+
+  it('a cancelled arm drops nothing', async () => {
+    rebasePlan.mockResolvedValue(plan({ chips: [] }));
+    confirmWith.mockResolvedValueOnce({ ok: false, checked: false });
+    await dropCommit('t1', 'topic', oid('c'), oid('a'));
+    expect(interactiveRebase).not.toHaveBeenCalled();
+  });
+
+  it("stacked branches it would move: Rebase's checkbox under the armed row, the locked one not listed; unticked, they stay", async () => {
+    rebasePlan.mockResolvedValue(plan());
+    interactiveRebase.mockResolvedValue(ok);
+    confirmWith.mockResolvedValueOnce({ ok: true, checked: false });
+    await dropCommit('t1', 'topic', oid('a'), oid('0'));
+    expect(confirmWith.mock.calls[0][0]).toMatchObject({ option: { label: 'Also move 1 stacked branch', checked: true, detail: 'x' } });
+    const req = interactiveRebase.mock.calls[0][2];
+    expect(req.updateRefs).toBe(false);
+    expect(req.chips).toEqual([{ branch: 'x', at: { kind: 'stay' } }, { branch: 'y', at: { kind: 'row', oid: oid('d') } }]);
+  });
+
+  it('ticked, they move as before; the default follows the plan (rebase.updateRefs)', async () => {
+    rebasePlan.mockResolvedValue(plan());
+    interactiveRebase.mockResolvedValue(ok);
+    await dropCommit('t1', 'topic', oid('a'), oid('0'));
+    const req = interactiveRebase.mock.calls[0][2];
+    expect(req.updateRefs).toBe(true);
+    expect(req.chips[0]).toEqual({ branch: 'x', at: { kind: 'row', oid: oid('b') } });
+    rebasePlan.mockResolvedValue(plan({ updateRefsDefault: false }));
+    await dropCommit('t1', 'topic', oid('a'), oid('0'));
+    expect(confirmWith.mock.calls[1][0]).toMatchObject({ option: { checked: false } });
+    expect(interactiveRebase.mock.calls[1][2].updateRefs).toBe(false);
+  });
+
   it('runs the plan from the parent with only that commit dropped', async () => {
     rebasePlan.mockResolvedValue(plan({ chips: [] }));
     interactiveRebase.mockResolvedValue(ok);

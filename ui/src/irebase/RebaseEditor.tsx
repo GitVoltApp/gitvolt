@@ -11,8 +11,8 @@ import { registerKeys } from '../ui/keyRouter';
 import { Select } from '../ui/Select';
 import { useToast } from '../ui/toastStore';
 import {
-  ACTION_KEYS, ACTION_LABEL, ACTION_TIP, ACTIONS, NOTHING_BELOW, bottomRow, chooseAction, dirty, editMessage, grouping, moveRows, moveSelected, problems, reset, select, startHint,
-  targetMessage, type EditorRow, type EditorState, type Grouping, type RowAction,
+  ACTION_KEYS, ACTION_LABEL, ACTION_TIP, ACTIONS, NOTHING_BELOW, bottomRow, chipView, chooseAction, dirty, editMessage, grouping, moveRows, moveSelected, moveStackedLabel, problems, reset, select,
+  setMoveStacked, stackedBranches, startHint, targetMessage, type EditorRow, type EditorState, type Grouping, type RowAction,
 } from './model';
 import { usePrediction } from './predict';
 import { placeStyle, useRowDrag, type RowPlace } from './rowDrag';
@@ -224,13 +224,15 @@ export function RebaseEditor({ tabId }: CenterViewProps<object>) {
   const previewTo = drag.preview?.to;
   const chips = useMemo(() => {
     if (!state || !g) return null;
-    const view = previewOids && previewTo !== undefined ? moveRows(state, previewOids, previewTo) : state;
-    return { state: view, g: view === state ? g : grouping(view.rows) };
+    // With "Also move N stacked branches" off, the existing branches show staying, locked.
+    const view = chipView(previewOids && previewTo !== undefined ? moveRows(state, previewOids, previewTo) : state);
+    return { state: view, g: view.rows === state.rows ? g : grouping(view.rows) };
   }, [state, g, previewOids, previewTo]);
   if (!session || !state || !g || !chips) return null;
   const { prediction, moved, editing } = session;
   const why = problems(state, g);
   const edited = dirty(state);
+  const stacked = stackedBranches(state);
   return (
     <section ref={root} tabIndex={-1} className="irebase" aria-label="Interactive Rebase" data-testid="irebase">
       <header className="irebase-header">
@@ -278,6 +280,15 @@ export function RebaseEditor({ tabId }: CenterViewProps<object>) {
             ))}
           </span>
         </HoverTooltip>
+        {/* Rebase's checkbox: off, the stacked branches stay where they are. */}
+        {stacked.length > 0 && (
+          <HoverTooltip content={stacked.join(', ')}>
+            <label className="modal-check irebase-stacked">
+              <input type="checkbox" checked={state.moveStacked} onChange={(e) => editState(tabId, (s) => setMoveStacked(s, e.target.checked))} />
+              <span className="irebase-stacked-text">{moveStackedLabel(stacked.length)}<span className="modal-check-detail"> ({stacked.join(', ')})</span></span>
+            </label>
+          </HoverTooltip>
+        )}
         <button type="button" className="commit-neutral" aria-disabled={!edited} onClick={() => edited && editState(tabId, reset)}>Reset</button>
         <button ref={cancelButton} type="button" className="commit-neutral" onClick={() => void cancelRebase(tabId)}>Cancel</button>
         <HoverTooltip content={why[0] ?? startHint(state)}>

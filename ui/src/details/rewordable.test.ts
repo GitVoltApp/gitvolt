@@ -21,7 +21,7 @@ const feature = { branch: 'refs/heads/feature', target: 'f2' };
 
 describe('rewordableOlder', () => {
   it('a commit of the branch, above the fork: yes, with HEAD for the CAS', () => {
-    expect(rewordableOlder(input(feature), 'f1')).toEqual({ head: 'f2', pushed: null });
+    expect(rewordableOlder(input(feature), 'f1')).toEqual({ head: 'f2', pushed: null, branch: 'feature' });
   });
 
   it('a trunk commit below the fork: no (it would copy trunk history into the branch)', () => {
@@ -31,7 +31,7 @@ describe('rewordableOlder', () => {
 
   it('on the trunk itself: any older ancestor of HEAD but the first commit', () => {
     const main = { branch: 'refs/heads/main', target: 'm2' };
-    expect(rewordableOlder(input(main), 'm1')).toEqual({ head: 'm2', pushed: null });
+    expect(rewordableOlder(input(main), 'm1')).toEqual({ head: 'm2', pushed: null, branch: 'main' });
     expect(rewordableOlder(input(main), 'm0')).toBeNull();
   });
 
@@ -47,11 +47,11 @@ describe('rewordableOlder', () => {
   });
 
   it('with no trunk among the loaded refs: any older ancestor of HEAD', () => {
-    expect(rewordableOlder(input(feature, { labels: [label(0, 'refs/heads/feature')] }), 'm1')).toEqual({ head: 'f2', pushed: null });
+    expect(rewordableOlder(input(feature, { labels: [label(0, 'refs/heads/feature')] }), 'm1')).toEqual({ head: 'f2', pushed: null, branch: 'feature' });
   });
 
   it('pushed: HEAD\'s upstream already has the commit', () => {
     const labels = [label(0, 'refs/heads/feature'), label(1, null, 'refs/remotes/origin/feature'), label(2, 'refs/heads/main', 'refs/remotes/origin/main')];
-    expect(rewordableOlder(input(feature, { labels, upstream: 'refs/remotes/origin/feature' }), 'f1')).toEqual({ head: 'f2', pushed: 'origin/feature' });
+    expect(rewordableOlder(input(feature, { labels, upstream: 'refs/remotes/origin/feature' }), 'f1')).toEqual({ head: 'f2', pushed: 'origin/feature', branch: 'feature' });
   });
 });

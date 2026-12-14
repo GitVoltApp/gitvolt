@@ -1,17 +1,65 @@
 //! Where an interactive rebase starts: a branch's and a commit's menu rows, squash and drop, presets, the palette, Undo.
 
-use super::model::{OpenRebase, Preset, RowAction, from_plan, grouping, problems, to_request};
+use super::model::{
+    EditorState, OpenRebase, Preset, RowAction, from_plan, grouping, move_stacked_label, problems, stacked_branches,
+    to_request, update_refs,
+};
 use super::short;
 use crate::app::{GitVolt, Tab};
-use crate::ui::arm::{self, ArmRequest, Origin};
+use crate::ui::arm::{self, ArmOption, ArmRequest, Origin, Tone};
 use crate::ui::menu::MenuRow;
 use crate::ui::toast;
-use crate::write::{Write, call};
+use crate::write::{Write, WriteCtx, call};
 use gitvolt_core::error::GbError;
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::json;
 use std::collections::HashMap;
+
+/// A one-shot edit's confirm (Drop commit, Squash N commits): `always`, or only when there are stacked branches to
+/// choose for.
+#[derive(Clone)]
+pub(super) struct Ask {
+    pub(super) always: bool,
+    pub(super) req: ArmRequest,
+}
+
+/// What a one-shot edit of `state` asks, if anything: `ask`, with Rebase's checkbox ("Also move N stacked branches")
+/// under the armed row when the edit would move any (web: `runPreset`).
+pub(super) fn preset_confirm(state: &EditorState, ask: &Ask) -> Option<ArmRequest> {
+    let stacked = stacked_branches(state);
+    if !ask.always && stacked.is_empty() {
+        return None;
+    }
+    let mut req = ask.req.clone();
+    req.option = (!stacked.is_empty()).then(|| ArmOption {
+        label: move_stacked_label(stacked.len()).into(),
+        checked: state.move_stacked,
+        detail: Some(stacked.join(", ").into()),
+        note: None,
+    });
+    Some(req)
+}
+
+/// The Drop row's confirm: red, armed in place (the branch is rewritten; Undo brings the commit back).
+fn drop_ask(branch: &str, oid: &str) -> Ask {
+    let mut req =
+        ArmRequest::danger(format!("Click again to drop {}", short(oid)), format!("Drop {}?", short(oid)), "Drop");
+    req.body = format!("{branch} is rebased without it. You can undo this.").into();
+    Ask { always: true, req }
+}
+
+/// Squash's: asked only when it would move stacked branches.
+fn squash_ask(branch: &str, n: usize, oldest: &str) -> Ask {
+    let mut req = ArmRequest::new(
+        Tone::Positive,
+        format!("Click again to squash {n} commits"),
+        format!("Squash {n} commits?"),
+        "Squash",
+    );
+    req.body = format!("{branch} is rebased with them squashed into {}. You can undo this.", short(oldest)).into();
+    Ask { always: false, req }
+}
 
 impl GitVolt {
     fn rebase_busy(tab: &Tab) -> Option<String> {
@@ -96,35 +144,19 @@ impl GitVolt {
         }
         if in_head != Some(false) && parents.len() == 1 {
             let (weak, branch, oid, base) = (this.clone(), head, sha.to_string(), parents[0].to_string());
-            let x2 = x.clone();
             rows.push(
                 MenuRow::action(
                     "irebase.drop",
                     "Drop commit",
                     "trash-2",
                     format!("Rebase {x} without this commit"),
-                    move |window, cx| {
-                        let mut req = ArmRequest::danger(
-                            format!("Click again to drop {}", short(&oid)),
-                            format!("Drop {}?", short(&oid)),
-                            "Drop",
-                        );
-                        req.body = format!("{x2} is rebased without it. You can undo this.").into();
+                    // It arms once the plan loaded, the menu held open meanwhile (`run_preset`).
+                    move |_, cx| {
                         let origin = Origin::current(cx);
-                        let (weak, branch, oid, base) = (weak.clone(), branch.clone(), oid.clone(), base.clone());
-                        arm::request(
-                            req,
-                            origin,
-                            move |a, _, cx| {
-                                if a.ok
-                                    && let Some(branch) = branch
-                                {
-                                    weak.update(cx, |v, cx| v.drop_commit(branch, oid, base, cx)).ok();
-                                }
-                            },
-                            window,
-                            cx,
-                        );
+                        if let Some(branch) = branch.clone() {
+                            let (oid, base) = (oid.clone(), base.clone());
+                            weak.update(cx, |v, cx| v.drop_commit(branch, oid, base, origin, cx)).ok();
+                        }
                     },
                 )
                 .disabled_if(busy),
@@ -165,7 +197,8 @@ impl GitVolt {
             let (weak, branch, base, oids) = (this.clone(), branch.clone(), base.clone(), oids.clone());
             move |_: &mut Window, cx: &mut App| {
                 let (branch, base, oids) = (branch.clone(), base.clone(), oids.clone());
-                weak.update(cx, |v, cx| v.squash_selection(branch, oids, base, interactive, cx)).ok();
+                let origin = Origin::current(cx);
+                weak.update(cx, |v, cx| v.squash_selection(branch, oids, base, interactive, origin, cx)).ok();
             }
         };
         vec![
@@ -222,6 +255,7 @@ impl GitVolt {
         oids: Vec<String>,
         base: String,
         interactive: bool,
+        origin: Origin,
         cx: &mut Context<Self>,
     ) {
         let n = oids.len();
@@ -233,17 +267,23 @@ impl GitVolt {
         if interactive {
             return self.open_rebase_editor(OpenRebase { branch, base, preset: Some(preset) }, cx);
         }
-        self.run_preset(branch, base, preset, "squash", format!("Squashed {n} commits into {}", short(&oldest)), cx);
+        let ask = squash_ask(&branch, n, &oldest);
+        let done = format!("Squashed {n} commits into {}", short(&oldest));
+        self.run_preset(branch, base, preset, "squash", done, ask, origin, cx);
     }
 
-    /// The Drop row: the plan from the commit's parent with only that commit dropped, run with no editor.
-    fn drop_commit(&mut self, branch: String, oid: String, base: String, cx: &mut Context<Self>) {
+    /// The Drop row: the plan from the commit's parent with only that commit dropped, run with no editor. It arms,
+    /// with Rebase's stacked-branches checkbox when the drop would move any.
+    fn drop_commit(&mut self, branch: String, oid: String, base: String, origin: Origin, cx: &mut Context<Self>) {
         let mut preset = Preset::default();
         preset.rows.insert(oid.clone(), RowAction::Drop);
-        self.run_preset(branch, base, preset, "drop", format!("Dropped {}", short(&oid)), cx);
+        let ask = drop_ask(&branch, &oid);
+        self.run_preset(branch, base, preset, "drop", format!("Dropped {}", short(&oid)), ask, origin, cx);
     }
 
-    /// Runs `preset` on the plan from `base` without the editor.
+    /// Runs `preset` on the plan from `base` without the editor, its menu row held open while the plan loads, so the
+    /// confirm can arm it (web: `runPreset`).
+    #[allow(clippy::too_many_arguments)]
     fn run_preset(
         &mut self,
         branch: String,
@@ -251,6 +291,8 @@ impl GitVolt {
         preset: Preset,
         verb: &'static str,
         done: String,
+        ask: Ask,
+        origin: Origin,
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.tabs.get(self.active) else { return };
@@ -266,33 +308,87 @@ impl GitVolt {
         }
         let api = self.api.clone();
         let read = self.rt.spawn(async move { api.dispatch(crate::write::request_of(body)?).await });
+        let hold = arm::hold_row(cx);
         cx.spawn(async move |this, cx| {
             let answer = read.await.unwrap_or_else(|e| Err(GbError::other(e.to_string())));
             this.update(cx, |this, cx| {
-                let plan = match answer {
-                    Ok(p) => p,
-                    Err(e) => return toast::show_with(format!("Couldn't {verb}: {}", e.message), toast::Options { error: true, ..Default::default() }, cx),
-                };
-                let state = from_plan(&plan, Some(&preset));
-                let g = grouping(&state.rows);
-                if let Some(why) = problems(&state, &g).into_iter().next() {
-                    return toast::show_with(why, toast::Options { error: true, ..Default::default() }, cx);
+                match answer {
+                    Ok(plan) => this.preset_planned(ctx, base, &plan, &preset, done, ask, origin, cx),
+                    Err(e) => toast::show_with(
+                        format!("Couldn't {verb}: {}", e.message),
+                        toast::Options { error: true, ..Default::default() },
+                        cx,
+                    ),
                 }
-                let (rows, chips) = to_request(&state);
-                let worktree = ctx.worktree.clone();
-                let (send_branch, send_base, expect) = (branch.clone(), base.clone(), state.expect.clone());
-                let done = done.clone();
-                let w = Write::new(&ctx, move |asked| call("interactiveRebase", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "branch": send_branch, "base": send_base, "expect": expect, "rows": rows, "chips": chips, "confirm": { "autostash": asked.autostash } }))).on_success(move |this, out, cx| {
-                    if out["status"] == "done" {
-                        toast::show(done.clone(), cx);
-                    }
-                    this.reload(repo, cx);
-                });
-                this.write(w, cx);
+                // Armed first, then the hold goes: the row stays armed in its open menu.
+                this.with_window(cx, move |window, cx| arm::release_row(hold, window, cx));
             })
             .ok();
         })
         .detach();
+    }
+
+    /// `run_preset` once the plan came: its problem, else its confirm (`preset_confirm`), else the write.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn preset_planned(
+        &mut self,
+        ctx: WriteCtx,
+        base: String,
+        plan: &serde_json::Value,
+        preset: &Preset,
+        done: String,
+        ask: Ask,
+        origin: Origin,
+        cx: &mut Context<Self>,
+    ) {
+        let mut state = from_plan(plan, Some(preset));
+        let g = grouping(&state.rows);
+        if let Some(why) = problems(&state, &g).into_iter().next() {
+            return toast::show_with(why, toast::Options { error: true, ..Default::default() }, cx);
+        }
+        let Some(req) = preset_confirm(&state, &ask) else { return self.send_preset(ctx, base, &state, done, cx) };
+        let stacked = req.option.is_some();
+        let weak = cx.weak_entity();
+        self.with_window(cx, move |window, cx| {
+            arm::request(
+                req,
+                origin,
+                move |a, _, cx| {
+                    if !a.ok {
+                        return;
+                    }
+                    if stacked {
+                        state.move_stacked = a.checked;
+                    }
+                    weak.update(cx, |v, cx| v.send_preset(ctx, base, &state, done, cx)).ok();
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// The plan's InteractiveRebase write: its rows, chips and stacked-branches choice.
+    fn send_preset(&mut self, ctx: WriteCtx, base: String, state: &EditorState, done: String, cx: &mut Context<Self>) {
+        let repo = ctx.repo;
+        let (rows, chips) = to_request(state);
+        let refs = update_refs(state);
+        let worktree = ctx.worktree.clone();
+        let (branch, expect) = (state.branch.clone(), state.expect.clone());
+        let w = Write::new(&ctx, move |asked| {
+            let mut params = json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "branch": branch, "base": base, "expect": expect, "rows": rows, "chips": chips, "confirm": { "autostash": asked.autostash } });
+            if let Some(u) = refs {
+                params["updateRefs"] = json!(u);
+            }
+            call("interactiveRebase", params)
+        })
+        .on_success(move |this, out, cx| {
+            if out["status"] == "done" {
+                toast::show(done.clone(), cx);
+            }
+            this.reload(repo, cx);
+        });
+        self.write(w, cx);
     }
 
     /// The palette's "Interactive rebase…": HEAD's branch onto its upstream; with none, a toast says where to start it.

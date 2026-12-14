@@ -63,6 +63,7 @@ impl ChipItem {
             ChipKind::Base => "The base: read-only".to_string(),
             ChipKind::Rebased => "Ends here: git moves it".to_string(),
             ChipKind::Chip(c) => match &c.locked {
+                Some(why) if why == STAYS => STAYS.to_string(),
                 Some(why) => format!("Can't move: {why}"),
                 None if c.deleted => "Will be deleted when the rebase completes".to_string(),
                 None => "Drag it to another commit to move it".to_string(),
@@ -999,18 +1000,22 @@ pub(crate) fn rebase_panel(tab: &Tab, width: f32, window: &Window, cx: &mut Cont
     let why = problems(state, &g);
     let edited = dirty(state);
     let drag = s.row_drag.as_ref().filter(|d| d.active);
-    let chip_view;
-    let chip_g;
-    let chips: (&EditorState, &Grouping) = match drag {
+    let held = !state.move_stacked && !stacked_branches(state).is_empty();
+    let view_state;
+    let view_g;
+    let chips: (&EditorState, &Grouping) = if drag.is_some() || held {
+        let mut view = state.clone();
         // The chips show where they'd end.
-        Some(d) => {
-            let mut view = state.clone();
+        if let Some(d) = drag {
             move_rows(&mut view, &d.oids, d.to);
-            chip_g = grouping(&view.rows);
-            chip_view = view;
-            (&chip_view, &chip_g)
         }
-        None => (state, &g),
+        // With "Also move N stacked branches" off, the existing branches show staying, locked.
+        view.chips = chip_view(&view);
+        view_g = grouping(&view.rows);
+        view_state = view;
+        (&view_state, &view_g)
+    } else {
+        (state, &g)
     };
     let selected_sha = tab.selected.and_then(|i| tab.graph.as_ref()?.rows.get(i)).map(|r| r.id.to_string());
     let base_shown = state.selected.is_empty() && selected_sha.as_deref() == Some(state.base.oid.as_str());
@@ -1175,6 +1180,7 @@ pub(crate) fn rebase_panel(tab: &Tab, width: f32, window: &Window, cx: &mut Cont
         .border_t_1()
         .border_color(theme::section_border())
         .child(tip(hint_tip.join(", "), hints))
+        .children(stacked_check(s, cx))
         .child(crate::ui::anchor(
             "rebase-reset",
             neutral("rebase-reset-b", "Reset", !edited)
@@ -1224,6 +1230,49 @@ pub(crate) fn rebase_panel(tab: &Tab, width: f32, window: &Window, cx: &mut Cont
         .child(rows)
         .child(footer);
     Some(panel.into_any_element())
+}
+
+/// Rebase's checkbox ("Also move N stacked branches"), when the chips would move any: off, they stay where they are.
+/// A Tab stop: Space or Enter toggles it.
+fn stacked_check(s: &RebaseSession, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+    let names = stacked_branches(&s.state);
+    if names.is_empty() {
+        return None;
+    }
+    let on = s.state.move_stacked;
+    let focus = s.stop("rebase-stacked", cx);
+    let el = div()
+        .id("rebase-stacked")
+        .flex()
+        .flex_shrink(1.)
+        .min_w_0()
+        .max_w(relative(0.4))
+        .items_center()
+        .gap(px(6.))
+        .px(px(2.))
+        .border_1()
+        .border_color(transparent_black())
+        .rounded(px(3.))
+        .focus_visible(|d| d.border_color(theme::focus_outline()))
+        .cursor_pointer()
+        .text_size(px(12.))
+        .whitespace_nowrap()
+        .on_click(cx.listener(|this, _, _, cx| this.rebase_toggle_stacked(cx)))
+        .child(crate::ui::controls::check_box(on, 13.).mt_0())
+        .child(div().flex_none().text_color(theme::text_normal()).child(move_stacked_label(names.len())))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_color(theme::text_secondary())
+                .child(format!("({})", names.join(", "))),
+        );
+    let weak = cx.weak_entity();
+    let el = crate::ui::controls::tabbable_bare(el, &focus, move |_, cx| {
+        weak.update(cx, |this, cx| this.rebase_toggle_stacked(cx)).ok();
+    });
+    Some(tip(names.join(", "), el).key("rebase-stacked").into_any_element())
 }
 
 fn start_button(blocked: bool, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {
@@ -1339,6 +1388,11 @@ impl GitVolt {
 
     /// A chip's ×: an added chip goes, another is deleted when the rebase completes, or kept again. A chip that went
     /// hands the keyboard back to the editor.
+    /// The footer's "Also move N stacked branches": one Undo step.
+    pub(crate) fn rebase_toggle_stacked(&mut self, cx: &mut Context<Self>) {
+        self.with_rebase(cx, |s, _| s.edit(|st| st.move_stacked = !st.move_stacked));
+    }
+
     fn rebase_x(&mut self, branch: &str, cx: &mut Context<Self>) {
         self.with_rebase(cx, |s, _| s.edit(|st| remove_chip(st, branch)));
         let Some(s) = self.tabs.get(self.active).and_then(Tab::rebase_shown) else { return };

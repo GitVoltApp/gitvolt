@@ -553,6 +553,88 @@ async fn a_paused_rebase_doesnt_move_a_merged_in_branch_at_its_end() {
     assert_eq!(r.git(&["rev-parse", "stk"]), r.git(&["rev-parse", "feature^1"]), "the stacked one moved");
 }
 
+/// A sibling (`feature/c-twin`, at feature/c's own tip) isn't stacked: the preview doesn't list
+/// it, and the rebase moves the stack below the tip but leaves the sibling on the old commits,
+/// with the checkbox or with git's own `rebase.updateRefs`. Undo puts the rest back.
+#[tokio::test]
+async fn a_rebase_moves_the_stack_but_not_a_sibling_at_the_tip() {
+    for (update_refs, config) in [(Some(true), None), (None, Some("true"))] {
+        let r = TestRepo::new();
+        fixtures::stack(&r);
+        r.git(&["branch", "feature/c-twin"]);
+        if let Some(c) = config {
+            r.git(&["config", "rebase.updateRefs", c]);
+        }
+        let names = ["feature/a", "feature/b", "feature/c", "feature/c-twin"];
+        let tips = || names.map(|b| r.git(&["rev-parse", b]));
+        let before = tips();
+        let (api, _data) = api();
+        let id = open(&api, r.path()).await;
+        let p = api
+            .dispatch(Request::IntegratePreview {
+                repo: id,
+                worktree: wt(r.path()),
+                kind: IntegrateKind::Rebase,
+                target: "main".into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            p["stacked"],
+            serde_json::json!([{"name": "feature/a", "worktree": null}, {"name": "feature/b", "worktree": null}]),
+            "{config:?}"
+        );
+        let res = rebase(&api, id, r.path(), "main", update_refs).await.unwrap();
+        assert_eq!(res["outcome"]["status"], "done", "{config:?}: {res}");
+        assert_eq!(r.git(&["rev-parse", "feature/a~1"]), r.git(&["rev-parse", "main"]), "{config:?}: stacked, moved");
+        assert_eq!(r.git(&["rev-parse", "feature/c~1"]), r.git(&["rev-parse", "feature/b"]), "{config:?}");
+        assert_eq!(r.git(&["rev-parse", "feature/c-twin"]), before[3], "{config:?}: the sibling stays");
+        let entry = res["journal"]["undo"]["entry"].as_u64().unwrap();
+        api.dispatch(Request::Undo {
+            repo: id,
+            worktree: wt(r.path()),
+            entry,
+            confirm: None,
+            confirm_autostash: None,
+            without_index: None,
+            confirm_discard: None,
+        })
+        .await
+        .unwrap();
+        assert_eq!(tips(), before, "{config:?}");
+    }
+}
+
+/// Across a pause: the sibling leaves git's own update list, so the Continue that ends the
+/// rebase moves the stacked branch but not the sibling.
+#[tokio::test]
+async fn a_paused_rebase_doesnt_move_a_sibling_at_its_end() {
+    let r = TestRepo::new();
+    r.commit("base");
+    r.switch_new("feature");
+    r.commit("feature one");
+    r.git(&["branch", "stk"]);
+    r.write("f.txt", "feature\n");
+    r.git(&["add", "f.txt"]);
+    r.git(&["commit", "-q", "-m", "feature two"]);
+    r.git(&["branch", "twin"]);
+    r.switch("main");
+    r.write("f.txt", "main's\n");
+    r.git(&["add", "f.txt"]);
+    r.git(&["commit", "-q", "-m", "main touches f"]);
+    r.switch("feature");
+    let twin = r.git(&["rev-parse", "twin"]);
+    let (api, _data) = api();
+    let id = open(&api, r.path()).await;
+    assert_eq!(rebase(&api, id, r.path(), "main", Some(true)).await.unwrap()["outcome"]["status"], "stopped");
+    r.write("f.txt", "resolved\n");
+    r.git(&["add", "f.txt"]);
+    let res = control(&api, id, r.path(), RebaseAction::Continue).await;
+    assert_eq!(res["outcome"]["status"], "done");
+    assert_eq!(r.git(&["rev-parse", "twin"]), twin, "the sibling stays");
+    assert_eq!(r.git(&["rev-parse", "stk"]), r.git(&["rev-parse", "feature^1"]), "the stacked one moved");
+}
+
 /// Aborted outside, reset to the target, then new work: not the
 /// rebase's commits, so not a completion.
 #[tokio::test]

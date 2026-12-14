@@ -109,11 +109,16 @@ pub(crate) fn local_branches(repo: &gix::Repository) -> Result<Vec<String>, GbEr
 
 /// The local branches (other than `x`) with tips in `y..x`, as `--update-refs` sees them.
 pub(crate) struct BranchSets {
-    /// Tips on `x`'s first-parent chain: the stacked branches, which `--update-refs` moves along.
+    /// Tips strictly below `x`'s on its first-parent chain: the stacked branches, which
+    /// `--update-refs` moves along.
     pub stacked: Vec<(String, ObjectId)>,
     /// Tips reachable only through a merge's second or later parent: branches merged into `x`.
     /// Never stacked: `--update-refs` would move them too, so the rebase keeps them in place.
     pub merged_in: Vec<(String, ObjectId)>,
+    /// Tips at `x`'s own tip: siblings, not a stack. Editing `x`'s history is an edit of `x`
+    /// alone, so they keep the old commits; git's `--update-refs` (or `rebase.updateRefs`) would
+    /// move them too, so every rebase leaves them out of its update list.
+    pub siblings: Vec<(String, ObjectId)>,
 }
 
 /// `x`'s branches in `y..x` (full names, sorted), split by how `x` reaches them.
@@ -130,7 +135,7 @@ pub(crate) fn branch_sets(repo: &gix::Repository, x: &str, y: ObjectId) -> Resul
         chain.insert(id);
         at = repo.find_commit(id).map_err(gix_err)?.parent_ids().next().map(|p| p.detach());
     }
-    let mut sets = BranchSets { stacked: Vec::new(), merged_in: Vec::new() };
+    let mut sets = BranchSets { stacked: Vec::new(), merged_in: Vec::new(), siblings: Vec::new() };
     let mut names = local_branches(repo)?;
     names.sort();
     for name in names {
@@ -140,9 +145,14 @@ pub(crate) fn branch_sets(repo: &gix::Repository, x: &str, y: ObjectId) -> Resul
         let Ok(mut r) = repo.find_reference(name.as_str()) else { continue };
         let Ok(tip) = r.peel_to_id() else { continue };
         let tip = tip.detach();
-        if chain.contains(&tip) {
+        if !range.contains(&tip) {
+            continue;
+        }
+        if tip == x_tip {
+            sets.siblings.push((name, tip));
+        } else if chain.contains(&tip) {
             sets.stacked.push((name, tip));
-        } else if range.contains(&tip) {
+        } else {
             sets.merged_in.push((name, tip));
         }
     }
@@ -150,8 +160,9 @@ pub(crate) fn branch_sets(repo: &gix::Repository, x: &str, y: ObjectId) -> Resul
 }
 
 /// The stacked branches, the local branches other than `x` whose tips are on `x`'s
-/// first-parent chain in `y..x`: the ones `--update-refs` moves along. A branch merged into `x`
-/// isn't one. `elsewhere`: full branch name → the other worktree it's checked out in.
+/// first-parent chain in `y..x`, below its tip: the ones `--update-refs` moves along. A branch
+/// merged into `x`, or at `x`'s own tip, isn't one. `elsewhere`: full branch name → the other
+/// worktree it's checked out in.
 pub(crate) fn stacked_branches(
     repo: &gix::Repository,
     x: &str,

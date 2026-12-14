@@ -24,6 +24,7 @@ const plan = (over: Partial<RebasePlanPayload> = {}): RebasePlanPayload => ({
   chips: [{ branch: 'feature/a', at: 'a1', locked: null }, { branch: 'feature/b', at: 'b1', locked: null }],
   branches: ['feature/a', 'feature/b', 'feature/c', 'main'],
   expect: { 'refs/heads/feature/a': 'a1', 'refs/heads/feature/b': 'b1', 'refs/heads/feature/c': 'c1', 'refs/remotes/origin/main': 'm' },
+  updateRefsDefault: true,
   ...over,
 });
 /** feature/a's commit is already in origin/main under another id. */

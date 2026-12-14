@@ -107,6 +107,9 @@
    panels drop the least important ones (the full list stays in the tooltip). */
 .irebase-keys { flex: 1; min-width: 0; font-size: 11px; color: var(--text-secondary); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; container-type: inline-size; }
 .irebase-hint { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+/* The stacked-branches checkbox: one line, its branch list ellipsized (the tooltip has them all). */
+.irebase-footer .irebase-stacked { margin: 0; min-width: 0; max-width: 40%; font-size: 12px; white-space: nowrap; user-select: none; }
+.irebase-stacked-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @container (max-width: 330px) { .irebase-hint.is-minor { display: none; } }
 
 /* ---- The chip column. The graph's label-chip look; the × and the "+"

@@ -116,6 +116,7 @@
         "summary": "A1 Add parser",
         "upstream": false
       }
-    ]
+    ],
+    "updateRefsDefault": true
   }
 }

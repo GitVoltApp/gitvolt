@@ -60,8 +60,11 @@ export interface EditorState {
   chips: EditorChip[];
   selected: string[];
   anchor: string | null;
+  /** "Also move N stacked branches" (Rebase's checkbox): off, every existing branch a chip
+   * would move stays where it is. */
+  moveStacked: boolean;
   /** The opening plan (with its preset): Reset and `dirty`. */
-  initial: { rows: EditorRow[]; chips: EditorChip[] };
+  initial: { rows: EditorRow[]; chips: EditorChip[]; moveStacked: boolean };
 }
 
 export interface Preset {
@@ -88,11 +91,35 @@ export function fromPlan(plan: RebasePlanPayload, preset?: Preset): EditorState 
   const chips: EditorChip[] = plan.chips.map((c) => ({ branch: c.branch, at: c.at, origin: c.at, deleted: false, locked: c.locked }));
   let s: EditorState = {
     branch: plan.branch, base: { name: plan.base, oid: plan.baseOid, summary: plan.baseSummary, chips: plan.baseChips }, merges: plan.merges,
-    expect: plan.expect, branches: plan.branches, rows, chips, selected: [], anchor: null, initial: { rows, chips },
+    expect: plan.expect, branches: plan.branches, rows, chips, selected: [], anchor: null, moveStacked: plan.updateRefsDefault,
+    initial: { rows, chips, moveStacked: plan.updateRefsDefault },
   };
   if (preset) s = applyPreset(s, preset);
-  return { ...s, initial: { rows: s.rows, chips: s.chips } };
+  return { ...s, initial: { rows: s.rows, chips: s.chips, moveStacked: s.moveStacked } };
 }
+
+/** The branches the chips would move (existing, not locked): the stacked-branches checkbox's
+ * list. None: no checkbox. */
+export const stackedBranches = (s: EditorState): string[] => s.chips.filter((c) => c.origin !== null && !c.locked).map((c) => c.branch);
+
+/** A chip held where it is by the checkbox: its `locked` in `chipView`, and its tooltip. */
+export const STAYS = 'Stays where it is: "Also move stacked branches" is off';
+
+/** Held where it is: locked, or an existing branch with the checkbox off. */
+const held = (s: EditorState, c: EditorChip): boolean => !!c.locked || (!s.moveStacked && c.origin !== null);
+
+/** The stacked-branches checkbox (Rebase's "Also move N stacked branches"). */
+export const setMoveStacked = (s: EditorState, on: boolean): EditorState => ({ ...s, moveStacked: on });
+
+/** The chips as the editor shows them: with the checkbox off, each existing branch on its own
+ * row, locked (`STAYS`), its moves and delete kept for when it's ticked again. */
+export function chipView(s: EditorState): EditorState {
+  if (s.moveStacked || !s.chips.some((c) => c.origin !== null && !c.locked)) return s;
+  return { ...s, chips: s.chips.map((c) => (c.origin !== null && !c.locked ? { ...c, at: c.origin, deleted: false, locked: STAYS } : c)) };
+}
+
+/** The checkbox's label, as Rebase's. */
+export const moveStackedLabel = (n: number): string => `Also move ${n} stacked ${n === 1 ? 'branch' : 'branches'}`;
 
 export function applyPreset(s: EditorState, p: Preset): EditorState {
   let rows = s.rows.map((r) => (p.rows[r.oid] ? { ...r, action: p.rows[r.oid]! } : r));
@@ -247,7 +274,7 @@ export function select(s: EditorState, oid: string, mods: { shift?: boolean; ctr
 }
 
 export function moveChip(s: EditorState, branch: string, oid: string): EditorState {
-  return { ...s, chips: s.chips.map((c) => (c.branch === branch && !c.locked ? { ...c, at: oid, deleted: false } : c)) };
+  return { ...s, chips: s.chips.map((c) => (c.branch === branch && !held(s, c) ? { ...c, at: oid, deleted: false } : c)) };
 }
 
 /** "+" on a row: a new branch there. A string is the reason it can't be added. */
@@ -263,7 +290,7 @@ export function addChip(s: EditorState, branch: string, oid: string): EditorStat
  * A locked chip can't be removed. */
 export function removeChip(s: EditorState, branch: string): EditorState {
   const c = s.chips.find((x) => x.branch === branch);
-  if (!c || c.locked) return s;
+  if (!c || held(s, c)) return s;
   if (c.origin === null) return { ...s, chips: s.chips.filter((x) => x !== c) };
   return { ...s, chips: s.chips.map((x) => (x === c ? { ...x, deleted: !x.deleted } : x)) };
 }
@@ -271,7 +298,7 @@ export function removeChip(s: EditorState, branch: string): EditorState {
 /** The chip menu's "Delete branch": an existing chip is struck out, an added one goes. */
 export function deleteChip(s: EditorState, branch: string): EditorState {
   const c = s.chips.find((x) => x.branch === branch);
-  if (!c || c.locked || c.deleted) return s;
+  if (!c || held(s, c) || c.deleted) return s;
   return removeChip(s, branch);
 }
 
@@ -286,19 +313,20 @@ export function chipChange(c: EditorChip): 'none' | 'moved' | 'added' | 'deleted
  * on its row, not deleted); an added one goes. */
 export function revertChip(s: EditorState, branch: string): EditorState {
   const c = s.chips.find((x) => x.branch === branch);
-  if (!c || c.locked || chipChange(c) === 'none') return s;
+  if (!c || held(s, c) || chipChange(c) === 'none') return s;
   if (c.origin === null) return { ...s, chips: s.chips.filter((x) => x !== c) };
   return { ...s, chips: s.chips.map((x) => (x === c ? { ...x, at: c.origin!, deleted: false } : x)) };
 }
 
-export const reset = (s: EditorState): EditorState => ({ ...s, rows: s.initial.rows, chips: s.initial.chips, selected: [], anchor: null });
+export const reset = (s: EditorState): EditorState => ({ ...s, rows: s.initial.rows, chips: s.initial.chips, moveStacked: s.initial.moveStacked, selected: [], anchor: null });
 
-const shape = (rows: readonly EditorRow[], chips: readonly EditorChip[]) =>
-  JSON.stringify([rows.map((r) => [r.oid, r.action, r.edited]), chips.map((c) => [c.branch, c.at, c.deleted])]);
-export const dirty = (s: EditorState): boolean => shape(s.rows, s.chips) !== shape(s.initial.rows, s.initial.chips);
-/** Whether `a` and `b` are the same plan (rows, actions, messages, chips): the selection aside. */
-export const samePlan = (a: { rows: readonly EditorRow[]; chips: readonly EditorChip[] }, b: { rows: readonly EditorRow[]; chips: readonly EditorChip[] }): boolean =>
-  (a.rows === b.rows && a.chips === b.chips) || shape(a.rows, a.chips) === shape(b.rows, b.chips);
+type Plan = { rows: readonly EditorRow[]; chips: readonly EditorChip[]; moveStacked: boolean };
+const shape = (p: Plan) =>
+  JSON.stringify([p.rows.map((r) => [r.oid, r.action, r.edited]), p.chips.map((c) => [c.branch, c.at, c.deleted]), p.moveStacked]);
+export const dirty = (s: EditorState): boolean => shape(s) !== shape(s.initial);
+/** Whether `a` and `b` are the same plan (rows, actions, messages, chips, the checkbox): the selection aside. */
+export const samePlan = (a: Plan, b: Plan): boolean =>
+  (a.rows === b.rows && a.chips === b.chips && a.moveStacked === b.moveStacked) || shape(a) === shape(b);
 
 /** What keeps Start disabled, first one shown (the core refuses the same). */
 export function problems(s: EditorState, g: Grouping = grouping(s.rows)): string[] {
@@ -320,8 +348,9 @@ export function startHint(s: EditorState): string {
   return `Rebase ${s.branch} onto ${base}`;
 }
 
-/** The InteractiveRebase request's rows and chips. */
-export function toRequest(s: EditorState): { rows: RebaseRow[]; chips: ChipPlan[] } {
+/** The InteractiveRebase request's rows and chips, and the checkbox (`updateRefs`, only when
+ * there are stacked branches); off, the existing branches stay. */
+export function toRequest(s: EditorState): { rows: RebaseRow[]; chips: ChipPlan[]; updateRefs?: boolean } {
   const g = grouping(s.rows);
   const rows = byOid(s);
   const out = s.rows.map((r): RebaseRow => {
@@ -331,10 +360,11 @@ export function toRequest(s: EditorState): { rows: RebaseRow[]; chips: ChipPlan[
   });
   const chips = s.chips.flatMap((c): ChipPlan[] => {
     if (c.locked) return c.origin ? [{ branch: c.branch, at: { kind: 'row', oid: c.origin } }] : [];
+    if (held(s, c)) return [{ branch: c.branch, at: { kind: 'stay' } }];
     if (c.origin === null) return c.deleted ? [] : [{ branch: c.branch, at: { kind: 'new', oid: chipRow(s, c.at, g) } }];
     return [{ branch: c.branch, at: c.deleted ? { kind: 'delete' } : { kind: 'row', oid: chipRow(s, c.at, g) } }];
   });
-  return { rows: out, chips };
+  return stackedBranches(s).length ? { rows: out, chips, updateRefs: s.moveStacked } : { rows: out, chips };
 }
 
 /**
@@ -360,7 +390,7 @@ export function reload(old: EditorState, plan: RebasePlanPayload): EditorState {
     return o && !c.locked && exists(o.at) ? { ...c, at: o.at, deleted: o.deleted } : c;
   });
   const added = old.chips.filter((c) => c.origin === null && exists(c.at) && !fresh.branches.includes(c.branch));
-  return { ...fresh, rows, chips: [...chips, ...added] };
+  return { ...fresh, rows, chips: [...chips, ...added], moveStacked: old.moveStacked };
 }
 
 /** What conflict prediction depends on: order, and which rows apply (messages don't matter). */

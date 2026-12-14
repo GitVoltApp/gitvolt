@@ -64,7 +64,7 @@ export const rebaseHandlers: Pick<HandlerTable, 'rebasePlan' | 'predictRebase' |
   },
   rebaseControl: ({ repo, worktree, action, message }, ctx) => runWrite(ctx, repo, worktree, NO_EXPECT, rebaseControlIntent(action, message)),
   // The core's `interactive_rebase`: the plan's expected refs checked (none may be missing).
-  interactiveRebase: ({ repo, worktree, branch, base, expect, rows, chips, confirm }, ctx) =>
-    runWrite(ctx, repo, worktree, { head: null, refs: expect }, irebaseIntent({ branch, base, source: { kind: 'plan', rows, chips }, confirm, label: `interactive rebase ${branch} onto ${shortRef(base)}` })),
+  interactiveRebase: ({ repo, worktree, branch, base, expect, rows, chips, updateRefs, confirm }, ctx) =>
+    runWrite(ctx, repo, worktree, { head: null, refs: expect }, irebaseIntent({ branch, base, source: { kind: 'plan', rows, chips, updateRefs }, confirm, label: `interactive rebase ${branch} onto ${shortRef(base)}` })),
   rewordCommit: (p, ctx) => rewordCommit(ctx, p),
 };

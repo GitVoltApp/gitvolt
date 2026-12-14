@@ -10,6 +10,6 @@ export function plan(over: Partial<RebasePlanPayload> = {}): RebasePlanPayload {
   return {
     branch: 'topic', base: 'main', baseOid: oid('0'), baseSummary: 'Base', baseChips: ['main'], rows, merges: 0, behind: 1,
     chips: [{ branch: 'x', at: oid('b'), locked: null }, { branch: 'y', at: oid('d'), locked: 'checked out in /w' }],
-    branches: ['main', 'topic', 'x', 'y'], expect: { 'refs/heads/topic': oid('e') }, ...over,
+    branches: ['main', 'topic', 'x', 'y'], expect: { 'refs/heads/topic': oid('e') }, updateRefsDefault: true, ...over,
   };
 }

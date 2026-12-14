@@ -18,7 +18,7 @@ export async function startRebase(tabId: string): Promise<void> {
   const s = sessionOf(tabId);
   if (!s || problems(s.state).length > 0) return;
   const { ctx, state } = s;
-  const { rows, chips } = toRequest(state);
+  const { rows, chips, updateRefs } = toRequest(state);
   editSession(tabId, (x) => ({ ...x, moved: null, editing: null, running: true }));
   closeCenterView(tabId);
   // Nothing was written (a declined question, as a Cancel there; a failure the toast told; a
@@ -29,7 +29,7 @@ export async function startRebase(tabId: string): Promise<void> {
   };
   let out;
   try {
-    out = await runWrite(ctx, (_confirmed, asked) => api.interactiveRebase(ctx.repoId, ctx.worktree, { branch: state.branch, base: state.base.name, expect: state.expect, rows, chips, confirmAutostash: asked.autostash }), {
+    out = await runWrite(ctx, (_confirmed, asked) => api.interactiveRebase(ctx.repoId, ctx.worktree, { branch: state.branch, base: state.base.name, expect: state.expect, rows, chips, updateRefs, confirmAutostash: asked.autostash }), {
       handle: (err) => {
         if (err.kind !== 'RefMoved') return false;
         editSession(tabId, (x) => ({ ...x, moved: err.message, running: false }));

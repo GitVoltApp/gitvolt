@@ -684,8 +684,8 @@ fn pre_rebase_refused(e: GbError) -> GbError {
 }
 
 /// What `--update-refs` moves, read when the op runs (under the lock): the stacked
-/// branches, and the merged-in ones it would move too but mustn't. Neither holds a
-/// branch checked out in any worktree: git never moves those.
+/// branches, and the ones it would move too but mustn't (merged in, or siblings at the
+/// branch's own tip). Neither holds a branch checked out in any worktree: git never moves those.
 async fn update_ref_sets(
     cx: &WriteCx<'_>,
     branch: &str,
@@ -698,12 +698,13 @@ async fn update_ref_sets(
         let repo = gix::open(&root).map_err(gix_err)?;
         let sets = branch_sets(&repo, &branch, target)?;
         let free = |v: Vec<(String, ObjectId)>| v.into_iter().filter(|(n, _)| !out.contains(n)).collect::<Vec<_>>();
-        Ok((free(sets.stacked), free(sets.merged_in)))
+        let keep = sets.merged_in.into_iter().chain(sets.siblings).collect();
+        Ok((free(sets.stacked), free(keep)))
     })
     .await
 }
 
-/// A stopped rebase won't move the merged-in branches at its end: they leave git's
+/// A stopped rebase won't move the kept branches (merged in, siblings) at its end: they leave git's
 /// `rebase-merge/update-refs` (one `ref`, `before`, `after` line triple per ref, which git reads
 /// back when the rebase ends). Only a file of that exact shape (whole triples, a ref
 /// name then two hex oids) is edited. Anything else is left alone, and the Continue or Skip that
@@ -750,8 +751,8 @@ fn put_back_of_pause(cx: &WriteCx<'_>) -> Result<Vec<(String, ObjectId)>, GbErro
     Ok(op.put_back.iter().filter_map(|(n, o)| Some((n.clone(), oid(o)?))).collect())
 }
 
-/// After a run that ended the rebase: a merged-in branch `--update-refs` moved into the rebased
-/// history goes back where it was. If that CAS fails (it moved again meanwhile), the
+/// After a run that ended the rebase: a kept branch (merged in, a sibling) `--update-refs` moved
+/// into the rebased history goes back where it was. If that CAS fails (it moved again meanwhile), the
 /// move git made is recorded in the entry instead, so Undo puts it back.
 async fn put_back(cx: &mut WriteCx<'_>, keep: &[(String, ObjectId)]) -> Result<(), GbError> {
     if keep.is_empty() {
@@ -770,7 +771,7 @@ async fn put_back(cx: &mut WriteCx<'_>, keep: &[(String, ObjectId)]) -> Result<(
             &cx.h.repo,
             cx.root,
             &[m],
-            &format!("rebase: keep {} where it was (merged in, not stacked)", short_ref(name)),
+            &format!("rebase: keep {} where it was (not stacked)", short_ref(name)),
         )
         .await
         {
@@ -905,7 +906,7 @@ impl WriteIntent for RebaseIntent {
         let (stacked, keep) =
             if wanted { update_ref_sets(cx, &branch, target).await? } else { (Vec::new(), Vec::new()) };
         // Merges stay merges; the update-refs flag is always explicit, so git's own
-        // `rebase.updateRefs` can't move a merged-in branch either.
+        // `rebase.updateRefs` can't move a merged-in branch or a sibling either.
         let mut args = vec!["rebase".to_string()];
         if merges {
             args.push("--rebase-merges".into());

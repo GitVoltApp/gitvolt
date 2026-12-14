@@ -7,7 +7,7 @@ import type { PlanRow } from '../../../api/gen/PlanRow';
 import type { RebasePlanPayload } from '../../../api/gen/RebasePlanPayload';
 import { compareBytewise } from '../read/bytes';
 import { readCommit } from '../read/commitText';
-import { dwimRefName, refsUnder, relation, resolveRefName, revParse } from '../read/revs';
+import { configBool, dwimRefName, refsUnder, relation, resolveRefName, revParse } from '../read/revs';
 import { fail, type ReadRepo } from '../read/seam';
 import { worktreeOf } from '../read/worktrees';
 import { samePatches } from './patchId';
@@ -75,7 +75,8 @@ export async function readRange(read: ReadRepo, root: string, branch: string, ba
   const [, behind] = await relation(read, head, baseOid);
   const away = new Map([...(await branchesElsewhere(read, root))].map(([b, p]) => [shortRef(b), p] as const));
   // Chips: each branch with a tip in range sits on its row, or (a merge commit) on the newest row
-  // that's an ancestor of it; stacked ones first, then merged-in ones, each set bytewise.
+  // that's an ancestor of it; stacked ones first, then merged-in ones, each set bytewise. A sibling
+  // (at the branch's own tip) isn't one: an edit of the branch leaves it on the old commits.
   const sets = await branchSets(read, full, head, baseOid);
   const locked = new Map<string, string>();
   const chips: PlanChip[] = [];
@@ -118,5 +119,6 @@ export async function rebasePlan(read: ReadRepo, root: string, branch: string, b
     branches: [...r.tips.keys()],
     // A BTreeMap in the core: its keys in byte order.
     expect: Object.fromEntries([...expect].sort((a, b) => compareBytewise(a[0], b[0]))),
+    updateRefsDefault: (await configBool(read, 'rebase.updateRefs')) !== false,
   };
 }

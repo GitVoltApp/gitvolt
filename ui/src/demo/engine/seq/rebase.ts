@@ -89,7 +89,8 @@ async function alreadyUpstream(read: ReadRepo, range: RangeCommit[], tip: string
  *    commit a later `reset` or `merge` names. A block whose base is outside the range starts on
  *    `onto` when that base is a merge base of the two, else on the base itself (git keeps a cousin
  *    line where it was). The `label`/`reset` lines and the merged-in branches' `update-ref` lines
- *    (`mergedIn`: git moves them, the core puts them back) are `line` steps, counted as git's.
+ *    (`mergedIn`, with the siblings at the tip: git moves them, the core puts them back) are `line`
+ *    steps, counted as git's.
  *  `map`: where each parent outside the range goes (the runner's starting map). */
 export async function plainSteps(read: ReadRepo, tip: string, onto: string, stacked: [string, string][], mergedIn: [string, string][] = []): Promise<{ steps: Step[]; range: string[]; map: Record<string, string> }> {
   const topo = await rangeCommits(read, tip, onto);
@@ -203,14 +204,15 @@ export function rebaseIntent(o: { target: string; updateRefs?: boolean; confirm:
       }
       // The core's: the request's choice, else `rebase.updateRefs`, else none; and the flag only
       // when a stacked branch is there to move (git's own `--update-refs` would move the merged-in
-      // ones too). A branch checked out in any worktree is never moved (git's comment line).
+      // ones and the siblings at the tip too, which the core puts back). A branch checked out in
+      // any worktree is never moved (git's comment line).
       let stacked: [string, string][] = [];
       let mergedIn: [string, string][] = [];
       if (o.updateRefs ?? updateRefsConfig ?? false) {
         const away = await branchesElsewhere(cx.read, cx.root);
         const sets = await branchSets(cx.read, full, head, onto);
         stacked = sets.stacked.filter(([n]) => !away.has(n));
-        mergedIn = stacked.length === 0 ? [] : sets.mergedIn.filter(([n]) => !away.has(n));
+        mergedIn = stacked.length === 0 ? [] : [...sets.mergedIn, ...sets.siblings].filter(([n]) => !away.has(n));
       }
       watchRefs(cx, stacked);
       const { steps, range, map } = await plainSteps(cx.read, head, onto, stacked, mergedIn);

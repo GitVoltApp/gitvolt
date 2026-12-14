@@ -1,7 +1,8 @@
 //! Rewording an older commit in place: the details panel's "Edit message" on a
 //! commit of the current branch below HEAD. It runs a background interactive rebase from that
 //! commit's parent: every row stays Pick except that one, and `update-ref` lines move the
-//! stacked branches above it. A range with merges is refused: this path must never surprise.
+//! stacked branches above it (unless the checkbox keeps them where they are). A range with merges
+//! is refused: this path must never surprise.
 
 use super::plan::Range;
 use super::run::{IrebaseIntent, Source};
@@ -18,13 +19,15 @@ fn invalid(m: impl Into<String>) -> GbError {
 }
 
 /// The rows and chips of a reword of `oid` in `branch`'s range: every row Pick but that one, and
-/// every chip on its own row.
+/// every chip on its own row (`update_refs` `Some(false)`: every chip stays where it is).
 pub(crate) fn rows_for(
     range: &Range,
     branch: &str,
     oid: &str,
     message: &str,
+    update_refs: Option<bool>,
 ) -> Result<(Vec<RebaseRow>, Vec<ChipPlan>), GbError> {
+    let stay = update_refs == Some(false);
     if !range.rows.iter().any(|r| r.oid == oid) {
         return Err(invalid(format!("That commit isn't in {branch}'s history any more")));
     }
@@ -35,7 +38,7 @@ pub(crate) fn rows_for(
             if n == 1 { "" } else { "s" }
         )));
     }
-    if let Some(c) = range.chips.iter().find(|c| c.locked.is_some()) {
+    if let Some(c) = range.chips.iter().find(|c| c.locked.is_some() && !stay) {
         return Err(invalid(format!(
             "{} can't move with the reword: {}",
             c.branch,
@@ -54,8 +57,11 @@ pub(crate) fn rows_for(
             }
         })
         .collect();
-    let chips =
-        range.chips.iter().map(|c| ChipPlan { branch: c.branch.clone(), at: ChipAt::Row(c.at.clone()) }).collect();
+    let chips = range
+        .chips
+        .iter()
+        .map(|c| ChipPlan { branch: c.branch.clone(), at: if stay { ChipAt::Stay } else { ChipAt::Row(c.at.clone()) } })
+        .collect();
     Ok((rows, chips))
 }
 
@@ -84,12 +90,14 @@ fn trunk(repo: &gix::Repository) -> Option<(String, String, gix::ObjectId)> {
     })
 }
 
+#[allow(clippy::too_many_arguments)] // the request's fields, as dispatch passes them
 pub(crate) async fn reword_commit(
     api: &Api,
     repo: u32,
     worktree: &str,
     oid: String,
     message: String,
+    update_refs: Option<bool>,
     expect: Expect,
     confirm: Confirm,
 ) -> Result<WriteResult<IntegrateOutcome>, GbError> {
@@ -139,7 +147,7 @@ pub(crate) async fn reword_commit(
         IrebaseIntent {
             branch,
             base: format!("{oid}^"),
-            source: Source::Reword { oid, message },
+            source: Source::Reword { oid, message, update_refs },
             confirm,
             label,
             planned: OnceLock::new(),

@@ -109,6 +109,7 @@ pub(super) struct Base {
 pub(crate) struct Plan {
     pub(super) rows: Vec<EditorRow>,
     pub(super) chips: Vec<EditorChip>,
+    pub(super) move_stacked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,6 +124,9 @@ pub(crate) struct EditorState {
     pub(crate) chips: Vec<EditorChip>,
     pub(crate) selected: Vec<String>,
     pub(super) anchor: Option<String>,
+    /// "Also move N stacked branches" (Rebase's checkbox): off, every existing branch a chip would move stays
+    /// where it is.
+    pub(crate) move_stacked: bool,
     /// The opening plan (with its preset): Reset and `dirty`.
     initial: Plan,
 }
@@ -227,23 +231,63 @@ pub(super) fn from_plan(plan: &Value, preset: Option<&Preset>) -> EditorState {
         summary: plan["baseSummary"].as_str().unwrap_or_default().to_string(),
         chips: strings(&plan["baseChips"]),
     };
+    let move_stacked = plan["updateRefsDefault"].as_bool() != Some(false);
     let mut s = EditorState {
         branch: plan["branch"].as_str().unwrap_or_default().to_string(),
         base,
         merges: plan["merges"].as_u64().unwrap_or(0) as u32,
         expect,
         branches: strings(&plan["branches"]),
-        initial: Plan { rows: rows.clone(), chips: chips.clone() },
+        initial: Plan { rows: rows.clone(), chips: chips.clone(), move_stacked },
         rows,
         chips,
         selected: Vec::new(),
         anchor: None,
+        move_stacked,
     };
     if let Some(p) = preset {
         apply_preset(&mut s, p);
     }
-    s.initial = Plan { rows: s.rows.clone(), chips: s.chips.clone() };
+    s.initial = Plan { rows: s.rows.clone(), chips: s.chips.clone(), move_stacked };
     s
+}
+
+/// The branches the chips would move (existing, not locked): the stacked-branches checkbox's list. None: no
+/// checkbox.
+pub(crate) fn stacked_branches(s: &EditorState) -> Vec<String> {
+    s.chips.iter().filter(|c| c.origin.is_some() && c.locked.is_none()).map(|c| c.branch.clone()).collect()
+}
+
+/// A chip held where it is by the checkbox: its `locked` in `chip_view`, and its tooltip.
+pub(crate) const STAYS: &str = "Stays where it is: \"Also move stacked branches\" is off";
+
+/// Held where it is: locked, or an existing branch with the checkbox off.
+fn held(s: &EditorState, c: &EditorChip) -> bool {
+    c.locked.is_some() || (!s.move_stacked && c.origin.is_some())
+}
+
+/// The chips as the editor shows them: with the checkbox off, each existing branch on its own row, locked
+/// (`STAYS`), its moves and delete kept for when it's ticked again.
+pub(crate) fn chip_view(s: &EditorState) -> Vec<EditorChip> {
+    s.chips
+        .iter()
+        .map(|c| match &c.origin {
+            Some(o) if !s.move_stacked && c.locked.is_none() => {
+                EditorChip { at: o.clone(), deleted: false, locked: Some(STAYS.to_string()), ..c.clone() }
+            }
+            _ => c.clone(),
+        })
+        .collect()
+}
+
+/// The checkbox's label, as Rebase's.
+pub(crate) fn move_stacked_label(n: usize) -> String {
+    format!("Also move {n} stacked {}", if n == 1 { "branch" } else { "branches" })
+}
+
+/// The request's `updateRefs`: the checkbox, only when there are stacked branches.
+pub(crate) fn update_refs(s: &EditorState) -> Option<bool> {
+    (!stacked_branches(s).is_empty()).then_some(s.move_stacked)
 }
 
 fn apply_preset(s: &mut EditorState, p: &Preset) {
@@ -454,8 +498,9 @@ pub(super) fn select(s: &mut EditorState, oid: &str, shift: bool, ctrl: bool) {
 }
 
 pub(super) fn move_chip(s: &mut EditorState, branch: &str, oid: &str) {
+    let off = !s.move_stacked;
     for c in &mut s.chips {
-        if c.branch == branch && c.locked.is_none() {
+        if c.branch == branch && c.locked.is_none() && !(off && c.origin.is_some()) {
             c.at = oid.to_string();
             c.deleted = false;
         }
@@ -483,7 +528,7 @@ pub(super) fn add_chip(s: &mut EditorState, branch: &str, oid: &str) -> Result<(
 
 /// ×: an existing chip is struck out, or brought back; an added one goes. A locked chip can't be removed.
 pub(super) fn remove_chip(s: &mut EditorState, branch: &str) {
-    let Some(i) = s.chips.iter().position(|c| c.branch == branch && c.locked.is_none()) else { return };
+    let Some(i) = s.chips.iter().position(|c| c.branch == branch && !held(s, c)) else { return };
     if s.chips[i].origin.is_none() {
         s.chips.remove(i);
     } else {
@@ -493,7 +538,7 @@ pub(super) fn remove_chip(s: &mut EditorState, branch: &str) {
 
 /// The chip menu's "Delete branch": an existing chip is struck out, an added one goes.
 pub(super) fn delete_chip(s: &mut EditorState, branch: &str) {
-    if s.chips.iter().any(|c| c.branch == branch && c.locked.is_none() && !c.deleted) {
+    if s.chips.iter().any(|c| c.branch == branch && !held(s, c) && !c.deleted) {
         remove_chip(s, branch);
     }
 }
@@ -519,7 +564,7 @@ pub(super) fn chip_change(c: &EditorChip) -> ChipChange {
 pub(super) fn revert_chip(s: &mut EditorState, branch: &str) {
     let Some(i) = s.chips.iter().position(|c| c.branch == branch) else { return };
     let c = &s.chips[i];
-    if c.locked.is_some() || chip_change(c) == ChipChange::None {
+    if held(s, c) || chip_change(c) == ChipChange::None {
         return;
     }
     match c.origin.clone() {
@@ -536,6 +581,7 @@ pub(super) fn revert_chip(s: &mut EditorState, branch: &str) {
 pub(crate) fn reset(s: &mut EditorState) {
     s.rows = s.initial.rows.clone();
     s.chips = s.initial.chips.clone();
+    s.move_stacked = s.initial.move_stacked;
     s.selected.clear();
     s.anchor = None;
 }
@@ -547,7 +593,7 @@ fn shape(rows: &[EditorRow], chips: &[EditorChip]) -> Vec<String> {
 }
 
 pub(crate) fn dirty(s: &EditorState) -> bool {
-    shape(&s.rows, &s.chips) != shape(&s.initial.rows, &s.initial.chips)
+    shape(&s.rows, &s.chips) != shape(&s.initial.rows, &s.initial.chips) || s.move_stacked != s.initial.move_stacked
 }
 
 /// What keeps Start disabled, first one shown; the core refuses the same.
@@ -582,7 +628,7 @@ pub(crate) fn start_hint(s: &EditorState) -> String {
     format!("Rebase {} onto {base}", s.branch)
 }
 
-/// The InteractiveRebase request's rows and chips.
+/// The InteractiveRebase request's rows and chips (`update_refs` its checkbox); off, the existing branches stay.
 pub(super) fn to_request(s: &EditorState) -> (Vec<Value>, Vec<Value>) {
     let g = grouping(&s.rows);
     let rows = s
@@ -612,6 +658,9 @@ pub(super) fn to_request(s: &EditorState) -> (Vec<Value>, Vec<Value>) {
         .filter_map(|c| {
             if c.locked.is_some() {
                 return c.origin.as_ref().map(|o| json!({ "branch": c.branch, "at": { "kind": "row", "oid": o } }));
+            }
+            if held(s, c) {
+                return Some(json!({ "branch": c.branch, "at": { "kind": "stay" } }));
             }
             if c.origin.is_none() {
                 return (!c.deleted)
@@ -673,6 +722,7 @@ pub(super) fn reload(old: &EditorState, plan: &Value) -> EditorState {
     );
     fresh.rows = rows;
     fresh.chips = chips;
+    fresh.move_stacked = old.move_stacked;
     fresh
 }
 
