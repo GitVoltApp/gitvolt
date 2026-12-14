@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [2.0.7] - 2026-12-14
+
 ### Added
 
 - **History edits can leave stacked branches where they are,** in both apps, with Rebase's "Also move N stacked
