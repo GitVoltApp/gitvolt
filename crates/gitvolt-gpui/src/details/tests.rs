@@ -954,23 +954,21 @@ fn tab_moves_on_from_a_panel_edge_and_shift_tab_comes_back(cx: &mut TestAppConte
     assert_eq!(focus(&mut cx), (false, false, true), "and on back from it");
 }
 
-/// A tab on `topic` with HEAD at `c` over `b` and `a`, in worktree `/w`, the commit `id` selected and shown.
-fn reword_window(
-    cx: &mut TestAppContext,
-    id: &str,
-) -> (WindowHandle<GitVolt>, VisualTestContext, tokio::runtime::Runtime) {
+/// HEAD's branch `topic`, one commit over the next, HEAD the first.
+fn chain(ids: &[&str]) -> crate::model::GraphView {
     use crate::model::{GraphView, RowView};
-    let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 0);
-    let row = |id: &str, parent: &str| RowView {
-        id: id.to_string().into(),
-        kind: gitvolt_graph::NodeKind::Commit,
-        parents: [parent].iter().filter(|p| !p.is_empty()).map(|p| p.to_string()).collect(),
-        ..crate::app::tests::row(0)
-    };
-    let rows = vec![row("c", "b"), row("b", "a"), row("a", "")];
-    let at = rows.iter().position(|r| r.id.as_ref() == id).unwrap();
+    let rows: Vec<RowView> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| RowView {
+            id: id.to_string().into(),
+            kind: gitvolt_graph::NodeKind::Commit,
+            parents: ids.get(i + 1).map(|p| p.to_string()).into_iter().collect(),
+            ..crate::app::tests::row(0)
+        })
+        .collect();
     let by_sha = rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
-    let g = GraphView {
+    GraphView {
         reword: Default::default(),
         rows,
         max_lanes: 1,
@@ -978,7 +976,7 @@ fn reword_window(
         head_branch: "topic".into(),
         truncated: false,
         by_sha,
-        head_sha: Some("c".into()),
+        head_sha: ids.first().map(|h| h.to_string()),
         worktrees: Vec::new(),
         in_progress: Default::default(),
         membership: Vec::new(),
@@ -986,7 +984,17 @@ fn reword_window(
         open_worktree: None,
         view: None,
         fork: None,
-    };
+    }
+}
+
+/// A tab on `topic` with HEAD at `c` over `b` and `a`, in worktree `/w`, the commit `id` selected and shown.
+fn reword_window(
+    cx: &mut TestAppContext,
+    id: &str,
+) -> (WindowHandle<GitVolt>, VisualTestContext, tokio::runtime::Runtime) {
+    let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 0);
+    let g = chain(&["c", "b", "a"]);
+    let at = g.by_sha[id];
     let details = serde_json::json!({ "id": id, "parents": [], "author": { "name": "A" }, "committer": { "time": 0 } });
     window
         .update(&mut cx, |v, _, cx| {
@@ -1084,6 +1092,95 @@ fn an_older_commits_reword_can_leave_the_stacked_branches_where_they_are(cx: &mu
     let sent = window.read_with(&cx, |v, _| v.sent.borrow().clone()).unwrap();
     let reword = sent.iter().find(|b| b["method"] == "rewordCommit").expect("sent");
     assert_eq!(reword["params"]["updateRefs"], false);
+}
+
+/// The graph read after an edit, landing: the old commit's gone (the selection with it, as a read drops it) and the
+/// rewritten one is in. The test's core has no repository, so the read the edit sends fails; what follows a read that
+/// lands still runs, on this graph.
+fn graph_lands(v: &mut GitVolt, ids: &[&str], cx: &mut Context<GitVolt>) {
+    let tab = &mut v.tabs[0];
+    tab.graph = Some(Rc::new(chain(ids)));
+    tab.selected = None;
+    cx.notify();
+}
+
+/// Edits commit `id`'s message from Save, the write answering `outcome` and the graph `after` landing, in that order
+/// or (`graph_first`) the other; then the selected commit and the toast.
+fn edit_and_land(
+    cx: &mut TestAppContext,
+    id: &str,
+    outcome: Value,
+    after: &[&str],
+    graph_first: bool,
+) -> (Option<String>, Option<String>) {
+    let (window, mut cx, _rt) = reword_window(cx, id);
+    click_anchor(&mut cx, "message-edit");
+    window
+        .update(&mut cx, |v, _, cx| {
+            let e = v.tabs[0].message_edit.as_ref().expect("the editor opens");
+            e.summary.update(cx, |i, cx| i.set_text("Reworded", cx));
+        })
+        .unwrap();
+    cx.run_until_parked();
+    click_anchor(&mut cx, "message-save");
+    if graph_first {
+        window.update(&mut cx, |v, _, cx| graph_lands(v, after, cx)).unwrap();
+        cx.run_until_parked();
+    }
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.answer_write(Ok(serde_json::json!({ "outcome": outcome })), cx);
+            if !graph_first {
+                graph_lands(v, after, cx);
+            }
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let selected = window
+        .read_with(&cx, |v, _| {
+            let tab = &v.tabs[0];
+            assert!(tab.message_edit.is_none(), "the editor closes");
+            tab.selected.and_then(|i| tab.graph.as_ref()?.rows.get(i)).map(|r| r.id.to_string())
+        })
+        .unwrap();
+    let toast = cx.update(|_, cx| crate::ui::toast::message(cx)).map(|t| t.to_string());
+    (selected, toast)
+}
+
+/// HEAD's message saved: the new HEAD is selected once the graph holds it, and nothing says it isn't loaded. It once
+/// went to the new id at once, on the graph from before the edit (fails without the fix).
+#[gpui::test]
+fn an_edited_heads_new_commit_is_selected_once_the_graph_has_it(cx: &mut TestAppContext) {
+    let (selected, toast) = edit_and_land(cx, "c", serde_json::json!({ "oid": "c2" }), &["c2", "b", "a"], false);
+    assert_eq!(selected.as_deref(), Some("c2"));
+    assert_eq!(toast, None, "no \"Not in the loaded history\"");
+}
+
+/// The graph that holds it landing before the write's answer: the same.
+#[gpui::test]
+fn an_edited_heads_new_commit_is_selected_when_the_graph_came_first(cx: &mut TestAppContext) {
+    let (selected, toast) = edit_and_land(cx, "c", serde_json::json!({ "oid": "c2" }), &["c2", "b", "a"], true);
+    assert_eq!(selected.as_deref(), Some("c2"));
+    assert_eq!(toast, None);
+}
+
+/// An older commit reworded: its rewritten commit, the same way (fails without the fix).
+#[gpui::test]
+fn a_reworded_older_commit_is_selected_once_the_graph_has_it(cx: &mut TestAppContext) {
+    let done = serde_json::json!({ "status": "done", "rewritten": "b2" });
+    let (selected, toast) = edit_and_land(cx, "b", done, &["c2", "b2", "a"], false);
+    assert_eq!(selected.as_deref(), Some("b2"));
+    assert_eq!(toast, None);
+}
+
+/// A commit that genuinely isn't loaded still says so.
+#[gpui::test]
+fn going_to_a_commit_not_loaded_still_says_so(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = reword_window(cx, "c");
+    window.update(&mut cx, |v, _, cx| v.go_to_sha("f00d", cx)).unwrap();
+    cx.run_until_parked();
+    let toast = cx.update(|_, cx| crate::ui::toast::message(cx)).map(|t| t.to_string());
+    assert_eq!(toast.as_deref(), Some("Not in the loaded history"));
 }
 
 /// With no stacked branch to move: no checkbox, and the request leaves `updateRefs` out.

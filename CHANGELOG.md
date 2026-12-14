@@ -19,6 +19,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   Squash, Edit message, the interactive rebase and Rebase moved every branch at the edited branch's tip along with it.
   Such a branch is a sibling, not a stack: it keeps the old commits, whatever `rebase.updateRefs` says, and Rebase's
   "stacked branches" no longer lists it. Branches stacked below the tip still move along.
+- **Edit message no longer says "Not in the loaded history" after saving** in the native app: it went to the rewritten
+  commit before the graph holding it had loaded. That commit is now selected once it has.
 
 ## [2.0.6] - 2026-12-10
 

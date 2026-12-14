@@ -159,6 +159,10 @@ impl GitVolt {
             let files = api.dispatch(Request::FileList { repo: core, spec }).await;
             (details.and_then(|d| Ok((d, message?))), files, id)
         });
+        // A test waits for the read here, as `reload_with` does: its answer waking the task below from the runtime's
+        // thread is what GPUI's test scheduler refuses.
+        #[cfg(test)]
+        let read = std::future::ready(self.rt.block_on(read));
         cx.spawn(async move |this, cx| {
             let Ok((header, files, id)) = read.await else { return };
             this.update(cx, |this, cx| {
@@ -894,19 +898,19 @@ impl GitVolt {
             }
         })
         .on_success(move |this, out, cx| {
+            // The reworded commit, not its old (now unreachable) oid; none when the rebase above it stopped. Selected
+            // once the graph that holds it lands: the one shown now doesn't, and going there said it wasn't loaded.
+            let oid = out["oid"].as_str().or(out["rewritten"].as_str().filter(|_| out["status"] == "done"));
             if let Some(t) = this.tabs.iter_mut().find(|t| t.id == repo) {
                 t.message_edit = None;
+                if let Some(oid) = oid {
+                    t.select_after_load = Some(oid.to_string());
+                }
             }
             if older {
                 this.toast_rebase_outcome(out, cx);
             }
             this.reload(repo, cx);
-            // The reworded commit, not its old (now unreachable) oid; none when the rebase above it stopped.
-            let oid = out["oid"].as_str().or(out["rewritten"].as_str().filter(|_| out["status"] == "done"));
-            let oid = oid.map(|s| s.to_string());
-            if let Some(oid) = oid {
-                this.go_to_commit(oid.into(), cx);
-            }
         })
         .on_end(move |this, _, cx| {
             if let Some(e) = this.tabs.iter_mut().find(|t| t.id == repo).and_then(|t| t.message_edit.as_mut()) {
