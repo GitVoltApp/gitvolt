@@ -15,6 +15,19 @@ export type AppSettings = { version: number, activeProfile: string,
  */
 theme: string, 
 /**
+ * Off by default. On: the system's light or dark mode picks `light_theme` or `dark_theme`, and `theme` waits
+ * until it's off again.
+ */
+themeFollowsSystem: boolean, 
+/**
+ * Theme id, shown while following the system in light mode.
+ */
+lightTheme: string, 
+/**
+ * Theme id, shown while following the system in dark mode.
+ */
+darkTheme: string, 
+/**
  * The editors' text size in px (Settings › Diffs and editors; the UI clamps it to 8-32).
  */
 editorFontSize: number, 

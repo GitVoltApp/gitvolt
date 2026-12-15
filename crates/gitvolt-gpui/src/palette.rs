@@ -204,7 +204,10 @@ impl GitVolt {
                 alt: None,
                 run: Rc::new(move |_, cx| {
                     let id = id.clone();
-                    weak.update(cx, |v, cx| v.set_settings(move |s| s["theme"] = serde_json::json!(id), cx)).ok();
+                    weak.update(cx, |v, cx| {
+                        v.set_settings(move |s| crate::theme::pick_theme(s, serde_json::json!(id)), cx)
+                    })
+                    .ok();
                 }),
             });
         }

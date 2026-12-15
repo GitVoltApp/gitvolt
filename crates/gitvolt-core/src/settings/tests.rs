@@ -659,6 +659,20 @@ fn custom_themes_default_empty_and_round_trip() {
 }
 
 #[test]
+fn settings_from_before_following_the_system_keep_their_one_theme() {
+    let old = r#"{"version":2,"activeProfile":"default","theme":"nord"}"#;
+    let s: AppSettings = serde_json::from_str(old).unwrap();
+    assert_eq!(s.theme, "nord");
+    assert!(!s.theme_follows_system);
+    assert_eq!((s.light_theme.as_str(), s.dark_theme.as_str()), ("light", "default-dark"));
+    let v = serde_json::to_value(&s).unwrap();
+    assert_eq!(
+        (&v["themeFollowsSystem"], &v["lightTheme"], &v["darkTheme"]),
+        (&serde_json::json!(false), &serde_json::json!("light"), &serde_json::json!("default-dark"))
+    );
+}
+
+#[test]
 fn closed_tabs_are_capped_keeping_the_newest() {
     let store = SettingsStore::in_memory();
     let mut p = store.active_profile();

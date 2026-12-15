@@ -103,6 +103,13 @@ pub struct AppSettings {
     pub active_profile: String,
     /// Theme id.
     pub theme: String,
+    /// Off by default. On: the system's light or dark mode picks `light_theme` or `dark_theme`, and `theme` waits
+    /// until it's off again.
+    pub theme_follows_system: bool,
+    /// Theme id, shown while following the system in light mode.
+    pub light_theme: String,
+    /// Theme id, shown while following the system in dark mode.
+    pub dark_theme: String,
     /// The editors' text size in px (Settings › Diffs and editors; the UI clamps it to 8-32).
     pub editor_font_size: u16,
     /// The editors' font: one family's name (the picker's; the UI adds the default's fallbacks
@@ -263,6 +270,9 @@ impl Default for AppSettings {
             version: SETTINGS_VERSION,
             active_profile: DEFAULT_PROFILE_ID.into(),
             theme: "default-dark".into(),
+            theme_follows_system: false,
+            light_theme: "light".into(),
+            dark_theme: "default-dark".into(),
             editor_font_size: 13,
             editor_font_family: String::new(),
             editor_font_ligatures: false,

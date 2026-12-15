@@ -81,13 +81,23 @@ describe('the first-paint mirror', () => {
   it('round-trips a built-in, with the kind and background index.html paints', () => {
     writeThemeMirror(THEMES.nord);
     expect(JSON.parse(localStorage.getItem(THEME_STORAGE_KEY)!)).toEqual({ id: 'nord', kind: 'dark', bg: '#2e3440' });
-    expect(readThemeMirror()).toEqual({ id: 'nord', graph: undefined });
+    expect(readThemeMirror(true)).toEqual({ id: 'nord', graph: undefined });
+  });
+
+  it("following the system, keeps the light and the dark theme and reads the system's mode's", () => {
+    writeThemeMirror(THEMES.dracula, undefined, { light: { def: THEMES['solarized-light'] }, dark: { def: THEMES.dracula } });
+    expect(JSON.parse(localStorage.getItem(THEME_STORAGE_KEY)!)).toMatchObject({ id: 'dracula', light: { id: 'solarized-light', kind: 'light', bg: '#fdf6e3' }, dark: { id: 'dracula', kind: 'dark' } });
+    expect(readThemeMirror(true)).toEqual({ id: 'dracula', graph: undefined });
+    expect(readThemeMirror(false)).toEqual({ id: 'solarized-light', graph: undefined });
+    // A mode's entry that doesn't read: the top level.
+    localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ id: 'nord', light: { id: 'nope' } }));
+    expect(readThemeMirror(false)).toEqual({ id: 'nord', graph: undefined });
   });
 
   it('carries a custom theme itself, so it resolves before the settings load', () => {
     writeThemeMirror(customThemeDef(custom), custom);
     expect(JSON.parse(localStorage.getItem(THEME_STORAGE_KEY)!)).toEqual({ id: custom.id, kind: 'dark', bg: '#202020', custom });
-    expect(readThemeMirror()).toEqual({ id: custom.id, custom });
+    expect(readThemeMirror(true)).toEqual({ id: custom.id, custom });
   });
 
   it('writes the background as #rrggbb whatever form the theme gives it', () => {
@@ -97,21 +107,21 @@ describe('the first-paint mirror', () => {
 
   it('reads the lane overrides an older mirror carries', () => {
     localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ id: 'nord', kind: 'dark', bg: '#2e3440', graph: ['#123456', null, 'x'] }));
-    expect(readThemeMirror()).toEqual({ id: 'nord', graph: ['#123456', null, null] });
+    expect(readThemeMirror(true)).toEqual({ id: 'nord', graph: ['#123456', null, null] });
   });
 
   it('ignores a missing, corrupt or unknown mirror, or a custom one without its theme', () => {
-    expect(readThemeMirror()).toBeNull();
+    expect(readThemeMirror(true)).toBeNull();
     localStorage.setItem(THEME_STORAGE_KEY, '{nope');
-    expect(readThemeMirror()).toBeNull();
+    expect(readThemeMirror(true)).toBeNull();
     localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ id: 'solarized' }));
-    expect(readThemeMirror()).toBeNull();
+    expect(readThemeMirror(true)).toBeNull();
     localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ id: 'custom-0a1b2c3d' }));
-    expect(readThemeMirror()).toBeNull();
+    expect(readThemeMirror(true)).toBeNull();
     localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ id: 'custom-0a1b2c3d', custom: { ...custom, id: 'custom-ffffffff' } }));
-    expect(readThemeMirror()).toBeNull();
+    expect(readThemeMirror(true)).toBeNull();
     localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ id: 'nord', graph: 'x' }));
-    expect(readThemeMirror()).toEqual({ id: 'nord', graph: undefined });
+    expect(readThemeMirror(true)).toEqual({ id: 'nord', graph: undefined });
   });
 
   it('applyTheme writes onto the element it is given', () => {

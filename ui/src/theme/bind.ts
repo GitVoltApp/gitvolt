@@ -5,6 +5,7 @@ import { isHexColor, readThemeMirror, writeThemeMirror } from './apply';
 import { customThemeDef, isCustomThemeId, themeDef } from './custom';
 import { migrateLaneOverrides } from './migrate';
 import { useTheme } from './store';
+import { pageDark, shownThemeId, systemIsDark, useSystemMode, useThemePageMode, watchSystemMode } from './system';
 import { DEFAULT_THEME_ID, isThemeId, THEMES, type ThemeDef } from './themes';
 
 /**
@@ -17,7 +18,9 @@ import { DEFAULT_THEME_ID, isThemeId, THEMES, type ThemeDef } from './themes';
  * - The first loaded settings move any old lane overrides into custom themes (migrate.ts).
  * - Then every settings change that affects the shown theme (its id, or the current custom
  *   theme's contents; anything else is skipped, so canvases don't redraw for an unrelated
- *   setting), mirrored for the next start.
+ *   setting), mirrored for the next start. Following the system (system.ts), the system's mode
+ *   switching is such a change too (or Settings › Theme's Light mode | Dark mode, while it's
+ *   open), and the mirror keeps both themes for the first paint.
  * - `?theme=<id>` overrides the saved theme for this page load only (the screenshot tests use
  *   it): a built-in, or a custom theme the settings have. It's never saved or mirrored.
  */
@@ -32,7 +35,7 @@ export function bindThemeToSettings(): () => void {
     return true;
   };
 
-  const mirror = readThemeMirror();
+  const mirror = readThemeMirror(systemIsDark());
   if (isThemeId(fromUrl)) apply(THEMES[fromUrl], undefined);
   else if (mirror?.custom) apply(customThemeDef(mirror.custom), mirror.custom);
   else if (mirror) {
@@ -44,6 +47,7 @@ export function bindThemeToSettings(): () => void {
   } else apply(THEMES[DEFAULT_THEME_ID], undefined);
 
   let migrated = false;
+  let mirrored = '';
   const sync = ({ loaded, settings }: { loaded: boolean; settings: AppSettings }) => {
     if (!loaded) return;
     if (!migrated) {
@@ -54,11 +58,30 @@ export function bindThemeToSettings(): () => void {
     }
     const customs = settings.customThemes ?? [];
     const forced = fromUrl && (isThemeId(fromUrl) || (isCustomThemeId(fromUrl) && customs.some((c) => c.id === fromUrl))) ? fromUrl : null;
-    const id = forced ?? settings.theme;
+    const dark = pageDark();
+    const id = forced ?? shownThemeId(settings, dark);
     const def = themeDef(id, customs);
     const custom = customs.find((c) => c.id === def.id);
-    if (apply(def, custom) && !forced) writeThemeMirror(def, custom);
+    const shownChanged = apply(def, custom);
+    if (forced) return;
+    // Following, the other mode's theme can change while the shown one doesn't.
+    const otherDef = settings.themeFollowsSystem ? themeDef(shownThemeId(settings, !dark), customs) : null;
+    const other = otherDef && { def: otherDef, custom: customs.find((c) => c.id === otherDef.id) };
+    const key = `${lastKey}|${otherDef?.id ?? ''}|${JSON.stringify(other?.custom ?? null)}|${dark}`;
+    if (!shownChanged && key === mirrored) return;
+    mirrored = key;
+    const shown = { def, custom };
+    writeThemeMirror(def, custom, other ? (dark ? { light: other, dark: shown } : { light: shown, dark: other }) : undefined);
   };
   sync(useAppState.getState());
-  return useAppState.subscribe(sync);
+  const offSettings = useAppState.subscribe(sync);
+  const offWatch = watchSystemMode();
+  const offMode = useSystemMode.subscribe(() => sync(useAppState.getState()));
+  const offPage = useThemePageMode.subscribe(() => sync(useAppState.getState()));
+  return () => {
+    offSettings();
+    offWatch();
+    offMode();
+    offPage();
+  };
 }

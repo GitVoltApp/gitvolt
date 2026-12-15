@@ -2,6 +2,11 @@
    colours, colour rows and live preview. The rows and lanes are reused by the floating editor. */
 .settings-group-hint { font-weight: 400; text-transform: none; letter-spacing: 0; }
 
+/* Following the system: its switch above the cards, then which mode's theme they choose. */
+.theme-follow { margin-bottom: 12px; }
+.theme-mode-tabs { justify-content: flex-start; margin-bottom: 10px; }
+.theme-card-modes { display: inline-flex; gap: 4px; margin-left: auto; color: var(--text-secondary); }
+
 /* Cards: the radio group's cards and the paste card, one grid. */
 .theme-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-auto-rows: 98px; gap: 10px; }
 .theme-cards-group { display: contents; }

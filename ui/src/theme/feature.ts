@@ -6,6 +6,7 @@ import { registerSettingsFloat } from '../settings/frame/floating';
 import { useSettingsUi } from '../settings/schema';
 import { isCustomThemeId } from './custom';
 import { FloatingThemeEditor } from './editor/FloatingThemeEditor';
+import { pickShownTheme, useThemePageMode } from './system';
 import { THEME_IDS, THEMES } from './themes';
 
 /**
@@ -17,7 +18,7 @@ import { THEME_IDS, THEMES } from './themes';
  */
 const themeAction = (id: string, label: string): Action => ({
   id: `view.theme.${id}`, label: `Theme: ${label}`, group: 'View', icon: Palette, tooltip: `Switch to the ${label} theme`, menu: false,
-  run: () => useAppState.getState().setSettings({ theme: id }),
+  run: () => useAppState.getState().setSettings(pickShownTheme(id)),
 });
 
 const offActions = registerActions([
@@ -26,6 +27,11 @@ const offActions = registerActions([
 ]);
 
 const offFloat = registerSettingsFloat('theme-editor', FloatingThemeEditor);
+
+// Settings › Theme's mode tab lasts while the page is open (its floating editor too): then the system's mode again.
+const offPageMode = useSettingsUi.subscribe(({ open, page }) => {
+  if ((!open || page !== 'theme') && useThemePageMode.getState().dark !== null) useThemePageMode.setState({ dark: null });
+});
 
 let customs: readonly CustomTheme[] | undefined;
 let offCustoms = () => {};
@@ -45,6 +51,7 @@ const offSync = useAppState.subscribe(syncCustoms);
 import.meta.hot?.dispose(() => {
   offActions();
   offFloat();
+  offPageMode();
   offSync();
   offCustoms();
 });

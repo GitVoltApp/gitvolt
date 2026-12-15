@@ -16,7 +16,7 @@ import { normalizeGroups } from './tabGroups';
  * localStorage behind their own seams, so they apply before the first paint.
  */
 export const DEFAULT_SETTINGS: AppSettings = {
-  version: 1, activeProfile: 'default', theme: 'default-dark', ...DEFAULT_EDITOR_SETTINGS, ...DEFAULT_FONT_SETTINGS,
+  version: 1, activeProfile: 'default', theme: 'default-dark', themeFollowsSystem: false, lightTheme: 'light', darkTheme: 'default-dark', ...DEFAULT_EDITOR_SETTINGS, ...DEFAULT_FONT_SETTINGS,
   fetchIntervalSecs: 60, prune: true, commitLimit: 2000, dateFormat: 'ymd12h', relativeDates: false, dateColumnTime: 'commit', gravatar: true, debugLogging: false, syncButton: 'fetchAll', pushFollowTags: true, forgeAvatars: true, updateCheck: true, updatePrereleases: false, systemTitleBar: false, compactTitleBar: false, updateArchMethod: null, lastRunVersion: null, graphColorOverrides: {},
   customThemes: [],
   // --- branch presets ---

@@ -11,15 +11,15 @@ use gpui::*;
 use serde_json::{Value, json};
 
 impl GitVolt {
-    /// The theme Settings › Theme edits, and its custom theme when it is one.
+    /// The theme Settings › Theme edits (the one shown, or its mode tab's while following), and its custom theme when it is one.
     pub(super) fn edited_theme(&self) -> (ThemeDef, Option<Value>) {
-        let id = self.settings["theme"].as_str().unwrap_or(theme::DEFAULT_THEME_ID);
+        let id = theme::shown_theme_id(&self.settings, theme::page_dark());
         let def = theme::theme_def(id, &self.settings["customThemes"]);
         let custom = customs(self).into_iter().find(|c| c["id"] == def.id.as_str());
         (def, custom)
     }
 
-    /// The current theme's id when it's a custom theme; else a new custom copy of it, selected (web: `ensureEditable`).
+    /// The shown theme's id when it's a custom theme; else a new custom copy of it, selected (web: `ensureEditable`).
     fn ensure_editable(&mut self, cx: &mut Context<Self>) -> String {
         let (def, custom) = self.edited_theme();
         if custom.is_some() {
@@ -34,7 +34,7 @@ impl GitVolt {
         self.set_settings(
             move |s| {
                 array_at(&mut s["customThemes"]).push(ct);
-                s["theme"] = json!(id2);
+                theme::pick_page_theme(s, json!(id2));
             },
             cx,
         );
@@ -117,15 +117,17 @@ impl GitVolt {
     pub(super) fn delete_theme(&mut self, id: &str, cx: &mut Context<Self>) {
         let id = id.to_string();
         let Some(t) = customs(self).into_iter().find(|c| c["id"] == id.as_str()) else { return };
-        let current = self.settings["theme"] == id.as_str();
+        let base = t["base"].as_str().filter(|b| theme::is_theme_id(b)).unwrap_or(theme::DEFAULT_THEME_ID).to_string();
         self.set_settings(
             move |s| {
                 if let Some(l) = s["customThemes"].as_array_mut() {
                     l.retain(|c| c["id"] != id.as_str());
                 }
-                if current {
-                    s["theme"] =
-                        json!(t["base"].as_str().filter(|b| theme::is_theme_id(b)).unwrap_or(theme::DEFAULT_THEME_ID));
+                // Wherever it's chosen: the theme, or the light or the dark one.
+                for slot in ["theme", "lightTheme", "darkTheme"] {
+                    if s[slot] == id.as_str() {
+                        s[slot] = json!(base);
+                    }
                 }
             },
             cx,
@@ -143,7 +145,7 @@ impl GitVolt {
         self.set_settings(
             move |s| {
                 array_at(&mut s["customThemes"]).push(theme);
-                s["theme"] = id;
+                theme::pick_page_theme(s, id);
             },
             cx,
         );

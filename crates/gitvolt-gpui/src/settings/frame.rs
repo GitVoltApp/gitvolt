@@ -15,7 +15,7 @@ mod inputs;
 mod page;
 
 pub(crate) use inputs::{Choices, choice_group, restart_button};
-pub(crate) use page::group_title;
+pub(crate) use page::{group_title, rows_card};
 use page::{nav, page_view, results_view};
 
 /// A control button (`.setting-control button`).
@@ -298,6 +298,9 @@ fn clip(ranges: &[Range<usize>], start: usize, len: usize) -> Vec<Range<usize>> 
 impl GitVolt {
     fn settings_set_page(&mut self, id: &str, cx: &mut Context<Self>) {
         self.settings_ui.page = id.to_string();
+        if id != "theme" {
+            self.leave_theme_page(cx);
+        }
         // A field of the page that's going keeps no keyboard: the dialog's Esc still has to reach it.
         self.focus_next_frame = self.settings_ui.focus.clone();
         self.settings_ui.flash = None;

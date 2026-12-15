@@ -160,7 +160,7 @@ checksums. After that, GitVolt updates itself (see [Updates](#updates)).
   tab.
 - **Profiles.** Each has its own tabs, forge accounts and an optional extra git config file.
 - **Themes,** many built in, dark and light, with per-lane graph colours, density presets and
-  app zoom.
+  app zoom. A light and a dark theme can follow the system's light or dark mode.
 
 #### Code review
 

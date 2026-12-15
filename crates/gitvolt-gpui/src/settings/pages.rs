@@ -330,6 +330,8 @@ pub(crate) fn def(id: &str) -> Option<&'static Def> {
     defs().iter().find(|d| d.id == id)
 }
 
+const MODE_KEYWORDS: &str = "system os appearance automatic auto light dark mode follow match night day";
+
 fn app(key: &'static str, default: fn() -> Value) -> Binding {
     Binding::App(key, default, None)
 }
@@ -501,6 +503,44 @@ fn build_defs() -> Vec<Def> {
             "A mouse wheel's notch glides to its place instead of jumping there. A touchpad scrolls the same either way.",
             Ctl::Switch,
             app("smoothScrolling", || json!(false)),
+        ),
+        // Before `theme`: Reset all turns following off (the theme becomes the shown one) before it resets the theme.
+        d(
+            "themeFollowsSystem",
+            "Follow the system's light or dark mode",
+            "theme",
+            "Theme",
+            MODE_KEYWORDS,
+            "The light theme while the system is in light mode, the dark theme while it's in dark mode. Light mode and Dark mode above the cards say which one you're choosing.",
+            Ctl::Switch,
+            Binding::Computed {
+                get: |this| json!(this.settings["themeFollowsSystem"] == true),
+                set: |this, v, cx| {
+                    let on = v == true;
+                    this.set_settings(move |s| theme::follow_system(s, on, theme::system_dark()), cx);
+                },
+                default: || json!(false),
+            },
+        ),
+        d(
+            "lightTheme",
+            "Light theme",
+            "theme",
+            "Theme",
+            MODE_KEYWORDS,
+            "The theme while the system is in light mode.",
+            Ctl::Custom(super::themes::light_theme_select),
+            app("lightTheme", || json!("light")),
+        ),
+        d(
+            "darkTheme",
+            "Dark theme",
+            "theme",
+            "Theme",
+            MODE_KEYWORDS,
+            "The theme while the system is in dark mode.",
+            Ctl::Custom(super::themes::dark_theme_select),
+            app("darkTheme", || json!("default-dark")),
         ),
         d(
             "theme",
@@ -1598,8 +1638,14 @@ fn forge_account_control(
 
 /// Whether a setting's row is on its page now. A search finds it all the same (web: `useShown`).
 pub(crate) fn on_its_page(this: &GitVolt, def: &Def) -> bool {
-    def.id != "forgeAccount"
-        || crate::forge::accounts::forge_account_shown(this.repo_accounts_seen(), bound(this, &def.binding).as_str())
+    match def.id {
+        "forgeAccount" => {
+            crate::forge::accounts::forge_account_shown(this.repo_accounts_seen(), bound(this, &def.binding).as_str())
+        }
+        // The page sets them with the cards under Light mode and Dark mode: their selects are only search results'.
+        "lightTheme" | "darkTheme" => false,
+        _ => true,
+    }
 }
 
 fn gitflow_control(this: &mut GitVolt, _: &'static Def, window: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {

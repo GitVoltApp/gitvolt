@@ -34,10 +34,14 @@ export function applyTheme(root: HTMLElement, def: ThemeDef, colors: ResolvedCol
  * for index.html's inline script, which paints them before any CSS or module script runs (no dark
  * flash for a light theme); and a custom theme itself, so it resolves before the
  * settings load. `graph` is a built-in's lane overrides, as mirrors written before custom themes
- * carry them (read only: the settings' migration replaces them with a custom theme).
+ * carry them (read only: the settings' migration replaces them with a custom theme). Following the
+ * system's mode, `light` and `dark` are the two themes, each as above, and the inline script and
+ * `readThemeMirror` take the one for the mode the system is in then; the top level is the one shown
+ * when it was written, for a reader that doesn't know them.
  */
 export const THEME_STORAGE_KEY = 'gitvolt.theme.v1';
 export interface ThemeMirror { id: string; custom?: CustomTheme; graph?: (string | null)[] }
+interface MirroredTheme { def: ThemeDef; custom?: CustomTheme }
 
 const isCustomTheme = (v: unknown, id: string): v is CustomTheme => {
   const c = v as CustomTheme | null;
@@ -45,23 +49,33 @@ const isCustomTheme = (v: unknown, id: string): v is CustomTheme => {
     && !!c.colors && typeof c.colors === 'object' && !Array.isArray(c.colors) && Array.isArray(c.graph);
 };
 
-export function readThemeMirror(): ThemeMirror | null {
+function mirrored(v: { id?: unknown; graph?: unknown; custom?: unknown } | null | undefined): ThemeMirror | null {
+  if (!v || typeof v !== 'object' || typeof v.id !== 'string') return null;
+  if (isCustomThemeId(v.id)) return isCustomTheme(v.custom, v.id) ? { id: v.id, custom: v.custom } : null;
+  if (!isThemeId(v.id)) return null;
+  return { id: v.id, graph: Array.isArray(v.graph) ? v.graph.map((c) => (isHexColor(c) ? c : null)) : undefined };
+}
+
+/** The mirrored theme; following the system, the one for `dark` (the system's mode now). */
+export function readThemeMirror(dark: boolean): ThemeMirror | null {
   try {
-    const v = JSON.parse(globalThis.localStorage.getItem(THEME_STORAGE_KEY) ?? 'null') as { id?: unknown; graph?: unknown; custom?: unknown } | null;
-    if (!v || typeof v.id !== 'string') return null;
-    if (isCustomThemeId(v.id)) return isCustomTheme(v.custom, v.id) ? { id: v.id, custom: v.custom } : null;
-    if (!isThemeId(v.id)) return null;
-    return { id: v.id, graph: Array.isArray(v.graph) ? v.graph.map((c) => (isHexColor(c) ? c : null)) : undefined };
+    const v = JSON.parse(globalThis.localStorage.getItem(THEME_STORAGE_KEY) ?? 'null') as Record<string, unknown> | null;
+    if (!v || typeof v !== 'object') return null;
+    const mode = v[dark ? 'dark' : 'light'] as Parameters<typeof mirrored>[0];
+    return (mode && mirrored(mode)) ?? mirrored(v);
   } catch {
     return null;
   }
 }
 
-/** Mirrors `def`, the saved theme; `custom` is its custom theme when it's one. */
-export function writeThemeMirror(def: ThemeDef, custom?: CustomTheme): void {
+const entry = ({ def, custom }: MirroredTheme) => ({ id: def.id, kind: def.kind, bg: opaqueHex(def.colors['app-bg0']) ?? undefined, ...(custom && { custom }) });
+
+/** Mirrors `def`, the theme shown; `custom` is its custom theme when it's one. `modes`: the light
+ * and the dark theme, while following the system. */
+export function writeThemeMirror(def: ThemeDef, custom?: CustomTheme, modes?: { light: MirroredTheme; dark: MirroredTheme }): void {
   try {
-    const bg = opaqueHex(def.colors['app-bg0']) ?? undefined;
-    globalThis.localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify({ id: def.id, kind: def.kind, bg, ...(custom && { custom }) }));
+    const v = { ...entry({ def, custom }), ...(modes && { light: entry(modes.light), dark: entry(modes.dark) }) };
+    globalThis.localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(v));
   } catch {
     // Blocked or full storage: the next start paints Default Dark until the settings load.
   }
