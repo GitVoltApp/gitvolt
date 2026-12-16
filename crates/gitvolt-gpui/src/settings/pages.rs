@@ -516,8 +516,11 @@ fn build_defs() -> Vec<Def> {
             Binding::Computed {
                 get: |this| json!(this.settings["themeFollowsSystem"] == true),
                 set: |this, v, cx| {
-                    let on = v == true;
-                    this.set_settings(move |s| theme::follow_system(s, on, theme::system_dark()), cx);
+                    // Off keeps what's on screen, the mode tab's theme while the page shows one; on or off, the tabs
+                    // start over on the system's mode.
+                    let (on, dark) = (v == true, theme::page_dark());
+                    theme::set_page_dark(None);
+                    this.set_settings(move |s| theme::follow_system(s, on, dark), cx);
                 },
                 default: || json!(false),
             },

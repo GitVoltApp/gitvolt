@@ -132,6 +132,17 @@ describe('settings pages', () => {
     act(() => useSystemMode.setState({ dark: true }));
   });
 
+  it('turning following off under Dark mode keeps the dark theme the page shows, and the tabs start over', () => {
+    useAppState.getState().setSettings({ themeFollowsSystem: true, lightTheme: 'solarized-light', darkTheme: 'dracula' });
+    act(() => useSystemMode.setState({ dark: false }));
+    const dialog = show('themeFollowsSystem');
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Dark mode' }));
+    fireEvent.click(within(dialog).getByRole('switch', { name: "Follow the system's light or dark mode" }));
+    expect(useAppState.getState().settings).toMatchObject({ themeFollowsSystem: false, theme: 'dracula' });
+    expect(useThemePageMode.getState().dark).toBeNull();
+    act(() => useSystemMode.setState({ dark: true }));
+  });
+
   it('Reset all arms in place, then resets the GitVolt settings only', async () => {
     useAppState.getState().setSettings({ prune: false });
     useDensity.getState().setDensity('compact');

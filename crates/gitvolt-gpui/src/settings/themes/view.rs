@@ -1309,6 +1309,28 @@ mod tests {
     }
 
     #[gpui::test]
+    fn turning_following_off_under_dark_mode_keeps_the_dark_theme_the_page_shows(cx: &mut TestAppContext) {
+        theme::set_system_dark(false);
+        let s = json!({ "themeFollowsSystem": true, "lightTheme": "solarized-light", "darkTheme": "dracula" });
+        let (window, mut cx, _rt) = open_on("theme", s, json!({}), cx);
+        let focus_control = |id: &str, cx: &mut VisualTestContext| {
+            window.update(cx, |v, window, cx| window.focus(&v.settings_ui.stops[id].clone(), cx)).unwrap();
+            cx.run_until_parked();
+        };
+        focus_control("themePageMode", &mut cx);
+        cx.simulate_keystrokes("right");
+        assert_eq!(theme::applied().id, "dracula");
+        focus_control("themeFollowsSystem", &mut cx);
+        cx.simulate_keystrokes("space");
+        let s = window.read_with(&cx, |v, _| v.settings.clone()).unwrap();
+        assert_eq!((&s["themeFollowsSystem"], &s["theme"]), (&json!(false), &json!("dracula")));
+        assert_eq!(theme::applied().id, "dracula");
+        // The tabs start over on the system's mode.
+        assert!(!theme::page_dark());
+        theme::set_system_dark(true);
+    }
+
+    #[gpui::test]
     fn alt_and_an_arrow_moves_a_lane_and_the_keyboard_goes_along(cx: &mut TestAppContext) {
         let (window, mut cx, _rt) = open_on("theme", json!({}), json!({}), cx);
         let lanes = |cx: &mut VisualTestContext| window.read_with(cx, |v, _| v.edited_theme().0.graph).unwrap();

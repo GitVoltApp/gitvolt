@@ -2,15 +2,20 @@ import { Palette } from 'lucide-react';
 import { useAppState } from '../../app/state';
 import { ThemeBody } from '../../theme/editor/ThemeBody';
 import { ThemeSelect, themeModeSelect } from '../../theme/editor/ThemeSelect';
-import { followSystemPatch, useSystemMode } from '../../theme/system';
+import { followSystemPatch, pageDark, useThemePageMode } from '../../theme/system';
 import { appSetting, type SettingBinding } from '../bindings';
 import { switchControl } from '../frame/controls';
 import { registerSettings, registerSettingsPage } from '../registry';
 
-/** Turning it on or off keeps the theme on screen (system.ts's `followSystemPatch`). */
+/** Turning it on or off keeps the theme on screen (system.ts's `followSystemPatch`): off, the mode
+ * tab's while the page shows one. On or off, the tabs start over on the system's mode. */
 const followSystem = (): SettingBinding<boolean> => ({
   get: () => useAppState.getState().settings.themeFollowsSystem,
-  set: (on) => useAppState.getState().setSettings(followSystemPatch(useAppState.getState().settings, on, useSystemMode.getState().dark)),
+  set: (on) => {
+    const dark = pageDark();
+    useThemePageMode.setState({ dark: null });
+    useAppState.getState().setSettings(followSystemPatch(useAppState.getState().settings, on, dark));
+  },
   defaultValue: false,
   subscribe: (cb) => useAppState.subscribe(cb),
 });
