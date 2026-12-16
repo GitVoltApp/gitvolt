@@ -1017,6 +1017,30 @@ async fn the_upstream_survives_repeated_rewrites_and_push_forces_with_the_first_
     assert_eq!(upstream(), want);
 }
 
+/// Rebased in GitVolt, pushed from a terminal, then rebased again in GitVolt: the second rebase leases what the
+/// terminal's push left, not the first rebase's remote state, so Push forces without the stale lease refusing it.
+#[tokio::test]
+async fn a_rewrite_after_a_push_from_outside_leases_what_that_push_left() {
+    let (r, api, _data, id, _) = rebased_dev().await;
+    r.git(&["push", "-q", "-f", "origin", "dev"]);
+    let pushed = r.git(&["rev-parse", "origin/dev"]);
+    rebase_again(&api, id, &r, "dev", "Main moves on again").await;
+    assert_eq!(rewritten(&api, id, "dev").await, "rebase", "the sidebar promises the force");
+    let res = api.dispatch(push(id, &r, "dev")).await.unwrap();
+    assert_eq!(res["outcome"]["forced"], "rebase");
+    assert_eq!(origin(&r, "dev"), r.git(&["rev-parse", "dev"]));
+    assert_eq!(lease_args(&api), [format!("--force-with-lease=refs/heads/dev:{pushed}")]);
+}
+
+/// A push from outside spends the mark: the sidebar stops promising a force, and the mark is gone.
+#[tokio::test]
+async fn a_push_from_outside_spends_the_mark() {
+    let (r, api, data, id, _) = rebased_dev().await;
+    r.git(&["push", "-q", "-f", "origin", "dev"]);
+    assert_eq!(rewritten(&api, id, "dev").await, serde_json::Value::Null);
+    assert!(crate::write::rewrites::RewriteStore::new(data.path(), &r.path().join(".git")).peek().is_empty());
+}
+
 /// The branch in the report had been pushed without `-u` (from a terminal): no upstream, but
 /// origin has it by name, and the graph shows the two as one chip. Push goes there and tracks
 /// it (never the "Push to" panel), and rebased twice since, it forces with the lease from

@@ -11,7 +11,8 @@
 //! A mark stops applying when:
 //! - the branch's tip is neither its rewrite's tip nor a descendant (an outside reset, an undo of
 //!   the rewrite): committing more after a rebase keeps it;
-//! - a push of the branch succeeds;
+//! - a push of the branch succeeds, or its remote-tracking ref moved off the lease onto the rewrite (pushed from
+//!   outside GitVolt);
 //! - the branch is deleted, or its push target changes.
 
 use crate::error::{GbError, gix_err};
@@ -138,6 +139,16 @@ fn live_at(repo: &gix::Repository, mark: &RewriteMark, tip: Option<&str>) -> boo
     }
 }
 
+/// Pushed since outside GitVolt (a terminal, another client): the remote-tracking ref left the lease for the
+/// rewrite's tip or a descendant. Its lease is stale, and would refuse the next push.
+fn spent(repo: &gix::Repository, mark: &RewriteMark) -> bool {
+    let theirs = read_ref(repo, &mark.remote_ref).ok().flatten();
+    match (theirs.as_deref().filter(|t| *t != mark.lease_oid).and_then(oid), oid(&mark.new_tip)) {
+        (Some(theirs), Some(new)) => is_ancestor(repo, new, theirs),
+        _ => false,
+    }
+}
+
 /// Its push target is still the one it was recorded for.
 fn same_target(repo: &gix::Repository, mark: &RewriteMark) -> bool {
     push_target(repo, &mark.branch).is_some_and(|t| t.remote == mark.remote && t.branch == mark.remote_branch)
@@ -189,7 +200,8 @@ fn all_mine(repo: &gix::Repository, me: &str, lease: gix::ObjectId, old: gix::Ob
 /// - the branch isn't the remote's default branch.
 ///
 /// A branch rewritten again while its mark is live keeps the first lease: the remote state from
-/// before the first rewrite.
+/// before the first rewrite. Pushed from outside GitVolt in between, the mark is spent: the new one
+/// leases what that push left.
 pub(crate) fn after_write(
     repo: &gix::Repository,
     marks: &mut Vec<RewriteMark>,
@@ -213,7 +225,9 @@ pub(crate) fn after_write(
             continue;
         };
         let lease = at
-            .filter(|&i| live_at(repo, &marks[i], m.old.as_deref()) && same_target(repo, &marks[i]))
+            .filter(|&i| {
+                live_at(repo, &marks[i], m.old.as_deref()) && same_target(repo, &marks[i]) && !spent(repo, &marks[i])
+            })
             .and_then(|i| oid(&marks[i].lease_oid));
         if let Some(i) = at {
             marks.remove(i);
@@ -304,7 +318,7 @@ pub(crate) fn lease_for(
     let tip = read_ref(repo, &format!("refs/heads/{branch}"))?;
     let mark = store.update(|marks| {
         let i = marks.iter().position(|m| m.branch == branch)?;
-        if !live_at(repo, &marks[i], tip.as_deref()) || !same_target(repo, &marks[i]) {
+        if !live_at(repo, &marks[i], tip.as_deref()) || !same_target(repo, &marks[i]) || spent(repo, &marks[i]) {
             marks.remove(i);
             return None;
         }
@@ -335,7 +349,8 @@ pub(crate) fn pushed(data_dir: &Path, common_dir: &Path, branch: &str) {
 /// The sidebar's `rewritten`: each local branch's live mark for its current push target, while
 /// the remote-tracking ref is still the lease (moved by a fetch, the push would be refused, so
 /// the tooltip doesn't promise a force). A mark seen dead (the tip left the rewrite, the push
-/// target changed) is dropped, rechecked under the file's lock, so it can't come back later.
+/// target changed, a push from outside spent it) is dropped, rechecked under the file's lock, so
+/// it can't come back later.
 pub(crate) fn annotate(
     data_dir: &Path,
     common_dir: &Path,
@@ -348,7 +363,8 @@ pub(crate) fn annotate(
         return;
     }
     let tip_of = |name: &str| read_ref(repo, &format!("refs/heads/{name}")).ok().flatten();
-    let dead = |m: &RewriteMark| !live_at(repo, m, tip_of(&m.branch).as_deref()) || !same_target(repo, m);
+    let dead =
+        |m: &RewriteMark| !live_at(repo, m, tip_of(&m.branch).as_deref()) || !same_target(repo, m) || spent(repo, m);
     for b in locals.iter_mut() {
         b.rewritten = marks
             .iter()

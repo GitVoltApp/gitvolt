@@ -14,6 +14,13 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   change), starting on the system's mode, and the cards mark each mode's theme; the palette's "Theme: …" sets the one
   for the mode the system is in.
 
+### Fixed
+
+- **Push after a second rebase forces with the right lease,** in both apps: a branch rebased in GitVolt, pushed from
+  outside it (a terminal, an editor), then rebased again had Push force with the lease from before the first rebase,
+  which the server refused as if someone else had pushed ("origin/x has commits x doesn't have"). A push from outside
+  now ends the first rebase's lease, and the next rewrite leases what that push left.
+
 ## [2.0.7] - 2026-12-14
 
 ### Added

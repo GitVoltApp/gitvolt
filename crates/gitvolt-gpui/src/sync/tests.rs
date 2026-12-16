@@ -249,3 +249,48 @@ async fn a_files_part_stashes_alone_and_another_joins_the_latest_stash() {
     assert_eq!(f.git(&["stash", "list"]).lines().count(), 1, "one stash, built up");
     assert_eq!(f.git(&["stash", "show", "--name-only", "--include-untracked", "stash@{0}"]), "a.txt\nc.txt");
 }
+
+/// A diverged branch (rebased since its push) as the sidebar reads it, and its remote.
+fn diverged_sidebar() -> Value {
+    json!({
+        "locals": [{ "name": "feature/x", "fullName": "refs/heads/feature/x", "target": "abc", "upstream": "refs/remotes/origin/feature/x", "ahead": 2, "behind": 2, "pushTarget": "origin/feature/x", "pushBehind": 2 }],
+        "remotes": [{ "name": "origin", "branches": [{ "name": "feature/x", "fullName": "refs/remotes/origin/feature/x", "target": "def" }] }],
+    })
+}
+
+fn rejected() -> gitvolt_core::error::GbError {
+    gitvolt_core::error::GbError {
+        kind: GbErrorKind::NonFastForward,
+        message: "origin/feature/x has commits feature/x doesn't have".into(),
+        command_id: Some(7),
+        stderr: None,
+        detail: None,
+    }
+}
+
+/// The toolbar's Push rejected: it asks, and its Force push (armed, then clicked) sends the lease the sidebar shows.
+#[gpui::test]
+fn a_rejected_push_asks_and_its_force_push_sends_the_lease(cx: &mut gpui::TestAppContext) {
+    let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+    window
+        .update(&mut vcx, |v, _, cx| {
+            v.tabs[0].sidebar = std::rc::Rc::new(diverged_sidebar());
+            let b = v.tabs[0].local_branch("feature/x").unwrap();
+            let ctx = crate::write::WriteCtx { repo: 1, worktree: "/w".into() };
+            v.push_branch(ctx, b, crate::ui::arm::Origin::control("tb-push"), cx);
+            assert!(v.sent.borrow().last().unwrap()["params"]["lease"].is_null(), "a plain push first");
+            v.answer_write(Err(rejected()), cx);
+        })
+        .unwrap();
+    vcx.run_until_parked();
+    assert!(vcx.update(|_, cx| crate::ui::popover::is_open(cx)), "the rejection asks");
+    for _ in 0..2 {
+        vcx.update(|_, cx| crate::ui::popover::age_for_test(cx));
+        let at = vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor("popover:force")).expect("Force push");
+        vcx.simulate_click(at.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    }
+    let sent = window.read_with(&vcx, |v, _| v.sent.borrow().clone()).unwrap();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[1]["params"]["lease"], json!({ "oid": "def" }));
+}
