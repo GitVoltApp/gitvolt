@@ -11,6 +11,9 @@
       (function () {
         try {
           var m = JSON.parse(localStorage.getItem('gitvolt.theme.v1') || 'null');
+          // Following the system's light or dark mode: the theme for the mode it's in now.
+          var mode = m && window.matchMedia && m[window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'];
+          if (mode && typeof mode.id === 'string') m = mode;
           if (!m || typeof m.id !== 'string') return;
           var r = document.documentElement;
           r.dataset.theme = m.id;

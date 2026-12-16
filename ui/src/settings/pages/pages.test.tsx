@@ -15,6 +15,11 @@ await import('../feature');
 const { DEFAULT_SETTINGS, EMPTY_PROFILE, EMPTY_REPO_SETTINGS, useAppState } = await import('../../app/state');
 const { useRuntime } = await import('../../app/runtime');
 const { useDensity } = await import('../../theme/density');
+const { useSystemMode, useThemePageMode } = await import('../../theme/system');
+const { useTheme } = await import('../../theme/store');
+const { bindThemeToSettings } = await import('../../theme/bind');
+// The theme feature: Settings › Theme's mode tab goes back to the system's when the page closes.
+await import('../../theme/feature');
 const { allSettings, settingDef } = await import('../registry');
 const { useSettingsUi } = await import('../schema');
 const { SettingsOverlay } = await import('../frame/SettingsOverlay');
@@ -51,7 +56,7 @@ afterEach(() => act(() => { useSettingsUi.getState().close(); useSettingsUi.setS
 describe('settings pages', () => {
   it.each([
     ['advanceAfterStage', 'general'], ['updateCheck', 'general'], ['updatePrereleases', 'general'],
-    ['theme', 'theme'], ['graphColors', 'theme'], ['themeColours', 'theme'], ['density', 'appearance'],
+    ['theme', 'theme'], ['themeFollowsSystem', 'theme'], ['lightTheme', 'theme'], ['darkTheme', 'theme'], ['graphColors', 'theme'], ['themeColours', 'theme'], ['density', 'appearance'],
     ['uiFontFamily', 'appearance'], ['readingFontFamily', 'appearance'], ['readingFontSize', 'appearance'], ['readingLineHeight', 'appearance'], ['readingLineWidth', 'appearance'], ['smoothScrolling', 'appearance'],
     ['commitLimit', 'graph'], ['relativeDates', 'graph'], ['dateFormat', 'graph'], ['dateColumnTime', 'graph'], ['gravatar', 'graph'], ['forgeAvatars', 'graph'], ['collapseHoverOpen', 'graph'], ['collapsePlacement', 'graph'],
     ['editorFontSize', 'diffs'], ['editorFontFamily', 'diffs'], ['editorFontLigatures', 'diffs'], ['editorLineHeight', 'diffs'], ['editorTabSize', 'diffs'], ['editorWhitespace', 'diffs'], ['editorMinimap', 'diffs'],
@@ -85,6 +90,57 @@ describe('settings pages', () => {
     expect(groupTitles(dialog)).toEqual(['Fetch', 'Push']);
     openPage('Advanced');
     expect(groupTitles(dialog)).toEqual(['Logs', 'Reset']);
+  });
+
+  it("Following the system's light or dark mode keeps the theme on screen, and Light mode | Dark mode say which theme the cards choose", () => {
+    useAppState.getState().setSettings({ theme: 'nord' });
+    act(() => useSystemMode.setState({ dark: false }));
+    act(() => useAppState.setState({ loaded: true }));
+    const unbind = bindThemeToSettings();
+    const dialog = show('themeFollowsSystem');
+    expect(within(dialog).queryByRole('radio', { name: 'Light mode' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('switch', { name: "Follow the system's light or dark mode" }));
+    // Nord is dark: it's the dark theme now, and the light one keeps its default.
+    expect(useAppState.getState().settings).toMatchObject({ themeFollowsSystem: true, darkTheme: 'nord', lightTheme: 'light', theme: 'nord' });
+    // The tabs start on the system's mode; the cards mark each mode's theme.
+    expect(within(dialog).getByRole('radio', { name: 'Light mode' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(dialog).getByRole('radio', { name: "Nord, the dark mode's theme" })).toHaveAttribute('aria-checked', 'false');
+    expect(within(dialog).getByRole('radio', { name: "Light, the light mode's theme" })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Solarized Light/ }));
+    expect(useAppState.getState().settings).toMatchObject({ lightTheme: 'solarized-light', darkTheme: 'nord' });
+    // Dark mode: the cards choose the dark theme, and the app shows it meanwhile.
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Dark mode' }));
+    expect(within(dialog).getByRole('radio', { name: "Nord, the dark mode's theme" })).toHaveAttribute('aria-checked', 'true');
+    expect(useTheme.getState().id).toBe('nord');
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Dracula/ }));
+    expect(useAppState.getState().settings).toMatchObject({ lightTheme: 'solarized-light', darkTheme: 'dracula', theme: 'nord' });
+    // Leaving the page: the system's mode again.
+    act(() => useSettingsUi.getState().close());
+    expect(useThemePageMode.getState().dark).toBeNull();
+    expect(useTheme.getState().id).toBe('solarized-light');
+    unbind();
+    act(() => useSystemMode.setState({ dark: true }));
+  });
+
+  it('turning following off keeps the theme on screen', () => {
+    useAppState.getState().setSettings({ themeFollowsSystem: true, lightTheme: 'solarized-light', darkTheme: 'dracula' });
+    act(() => useSystemMode.setState({ dark: false }));
+    const dialog = show('themeFollowsSystem');
+    fireEvent.click(within(dialog).getByRole('switch', { name: "Follow the system's light or dark mode" }));
+    expect(useAppState.getState().settings).toMatchObject({ themeFollowsSystem: false, theme: 'solarized-light' });
+    expect(within(dialog).queryByRole('radio', { name: 'Light mode' })).toBeNull();
+    act(() => useSystemMode.setState({ dark: true }));
+  });
+
+  it('turning following off under Dark mode keeps the dark theme the page shows, and the tabs start over', () => {
+    useAppState.getState().setSettings({ themeFollowsSystem: true, lightTheme: 'solarized-light', darkTheme: 'dracula' });
+    act(() => useSystemMode.setState({ dark: false }));
+    const dialog = show('themeFollowsSystem');
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Dark mode' }));
+    fireEvent.click(within(dialog).getByRole('switch', { name: "Follow the system's light or dark mode" }));
+    expect(useAppState.getState().settings).toMatchObject({ themeFollowsSystem: false, theme: 'dracula' });
+    expect(useThemePageMode.getState().dark).toBeNull();
+    act(() => useSystemMode.setState({ dark: true }));
   });
 
   it('Reset all arms in place, then resets the GitVolt settings only', async () => {

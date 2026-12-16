@@ -61,6 +61,23 @@ describe("index.html's first-paint theme script", () => {
     expect(root.style.getPropertyValue('--app-bg0')).toBe('#fafaf0');
   });
 
+  it("following the system, paints the theme for the mode it's in", () => {
+    const modes = { light: { def: THEMES['solarized-light'] }, dark: { def: THEMES.dracula } };
+    writeThemeMirror(THEMES.dracula, undefined, modes);
+    const dark = (matches: boolean) => (q: string) => ({ matches: matches && q === '(prefers-color-scheme: dark)' }) as MediaQueryList;
+    const real = window.matchMedia;
+    try {
+      window.matchMedia = dark(false);
+      run();
+      expect([root.dataset.theme, root.style.colorScheme]).toEqual(['solarized-light', 'light']);
+      window.matchMedia = dark(true);
+      run();
+      expect([root.dataset.theme, root.style.colorScheme]).toEqual(['dracula', 'dark']);
+    } finally {
+      window.matchMedia = real;
+    }
+  });
+
   it('leaves the root alone with no mirror, a corrupt one, or a bad background, and never throws', () => {
     run();
     expect(root.getAttribute('style')).toBeNull();

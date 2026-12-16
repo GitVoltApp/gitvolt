@@ -10,6 +10,7 @@ const { DEFAULT_SETTINGS, useAppState } = await import('../app/state');
 const { THEME_STORAGE_KEY } = await import('./apply');
 const { bindThemeToSettings } = await import('./bind');
 const { useTheme } = await import('./store');
+const { useSystemMode } = await import('./system');
 const { COLOR_TOKENS, THEMES } = await import('./themes');
 
 const settle = (patch: Partial<AppSettings>, loaded = true) => act(() => useAppState.setState((s) => ({ loaded, settings: { ...s.settings, ...patch } })));
@@ -24,6 +25,24 @@ describe('bindThemeToSettings', () => {
     act(() => useTheme.getState().set(THEMES['default-dark']));
   });
   afterEach(() => { unbind?.(); unbind = undefined; history.replaceState(null, '', '/'); });
+
+  it("following the system, shows its mode's theme, switches with it, and mirrors both for the first paint", () => {
+    act(() => useSystemMode.setState({ dark: true }));
+    settle({ theme: 'nord', themeFollowsSystem: true, lightTheme: 'solarized-light', darkTheme: 'dracula', graphColorOverrides: {} });
+    unbind = bindThemeToSettings();
+    expect(useTheme.getState().id).toBe('dracula');
+    expect([mirror().id, mirror().light.id, mirror().dark.id, mirror().light.kind]).toEqual(['dracula', 'solarized-light', 'dracula', 'light']);
+    act(() => useSystemMode.setState({ dark: false }));
+    expect(useTheme.getState().id).toBe('solarized-light');
+    // The other mode's theme changing changes nothing on screen, but the mirror has it.
+    const v = useTheme.getState().version;
+    settle({ darkTheme: 'monokai' });
+    expect(useTheme.getState().version).toBe(v);
+    expect(mirror().dark.id).toBe('monokai');
+    settle({ themeFollowsSystem: false, theme: 'solarized-light' });
+    expect(mirror()).toEqual({ id: 'solarized-light', kind: 'light', bg: THEMES['solarized-light'].colors['app-bg0'] });
+    act(() => useSystemMode.setState({ dark: true }));
+  });
 
   it('applies the saved theme at startup and follows later changes', () => {
     settle({ theme: 'dracula', graphColorOverrides: {} });

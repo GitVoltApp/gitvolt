@@ -405,7 +405,7 @@ fn all_on(mac: bool) -> Vec<Command> {
                 &[],
             )
             .hidden()
-            .run(|v, _, cx| v.set_settings(|s| s["theme"] = $id.into(), cx))
+            .run(|v, _, cx| v.set_settings(|s| crate::theme::pick_theme(s, $id.into()), cx))
         };
     }
     out.extend([

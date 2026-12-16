@@ -240,6 +240,23 @@ fn page_groups(
         .collect()
 }
 
+/// Some of a page's settings as a card of rows, for a page with a body of its own (web: `SettingRow`s in a `.settings-card`).
+pub(crate) fn rows_card(
+    this: &mut GitVolt,
+    ids: &[&str],
+    window: &mut Window,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
+    let defs: Vec<&'static Def> = ids
+        .iter()
+        .filter_map(|id| pages::defs().iter().find(|d| d.id == *id))
+        .filter(|d| pages::on_its_page(this, d))
+        .collect();
+    let rows: Vec<AnyElement> =
+        defs.iter().enumerate().map(|(i, d)| setting_row(this, d, i == 0, &[], window, cx)).collect();
+    card().children(rows).into_any_element()
+}
+
 pub(super) fn page_view(
     this: &mut GitVolt,
     page: &'static Page,

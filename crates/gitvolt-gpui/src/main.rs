@@ -458,12 +458,11 @@ fn main() {
                 cx.update(|cx| cx.set_reduce_motion(reduce));
             })
             .detach();
-            // The saved theme before the first paint: a light theme's user never sees the dark one.
+            // The saved theme before the first paint: a light theme's user never sees the dark one. Following the
+            // system, the one for its mode now.
+            theme::set_system_dark(theme::is_dark(cx.window_appearance()));
             if let Ok(v) = serde_json::to_value(&saved.settings) {
-                theme::apply(theme::theme_def(
-                    v["theme"].as_str().unwrap_or(theme::DEFAULT_THEME_ID),
-                    &v["customThemes"],
-                ));
+                theme::apply(theme::theme_def(theme::shown_theme_id(&v, theme::system_dark()), &v["customThemes"]));
             }
             // The bundled editor and UI fonts (`glyphs::bundled_fonts`); what they lack falls back to the system's.
             if let Err(e) = cx.text_system().add_fonts(glyphs::bundled_fonts()) {
@@ -542,6 +541,14 @@ fn main() {
                             this.lfs_on_focus(cx);
                             this.videos_on_focus(cx);
                             this.fetch_on_focus(cx);
+                        }
+                    })
+                    .detach();
+                    // The system switching between light and dark mode: an event, nothing polled.
+                    cx.observe_window_appearance(window, |this, window, cx| {
+                        if theme::set_system_dark(theme::is_dark(window.appearance())) {
+                            this.sync_theme(cx);
+                            cx.notify();
                         }
                     })
                     .detach();

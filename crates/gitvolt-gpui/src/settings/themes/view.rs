@@ -3,8 +3,8 @@
 use super::share::{export_file_name, theme_to_json};
 use super::{CORE_COLOURS, CORE_GROUPS, FLOAT_W, TOKEN_GROUPS, as_hex, customs, in_window, token_label, typed_colour};
 use crate::app::{GitVolt, icon};
-use crate::settings::frame::group_title;
-use crate::settings::pages::Def;
+use crate::settings::frame::{Choices, choice_group, group_title, rows_card};
+use crate::settings::pages::{Binding, Ctl, Def};
 use crate::theme::{self, Col, ThemeDef, ThemePatch};
 use crate::ui::controls::{self, OnSelect};
 use crate::ui::{arm, colour, toast};
@@ -451,6 +451,10 @@ fn next_card(key: &str, at: usize, n: usize) -> Option<usize> {
 /// one; the arrows, Home and End move along them, Space or Enter chooses, as a click does.
 fn theme_cards(this: &mut GitVolt, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
     let (current, _) = this.edited_theme();
+    // Following the system: which cards are the light and the dark mode's themes.
+    let following = this.settings["themeFollowsSystem"] == true;
+    let mode_of = |slot: &str| following.then(|| this.settings[slot].as_str().unwrap_or_default().to_string());
+    let (light_id, dark_id) = (mode_of("lightTheme"), mode_of("darkTheme"));
     let list = customs(this);
     let mut cards: Vec<(ThemeDef, bool)> = theme::builtins().iter().map(|t| (t.clone(), false)).collect();
     cards.extend(list.iter().map(|c| (theme::custom_theme_def(c), true)));
@@ -480,7 +484,7 @@ fn theme_cards(this: &mut GitVolt, window: &Window, cx: &mut Context<GitVolt>) -
                 if !e.is_held {
                     let id = ids[at].clone();
                     this.settings_ui.card_cursor = Some(id.clone());
-                    this.set_settings(move |s| s["theme"] = json!(id), cx);
+                    this.set_settings(move |s| theme::pick_page_theme(s, json!(id)), cx);
                 }
             }
         })
@@ -498,6 +502,13 @@ fn theme_cards(this: &mut GitVolt, window: &Window, cx: &mut Context<GitVolt>) -
     for (i, (def, custom)) in cards.into_iter().enumerate() {
         let checked = def.id == current.id;
         let id = def.id.clone();
+        let (light, dark) = (light_id.as_deref() == Some(def.id.as_str()), dark_id.as_deref() == Some(def.id.as_str()));
+        let mode = match (light, dark) {
+            (true, true) => ", the light and the dark mode's theme",
+            (true, false) => ", the light mode's theme",
+            (false, true) => ", the dark mode's theme",
+            (false, false) => "",
+        };
         let label = def.label.clone();
         let focused = ring && i == at;
         grid = grid.child(
@@ -509,7 +520,7 @@ fn theme_cards(this: &mut GitVolt, window: &Window, cx: &mut Context<GitVolt>) -
                     div()
                         .id(("theme-card", i))
                         .role(Role::RadioButton)
-                        .aria_label(label.clone())
+                        .aria_label(format!("{label}{mode}"))
                         .flex()
                         .flex_col()
                         .flex_none()
@@ -527,7 +538,7 @@ fn theme_cards(this: &mut GitVolt, window: &Window, cx: &mut Context<GitVolt>) -
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let id = id.clone();
                             this.settings_ui.card_cursor = Some(id.clone());
-                            this.set_settings(move |s| s["theme"] = json!(id), cx);
+                            this.set_settings(move |s| theme::pick_page_theme(s, json!(id)), cx);
                         }))
                         .child(card_preview(&def))
                         .child(
@@ -542,8 +553,18 @@ fn theme_cards(this: &mut GitVolt, window: &Window, cx: &mut Context<GitVolt>) -
                                 .border_t_1()
                                 .border_color(theme::section_border())
                                 .child(div().min_w_0().truncate().child(label))
-                                .when(custom, |d| {
-                                    d.child(div().flex_none().text_color(theme::text_secondary()).child("✎"))
+                                .when(light || dark || custom, |d| {
+                                    d.child(
+                                        div()
+                                            .flex()
+                                            .flex_none()
+                                            .items_center()
+                                            .gap(px(4.))
+                                            .text_color(theme::text_secondary())
+                                            .when(light, |d| d.child(icon("sun", 12., theme::text_secondary())))
+                                            .when(dark, |d| d.child(icon("moon", 12., theme::text_secondary())))
+                                            .when(custom, |d| d.child("✎")),
+                                    )
                                 }),
                         ),
                     // The CSS's outline: 2 px, a pixel off the card; `:focus-visible`'s over the chosen one's.
@@ -870,15 +891,51 @@ fn live_preview(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+const PAGE_MODES: &[(&str, &str)] = &[("light", "Light mode"), ("dark", "Dark mode")];
+
+/// While following the system: which mode's theme the cards choose and the editors change, and the app shows meanwhile
+/// (web: `ThemeModeTabs`). It starts on the system's mode.
+fn theme_mode_tabs(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> AnyElement {
+    static DEF: std::sync::OnceLock<Def> = std::sync::OnceLock::new();
+    let def = DEF.get_or_init(|| Def {
+        id: "themePageMode",
+        label: "The theme for",
+        page: "theme",
+        group: "Theme",
+        keywords: "",
+        description: String::new(),
+        control: Ctl::OpenPage,
+        binding: Binding::None,
+    });
+    let set = |this: &mut GitVolt, mode: &'static str, cx: &mut Context<GitVolt>| {
+        if theme::set_page_dark(Some(mode == "dark")) {
+            this.sync_theme(cx);
+        }
+        cx.notify();
+    };
+    let value = if theme::page_dark() { "dark" } else { "light" };
+    let tabs = choice_group(this, def, Choices { value, options: PAGE_MODES, disabled: false, set }, window, cx);
+    div().flex().mb(px(10.)).child(tabs).into_any_element()
+}
+
 /// Settings › Theme's body.
 pub(crate) fn theme_body(this: &mut GitVolt, window: &mut Window, cx: &mut Context<GitVolt>) -> Vec<AnyElement> {
+    let follow = rows_card(this, &["themeFollowsSystem"], window, cx);
+    let tabs = (this.settings["themeFollowsSystem"] == true).then(|| theme_mode_tabs(this, window, cx));
     let cards = theme_cards(this, window, cx);
     let strip = editing_strip(this, window, cx);
     let lanes = lane_colours(this, false, window, cx);
     let colours = colour_list(this, "", false, None, window, cx);
     let wide = window.viewport_size().width.as_f32() > 900.;
     vec![
-        div().mt(px(20.)).child(group_title("Theme", None)).child(cards).child(strip).into_any_element(),
+        div()
+            .mt(px(20.))
+            .child(group_title("Theme", None))
+            .child(div().mb(px(12.)).child(follow))
+            .children(tabs)
+            .child(cards)
+            .child(strip)
+            .into_any_element(),
         div()
             .mt(px(20.))
             .child(group_title("Graph lanes", Some("drag to reorder, click to change")))
@@ -921,13 +978,65 @@ pub(crate) fn theme_select(
     let weak = cx.weak_entity();
     let on_change: OnSelect<String> = Rc::new(move |v, _, cx| {
         let v = v.clone();
-        weak.update(cx, |this, cx| this.set_settings(move |s| s["theme"] = json!(v), cx)).ok();
+        weak.update(cx, |this, cx| this.set_settings(move |s| theme::pick_page_theme(s, json!(v)), cx)).ok();
     });
     div()
         .flex()
         .flex_none()
         .w(px(240.))
         .child(controls::select("setting:theme", def.id, Rc::new(options), None, on_change, cx))
+        .into_any_element()
+}
+
+/// The light theme, while following the system (web: `themeModeSelect`).
+pub(crate) fn light_theme_select(
+    this: &mut GitVolt,
+    def: &'static Def,
+    window: &mut Window,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
+    theme_mode_select(this, def, "lightTheme", window, cx)
+}
+
+/// The dark theme, while following the system.
+pub(crate) fn dark_theme_select(
+    this: &mut GitVolt,
+    def: &'static Def,
+    window: &mut Window,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
+    theme_mode_select(this, def, "darkTheme", window, cx)
+}
+
+/// The theme select's choices for one mode. An id that names no theme shows as the one drawn for it.
+fn theme_mode_select(
+    this: &mut GitVolt,
+    _: &'static Def,
+    slot: &'static str,
+    _: &mut Window,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
+    let id = this.settings[slot].as_str().unwrap_or_default();
+    let shown = theme::theme_def(id, &this.settings["customThemes"]).id;
+    let mut options: Vec<(String, SharedString, Option<SharedString>)> =
+        theme::builtins().iter().map(|t| (t.id.clone(), t.label.clone().into(), None)).collect();
+    options.extend(customs(this).iter().map(|c| {
+        (
+            c["id"].as_str().unwrap_or_default().to_string(),
+            c["name"].as_str().unwrap_or_default().to_string().into(),
+            None,
+        )
+    }));
+    let weak = cx.weak_entity();
+    let on_change: OnSelect<String> = Rc::new(move |v, _, cx| {
+        let v = v.clone();
+        weak.update(cx, |this, cx| this.set_settings(move |s| s[slot] = json!(v), cx)).ok();
+    });
+    div()
+        .flex()
+        .flex_none()
+        .w(px(240.))
+        .child(controls::select(format!("setting:{slot}"), shown, Rc::new(options), None, on_change, cx))
         .into_any_element()
 }
 
@@ -1141,6 +1250,84 @@ mod tests {
         assert_eq!(chosen(&window, &mut cx), *ids.last().unwrap());
         cx.simulate_keystrokes("home left enter");
         assert_eq!(chosen(&window, &mut cx), ids[0]);
+    }
+
+    #[gpui::test]
+    fn following_the_system_keeps_the_theme_and_the_mode_tabs_say_which_the_cards_choose(cx: &mut TestAppContext) {
+        theme::set_system_dark(false);
+        let (window, mut cx, _rt) = open_on("theme", json!({ "theme": "nord" }), json!({}), cx);
+        let settings = |cx: &mut VisualTestContext| window.read_with(cx, |v, _| v.settings.clone()).unwrap();
+        // A setting's control: its own stop (`stops`), not a page item's.
+        let focus_control = |id: &str, cx: &mut VisualTestContext| {
+            window.update(cx, |v, window, cx| window.focus(&v.settings_ui.stops[id].clone(), cx)).unwrap();
+            cx.run_until_parked();
+        };
+        let flip = |cx: &mut VisualTestContext| {
+            focus_control("themeFollowsSystem", cx);
+            cx.simulate_keystrokes("space");
+        };
+        flip(&mut cx);
+        // Nord is dark: it's the dark theme now; the system is in light mode, so the light one shows, and the tabs start there.
+        let s = settings(&mut cx);
+        assert_eq!(
+            (&s["themeFollowsSystem"], &s["darkTheme"], &s["theme"]),
+            (&json!(true), &json!("nord"), &json!("nord"))
+        );
+        assert_eq!((chosen(&window, &mut cx), theme::applied().id.clone()), ("light".into(), "light".into()));
+        assert!(!theme::page_dark());
+        // From Light, six cards along: Solarized Light, for light mode.
+        focus_stop(&window, "theme-cards", &mut cx);
+        cx.simulate_keystrokes("right right right right right right enter");
+        let s = settings(&mut cx);
+        assert_eq!((&s["lightTheme"], &s["darkTheme"]), (&json!("solarized-light"), &json!("nord")));
+        // Dark mode: the cards choose the dark theme, and the app shows it meanwhile.
+        focus_control("themePageMode", &mut cx);
+        cx.simulate_keystrokes("right");
+        assert!(theme::page_dark());
+        assert_eq!((chosen(&window, &mut cx), theme::applied().id.clone()), ("nord".into(), "nord".into()));
+        focus_stop(&window, "theme-cards", &mut cx);
+        cx.simulate_keystrokes("home right right right right enter");
+        let s = settings(&mut cx);
+        assert_eq!(
+            (&s["lightTheme"], &s["darkTheme"], &s["theme"]),
+            (&json!("solarized-light"), &json!("dracula"), &json!("nord"))
+        );
+        // Leaving the page: the system's mode again.
+        window.update(&mut cx, |v, window, cx| v.close_settings(window, cx)).unwrap();
+        cx.run_until_parked();
+        assert!(!theme::page_dark());
+        assert_eq!(theme::applied().id, "solarized-light");
+        // Off: the theme is the one on screen.
+        window.update(&mut cx, |v, window, cx| v.show_settings(Some("themeFollowsSystem"), window, cx)).unwrap();
+        cx.run_until_parked();
+        flip(&mut cx);
+        assert_eq!(
+            (&settings(&mut cx)["themeFollowsSystem"], &settings(&mut cx)["theme"]),
+            (&json!(false), &json!("solarized-light"))
+        );
+        theme::set_system_dark(true);
+    }
+
+    #[gpui::test]
+    fn turning_following_off_under_dark_mode_keeps_the_dark_theme_the_page_shows(cx: &mut TestAppContext) {
+        theme::set_system_dark(false);
+        let s = json!({ "themeFollowsSystem": true, "lightTheme": "solarized-light", "darkTheme": "dracula" });
+        let (window, mut cx, _rt) = open_on("theme", s, json!({}), cx);
+        let focus_control = |id: &str, cx: &mut VisualTestContext| {
+            window.update(cx, |v, window, cx| window.focus(&v.settings_ui.stops[id].clone(), cx)).unwrap();
+            cx.run_until_parked();
+        };
+        focus_control("themePageMode", &mut cx);
+        cx.simulate_keystrokes("right");
+        assert_eq!(theme::applied().id, "dracula");
+        focus_control("themeFollowsSystem", &mut cx);
+        cx.simulate_keystrokes("space");
+        let s = window.read_with(&cx, |v, _| v.settings.clone()).unwrap();
+        assert_eq!((&s["themeFollowsSystem"], &s["theme"]), (&json!(false), &json!("dracula")));
+        assert_eq!(theme::applied().id, "dracula");
+        // The tabs start over on the system's mode.
+        assert!(!theme::page_dark());
+        theme::set_system_dark(true);
     }
 
     #[gpui::test]

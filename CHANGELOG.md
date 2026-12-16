@@ -5,6 +5,15 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Added
+
+- **A light and a dark theme that follow the system,** in both apps: Settings › Theme's "Follow the system's light or
+  dark mode" shows the light theme while the system is in light mode and the dark theme while it's in dark mode,
+  switching as soon as the system does. Turning it on keeps the theme on screen, as the light or the dark one by its
+  kind. While it's on, Light mode | Dark mode above the theme cards says which one they choose (and the editors below
+  change), starting on the system's mode, and the cards mark each mode's theme; the palette's "Theme: …" sets the one
+  for the mode the system is in.
+
 ## [2.0.7] - 2026-12-14
 
 ### Added

@@ -1,15 +1,16 @@
-import { ClipboardPaste } from 'lucide-react';
+import { ClipboardPaste, Moon, Sun } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { readClipboardText } from '../../api/transport';
 import { useAppState } from '../../app/state';
 import { useKeys } from '../../ui/keyRouter';
 import { displayChord } from '../../ui/platformKeys';
 import { customThemeDef } from '../custom';
+import { pickPageTheme } from '../system';
 import { THEME_IDS, THEMES, type ThemeDef } from '../themes';
 import { pasteTheme, useEditedTheme } from './actions';
 import './editor.css';
 
-const select = (id: string) => useAppState.getState().setSettings({ theme: id });
+const select = (id: string) => useAppState.getState().setSettings(pickPageTheme(id));
 
 /** A card's picture of a theme, in that theme's own colours: background, a panel strip, an
  * accent bar, a text bar and four lanes. */
@@ -36,6 +37,9 @@ const NEXT: Record<string, 1 | -1> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -
  */
 export function ThemeCards() {
   const { def: current, customs } = useEditedTheme();
+  // Following the system: which cards are the light and the dark mode's themes.
+  const modes = useAppState((s) => (s.settings.themeFollowsSystem ? `${s.settings.lightTheme}|${s.settings.darkTheme}` : null));
+  const [lightId, darkId] = modes?.split('|') ?? [];
   const cards = useMemo(() => [
     ...THEME_IDS.map((id) => ({ def: THEMES[id] as ThemeDef, custom: false })),
     ...customs.map((ct) => ({ def: customThemeDef(ct), custom: true })),
@@ -68,12 +72,14 @@ export function ThemeCards() {
       <div ref={group} role="radiogroup" aria-label="Theme" className="theme-cards-group">
         {cards.map(({ def, custom }, i) => {
           const checked = def.id === current.id;
+          const [light, dark] = [def.id === lightId, def.id === darkId];
+          const mode = light && dark ? ', the light and the dark mode\'s theme' : light ? ', the light mode\'s theme' : dark ? ', the dark mode\'s theme' : '';
           return (
             <div
               key={custom ? `${def.id}:${i}` : def.id}
               role="radio"
               aria-checked={checked}
-              aria-label={def.label}
+              aria-label={def.label + mode}
               id={checked ? 'input-theme' : undefined}
               tabIndex={def.id === tabStop ? 0 : -1}
               data-theme-id={def.id}
@@ -84,7 +90,13 @@ export function ThemeCards() {
               <CardPreview def={def} />
               <span className="theme-card-name">
                 <span className="theme-card-label">{def.label}</span>
-                {custom && <span className="theme-card-mark" aria-hidden>✎</span>}
+                {(light || dark || custom) && (
+                  <span className="theme-card-modes" aria-hidden>
+                    {light && <Sun size={12} />}
+                    {dark && <Moon size={12} />}
+                    {custom && <span className="theme-card-mark">✎</span>}
+                  </span>
+                )}
               </span>
             </div>
           );

@@ -5,9 +5,9 @@
 // Every token the CSS has, whether a view uses it yet or not.
 #![allow(dead_code)]
 
-use gpui::{Hsla, Rgba, rgb, rgba};
+use gpui::{Hsla, Rgba, WindowAppearance, rgb, rgba};
 use serde_json::Value;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -610,6 +610,80 @@ thread_local! {
     static CURRENT: RefCell<Palette> = RefCell::new(Palette::of(default_def(), 0));
     /// The theme shown and any preview over it.
     static APPLIED: RefCell<(Rc<ThemeDef>, Option<ThemePatch>)> = RefCell::new((Rc::new(default_def().clone()), None));
+    /// Whether the system is in dark mode (web: `useSystemMode`): dark, as the default theme is, until the platform says.
+    static SYSTEM_DARK: Cell<bool> = const { Cell::new(true) };
+    /// Settings › Theme's Light mode | Dark mode while following (web: `useThemePageMode`): which mode's theme the page
+    /// chooses, changes and shows meanwhile. `None`: the system's, as each visit to the page starts.
+    static PAGE_DARK: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+pub(crate) fn is_dark(appearance: WindowAppearance) -> bool {
+    matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark)
+}
+
+pub(crate) fn system_dark() -> bool {
+    SYSTEM_DARK.get()
+}
+
+/// The system's mode now; whether that changed it.
+pub(crate) fn set_system_dark(dark: bool) -> bool {
+    SYSTEM_DARK.replace(dark) != dark
+}
+
+/// Whether Settings › Theme works on, and the app shows, the dark mode's theme.
+pub(crate) fn page_dark() -> bool {
+    PAGE_DARK.get().unwrap_or_else(system_dark)
+}
+
+/// Settings › Theme's mode tab; `None` when the page goes. Whether that changed it.
+pub(crate) fn set_page_dark(dark: Option<bool>) -> bool {
+    PAGE_DARK.replace(dark) != dark
+}
+
+// Following the system's light or dark mode (web: `system.ts`). Off, `theme` is the theme; on, the system's mode
+// picks `lightTheme` or `darkTheme`, and a theme chosen anywhere goes to the one shown now.
+
+/// The setting that holds the theme shown in this mode.
+pub(crate) fn theme_slot(settings: &Value, dark: bool) -> &'static str {
+    match (settings["themeFollowsSystem"] == true, dark) {
+        (false, _) => "theme",
+        (true, true) => "darkTheme",
+        (true, false) => "lightTheme",
+    }
+}
+
+pub(crate) fn shown_theme_id(settings: &Value, dark: bool) -> &str {
+    let slot = theme_slot(settings, dark);
+    settings[slot].as_str().unwrap_or(if slot == "lightTheme" { "light" } else { DEFAULT_THEME_ID })
+}
+
+/// Choosing `id`: shown now, in the system's mode now.
+pub(crate) fn pick_theme(settings: &mut Value, id: Value) {
+    let slot = theme_slot(settings, system_dark());
+    settings[slot] = id;
+}
+
+/// Choosing `id` on Settings › Theme: for the mode its tabs say.
+pub(crate) fn pick_page_theme(settings: &mut Value, id: Value) {
+    let slot = theme_slot(settings, page_dark());
+    settings[slot] = id;
+}
+
+/// Turning following on or off, changing as little as it can (web: `followSystemPatch`): on, the theme becomes the
+/// light or the dark one by its own kind (the other keeps what it was); off, the theme is the one shown now.
+pub(crate) fn follow_system(settings: &mut Value, on: bool, dark: bool) {
+    if (settings["themeFollowsSystem"] == true) == on {
+        return;
+    }
+    if on {
+        let theme = settings["theme"].as_str().unwrap_or(DEFAULT_THEME_ID).to_string();
+        let light = theme_def(&theme, &settings["customThemes"]).light;
+        settings[if light { "lightTheme" } else { "darkTheme" }] = Value::from(theme);
+    } else {
+        let shown = shown_theme_id(settings, dark).to_string();
+        settings["theme"] = Value::from(shown);
+    }
+    settings["themeFollowsSystem"] = Value::Bool(on);
 }
 
 fn show(def: &ThemeDef) {
@@ -762,6 +836,62 @@ pub(crate) fn lane_text(i: usize) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn following_the_system_shows_the_light_or_the_dark_theme() {
+        let s = json!({ "theme": "nord", "themeFollowsSystem": false, "lightTheme": "solarized-light", "darkTheme": "dracula" });
+        assert_eq!((shown_theme_id(&s, true), shown_theme_id(&s, false)), ("nord", "nord"));
+        let mut s = s;
+        s["themeFollowsSystem"] = json!(true);
+        assert_eq!((shown_theme_id(&s, true), shown_theme_id(&s, false)), ("dracula", "solarized-light"));
+        assert_eq!((theme_slot(&s, true), theme_slot(&s, false)), ("darkTheme", "lightTheme"));
+        // Settings from before it: the defaults.
+        let old = json!({ "theme": "nord", "themeFollowsSystem": true });
+        assert_eq!((shown_theme_id(&old, true), shown_theme_id(&old, false)), ("default-dark", "light"));
+    }
+
+    #[test]
+    fn turning_following_on_or_off_keeps_the_theme_it_can() {
+        let mut s =
+            json!({ "theme": "nord", "themeFollowsSystem": false, "lightTheme": "light", "darkTheme": "default-dark" });
+        follow_system(&mut s, true, true);
+        assert_eq!(
+            (&s["themeFollowsSystem"], &s["darkTheme"], &s["lightTheme"]),
+            (&json!(true), &json!("nord"), &json!("light"))
+        );
+        follow_system(&mut s, true, true);
+        assert_eq!(s["darkTheme"], "nord", "already on: nothing");
+        s["lightTheme"] = json!("solarized-light");
+        follow_system(&mut s, false, false);
+        assert_eq!((&s["themeFollowsSystem"], &s["theme"]), (&json!(false), &json!("solarized-light")));
+
+        // A light theme, a custom one on a light base among them, becomes the light one.
+        let custom = json!({ "id": "custom-0a1b2c3d", "name": "Paper", "base": "light", "colors": {}, "graph": [] });
+        let mut s =
+            json!({ "theme": "custom-0a1b2c3d", "customThemes": [custom], "lightTheme": "light", "darkTheme": "nord" });
+        follow_system(&mut s, true, true);
+        assert_eq!((&s["lightTheme"], &s["darkTheme"]), (&json!("custom-0a1b2c3d"), &json!("nord")));
+    }
+
+    #[test]
+    fn a_theme_picked_while_following_is_the_shown_modes() {
+        let mut s =
+            json!({ "theme": "nord", "themeFollowsSystem": true, "lightTheme": "light", "darkTheme": "default-dark" });
+        set_system_dark(false);
+        pick_theme(&mut s, json!("solarized-light"));
+        set_system_dark(true);
+        pick_theme(&mut s, json!("dracula"));
+        assert_eq!(
+            (&s["theme"], &s["lightTheme"], &s["darkTheme"]),
+            (&json!("nord"), &json!("solarized-light"), &json!("dracula"))
+        );
+        s["themeFollowsSystem"] = json!(false);
+        pick_theme(&mut s, json!("monokai"));
+        assert_eq!(s["theme"], "monokai");
+        assert!(!set_system_dark(true) && set_system_dark(false), "it says when the mode changed");
+        assert!(is_dark(WindowAppearance::VibrantDark) && !is_dark(WindowAppearance::VibrantLight));
+    }
 
     #[test]
     fn a_selection_highlight_is_monacos_less_prominent_selection() {

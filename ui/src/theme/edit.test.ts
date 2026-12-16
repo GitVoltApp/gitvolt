@@ -71,4 +71,11 @@ describe('editing themes', () => {
     expect(settings().theme).toBe('nord');
     expect(settings().customThemes).toEqual([]);
   });
+
+  it('a deleted custom theme that is the light or the dark one gives way to its base there too', () => {
+    const id = ensureEditable();
+    useAppState.getState().setSettings({ theme: 'light', themeFollowsSystem: true, darkTheme: id, lightTheme: 'light' });
+    deleteTheme(id);
+    expect(settings()).toMatchObject({ theme: 'light', darkTheme: 'nord', lightTheme: 'light' });
+  });
 });

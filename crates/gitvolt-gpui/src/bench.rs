@@ -206,7 +206,7 @@ impl GitVolt {
         } else if let Some(label) = part.strip_prefix("theme=") {
             if let Some(t) = crate::theme::builtins().iter().find(|t| t.label == label) {
                 let id = t.id.clone();
-                self.set_settings(move |s| s["theme"] = serde_json::json!(id), cx);
+                self.set_settings(move |s| crate::theme::pick_theme(s, serde_json::json!(id)), cx);
             }
         } else if part == "hamburger" {
             let rows = crate::commands::hamburger_rows(&weak, self, cx);

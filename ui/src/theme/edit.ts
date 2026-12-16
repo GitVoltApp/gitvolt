@@ -2,6 +2,7 @@ import type { CustomTheme } from '../api/gen/CustomTheme';
 import { useAppState } from '../app/state';
 import { uniqueName } from '../settings/share';
 import { newCustomThemeId, themeDef } from './custom';
+import { pageDark, pickPageTheme, shownThemeId, type ThemeSlot } from './system';
 import { DEFAULT_THEME_ID, isThemeId, type ColorToken } from './themes';
 
 /**
@@ -17,14 +18,15 @@ function update(id: string, fn: (t: CustomTheme) => CustomTheme): void {
   useAppState.getState().setSettings({ customThemes: customs().map((t) => (t.id === id ? fn(t) : t)) });
 }
 
-/** The current theme's id when it's a custom theme; else a new custom copy of it, selected. */
+/** The edited theme's id (Settings › Theme's: the one shown, or its mode tab's) when it's a custom
+ * theme; else a new custom copy of it, selected. */
 export function ensureEditable(): string {
-  const { theme } = settings();
+  const theme = shownThemeId(settings(), pageDark());
   if (customs().some((t) => t.id === theme)) return theme;
   const def = themeDef(theme, customs());
   const base = isThemeId(def.id) ? def.id : DEFAULT_THEME_ID;
   const ct: CustomTheme = { id: newCustomThemeId(), name: uniqueName(`${def.label} (Custom)`, customs().map((t) => t.name)), base, colors: {}, graph: [] };
-  useAppState.getState().setSettings({ customThemes: [...customs(), ct], theme: ct.id });
+  useAppState.getState().setSettings({ customThemes: [...customs(), ct], ...pickPageTheme(ct.id) });
   return ct.id;
 }
 
@@ -61,11 +63,12 @@ export function renameTheme(id: string, name: string): void {
   update(id, (c) => ({ ...c, name: named }));
 }
 
-/** Removes a custom theme; when it's the current one, its base is selected. */
+/** Removes a custom theme; wherever it's chosen (the theme, or the light or dark one), its base is. */
 export function deleteTheme(id: string): void {
   const t = customs().find((c) => c.id === id);
   if (!t) return;
-  const patch: Partial<{ customThemes: CustomTheme[]; theme: string }> = { customThemes: customs().filter((c) => c.id !== id) };
-  if (settings().theme === id) patch.theme = isThemeId(t.base) ? t.base : DEFAULT_THEME_ID;
+  const patch: Partial<Record<ThemeSlot, string> & { customThemes: CustomTheme[] }> = { customThemes: customs().filter((c) => c.id !== id) };
+  const base = isThemeId(t.base) ? t.base : DEFAULT_THEME_ID;
+  for (const slot of ['theme', 'lightTheme', 'darkTheme'] as const) if (settings()[slot] === id) patch[slot] = base;
   useAppState.getState().setSettings(patch);
 }

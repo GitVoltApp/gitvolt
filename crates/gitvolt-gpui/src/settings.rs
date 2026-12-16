@@ -205,6 +205,9 @@ impl GitVolt {
         if let Some(page) = focus.and_then(pages::def).map(|d| d.page) {
             ui.page = page.to_string();
         }
+        if self.settings_ui.page != "theme" {
+            self.leave_theme_page(cx);
+        }
         let search = self.settings_search(cx);
         search.update(cx, |i, cx| i.set_text("", cx));
         if focus.is_some() {
@@ -231,7 +234,15 @@ impl GitVolt {
         .detach();
     }
 
+    /// Settings › Theme's mode tab lasts while the page is open (its floating editor too): then the system's mode again.
+    pub(crate) fn leave_theme_page(&mut self, cx: &mut Context<Self>) {
+        if theme::set_page_dark(None) {
+            self.sync_theme(cx);
+        }
+    }
+
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_theme_page(cx);
         let ui = &mut self.settings_ui;
         ui.open = false;
         ui.floating = false;
@@ -463,9 +474,10 @@ impl GitVolt {
         self.sync_effects(cx);
     }
 
-    /// The theme the settings name, resolved against the custom ones (web: `bindThemeToSettings`).
-    fn sync_theme(&mut self, cx: &mut Context<Self>) {
-        let id = self.settings["theme"].as_str().unwrap_or(theme::DEFAULT_THEME_ID);
+    /// The theme the settings name for the system's mode now (or Settings › Theme's mode tab's, while it's open), resolved
+    /// against the custom ones (web: `bindThemeToSettings`).
+    pub(crate) fn sync_theme(&mut self, cx: &mut Context<Self>) {
+        let id = theme::shown_theme_id(&self.settings, theme::page_dark());
         let def = theme::theme_def(id, &self.settings["customThemes"]);
         let editor_before = theme::applied().editor_theme.clone();
         if theme::apply(def) {

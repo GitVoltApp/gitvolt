@@ -11,7 +11,7 @@ mod share;
 mod view;
 
 pub(crate) use share::{new_custom_id, parse_share, parse_share_up_to, to_share, unique_name};
-pub(crate) use view::{floating_editor, theme_body, theme_select};
+pub(crate) use view::{dark_theme_select, floating_editor, light_theme_select, theme_body, theme_select};
 
 /// `CORE_COLOURS`.
 const CORE_GROUPS: [&str; 4] = ["Surfaces", "Text", "Diff", "Status"];
