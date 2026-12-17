@@ -236,3 +236,53 @@ async fn a_download_on_macos_carries_no_quarantine_flag() {
     assert!(out.status.success());
     assert!(!attrs.contains("com.apple.quarantine"), "{attrs}");
 }
+
+/// The remote agent's download (core's `AgentDownloads`) through the release download URL: kept
+/// when it has the pinned SHA-256, deleted when it hasn't, and a release without it said so.
+#[tokio::test]
+async fn the_remote_agent_downloads_from_the_release_and_is_checked_against_its_pin() {
+    use gitvolt_core::updates::agent::{AgentArch, AgentDownloads, AgentFormat};
+    let agent = b"a fictional remote agent, xz'd".to_vec();
+    let served = agent.clone();
+    let s = TestServer::start(move |_, head| {
+        if head.starts_with("get /web/gitvoltapp/gitvolt/releases/download/v2.1.0/gitvolt-agent-2.1.0-linux-x86_64.xz ")
+        {
+            Canned { status: 200, headers: vec![], body: served.clone() }
+        } else {
+            Canned::json(404, r#"{"message":"Not Found"}"#)
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("agent.xz");
+    std::fs::write(&file, &agent).unwrap();
+    let pin = gitvolt_core::updates::release::sha256_file(&file).unwrap();
+    let pins = format!(
+        "{pin}  gitvolt-agent-2.1.0-linux-x86_64.xz\n{}  gitvolt-agent-2.1.0-linux-aarch64.xz\n{pin}  \
+         gitvolt-agent-2.1.0-linux-x86_64.gz\n",
+        "0".repeat(64)
+    );
+    let cache = dir.path().join("remote-agent");
+    let web = format!("{}/web", s.base);
+    let d = AgentDownloads::new(Arc::new(releases_at(&s)), &web, "2.1.0", Some(&pins), cache.clone());
+
+    let got = d.get(AgentArch::X86_64, AgentFormat::Xz).await.unwrap();
+    assert_eq!(std::fs::read(&got.path).unwrap(), agent);
+    assert!(got.path.starts_with(cache.join("2.1.0")));
+    let heads = s.heads.lock().unwrap().clone();
+    assert!(heads.iter().all(|h| !h.contains("authorization")), "{heads:?}");
+
+    // Served, but not the build the pin names: deleted.
+    let e = d.get(AgentArch::Aarch64, AgentFormat::Xz).await.unwrap_err();
+    assert_eq!(e.kind, GbErrorKind::NotFound, "{}", e.message);
+    assert!(e.message.contains("release has no remote agent for aarch64"), "{}", e.message);
+    let e = d.get(AgentArch::X86_64, AgentFormat::Gzip).await.unwrap_err();
+    assert_eq!(e.kind, GbErrorKind::NotFound, "the .gz isn't served");
+
+    let s2 = TestServer::start(|_, _| Canned { status: 200, headers: vec![], body: b"another build".to_vec() });
+    let web2 = format!("{}/web", s2.base);
+    let d2 = AgentDownloads::new(Arc::new(releases_at(&s2)), &web2, "2.1.0", Some(&pins), dir.path().join("other"));
+    let e = d2.get(AgentArch::X86_64, AgentFormat::Gzip).await.unwrap_err();
+    assert!(e.message.contains("doesn't have the SHA-256 this GitVolt carries"), "{}", e.message);
+    let left: Vec<_> = std::fs::read_dir(dir.path().join("other").join("2.1.0")).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+}

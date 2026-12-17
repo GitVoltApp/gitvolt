@@ -97,7 +97,10 @@ the Playwright suite drives; see [Testing](#testing).
 `Request`s over its stdin and stdout (`gitvolt-agent --stdio`, at the far end of `ssh` or
 `docker exec -i`). It builds the core without its `desktop` feature, the routes only the app serves
 (the forge, settings, openers, updates). **`gitvolt-remote`** is the pipe both ends share (frames,
-compression, the hello) and the app's client, `AgentClient`. Nothing in the app uses them yet; see
+compression, the hello), the app's client, `AgentClient`, and the bootstrap that uploads and starts
+the agent through the system's `ssh` or `docker exec -i` (`bootstrap.rs`, `bootstrap.sh`); the app
+downloads the agent from its own release (`gitvolt-core`'s `updates/agent.rs`), checked against the
+SHA-256 its build carries. Nothing in the app uses them yet; see
 [docs/decisions/remote-agent.md](docs/decisions/remote-agent.md).
 
 **`gitvolt-graph`** is the graph's pure pipeline: the walk's order, the pinned trunk, the WIP rows,

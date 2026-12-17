@@ -1,8 +1,9 @@
 # Release: `just release <version>` commits the version bump and tags it v<version>; pushing them
 # together (git push origin main v<version>, or GitVolt's Push with "Push tags with branches")
-# runs one build, on main: it builds the .deb, the Arch package and the RPM on Linux, the two Windows
-# installers (NSIS and MSI, unsigned for now) and the macOS .dmg (Apple Silicon, signed with GitVolt's self-signed certificate),
-# checks them, and uploads them with SHA256SUMS to a draft GitHub release for review. Building on main matters for speed: only
+# runs one build, on main: it builds the remote agent first (static musl, x86_64 and aarch64, docs/decisions/remote-agent.md),
+# then the .deb, the Arch package and the RPM on Linux, the two Windows installers (NSIS and MSI, unsigned for now) and the
+# macOS .dmg (Apple Silicon, signed with GitVolt's self-signed certificate), each carrying the agents' SHA-256s, checks them,
+# and uploads them all with SHA256SUMS to a draft GitHub release for review. Building on main matters for speed: only
 # main's runs save caches (a tag's run can restore main's but not another tag's), so each release
 # warms the next one, while GitHub keeps the caches (7 days unused).
 #
@@ -121,9 +122,107 @@ jobs:
           echo "build=$build tag=${tag:-none} sha=$sha"
           { echo "build=$build"; echo "tag=$tag"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
 
+  # The remote agent (crates/gitvolt-agent), which the app downloads from this release when a remote first needs it:
+  # static musl builds with the `agent` size profile, on a runner of each architecture, so each is checked by running it.
+  # zstd-sys is C: Ubuntu's musl-tools compiles it (musl-gcc), signed by the archive like every apt package. Each is
+  # published xz'd, and gzipped for remotes without xz; the app jobs wait for them and build their SHA-256s into the app
+  # (GITVOLT_AGENT_SHA256SUMS, gitvolt-core's updates/agent.rs), so an asset replaced after the build is refused. The
+  # hashes come from this run's own builds, never from a file committed beforehand: the agent's build isn't reproducible
+  # across machines, so only the bytes this run publishes can be pinned.
+  agent:
+    name: Build the remote agent (${{ matrix.arch }})
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      # The tag's version, or packaging/app.json's for a dry run; a tag that doesn't match fails here, first.
+      - name: Version
+        id: version
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          conf=$(python3 -c 'import json; print(json.load(open("packaging/app.json"))["version"])')
+          v=${TAG#v}
+          [ -n "$v" ] || v=$conf
+          if [ "$v" != "$conf" ]; then
+            echo "::error::The tag $TAG doesn't match packaging/app.json's version $conf; tag with 'just release <version>'."
+            exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Version $v"
+
+      - name: System packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends musl-tools binutils xz-utils
+
+      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.arch }}-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: release-agent-${{ matrix.arch }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the agent
+        env:
+          GITVOLT_BUILD_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # cc-rs would look for a cross gcc (aarch64-linux-musl-gcc); this runner's own musl-gcc is the one.
+          export "CC_${TARGET//-/_}=musl-gcc"
+          cargo build --locked -p gitvolt-agent --profile agent --target "$TARGET"
+
+      - name: Check, compress and checksum the agent
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          bin=target/$TARGET/agent/gitvolt-agent
+          # Static: no program interpreter, so it runs on any Linux of its architecture, whatever its libc.
+          if readelf -l "$bin" | grep -q INTERP; then echo "::error::$bin is dynamically linked"; exit 1; fi
+          got=$("$bin" --version)
+          [ "$got" = "gitvolt-agent $VERSION" ] || { echo "::error::$bin --version says '$got', not 'gitvolt-agent $VERSION'"; exit 1; }
+          name=gitvolt-agent-$VERSION-linux-$ARCH
+          mkdir -p dist-agent
+          xz -9e -T1 -c "$bin" > "dist-agent/$name.xz"
+          gzip -9 -n -c "$bin" > "dist-agent/$name.gz"
+          (cd dist-agent && sha256sum -- "$name.xz" "$name.gz" > "$name.sha256" && cat "$name.sha256")
+          ls -l "$bin" dist-agent
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gitvolt-agent-${{ steps.version.outputs.version }}-${{ matrix.arch }}
+          path: dist-agent/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+          overwrite: true
+
   linux:
     name: Build and check the packages
-    needs: plan
+    needs: [plan, agent]
     if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -244,6 +343,19 @@ jobs:
         working-directory: ui
         run: npm ci
 
+      # The agents this run built: their SHA-256s, which the app carries (gitvolt-core's updates/agent.rs).
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: gitvolt-agent-${{ needs.agent.outputs.version }}-*
+          path: agent
+          merge-multiple: true
+      - name: The agents' SHA-256s for the app
+        run: |
+          cat agent/*.sha256 > agent/SHA256SUMS
+          (cd agent && sha256sum -c SHA256SUMS)
+          [ "$(wc -l < agent/SHA256SUMS)" = 4 ] || { echo "::error::Expected 4 agent assets: $(cat agent/SHA256SUMS)"; exit 1; }
+          { echo 'GITVOLT_AGENT_SHA256SUMS<<GITVOLT_AGENT_SUMS'; cat agent/SHA256SUMS; echo GITVOLT_AGENT_SUMS; } >> "$GITHUB_ENV"
+
       # `just package` = the license notices (scripts/licenses.sh, failing on a license
       # outside about.toml's allow-list), the release gitvolt-gpui built as GitVolt
       # (GITVOLT_PACKAGED), package-deb.sh, check-deb.sh, package-arch.sh and package-rpm.sh, with the plain version for a release and the compression the
@@ -286,7 +398,7 @@ jobs:
 
   windows:
     name: Build the Windows installers
-    needs: plan
+    needs: [plan, agent]
     if: needs.plan.outputs.build == 'true'
     runs-on: windows-latest
     timeout-minutes: 120
@@ -380,6 +492,23 @@ jobs:
         working-directory: ui
         run: npm ci
 
+      # The agents this run built: their SHA-256s, which the app carries (gitvolt-core's updates/agent.rs).
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: gitvolt-agent-${{ needs.agent.outputs.version }}-*
+          path: agent
+          merge-multiple: true
+      - name: The agents' SHA-256s for the app
+        run: |
+          $lines = Get-ChildItem agent/*.sha256 | Sort-Object Name | ForEach-Object { Get-Content $_ } | Where-Object { $_ }
+          if ($lines.Count -ne 4) { throw "Expected 4 agent assets: $($lines -join '; ')" }
+          foreach ($l in $lines) {
+            $hash, $name = $l -split '\s+', 2
+            $got = (Get-FileHash -Algorithm SHA256 "agent/$name").Hash.ToLowerInvariant()
+            if ($got -ne $hash) { throw "agent/$name has SHA-256 $got, not $hash" }
+          }
+          "GITVOLT_AGENT_SHA256SUMS<<GITVOLT_AGENT_SUMS`n$($lines -join "`n")`nGITVOLT_AGENT_SUMS" | Add-Content $env:GITHUB_ENV
+
       # `just package-windows`: the notices, the release gitvolt-gpui built as GitVolt, then
       # the NSIS installer and the MSI, ICE-validated. Unsigned for now (GITVOLT_SIGN_COMMAND would sign).
       # Windows PowerShell, not the job's pwsh: package-windows runs powershell.exe, which can't load
@@ -426,7 +555,7 @@ jobs:
 
   macos:
     name: Build the macOS disk image
-    needs: plan
+    needs: [plan, agent]
     if: needs.plan.outputs.build == 'true'
     runs-on: macos-15 # Apple Silicon: the aarch64 .dmg (no Intel build yet)
     timeout-minutes: 120
@@ -491,6 +620,19 @@ jobs:
       - name: UI dependencies
         working-directory: ui
         run: npm ci
+
+      # The agents this run built: their SHA-256s, which the app carries (gitvolt-core's updates/agent.rs).
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: gitvolt-agent-${{ needs.agent.outputs.version }}-*
+          path: agent
+          merge-multiple: true
+      - name: The agents' SHA-256s for the app
+        run: |
+          cat agent/*.sha256 > agent/SHA256SUMS
+          (cd agent && shasum -a 256 -c SHA256SUMS)
+          [ "$(wc -l < agent/SHA256SUMS)" = 4 ] || { echo "::error::Expected 4 agent assets: $(cat agent/SHA256SUMS)"; exit 1; }
+          { echo 'GITVOLT_AGENT_SHA256SUMS<<GITVOLT_AGENT_SUMS'; cat agent/SHA256SUMS; echo GITVOLT_AGENT_SUMS; } >> "$GITHUB_ENV"
 
       # 1.x's certificate: the same designated requirement, so the forge tokens 1.x keeps in the
       # login keychain carry over to 2.0 (the keychain still asks once: docs/releasing.md).
@@ -575,7 +717,7 @@ jobs:
 
   release:
     name: Draft the GitHub release
-    needs: [plan, linux, windows, macos]
+    needs: [plan, agent, linux, windows, macos]
     if: needs.plan.outputs.tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -599,6 +741,11 @@ jobs:
         with:
           name: gitvolt-${{ env.VERSION }}-macos
           path: dist-macos
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: gitvolt-agent-${{ env.VERSION }}-*
+          path: dist-agent
+          merge-multiple: true
 
       # Each job's checksums, then one SHA256SUMS for all the packages.
       - name: Verify SHA256SUMS
@@ -606,8 +753,10 @@ jobs:
           (cd dist && sha256sum -c SHA256SUMS)
           (cd dist-windows && sha256sum -c SHA256SUMS)
           (cd dist-macos && sha256sum -c SHA256SUMS)
-          mv dist-windows/*.exe dist-windows/*.msi dist-macos/*.dmg dist/
-          cat dist-windows/SHA256SUMS dist-macos/SHA256SUMS >> dist/SHA256SUMS
+          cat dist-agent/*.sha256 > dist-agent/SHA256SUMS
+          (cd dist-agent && sha256sum -c SHA256SUMS)
+          mv dist-windows/*.exe dist-windows/*.msi dist-macos/*.dmg dist-agent/*.xz dist-agent/*.gz dist/
+          cat dist-windows/SHA256SUMS dist-macos/SHA256SUMS dist-agent/SHA256SUMS >> dist/SHA256SUMS
           (cd dist && sha256sum -c SHA256SUMS && cat SHA256SUMS)
 
       # Artifact attestations need a public repository, or GitHub Enterprise Cloud for a private
@@ -624,6 +773,7 @@ jobs:
             dist/*.exe
             dist/*.msi
             dist/*.dmg
+            dist/gitvolt-agent-*
 
       # Creates the draft, or on a re-run updates it and replaces its assets (--clobber). A
       # release that's already published is left alone: the run fails instead.
@@ -633,7 +783,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          assets=(dist/*.deb dist/*.pkg.tar.zst dist/*.rpm dist/*.exe dist/*.msi dist/*.dmg dist/SHA256SUMS)
+          assets=(dist/*.deb dist/*.pkg.tar.zst dist/*.rpm dist/*.exe dist/*.msi dist/*.dmg dist/gitvolt-agent-*.xz dist/gitvolt-agent-*.gz dist/SHA256SUMS)
           if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
             if [ "$draft" != true ]; then
               echo "::error::The release $TAG is already published; not replacing its assets."

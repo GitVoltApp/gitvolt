@@ -58,7 +58,8 @@ packages keep its names, so a package manager, or 1.x's own updater, upgrades it
 
 4. **Review the draft** under Releases. It's titled "GitVolt 0.1.0-alpha.1" and has the
    changelog section as its notes, plus the `.deb`, the `.pkg.tar.zst`, the `.rpm`, the Windows
-   `-setup.exe` and `.msi`, the macOS `.dmg`, and `SHA256SUMS`. A
+   `-setup.exe` and `.msi`, the macOS `.dmg`, the remote agents (`gitvolt-agent-*.xz` and `.gz`),
+   and `SHA256SUMS`. A
    version with a pre-release part (`-alpha.1`, `-rc.2`) is marked pre-release. Edit the notes
    if needed, and install the packages from the draft to try them.
 
@@ -88,7 +89,8 @@ whose package `SHA256SUMS` doesn't list is never installed. The website's downlo
 | Windows (NSIS) | `GitVolt_<version>_x64-setup.exe` |
 | Windows (MSI) | `GitVolt_<version>_x64.msi` |
 | macOS | `GitVolt_<version>_aarch64.dmg` (Apple Silicon; an Intel Mac takes `GitVolt_<version>_x64.dmg`, which no release has yet). The image holds `GitVolt.app` at its top level |
-| all | `SHA256SUMS` (`sha256sum` output listing each package) |
+| Remote agent (downloaded by the app, never by hand) | `gitvolt-agent-<version>-linux-x86_64.xz` and `-linux-aarch64.xz`, and the same `.gz` (`crates/gitvolt-core/src/updates/agent.rs`). The app checks each against the SHA-256 its own build carries, not `SHA256SUMS` |
+| all | `SHA256SUMS` (`sha256sum` output listing each package and agent) |
 
 The tag stays `v<version>`, and the release's body (the CHANGELOG section) is what the update
 dialog shows. Drafts are never offered; a release marked pre-release (or with a pre-release
@@ -224,12 +226,22 @@ shipped.
 
 ## What the workflow does
 
-After **Plan** (see [Which run builds](#which-run-builds)), the Linux, Windows and macOS builds run
-side by side, then the release job. Each build job has read-only access to the repository,
-caches its Rust build and cargo-about under its own key (`release-linux`, `release-windows`,
-`release-macos`), saved from main only, and installs the web UI's packages (`npm ci` in `ui/`),
-which the assets' notices are read from.
+After **Plan** (see [Which run builds](#which-run-builds)), the remote agent builds first, then the
+Linux, Windows and macOS builds run side by side, then the release job. Each build job has read-only
+access to the repository, caches its Rust build and cargo-about under its own key (`release-linux`,
+`release-windows`, `release-macos`), saved from main only, and installs the web UI's packages (`npm ci`
+in `ui/`), which the assets' notices are read from.
 
+0. **Build the remote agent** (`agent`, one job per architecture: `ubuntu-24.04` for x86_64,
+   `ubuntu-24.04-arm` for aarch64, cached as `release-agent-<arch>`): checks the tag against
+   `packaging/app.json`'s version (a wrong tag fails here, first), then builds `gitvolt-agent` with the
+   `agent` profile for `<arch>-unknown-linux-musl`, its C (zstd) compiled by Ubuntu's `musl-tools`;
+   checks that it's static and that `--version` says the release's version (each runs on its own
+   architecture), then `xz -9e` and `gzip -9` it and writes their SHA-256s. The three app builds
+   wait for both and build those SHA-256s into the app (`GITVOLT_AGENT_SHA256SUMS`), so an agent
+   asset replaced after the build is never used. They come from this run's builds, not from a file
+   committed by `just release`: the agent isn't built reproducibly across machines, so only the bytes
+   the run publishes can be pinned. A local build (`just package`) has none, and downloads no agent.
 1. **Build and check the packages** (`linux`, `ubuntu-24.04`):
    - checks the tag against `packaging/app.json`'s version and extracts the release notes from
      CHANGELOG.md (`scripts/changelog.py notes <version> CHANGELOG.md`);
@@ -261,9 +273,9 @@ which the assets' notices are read from.
    on a fresh Mac, then its in-app update ([Upgrading from 1.x](#upgrading-from-1x)). A release
    doesn't wait for it.
 5. **Draft the GitHub release** (`release`, `contents: write`, only with a tag): verifies the
-   three build jobs' checksums and merges them into one `SHA256SUMS`, adds build provenance
-   attestations for every package (see below), and creates the draft release, or updates it on a
-   re-run.
+   build jobs' checksums (the agents' too) and merges them into one `SHA256SUMS`, adds build
+   provenance attestations for every package and agent (see below), and creates the draft release,
+   or updates it on a re-run.
 
 The packages' `Depends` come from the build machine's libraries (dpkg-shlibdeps), so packages
 built on the 24.04 runner install on Ubuntu 24.04 and later. The RPM's `Requires` come from the

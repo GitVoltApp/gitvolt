@@ -5,7 +5,7 @@
 # workflow's own token and, in the jobs that build the .dmg, the macOS signing certificate's two
 # (nor all of them, through secrets[...] or toJSON(secrets)) and no forced
 # refspec (+HEAD:, +refs/); the site's deploy only from main and its downloads never force-pushed;
-# then actionlint (with shellcheck on the run: scripts) over the site's workflows, when it's
+# the release's three app builds waiting for the remote agent's and carrying its SHA-256s; then actionlint (with shellcheck on the run: scripts) over the site's workflows, when it's
 # installed.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,6 +38,11 @@ grep -q 'name: github-pages' "$site" || fail "site.yml: the deploy isn't in the 
 if grep -qE 'pull_request' "$site" "$release"; then fail "the site's workflows run on pull requests"; fi
 grep -q 'gh workflow run site.yml --ref main' "$release" || fail "site-release.yml: doesn't start the deploy on main"
 if grep -qE 'push .*(-f|--force)' "$release"; then fail "site-release.yml: force-pushes"; fi
+
+rel=$wf/release.yml
+[ "$(grep -c 'needs: \[plan, agent\]' "$rel")" = 3 ] || fail "release.yml: the Linux, Windows and macOS builds don't all wait for the agent's"
+[ "$(grep -c 'GITVOLT_AGENT_SHA256SUMS<<' "$rel")" = 3 ] || fail "release.yml: not every app build carries the agents' SHA-256s"
+grep -q 'dist/gitvolt-agent-\*.xz dist/gitvolt-agent-\*.gz' "$rel" || fail "release.yml: the agents aren't release assets"
 
 if command -v actionlint >/dev/null 2>&1; then
   actionlint "$site" "$release"

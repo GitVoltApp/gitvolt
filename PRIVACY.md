@@ -1,7 +1,7 @@
 # Privacy
 
 GitVolt has no accounts, servers or cloud service of its own. It talks only to your git remotes,
-to the GitHub, GitLab and Forgejo accounts you add, to Gravatar and GitHub's avatar host, and to GitHub for its own updates. This page lists every network request
+to the GitHub, GitLab and Forgejo accounts you add, to Gravatar and GitHub's avatar host, and to GitHub for its own updates and its remote agent. This page lists every network request
 the app makes, what each one sends, and how to turn it off. It also lists what GitVolt keeps on
 your computer and how to delete it.
 
@@ -116,6 +116,26 @@ one (`crates/gitvolt-gpui/src/updates.rs`).
 - **Include pre-releases** (off by default) only changes which releases are offered.
 - **Turn off:** uncheck the setting. GitVolt then asks GitHub only when you click Check for
   updates.
+
+### Remote agent (GitHub Releases)
+
+Working on a repository over SSH or in a container (not in the app yet: the agent and its download
+are built, the screens aren't) needs GitVolt's agent on that machine. GitVolt downloads it from its
+own release (`crates/gitvolt-core/src/updates/agent.rs`).
+
+- **When:** the first time you connect to a machine of an architecture (x86_64 or arm64) GitVolt
+  has no agent for, and after an update, for the architectures the previous version had fetched.
+  Never on its own otherwise.
+- **Sends:** `GET https://github.com/GitVoltApp/gitvolt/releases/download/v<version>/gitvolt-agent-<version>-linux-<arch>.xz`
+  (or `.gz`, for a machine without `xz`), the version you run, following GitHub's redirect to its
+  asset storage as the update download does, over https, without a token, through Settings ›
+  Network's proxy. GitHub sees your IP address, `User-Agent: GitVolt/<version>`, and which
+  architecture you connect to.
+- **Kept** only if its SHA-256 is the one this GitVolt was built with (each release build carries
+  its agents'); otherwise it's deleted. GitVolt never runs it on your computer: it sends it to the
+  machine you connect to, through your own `ssh`, `docker` or `podman`, with nothing else.
+- A build from source has no agent to download and asks no one; `GITVOLT_AGENT_BINARY` names a
+  local build to send instead.
 
 ### Avatars
 
@@ -253,7 +273,8 @@ downloaded and no text is sent anywhere. The words you add are kept in `custom-d
 ### What isn't there
 
 GitVolt has no telemetry, analytics or crash reporting. The update check (above) is the only
-request GitVolt makes on its own that isn't about your repositories or accounts.
+request GitVolt makes on its own that isn't about your repositories or accounts (the remote
+agent's download follows a connection you start, or an update).
 
 - The Rust code has no HTTP client besides the forge, Gravatar and update code above. The UI
   has none: GPUI's is left as its null client, which refuses every request.
@@ -283,6 +304,7 @@ Manager. A build from source (`target/`) keeps its own `gitvolt-gpui` folders an
 | `~/.cache/gitvolt/logs/` | Log files: daily, the newest 7 kept, at most 50 MB in all, redacted. They contain repository paths, git commands and error messages, and a crash's message and where in the code it happened. |
 | `~/.cache/gitvolt/avatars/`, `forge-avatars/` | Avatar and Markdown image caches, named by SHA-256 hashes. |
 | `~/.cache/gitvolt/updates/` | The downloaded update package, while it waits to be installed (0700). Each download replaces the last. |
+| `~/.local/share/gitvolt/remote-agent/<version>/` | The remote agent, as downloaded for each architecture you connected to (0700). An update replaces the folder with its own version's. |
 | `~/.cache/gitvolt/open/` | Old file versions written for "Open in…", an HTML page's copy with the files it uses, and videos opened with the default app. Copies more than a week old are deleted at startup. |
 | `~/.cache/gitvolt/layout.json` | UI preferences (the zoom, density, the details and WIP splits, the Open screen's order, the file list's and the diff's choices) and unsent new-MR/PR drafts. |
 | `~/.local/share/gitvolt/drafts.json` | Unsent commit messages, one per worktree, and a merge's message set aside. |

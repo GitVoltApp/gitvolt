@@ -32,7 +32,9 @@ impl Folder {
     /// subfolder this agent runs from, if it's one of `root`'s.
     pub fn open(root: &Path, own: Option<&Path>) -> io::Result<Folder> {
         check_private(root)?;
-        let own = own.filter(|o| o.parent() == Some(root)).map(Path::to_path_buf);
+        // The binary's path is the real one (`/proc/self/exe`); `root` may be under a link (`$HOME`).
+        let real = root.canonicalize()?;
+        let own = own.filter(|o| o.parent().and_then(|p| p.canonicalize().ok()) == Some(real)).map(Path::to_path_buf);
         let lock = match &own {
             Some(own) => {
                 let f = File::options().create(true).truncate(false).write(true).open(own.join(LOCK))?;
@@ -49,7 +51,18 @@ impl Folder {
     pub fn own_of(root: &Path, exe: &Path) -> Option<PathBuf> {
         let dir = exe.parent()?;
         let named = dir.file_name()?.to_str()?.starts_with(PREFIX);
-        (named && dir.parent() == Some(root)).then(|| dir.to_path_buf())
+        let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        (named && dir.parent().map(real) == Some(real(root))).then(|| dir.to_path_buf())
+    }
+
+    /// Removes this agent's own subfolder, the binary in it included, unless another agent runs
+    /// from it too (its shared lock): `--remove-on-exit`, the "don't keep the agent" setting. The
+    /// folder's data stays.
+    pub fn remove_own(mut self) -> bool {
+        let Some(own) = self.own.take() else { return false };
+        drop(self._lock.take());
+        let Ok(lock) = File::options().write(true).open(own.join(LOCK)) else { return false };
+        lock.try_lock().is_ok() && std::fs::remove_dir_all(&own).is_ok()
     }
 
     pub fn root(&self) -> &Path {
@@ -203,5 +216,35 @@ mod tests {
         assert_eq!(removed, [never_ran, old]);
         assert!(own.exists() && running.exists() && recent.exists() && data.exists());
         drop(held);
+    }
+
+    #[test]
+    fn its_own_folder_goes_on_exit_unless_another_agent_runs_from_it() {
+        let t = root();
+        let own = agent_dir(t.path(), "agent-2.1.0-aaaa");
+        let first = Folder::open(t.path(), Some(&own)).unwrap();
+        let second = Folder::open(t.path(), Some(&own)).unwrap();
+        assert!(!first.remove_own(), "the second still runs from it");
+        assert!(own.join("gitvolt-agent").exists());
+        assert!(second.remove_own());
+        assert!(!own.exists() && t.path().exists());
+        assert!(!Folder::open(t.path(), None).unwrap().remove_own(), "no subfolder of its own");
+    }
+
+    #[test]
+    fn a_root_under_a_link_still_finds_its_own_folder() {
+        let t = root();
+        let real = t.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let link = t.path().join("home");
+        std::os::unix::fs::symlink(t.path(), &link).unwrap();
+        let root = link.join("real");
+        let own = agent_dir(&real, "agent-2.1.0-aaaa");
+        let exe = own.join("gitvolt-agent").canonicalize().unwrap();
+        let found = Folder::own_of(&root, &exe).expect("found through the link");
+        let folder = Folder::open(&root, Some(&found)).unwrap();
+        assert!(found.join(LOCK).exists());
+        assert!(folder.remove_own());
     }
 }

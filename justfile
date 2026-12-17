@@ -279,6 +279,12 @@ check-rpm-pkg:
 test-upgrade *args:
     scripts/test-upgrade.sh {{args}}
 
+# The remote agent's bootstrap against a real remote (Docker): an Ubuntu container running sshd (gitvolt-remote-test:1,
+# built once and kept), reached through ssh and docker exec, the built agent uploaded and a fictional repository opened
+# through it, then a noexec folder, a full one and another user's refused (crates/gitvolt-agent/tests/container.rs).
+test-remote-containers:
+    cargo nextest run -p gitvolt-agent --test container --run-ignored only
+
 # The .deb updating itself in an Ubuntu container: a fictional newer release from a fake GitHub on 127.0.0.1, found by
 # the automatic check, installed by Install and restart through apt, and the app started again (scripts/test-update.sh).
 # Its .deb reads the fake GitHub's address only when built to: `GITVOLT_TEST_HOOKS=1 just package` first.

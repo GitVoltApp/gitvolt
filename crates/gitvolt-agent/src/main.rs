@@ -1,4 +1,4 @@
-//! `gitvolt-agent --stdio [--root <folder>] [--no-login-shell]`: the core answering the app's
+//! `gitvolt-agent --stdio [--root <folder>] [--remove-on-exit] [--no-login-shell]`: the core answering the app's
 //! requests over stdin and stdout, at the far end of `ssh <host> …` or `docker exec -i`
 //! (docs/decisions/remote-agent.md). Its log goes to stderr, which ssh carries back to the app; a
 //! crash leaves one line there for the app to show (`gitvolt_remote::client::CRASH_PREFIX`).
@@ -6,6 +6,8 @@
 //! - `--root`: the agent's folder (the bootstrap's `/tmp/gitvolt-<uid>`): its data and askpass
 //!   socket go there, and other versions' stale subfolders are removed. Without it, a private temp
 //!   folder, gone when the agent exits.
+//! - `--remove-on-exit`: removes its own subfolder of `--root` when it ends, unless another agent
+//!   runs from it (the bootstrap's "don't keep the agent"); the folder's data stays.
 //! - `--no-login-shell`: git runs with the agent's own environment, not the login shell's.
 //!
 //! git runs this same binary as its askpass (`GIT_ASKPASS`), which asks the agent over its socket.
@@ -22,22 +24,24 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-const USAGE: &str = "usage: gitvolt-agent --stdio [--root <folder>] [--no-login-shell] | --version";
+const USAGE: &str = "usage: gitvolt-agent --stdio [--root <folder>] [--remove-on-exit] [--no-login-shell] | --version";
 
 struct Args {
     stdio: bool,
     version: bool,
     root: Option<PathBuf>,
+    remove_on_exit: bool,
     login_shell: bool,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
-    let mut out = Args { stdio: false, version: false, root: None, login_shell: true };
+    let mut out = Args { stdio: false, version: false, root: None, remove_on_exit: false, login_shell: true };
     while let Some(a) = args.next() {
         match a.as_str() {
             "--stdio" => out.stdio = true,
             "--version" => out.version = true,
             "--no-login-shell" => out.login_shell = false,
+            "--remove-on-exit" => out.remove_on_exit = true,
             "--root" => out.root = Some(args.next().ok_or("--root needs a folder")?.into()),
             other => return Err(format!("unknown argument {other}")),
         }
@@ -135,5 +139,9 @@ async fn run(args: Args) -> Result<(), GbError> {
         }
     }
     let facts = facts(folder.as_ref().map(Folder::root));
-    serve(api, tokio::io::stdin(), Writer::Blocking(Box::new(std::io::stdout())), facts).await
+    let served = serve(api, tokio::io::stdin(), Writer::Blocking(Box::new(std::io::stdout())), facts).await;
+    if let Some(f) = folder.filter(|_| args.remove_on_exit) {
+        f.remove_own();
+    }
+    served
 }

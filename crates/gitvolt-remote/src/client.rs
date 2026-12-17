@@ -56,8 +56,40 @@ struct Inner {
 
 /// The agent's stderr: its log lines, and the message a crash leaves.
 #[derive(Default)]
-struct Stderr {
+pub(crate) struct Stderr {
     lines: Mutex<VecDeque<String>>,
+}
+
+/// A child's stderr as it's kept: its last lines, and whether it ended.
+pub(crate) type KeptStderr = (Arc<Stderr>, watch::Receiver<bool>);
+
+/// Reads a child's stderr as it comes: each line to the app's log (target
+/// `gitvolt_remote::agent`), the last [`STDERR_LINES`] kept.
+pub(crate) fn keep_stderr(stderr: tokio::process::ChildStderr) -> KeptStderr {
+    let kept = Arc::new(Stderr::default());
+    let (done_tx, done) = watch::channel(false);
+    let lines = kept.clone();
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stderr).lines();
+        while let Ok(Some(line)) = reader.next_line().await {
+            tracing::info!(target: "gitvolt_remote::agent", "{line}");
+            let mut kept = lines.lines.lock().unwrap_or_else(|e| e.into_inner());
+            if kept.len() == STDERR_LINES {
+                kept.pop_front();
+            }
+            kept.push_back(line);
+        }
+        let _ = done_tx.send(true);
+    });
+    (kept, done)
+}
+
+/// What the child's stderr said last, once it ended (or [`STDERR_GRACE`] passed).
+pub(crate) async fn stderr_tail((kept, done): &KeptStderr) -> String {
+    let mut done = done.clone();
+    let _ = tokio::time::timeout(STDERR_GRACE, done.wait_for(|d| *d)).await;
+    let lines = kept.lines.lock().unwrap_or_else(|e| e.into_inner());
+    lines.iter().cloned().collect::<Vec<_>>().join("\n")
 }
 
 impl AgentClient {
@@ -95,23 +127,24 @@ impl AgentClient {
         let (Some(stdin), Some(stdout), Some(stderr)) = (stdin, stdout, stderr) else {
             return Err(GbError::other("the remote agent's pipes weren't opened"));
         };
-        let kept = Arc::new(Stderr::default());
-        let (done_tx, done) = watch::channel(false);
-        let lines = kept.clone();
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                tracing::info!(target: "gitvolt_remote::agent", "{line}");
-                let mut kept = lines.lines.lock().unwrap_or_else(|e| e.into_inner());
-                if kept.len() == STDERR_LINES {
-                    kept.pop_front();
-                }
-                kept.push_back(line);
-            }
-            let _ = done_tx.send(true);
-        });
-        let client = Self::connect_with(stdout, stdin, settings, calls, Some((kept, done))).await?;
+        let kept = keep_stderr(stderr);
+        let client = Self::connect_with(stdout, stdin, settings, calls, Some(kept)).await?;
         Ok((client, child))
+    }
+
+    /// Over a child's pipes whose stderr is already kept: the bootstrap's, once it handed over.
+    pub(crate) async fn connect_kept<R, W>(
+        reader: R,
+        writer: W,
+        settings: AgentSettings,
+        calls: CallHandler,
+        stderr: KeptStderr,
+    ) -> Result<Self, GbError>
+    where
+        R: AsyncRead + Unpin + Send + 'static,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        Self::connect_with(reader, writer, settings, calls, Some(stderr)).await
     }
 
     async fn connect_with<R, W>(
@@ -119,7 +152,7 @@ impl AgentClient {
         writer: W,
         settings: AgentSettings,
         calls: CallHandler,
-        stderr: Option<(Arc<Stderr>, watch::Receiver<bool>)>,
+        stderr: Option<KeptStderr>,
     ) -> Result<Self, GbError>
     where
         R: AsyncRead + Unpin + Send + 'static,
@@ -261,7 +294,7 @@ async fn read_loop<R: AsyncRead + Unpin>(
     mut reader: R,
     mut inbox: Inbox,
     calls: CallHandler,
-    stderr: Option<(Arc<Stderr>, watch::Receiver<bool>)>,
+    stderr: Option<KeptStderr>,
 ) {
     let why = loop {
         let frame = match read_frame(&mut reader).await {
@@ -326,7 +359,7 @@ fn disconnected(cause: Option<String>) -> GbError {
 }
 
 /// A pipe that ended says what the agent's stderr said last: the crash's message if it left one.
-async fn with_stderr(mut e: GbError, stderr: Option<&(Arc<Stderr>, watch::Receiver<bool>)>) -> GbError {
+async fn with_stderr(mut e: GbError, stderr: Option<&KeptStderr>) -> GbError {
     let Some((kept, done)) = stderr else { return e };
     let mut done = done.clone();
     let _ = tokio::time::timeout(STDERR_GRACE, done.wait_for(|d| *d)).await;

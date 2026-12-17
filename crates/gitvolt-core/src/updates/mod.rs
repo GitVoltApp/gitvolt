@@ -12,6 +12,7 @@
 //!
 //! Core speaks no HTTP: the `UpdateSource` (gitvolt-forge's, or a test's) fetches.
 
+pub mod agent;
 pub mod install;
 pub mod release;
 pub mod version;

@@ -1,10 +1,12 @@
 # Working over SSH and in containers: a remote agent
 
-**Status: decided; the agent and its pipe are built, with no UI yet.** Issue #41 ("Work over SSH"):
+**Status: decided; the agent, its pipe, its bootstrap and its download and release build are
+built, with no UI yet.** Issue #41 ("Work over SSH"):
 some development environments have no display, a remote machine or a container, and GitVolt only
 works on repositories on the machine it runs on. This records what was decided, how it fits the
 code as it is (2.0.7), and what a spike in December 2026 measured. The agent is
-`crates/gitvolt-agent`, the pipe both ends share and the app's client `crates/gitvolt-remote`
+`crates/gitvolt-agent`, the pipe both ends share, the app's client and the bootstrap
+`crates/gitvolt-remote`, the download `gitvolt-core`'s `updates/agent.rs`
 ([What's built](#whats-built)); the spike's throwaway code is on the `remote-spike` branch.
 
 **Decision:** a headless `gitvolt-agent`, built from the core, runs on the remote machine or in
@@ -162,34 +164,48 @@ Two additions the spike's numbers ask for (below):
 
 One ssh connection does everything; its stdin and stdout become the pipe. The app runs
 `ssh <host> sh -c '<bootstrap>'` (`docker exec -i <c> sh -c '…'`), with a short POSIX `sh` script as
-the argument. The script:
+the argument (`crates/gitvolt-remote/src/bootstrap.sh`). ssh hands the remote login shell one line,
+so the script travels as one, with no single quote, backslash or `!` in it: bash, dash, csh and fish
+all pass it on. It speaks in `GITVOLT-BOOT …` lines until the agent takes over; anything else before
+them (a login script's greeting) is logged and skipped. The script:
 
 1. **Checks the platform.** `uname -s` must be `Linux`; `uname -m` picks the build: `x86_64`, or
    `aarch64`/`arm64`. Anything else (armv7l, riscv64, a BSD, macOS) ends with "GitVolt's agent runs
    on 64-bit Linux (x86_64 or arm64); this machine is <uname -sm>".
-2. **Picks the folder.** `$XDG_RUNTIME_DIR/gitvolt`, else `/tmp/gitvolt-<uid>` (`id -u`). It's
-   created with `umask 077` and `mkdir`, then checked: a directory, not a link, owned by this user,
-   mode 0700 (`[ -d ] && [ ! -L ] && [ -O ]`, and `ls -ld`). One that fails (another user made
-   `/tmp/gitvolt-1000` first) is refused, never chmod'ed or reused; the app then offers the fallback.
-3. **Looks for this version:** `<folder>/agent-<version>-<sha256 prefix>/gitvolt-agent`. Present and
-   `--version` answers the expected version: go to 5.
-4. **Asks for the binary.** It prints `NEED <arch> <decompressors>`, the ones it found among
-   `xz`/`unxz` (busybox has it), `gzip`; the app sends `<format> <size>\n` and the musl build's bytes
-   in the best of them (12.5 MB raw, 3.8 MB xz, 5.2 MB gzip today; see [Size](#size)). The script
-   decompresses them to a temp name in the folder, checks the size, and the SHA-256 if `sha256sum`
-   exists (ssh already checks integrity; this catches a truncated write), `chmod 700`, then `mv`s
-   it into place (atomic, so two apps connecting at once don't see half a file).
-5. **Runs it:** `exec <folder>/…/gitvolt-agent --stdio`. From here the connection is the pipe. The
-   agent's first frame is a hello with its version, the protocol version and its platform.
+2. **Picks the folder,** as the user chose: `/tmp/gitvolt-<uid>` (`id -u`), `$XDG_RUNTIME_DIR/gitvolt`
+   (`/tmp/gitvolt-<uid>` without one), `~/.cache/gitvolt-agent` (the `noexec` fallback, only with the
+   user's OK) or a folder they named. It's created with `umask 077` and `mkdir`, then checked: a
+   directory, not a link, owned by this user, mode 0700 (`[ -L ]`, `[ -d ]` and `ls -ldn`'s mode and
+   uid). One that fails (another user made `/tmp/gitvolt-1000` first) is refused, never chmod'ed or
+   reused; the app then offers the fallback.
+3. **Checks it runs programs:** a shebang-less one-line script in the agent's subfolder, run once:
+   a `noexec` mount refuses it (126) before anything is uploaded.
+4. **Looks for this version:** `<folder>/agent-<version>-<key>/gitvolt-agent`, the key 16 hex digits
+   of the `.xz` asset's SHA-256 this build carries (a local build's: `agent-dev-<its digest>`).
+   Present and `--version` answers `gitvolt-agent <version>`: go to 6.
+5. **Asks for the binary.** It prints `NEED <arch> <formats>`, the ones it can unpack, best first,
+   among `xz` (busybox has it, most distributions' container images don't), `gzip`, and `raw`; the
+   app answers `<format> <size> <sha256>` and that many bytes: the release's asset for the remote's
+   architecture (12.5 MB raw, 3.8 MB xz, 5.2 MB gzip today; see [Size](#size)), or a local build
+   raw. The script writes them to a temp name in the subfolder (`head -c`), checks the size, and the
+   SHA-256 if `sha256sum` exists (ssh already checks integrity; this catches a truncated write),
+   unpacks them, `chmod 700`, then `mv`s it into place (atomic, so two apps connecting at once don't
+   see half a file), and asks it `--version`. The app writes nothing more until the agent's hello,
+   so `head` can't read past the upload.
+6. **Runs it:** prints `READY`, then `exec <folder>/…/gitvolt-agent --stdio --root <folder>`, with
+   `--remove-on-exit` when the user doesn't keep the agent. From here the connection is the pipe.
+   The agent's first frame is a hello with its version, the protocol version and its platform.
 
 Failures, each with its own message and no partial state left behind:
 
 | Failure | How it shows | What the app offers |
 |---|---|---|
-| `noexec` temp folder | the `--version` check after writing exits 126 | "The remote's /tmp doesn't allow running programs." Use `~/.cache/gitvolt-agent/` (asked once per host, remembered locally), or a folder they name |
-| No space | the write fails or the size is short | "Not enough space in <folder> (needs about 13 MB)" |
+| `noexec` temp folder | step 3's probe exits 126 | "The remote's /tmp/gitvolt-1000 doesn't allow running programs." Use `~/.cache/gitvolt-agent/` (asked once per host, remembered locally), or a folder they name |
+| No space | a write fails, and `df` says under 20 MB is free | "Not enough space in <folder> (needs about 17 MB)" |
 | Unsupported arch or OS | step 1 | the message above |
-| No `sh`, `uname`, `head` (distroless containers) | the bootstrap exits 127 | "This container has no shell"; `docker cp` of the agent, then `docker exec -i <c> /path --stdio`, as a later option |
+| No agent for the arch | a build without pins (from source), or a local agent of the other arch | the download's or the local agent's own message |
+| No `sh` (distroless containers) | exit 126 or 127 before the bootstrap spoke | "This container has no shell (sh), which GitVolt's agent needs"; `docker cp` of the agent, then `docker exec -i <c> /path --stdio`, as a later option |
+| No `uname`, `head`, `id`, `ls`… | the script's first check | "The remote has no head, which GitVolt needs to start its agent" |
 | Version mismatch | hello's protocol version | a different version's folder is a different path, so an old agent is never run; a stale one is just unused |
 | An old agent left behind | | the agent removes sibling `agent-*` folders on start whose lock isn't held (each agent holds `flock` on its folder while it runs) and that are older than a day |
 | ssh fails (host key, auth, DNS) | ssh's exit status 255 and its stderr | ssh's own message, shown as is; host key questions come through askpass |
@@ -232,9 +248,14 @@ SECURITY.md's model holds; remote mode adds these points.
   the openers. It opens no listening port and makes no network connection of its own: its only
   channel is the stdin and stdout ssh or `docker exec` gave it, so whoever can talk to it already
   has a shell as that user. git's own network (fetch, push) is git's, as today.
-- **The binary comes from the app's install**, never downloaded, written into a folder only the
-  user can read and checked by size (and SHA-256 where the remote has `sha256sum`) before it runs.
-  A folder another user created is refused, not repaired.
+- **The binary comes from GitVolt's own release**, downloaded once per version and architecture
+  over https from the release download URL (only GitHub's asset hosts may serve its redirect), and
+  kept only if its SHA-256 is the one this app's build carries for it (the release workflow builds
+  the agents first and builds their digests into the app). It's cached in the app's data dir (0700)
+  and never run, or even unpacked, on the local machine. On the remote it's written into a folder
+  only the user can read and checked by size (and SHA-256 where the remote has `sha256sum`) before
+  it runs. A folder another user created is refused, not repaired. A build from source has no
+  pins and downloads nothing; `GITVOLT_AGENT_BINARY` names a local build to send instead.
 - **Tokens never cross the pipe.** Forge requests run locally; the agent never sees a forge token.
   Credentials git asks for on the remote go through askpass to the app's prompt and back, as they
   do locally, and the agent doesn't keep them.
@@ -278,7 +299,9 @@ there unchanged.
 
 ## What's built
 
-The agent and its pipe, tested over a local pipe; nothing in the app uses them yet.
+The agent and its pipe, tested over a local pipe; the bootstrap, tested through a local `sh` and
+through real sshd and `docker exec` in a container; the download, and the release workflow that
+builds and pins the agents. Nothing in the app uses them yet.
 
 ### The crates
 
@@ -301,6 +324,27 @@ The agent and its pipe, tested over a local pipe; nothing in the app uses them y
   it runs in the app`), so a workspace build, where Cargo turns the feature on for every member,
   answers the same. The desktop's modules still compile without the feature (`lib.rs` allows their
   dead code there), and fat LTO leaves out what nothing reaches.
+
+- **`gitvolt-remote::bootstrap`**: `Transport` (`Ssh`, `Docker`, `Podman`, and `Command` for tests
+  and later transports such as `wsl.exe --exec`) builds the command; `script` the one-line
+  bootstrap from `bootstrap.sh` and the app's values (version, each architecture's key, the folder,
+  keep), all checked against a small character set before they go in; `AgentSource` is where the
+  agent comes from: `AgentDownloads` or `LocalAgent`; `start` runs it and connects the client;
+  `BootError` is the failure table.
+- **`gitvolt-core::updates::agent`**: `AgentDownloads`, the release's agents (`AgentArch`,
+  `AgentFormat`, `asset_name`), downloaded through the update code's `UpdateSource` (the forge's
+  `GitHubReleases`: the Network settings' proxy and trust, the release download URL and GitHub's
+  asset hosts only, no token), checked against `PINNED` (`GITVOLT_AGENT_SHA256SUMS` at build time),
+  cached in `<dir>/<version>/`, one download at a time.
+- **The release** (`.github/workflows/release.yml`'s `agent` job, docs/releasing.md): each
+  architecture on its own runner (`ubuntu-24.04`, `ubuntu-24.04-arm`), `--profile agent --target
+  <arch>-unknown-linux-musl` with Ubuntu's `musl-tools` for zstd's C, checked static and run
+  (`--version`), then `xz -9e` and `gzip -9`. The app jobs wait for both and get the four digests as
+  `GITVOLT_AGENT_SHA256SUMS`; the release job publishes the assets in `SHA256SUMS`. The digests come
+  from the run's own builds rather than a file `just release` commits: the agent isn't built
+  reproducibly across machines, so only the bytes the run publishes can be pinned. Once the app uses
+  `AgentDownloads`, the Linux job should also check that the binary carries them (today nothing
+  reads `PINNED`, so the linker drops it).
 
 ### The pipe as built
 
@@ -369,12 +413,29 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
 - The graph: `graph` with `since`, whose JSON is `GraphReply`; turning it into a `GraphAnswer`
   needs `Deserialize` on `GraphPayload`, `GraphDelta` and their parts (not done).
 
-**The bootstrap and download.** The script's last step is
-`exec <folder>/agent-<version>-<sha256 prefix>/gitvolt-agent --stdio --root <folder>`.
+**The bootstrap and download,** for the `Backend`'s connect:
+
+- `AgentDownloads::new(Arc::new(GitHubReleases::github()), updates::agent::GITHUB_WEB, APP_VERSION,
+  updates::agent::PINNED, <data dir>/remote-agent)`, or `LocalAgent::from_env()` first when
+  `GITVOLT_AGENT_BINARY` is set; `refresh()` once at startup (it asks the network only when an
+  older version's folder exists).
+- `bootstrap::start(&Transport::ssh("ada@devbox:2222")?, &BootOptions { folder, keep }, &source,
+  settings, calls)` gives a `Remote { client, child, booted }`; `start_command` takes the command
+  from `transport.command(&script(…))` with the askpass environment added (`SSH_ASKPASS`,
+  `SSH_ASKPASS_REQUIRE=force`), which the app wires as it does for git.
+- `BootError::NoExec { folder }` is the prompt for the fallback: connect again with
+  `AgentFolder::Cache` (or `Named`) once the user agrees, remembered per host. `Ssh { message }`
+  is ssh's own words; the rest are worded for the UI already (`Display`, `Into<GbError>`).
+
+The script's last step is `exec <folder>/agent-<version>-<key>/gitvolt-agent --stdio --root <folder>`
+(`--remove-on-exit` added when the agent isn't kept).
 
 - `--root` must be a directory of this user's, not a link, mode 0700; otherwise the agent exits 2
   with "<folder> isn't this user's private folder" on stderr, before any frame. The script's own
-  checks come first; this is the agent not trusting them.
+  checks come first; this is the agent not trusting them. A folder under a link (a `$HOME` that is
+  one) still finds its own subfolder: the comparison is on the real path.
+- `--remove-on-exit` removes the agent's own subfolder when it ends, unless another agent runs from
+  it (it takes the `.lock` exclusively first); the folder's `data/` stays.
 - Data in `<folder>/data/` (the journal, temp index files, remote tags), the askpass socket in
   `<folder>/`: nothing outside it.
 - Each agent holds a shared `flock` on `<its subfolder>/.lock` and sets its time on start; it
@@ -389,10 +450,9 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   filter (`warn` by default).
 - `hello.facts.folderExec` says whether the folder is mounted `noexec`, for a folder the user named.
 
-**The release.** `cargo build -p gitvolt-agent --profile agent --target x86_64-unknown-linux-musl`
-(and `aarch64-unknown-linux-musl`). zstd is C (`zstd-sys`), so a cross build needs a C compiler for
-the target: `cargo zigbuild` gives one. `just licenses` checks the agent's crates against the
-allow-list too.
+**The release.** Built, above. zstd is C (`zstd-sys`), so each architecture builds on a runner of
+its own with Ubuntu's `musl-gcc` rather than cross-compiling (`cargo zigbuild` would need zig
+downloaded and pinned). `just licenses` checks the agent's crates against the allow-list too.
 
 ### Tests
 
@@ -413,6 +473,24 @@ allow-list too.
   they need nothing of the harness but the core's fixtures.
 - The core: `Request::desktop_only` and `as_remote_agent`'s refusal
   (`api::tests::dispatch::a_remote_agents_core_refuses_the_desktops_requests`).
+- The bootstrap (`gitvolt-remote`'s `bootstrap/tests.rs`): ssh targets and the three commands; the
+  script as one line without quotes, backslashes or `!`, and values that would break out of it
+  refused; then the script itself under the system's `sh` (dash), bash and busybox's ash with a
+  fake agent: the upload in xz, gzip and raw, then reused, kept or `--remove-on-exit`; another
+  version re-sent; the runtime and cache folders; a fake `uname` (armv7l, Darwin, arm64); a folder
+  that isn't private, a link, a missing parent; a damaged upload leaving nothing; a remote that
+  ends without a word (no `sh`, a failed exit); shellcheck on `bootstrap.sh`.
+- `crates/gitvolt-agent/tests/bootstrap.rs`: the built agent through the bootstrap over a local
+  `sh`, a fictional repository opened through it, kept, then removed on exit.
+- `crates/gitvolt-agent/tests/container.rs` (`just test-remote-containers`, Docker, ignored by
+  default): an Ubuntu 26.04 container running sshd, reached through the system's `ssh` with a key
+  made for the test and through `docker exec -u`; the agent uploaded, a repository opened, the next
+  connection starting it at once, removed on exit; a `noexec` tmpfs, a full one (8 MB) and root's
+  folder refused, nothing left behind.
+- The download: `gitvolt-core`'s `updates::agent::tests` (cached, re-fetched when changed, a
+  mismatch deleted, a missing asset, a build without pins asking nothing, an update's refresh) and
+  `gitvolt-forge`'s `updates::tests::the_remote_agent_downloads_from_the_release_and_is_checked_against_its_pin`
+  (a local HTTP server: a match, a mismatch, a 404).
 
 ## The spike
 
@@ -611,27 +689,24 @@ Each step ships on its own; nothing is user-visible before the SSH UI (the third
      do: `Request` decoding by method, the regex and gix features, ICF and non-PIE linking ([Size](#size)); the write pipeline's `dyn` refactor
      separately, measured. The `RepoFacts` split for the forge handlers.
    - In the native app, the `Backend` trait with `Local` and `Remote` (from `reads::Core`), id mapping.
-   - The release workflow builds and publishes the two agents (static musl, xz'd) with their SHA-256s;
-     the app downloads, checks and caches the one a remote needs, and refreshes it with app updates.
+   - The release workflow builds and publishes the two agents (static musl, xz'd and gzipped) with
+     their SHA-256s, which the app carries; the app downloads, checks and caches the one a remote
+     needs, and refreshes it with app updates; the bootstrap uploads and starts it. Done, but for
+     wiring them into the app (with the `Backend`).
    - Tests: the agent over a local pipe (`crates/gitvolt-agent/tests/pipe.rs`, not the harness:
      [Tests](#tests)), frame and chunking unit tests: done. Still to do: running the requests the
      existing API tests run through the agent and comparing answers with the in-process `Api` (as
      `just demo-golden` compares the demo's). The bench stays as a manual check, not a test.
-   - The release workflow builds `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`
-     (cross or `cargo zigbuild`), xz-compresses them and puts them in every package's resources.
-     `just licenses` covers the agent's tree (a subset of the core's).
+   - `just licenses` covers the agent's tree (a subset of the core's).
 3. **SSH in the UI.**
    - The Open/Add repository screen's remote form, the remote folder browser (`listFolders`),
-     recents and tabs as `host:path`, "Reconnecting…", the bootstrap with every failure in the
-     table above, the noexec fallback with its question.
+     recents and tabs as `host:path`, "Reconnecting…", every bootstrap failure in the table above
+     shown, the noexec fallback with its question.
    - Settings: the preview threshold (500 KB), keep or remove the agent on disconnect.
    - Remote mode's disabled and adapted features (the inventory), the forge's facts from the
      agent, the `vscode-remote` opener.
-   - Tests: GPUI `TestAppContext` tests with a fake `Backend` for the UI; the bootstrap script
-     against a local `sh` with a fake `ssh` (a script that runs its command locally), including
-     `noexec` (a tmpfs mounted `noexec` in a container), no space and a foreign-owned folder. Real
-     ssh through a local sshd in a container in CI is feasible (an `openssh-server` image with a
-     generated key), and worth it for the bootstrap only; the rest is the same pipe.
+   - Tests: GPUI `TestAppContext` tests with a fake `Backend` for the UI. The bootstrap's are done
+     ([Tests](#tests)); the container test could run in CI on a Linux runner with Docker.
    - PRIVACY.md and SECURITY.md sections; the GPUI decisions doc's "Better than the web UI" entry.
 4. **Containers.** `docker exec -i` and `podman exec -i`, a container picker (`docker ps`), the
    user field, the distroless fallback (`docker cp`), Dev Containers' conventions where cheap.
