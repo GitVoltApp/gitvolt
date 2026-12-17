@@ -244,8 +244,40 @@ impl ForgeHub {
         Ok(())
     }
 
+    // --- the proxy's password ---
+    /// Where a profile's manual proxy password is kept: a host no forge can have.
+    fn proxy_key(profile: &str) -> AccountKey {
+        AccountKey { profile: profile.to_string(), host: ":proxy".into(), id: String::new() }
+    }
+
+    /// Saves (or with `None` deletes) the profile's proxy password in the token store: where it went.
+    pub async fn set_proxy_password(
+        &self,
+        profile: &str,
+        password: Option<Secret>,
+    ) -> Result<Option<TokenStorage>, GbError> {
+        let (tokens, k) = (self.tokens.clone(), Self::proxy_key(profile));
+        crate::api::blocking(move || match password {
+            Some(p) => tokens.put(&k, &p).map(Some),
+            None => tokens.delete(&k).map(|_| None),
+        })
+        .await
+    }
+
+    /// The profile's proxy password, read from where it was saved.
+    pub async fn proxy_password(&self, profile: &str, storage: TokenStorage) -> Result<Option<Secret>, GbError> {
+        let (tokens, k) = (self.tokens.clone(), Self::proxy_key(profile));
+        crate::api::blocking(move || tokens.get(&k, storage)).await
+    }
+    // --- end the proxy's password ---
+
     /// A deleted profile's tokens (no secret outlives its account). Best effort.
     pub async fn forget_profile(&self, profile: &Profile) {
+        if profile.proxy_password.is_some()
+            && let Err(e) = self.set_proxy_password(&profile.id, None).await
+        {
+            tracing::warn!("proxy password not deleted with its profile: {}", e.message);
+        }
         for a in &profile.forge_accounts {
             let key = Self::key_for(&profile.id, a);
             let (tokens, k) = (self.tokens.clone(), key.clone());

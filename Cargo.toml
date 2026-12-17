@@ -60,6 +60,15 @@ sha2 = "0.11.0"
 # ureq; same version. The harness is never shipped.
 flate2 = "1.1"
 ureq = "3.4.2"
+# Settings › Network's TLS (`gitvolt-forge/src/net.rs`): a rustls `ClientConfig` of GitVolt's, with
+# the OS trust store's verifier (the one ureq's `platform-verifier` feature uses, same version) or
+# Mozilla's bundled roots, plus an extra CA file either way. rustls and webpki-roots are already in
+# the tree through ureq; same versions and features.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "logging", "ring"] }
+rustls-platform-verifier = { version = "0.7", default-features = false }
+webpki-roots = "1"
+# Tests only: the test CA and server certificates of the TLS tests (gitvolt-forge).
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 dirs = "7.0.0"
 # "Other…": the xdg-desktop-portal Open With chooser over D-Bus. Already in the
 # tree through GPUI's portals (ashpd); same version.

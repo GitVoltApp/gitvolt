@@ -350,6 +350,10 @@ export const api = {
   /** Who a commit in `worktree` is made as (git's resolution); `null`: git has no identity. */
   gitIdentity: (repo: number | null, worktree: string | null) => call('gitIdentity', { repo, worktree }),
   commitIdentity: (repo: number, worktree: string) => call('commitIdentity', { repo, worktree }),
+  /** Settings › Network: the settings' problems, the environment's proxy, git's own config (read as `gitIdentity`). */
+  networkStatus: (repo: number | null, worktree: string | null) => call('networkStatus', { repo, worktree }),
+  /** The manual proxy's password into the token store (`null` deletes it): where it went. */
+  setProxyPassword: (password: string | null) => call('setProxyPassword', { password }),
   mergeAbort: (repo: number, worktree: string) => call('mergeAbort', { repo, worktree }),
   /** A paused merge or rebase ended outside GitVolt: close its journal entry. */
   settlePaused: (repo: number, worktree: string) => call('settlePaused', { repo, worktree }),

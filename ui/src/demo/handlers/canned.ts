@@ -115,7 +115,7 @@ export function checkEditorTemplate(template: string): void {
 
 export const cannedHandlers: Pick<
   HandlerTable,
-  'commandLog' | 'requestLog' | 'diagnostics' | 'updateStatus' | 'updateCheck' | 'updateCancel' | 'fontFamilies' | 'listOpeners' | 'listOpenersFor' | 'scanRepos' | 'scanFolders' | 'suggestReposFolder' | 'validateEditorTemplate'
+  'commandLog' | 'requestLog' | 'diagnostics' | 'updateStatus' | 'updateCheck' | 'updateCancel' | 'fontFamilies' | 'listOpeners' | 'listOpenersFor' | 'scanRepos' | 'scanFolders' | 'suggestReposFolder' | 'validateEditorTemplate' | 'networkStatus'
 > = {
   commandLog: async () => commandEntries(),
   requestLog: async () => requestEntries(),
@@ -134,6 +134,8 @@ export const cannedHandlers: Pick<
   listOpeners: async () => OPENERS,
   listOpenersFor: async () => OPENERS,
   suggestReposFolder: async () => DEMO_ROOT,
+  // The demo has no network of its own, and no git config to read.
+  networkStatus: async () => ({ extraCaError: null, extraCaCount: null, proxyError: null, bypassError: null, environmentProxy: null, git: [{ key: 'http.proxy', value: null }, { key: 'http.sslCAInfo', value: null }] }),
   scanRepos: async ({ root }, ctx) => scan(ctx, root),
   scanFolders: async ({ roots }, ctx) => {
     const byPath = new Map<string, ScannedRepo>();

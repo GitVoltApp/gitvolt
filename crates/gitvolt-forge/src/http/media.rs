@@ -246,8 +246,8 @@ impl HttpClient {
 /// A download (an update package) may take this long at most.
 pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
-pub(super) fn agent_for_downloads() -> ureq::Agent {
-    agent(None, RESPONSE_START, Some(DOWNLOAD_TIMEOUT))
+pub(super) fn agent_for_downloads(net: &crate::net::Parts) -> ureq::Agent {
+    agent(net, None, RESPONSE_START, Some(DOWNLOAD_TIMEOUT))
 }
 
 /// Redirects a download follows at most (GitHub: the release asset, then its storage host).
@@ -306,9 +306,11 @@ impl Inner {
             .header("Accept", "application/octet-stream")
             .body(())
             .map_err(|e| GbError::other(format!("couldn't build a request to {host}: {e}")))?;
-        let mut resp = self.download_agent.run(req).map_err(|e| {
-            GbError::new(GbErrorKind::Network, format!("Couldn't reach {host}: {}", redact(&e.to_string())))
-        })?;
+        let mut resp = self
+            .agents()?
+            .1
+            .run(req)
+            .map_err(|e| GbError::new(GbErrorKind::Network, super::couldnt_reach(&host, &e)))?;
         let status = resp.status().as_u16();
         if is_redirect(status) {
             let loc = resp

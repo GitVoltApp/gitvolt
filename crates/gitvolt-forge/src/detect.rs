@@ -39,14 +39,14 @@ pub fn gitlab_answer(status: u16, body: &str) -> bool {
 /// The forge at `base` (`https://host`, no trailing slash), asked over the network: blocking, call
 /// it off the runtime. `None`: neither Forgejo nor GitLab answered as one.
 pub fn detect(base: &str) -> Option<ForgeKind> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(8)))
         .http_status_as_error(false)
         .max_redirects(0)
         .max_redirects_will_error(false)
-        .user_agent(USER_AGENT)
-        .build()
-        .into();
+        .user_agent(USER_AGENT);
+    let agent =
+        crate::net::current().parts().ok()?.agent(config, ureq::unversioned::resolver::DefaultResolver::default());
     let ask = |path: &str| -> Option<(u16, String)> {
         let mut resp = agent.get(&format!("{base}{path}")).header("Accept", "application/json").call().ok()?;
         let status = resp.status().as_u16();

@@ -9,6 +9,8 @@ pub mod endpoints;
 pub mod http;
 pub mod images;
 pub mod known_names;
+/// Settings › Network: every agent's TLS and proxy.
+pub mod net;
 pub mod pipelines;
 #[cfg(test)]
 pub(crate) mod test_server;

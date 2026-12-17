@@ -189,6 +189,8 @@ checksums. After that, GitVolt updates itself (see [Updates](#updates)).
 - **Creating MRs/PRs** with templates, people and label pickers, and drafts. Committing to main
   in your fork suggests a branch first.
 - **MR/PR badges** on branch chips, an MR/PR section in the sidebar, and hover cards.
+- **Internal CAs and proxies,** per profile: the system's trusted certificates, an extra CA file,
+  and the environment's proxy, none or your own (its password in the keyring).
 
 #### Files and diffs
 

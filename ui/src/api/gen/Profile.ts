@@ -3,11 +3,13 @@ import type { ClosedTab } from "./ClosedTab";
 import type { EditorChoice } from "./EditorChoice";
 import type { FileScope } from "./FileScope";
 import type { HostKind } from "./HostKind";
+import type { ProxyMode } from "./ProxyMode";
 import type { RecentRepo } from "./RecentRepo";
 import type { RepoSettings } from "./RepoSettings";
 import type { SavedTabGroup } from "./SavedTabGroup";
 import type { TabGroup } from "./TabGroup";
 import type { TabState } from "./TabState";
+import type { TokenStorage } from "./TokenStorage";
 
 export type Profile = { version: number, id: string, name: string, color: string, tabs: Array<TabState>, activeTab: string | null, 
 /**
@@ -57,4 +59,26 @@ repos: { [key in string]: RepoSettings },
 /**
  * File colours: each repository's scopes, in order, keyed by its canonical common git dir.
  */
-fileColours: { [key in string]: Array<FileScope> }, };
+fileColours: { [key in string]: Array<FileScope> }, 
+/**
+ * Settings › Network: GitVolt's own HTTPS (forge APIs, avatars, update checks) verifies
+ * certificates with the system's trust store; off: with the roots bundled with GitVolt.
+ */
+systemCertificates: boolean, 
+/**
+ * A PEM file of CA certificates trusted besides, either way.
+ */
+extraCaFile: string | null, proxyMode: ProxyMode, 
+/**
+ * The manual proxy's URL, never with a password (`proxy_password`; `save_profile` drops one).
+ */
+proxyUrl: string | null, 
+/**
+ * Hosts the manual proxy isn't used for, comma-separated as `NO_PROXY`.
+ */
+proxyBypass: string | null, 
+/**
+ * Where the manual proxy's password is, when one is saved (the token store). Owned by the
+ * store (`set_proxy_password`): `save_profile` keeps its own, as `forge_accounts`.
+ */
+proxyPassword: TokenStorage | null, };

@@ -62,6 +62,7 @@ export function defaultProfile(): Profile {
     version: 1, id: 'default', name: 'Default', color: '#4d88ff', tabs: [], activeTab: null, tabGroups: [], savedGroups: [], closedTabs: [], recent: [],
     reposFolder: null, reposFolders: null, editor: null, extraGitconfig: null, hostOverrides: {}, sidebarWidth: 240, sidebarNarrow: false, sidebarPanels: {},
     rightPanelWidth: null, flyoutWidth: null, repos: {}, fileColours: {},
+    systemCertificates: true, extraCaFile: null, proxyMode: 'environment', proxyUrl: null, proxyBypass: null, proxyPassword: null,
   };
 }
 

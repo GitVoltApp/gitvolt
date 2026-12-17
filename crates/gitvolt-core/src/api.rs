@@ -49,6 +49,9 @@ pub(crate) type SigningRead = futures_util::future::Shared<
 /// The harness's refusal (verbatim).
 pub const FIXTURE_ONLY: &str = "writes are limited to fixture repositories";
 
+/// A profile's id, its network settings and where its proxy password is (`Api::apply_network`).
+pub(crate) type NetworkApplied = (String, crate::network::NetworkSettings, Option<crate::forge::TokenStorage>);
+
 pub struct Api {
     pub(crate) cli: GitCli,
     /// Every request but the Debug tools' own (the Debug → Requests tab).
@@ -95,6 +98,9 @@ pub struct Api {
     pub(crate) bus: EventBus,
     /// Settings and profiles; in memory unless `with_store` gives it a directory.
     pub(crate) store: Arc<SettingsStore>,
+    /// The network settings last made active (`apply_network`), and the lock one apply holds.
+    pub(crate) network_seen: Mutex<Option<NetworkApplied>>,
+    pub(crate) network_applied: tokio::sync::Mutex<()>,
     /// Running network operations (fetch, clone): ids, cancellation, may they prompt.
     pub(crate) ops: Arc<OpRegistry>,
     /// The per-session askpass socket, once `start_askpass` ran.
@@ -250,6 +256,8 @@ impl Api {
             font_families: tokio::sync::Mutex::new(None),
             bus: EventBus::new(),
             store: SettingsStore::in_memory(),
+            network_seen: Mutex::new(None),
+            network_applied: tokio::sync::Mutex::new(()),
             ops: Arc::new(OpRegistry::default()),
             askpass: std::sync::OnceLock::new(),
             ssh_switched: Mutex::default(),

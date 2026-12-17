@@ -548,6 +548,13 @@ diff view draws its threads and drafts (`ui/src/diff/review/`).
 limits (once limited, requests fail fast until the reset time), timeouts, and
 `User-Agent: GitVolt/<version>`.
 
+**Network settings** (`gitvolt-core/src/network.rs`, `gitvolt-forge/src/net.rs`): Settings › Network,
+per profile. The core makes the active profile's settings (and its proxy password, from the token
+store) the process's own on load, save and switch, with a generation that moves on each change;
+every agent (the API clients, downloads, Gravatar, forge detection) is built from them, its TLS
+config (rustls, the platform verifier or the bundled roots, plus an extra CA file) and its proxy,
+and built again at its next request once the generation moved. git's own config is only read.
+
 **Tokens** (`gitvolt-forge/src/tokens.rs`) live in the system Secret Service through the `keyring`
 crate (service `gitvolt`, account `<profile id>/<account id>`: `<profile id>/<host>` for the account a
 host had first, the name 1.5.0 gave every account, so a downgrade still finds that token, and

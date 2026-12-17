@@ -12,6 +12,14 @@ All requests come from the Rust core. In `crates/gitvolt-forge` they use the `ur
 line. The UI (`crates/gitvolt-gpui`) makes no network requests of its own: it has no HTTP client
 (GPUI's is left as its null client), and every image it shows is handed over by the core.
 
+**Through a proxy.** Settings › Network (per profile) decides whether those `ureq` requests go
+through a proxy: the one your environment names (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, and
+`NO_PROXY` for the hosts it skips; the default, as before), none, or one you enter. With a proxy,
+each request goes to the proxy, which connects to the host for it: the proxy sees which hosts
+GitVolt talks to and when, but not what the HTTPS requests carry (they're tunnelled, end to end).
+A manual proxy with a password gets it with each connection. git's own requests (fetch, push,
+clone) follow git's proxy config instead, which this setting doesn't change.
+
 ### Git remotes
 
 **Background fetch.**

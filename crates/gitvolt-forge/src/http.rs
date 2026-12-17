@@ -37,7 +37,6 @@ mod media;
 mod resolve;
 mod response;
 
-use media::agent_for_downloads;
 pub use media::{DownloadTo, ImageFetch};
 pub use response::{
     RateHeaders, body_message, limited_until, parse_link, parse_next_link, rate_headers, rate_limited_error,
@@ -219,10 +218,13 @@ struct Raw {
 
 struct Inner {
     cfg: ClientConfig,
-    agent: ureq::Agent,
-    /// `agent`'s rules (TLS, proxy, no automatic redirects) without its whole-request timeout:
-    /// a download takes as long as it takes, up to `DOWNLOAD_TIMEOUT`.
-    download_agent: ureq::Agent,
+    /// The API agent and the download agent (`agent`'s rules without its whole-request timeout:
+    /// a download takes as long as it takes, up to `DOWNLOAD_TIMEOUT`), for the network settings'
+    /// generation they were built for (`net.rs`): another generation builds them again.
+    agents: Mutex<Option<(u64, ureq::Agent, ureq::Agent)>>,
+    /// Network settings of the client's own instead of the active profile's (tests).
+    #[cfg(test)]
+    network: Option<Arc<crate::net::Net>>,
     etags: Mutex<EtagCache>,
     /// A cached GET in flight, by cache key: a second GET of it waits, then answers from what the
     /// first kept (fresh) instead of asking again.
@@ -260,13 +262,12 @@ impl HttpClient {
     }
 
     pub fn with_clock(cfg: ClientConfig, clock: SecsClock) -> Self {
-        let agent = agent(Some(cfg.timeout), RESPONSE_START.min(cfg.timeout), None);
-        let download_agent = agent_for_downloads();
         Self {
             inner: Arc::new(Inner {
                 cfg,
-                agent,
-                download_agent,
+                agents: Mutex::default(),
+                #[cfg(test)]
+                network: None,
                 etags: Mutex::default(),
                 flights: Mutex::default(),
                 rate: Mutex::default(),
@@ -291,6 +292,13 @@ impl HttpClient {
     fn with_link_rewrite(self, f: impl Fn(&str) -> String + Send + Sync + 'static) -> Self {
         let inner = Arc::try_unwrap(self.inner).ok().expect("a fresh client");
         Self { inner: Arc::new(Inner { link_rewrite: Some(Arc::new(f)), ..inner }) }
+    }
+
+    /// These network settings instead of the active profile's.
+    #[cfg(test)]
+    pub(crate) fn with_network(self, net: Arc<crate::net::Net>) -> Self {
+        let inner = Arc::try_unwrap(self.inner).ok().expect("a fresh client");
+        Self { inner: Arc::new(Inner { network: Some(net), ..inner }) }
     }
 
     /// `FRESH_SECS` replaced (zero: every GET asks the forge).
@@ -684,6 +692,9 @@ impl HttpClient {
         if let Some(until) = self.inner.rate.lock().expect("rate state poisoned").limited_until.filter(|u| *u > now) {
             return Err(rate_limited_error(self.host(), until, now));
         }
+        if api {
+            self.inner.forget_down_if_network_changed();
+        }
         if api
             && let Some((_, message)) =
                 self.inner.down.lock().expect("network state poisoned").as_ref().filter(|(until, _)| *until > now)
@@ -815,9 +826,14 @@ impl HttpClient {
 
 /// The forge clients' agent: connect within 10 s, resolve within `RESOLVE_TIMEOUT` (a name read
 /// once is kept, `resolve.rs`), the answer must start within `response_start`; HTTP errors are
-/// answers, redirects are followed by hand, and the user agent is GitVolt's. ureq's TLS (rustls,
-/// the system's roots) and proxy (`*_PROXY` variables) defaults.
-fn agent(global: Option<Duration>, response_start: Duration, body: Option<Duration>) -> ureq::Agent {
+/// answers, redirects are followed by hand, and the user agent is GitVolt's. TLS and the proxy
+/// are Settings › Network's (`net.rs`).
+fn agent(
+    net: &crate::net::Parts,
+    global: Option<Duration>,
+    response_start: Duration,
+    body: Option<Duration>,
+) -> ureq::Agent {
     let config = ureq::Agent::config_builder()
         .timeout_global(global)
         .timeout_connect(Some(Duration::from_secs(10)))
@@ -828,9 +844,8 @@ fn agent(global: Option<Duration>, response_start: Duration, body: Option<Durati
         .http_status_as_error(false)
         .max_redirects(0)
         .max_redirects_will_error(false)
-        .user_agent(USER_AGENT)
-        .build();
-    ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), resolve::shared())
+        .user_agent(USER_AGENT);
+    net.agent(config, resolve::shared())
 }
 
 /// A redirect's `Location` from `from`: absolute http(s), or an absolute path on the same origin.
@@ -873,6 +888,17 @@ fn too_large(host: &str, limit: u64) -> GbError {
     )
 }
 
+/// "Couldn't reach <host>: <why>", its secrets redacted. A certificate GitVolt doesn't trust
+/// says where trust is set.
+pub(crate) fn couldnt_reach(host: &str, e: &ureq::Error) -> String {
+    let why = redact(&e.to_string());
+    if why.contains("invalid peer certificate") {
+        format!("Couldn't reach {host}: {why}. Settings › Network sets which certificates GitVolt trusts.")
+    } else {
+        format!("Couldn't reach {host}: {why}")
+    }
+}
+
 /// A request that failed, and whether no connection could be made at all.
 struct Failed {
     error: GbError,
@@ -902,6 +928,45 @@ fn connect_failed(e: &ureq::Error) -> bool {
 }
 
 impl Inner {
+    fn net(&self) -> Arc<crate::net::Net> {
+        #[cfg(test)]
+        if let Some(n) = &self.network {
+            return n.clone();
+        }
+        crate::net::current()
+    }
+
+    /// The network settings changed since the agents were built: what the old ones couldn't
+    /// reach isn't known to be unreachable any more.
+    fn forget_down_if_network_changed(&self) {
+        let generation = self.net().generation;
+        if self.agents.lock().expect("agents poisoned").as_ref().is_some_and(|(g, ..)| *g != generation) {
+            *self.down.lock().expect("down poisoned") = None;
+        }
+    }
+
+    /// The API agent and the download agent for the network settings in use now.
+    fn agents(&self) -> Result<(ureq::Agent, ureq::Agent), GbError> {
+        let net = self.net();
+        let mut agents = self.agents.lock().expect("agents poisoned");
+        if let Some((g, api, download)) = agents.as_ref()
+            && *g == net.generation
+        {
+            return Ok((api.clone(), download.clone()));
+        }
+        // What the old settings couldn't reach, the new ones may.
+        if agents.is_some() {
+            *self.down.lock().expect("down poisoned") = None;
+        }
+        let parts = net.parts()?;
+        let api = agent(parts, Some(self.cfg.timeout), RESPONSE_START.min(self.cfg.timeout), None);
+        let download = media::agent_for_downloads(parts);
+        if crate::net::replaces(agents.as_ref().map(|a| a.0), net.generation) {
+            *agents = Some((net.generation, api.clone(), download.clone()));
+        }
+        Ok((api, download))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn send_blocking(
         &self,
@@ -935,15 +1000,15 @@ impl Inner {
         let unreachable = |e: ureq::Error| {
             Box::new(Failed {
                 unreachable: connect_failed(&e),
-                error: GbError::new(GbErrorKind::Network, format!("Couldn't reach {host}: {}", redact(&e.to_string()))),
+                error: GbError::new(GbErrorKind::Network, couldnt_reach(host, &e)),
             })
         };
+        let agent = self.agents()?.0;
         let mut resp = match body {
-            Some(bytes) => self
-                .agent
+            Some(bytes) => agent
                 .run(b.header("Content-Type", "application/json").body(bytes).map_err(bad)?)
                 .map_err(unreachable)?,
-            None => self.agent.run(b.body(()).map_err(bad)?).map_err(unreachable)?,
+            None => agent.run(b.body(()).map_err(bad)?).map_err(unreachable)?,
         };
         let status = resp.status().as_u16();
         let headers = resp

@@ -69,6 +69,7 @@ impl GitVolt {
     /// The window came to the front: the identity may have changed in a terminal meanwhile.
     pub(crate) fn settings_on_focus(&mut self, cx: &mut Context<Self>) {
         self.settings_ui.identity_for = None;
+        self.network_on_focus();
         if self.settings_ui.open {
             cx.notify();
         }

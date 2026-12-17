@@ -560,6 +560,21 @@ pub struct Profile {
     /// `save_profile` keeps the store's copy whatever the UI sends, as `AppSettings.window`.
     #[ts(skip)]
     pub forge_accounts: Vec<crate::forge::accounts::ForgeAccount>,
+    // --- network ---
+    /// Settings › Network: GitVolt's own HTTPS (forge APIs, avatars, update checks) verifies
+    /// certificates with the system's trust store; off: with the roots bundled with GitVolt.
+    pub system_certificates: bool,
+    /// A PEM file of CA certificates trusted besides, either way.
+    pub extra_ca_file: Option<String>,
+    pub proxy_mode: crate::network::ProxyMode,
+    /// The manual proxy's URL, never with a password (`proxy_password`; `save_profile` drops one).
+    pub proxy_url: Option<String>,
+    /// Hosts the manual proxy isn't used for, comma-separated as `NO_PROXY`.
+    pub proxy_bypass: Option<String>,
+    /// Where the manual proxy's password is, when one is saved (the token store). Owned by the
+    /// store (`set_proxy_password`): `save_profile` keeps its own, as `forge_accounts`.
+    pub proxy_password: Option<crate::forge::TokenStorage>,
+    // --- end network ---
 }
 
 impl Default for Profile {
@@ -588,6 +603,12 @@ impl Default for Profile {
             repos: BTreeMap::new(),
             file_colours: BTreeMap::new(),
             forge_accounts: Vec::new(),
+            system_certificates: true,
+            extra_ca_file: None,
+            proxy_mode: crate::network::ProxyMode::Environment,
+            proxy_url: None,
+            proxy_bypass: None,
+            proxy_password: None,
         }
     }
 }
@@ -920,6 +941,11 @@ impl SettingsStore {
             }
             // --- the store's accounts, not the UI's copy ---
             profile.forge_accounts = g.profiles.get(&profile.id).map(|p| p.forge_accounts.clone()).unwrap_or_default();
+            // --- the proxy's password: the store's record, never in the file ---
+            profile.proxy_password = g.profiles.get(&profile.id).and_then(|p| p.proxy_password);
+            if let Some(url) = &profile.proxy_url {
+                profile.proxy_url = Some(crate::network::split_password(url).0);
+            }
             g.dirty_profiles.insert(profile.id.clone());
             g.profiles.insert(profile.id.clone(), profile);
         }
@@ -976,6 +1002,25 @@ impl SettingsStore {
         };
         self.schedule();
         Ok(left)
+    }
+
+    /// Records where `profile`'s proxy password is (`None`: there's none).
+    pub fn set_proxy_password(
+        self: &Arc<Self>,
+        profile: &str,
+        storage: Option<crate::forge::TokenStorage>,
+    ) -> Result<(), GbError> {
+        {
+            let mut g = self.lock();
+            let p = g
+                .profiles
+                .get_mut(profile)
+                .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("unknown profile {profile}")))?;
+            p.proxy_password = storage;
+            g.dirty_profiles.insert(profile.to_string());
+        }
+        self.schedule();
+        Ok(())
     }
 
     // --- forge accounts ---

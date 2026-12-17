@@ -173,6 +173,31 @@ runs in your browser, under its rules, not GitVolt's.
 - On macOS the Keychain asks for your password once after each update before it gives the new
   build the tokens (see "macOS signing" below).
 
+### TLS and proxies (Settings › Network)
+
+These apply to GitVolt's own HTTPS (forge APIs, avatars, the update check and downloads,
+`crates/gitvolt-forge/src/net.rs`), per profile. git's own network (push, pull, fetch, clone)
+keeps git's config: the page shows `http.proxy`, `http.sslCAInfo` (and `http.sslBackend` on
+Windows) read-only, a proxy URL's user name and password hidden, and changes none.
+
+- **Certificates are always verified.** TLS is rustls. "Use the system's trusted certificates"
+  (on by default) verifies with the OS trust store through `rustls-platform-verifier`: the Windows
+  certificate store, the macOS Keychain, the Linux system CA bundle. Off, the Mozilla roots
+  bundled with GitVolt (`webpki-roots`) verify. There's no setting that turns verification off.
+- **Extra CA certificates.** A PEM file's certificates are trusted besides, either way (an internal
+  CA). A file that can't be read, has no certificate or isn't valid PEM fails every request with
+  that error, and the page shows it: it's never ignored, and never a reason to trust anything else.
+- **Proxy credentials.** A manual proxy's password goes to the token store, as a forge token does
+  (the keyring item `<profile id>/:proxy`, else the fallback file), never into the profile file:
+  a password typed into the proxy URL is taken out of it first, and the core drops one from any
+  URL a profile save brings. The password field never shows the saved one. It's sent only to the
+  proxy, in `Proxy-Authorization`, and error messages and the log never show it. Deleting the
+  profile deletes it. The environment's proxy (`HTTPS_PROXY` and the like) is used as given.
+- **Bypass lists** take a host or IP address, `.domain` (or `*.domain`) for its subdomains, and `*`:
+  forms ureq would match too widely (`10.`, `git*`, `*example.com`) are refused in the manual list
+  and left out of `NO_PROXY`, so those hosts go through the proxy rather than around it.
+- A changed setting, or another profile, reaches every client at its next request.
+
 ### Credential prompts
 
 - `git` and `ssh` run the GitVolt binary itself as `GIT_ASKPASS` / `SSH_ASKPASS`

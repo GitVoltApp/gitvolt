@@ -171,6 +171,7 @@ fn fixed(text: &'static str) -> fn(&GitVolt) -> String {
         "editor-folders" => |_| "Where repositories open from and which editor opens files.".into(),
         "accounts" => |_| "Forge accounts for merge requests, pull requests, forks and avatars.".into(),
         "hosts" => |_| "Which forge a self-hosted host runs.".into(),
+        "network" => |_| super::network::PAGE_SUMMARY.into(),
         _ => |_| String::new(),
     }
 }
@@ -282,6 +283,14 @@ pub(crate) fn pages() -> &'static [Page] {
                 scope: Scope::Profile,
                 icon: "server",
                 summary: fixed("hosts"),
+                body: None,
+            },
+            Page {
+                id: "network",
+                label: "Network",
+                scope: Scope::Profile,
+                icon: "globe",
+                summary: fixed("network"),
                 body: None,
             },
             Page {
@@ -1029,6 +1038,7 @@ fn build_defs() -> Vec<Def> {
             Binding::None,
         ),
     ];
+    out.extend(super::network::defs());
     out.extend(crate::presets::settings_page::defs());
     out.extend(crate::filecolours::settings_page::defs());
     out
@@ -1647,7 +1657,7 @@ pub(crate) fn on_its_page(this: &GitVolt, def: &Def) -> bool {
         }
         // The page sets them with the cards under Light mode and Dark mode: their selects are only search results'.
         "lightTheme" | "darkTheme" => false,
-        _ => true,
+        id => super::network::on_its_page(this, id),
     }
 }
 

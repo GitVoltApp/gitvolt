@@ -136,7 +136,8 @@ pub(crate) fn payload(ext: &str, bytes: &[u8]) -> AvatarPayload {
 pub struct GravatarCache {
     dir: PathBuf,
     base_url: String,
-    agent: ureq::Agent,
+    /// Built for one generation of Settings › Network (`net.rs`), again for the next.
+    agent: Mutex<Option<(u64, ureq::Agent)>>,
     index: Mutex<Option<HashMap<String, IndexEntry>>>,
     /// While set and in the future, network requests are skipped.
     backoff_until: Mutex<Option<Instant>>,
@@ -145,16 +146,10 @@ pub struct GravatarCache {
 
 impl GravatarCache {
     pub fn new(dir: PathBuf, base_url: impl Into<String>) -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(5)))
-            .http_status_as_error(false)
-            .user_agent(USER_AGENT)
-            .build()
-            .into();
         Self {
             dir,
             base_url: base_url.into(),
-            agent,
+            agent: Mutex::new(None),
             index: Mutex::new(None),
             backoff_until: Mutex::new(None),
             backoff: NETWORK_BACKOFF,
@@ -246,11 +241,34 @@ impl GravatarCache {
         }
     }
 
+    /// The agent for the network settings in use now; a change also ends the backoff.
+    fn agent(&self) -> Result<ureq::Agent, String> {
+        let net = crate::net::current();
+        let mut agent = self.agent.lock().expect("avatar agent poisoned");
+        if let Some((g, a)) = agent.as_ref()
+            && *g == net.generation
+        {
+            return Ok(a.clone());
+        }
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(5)))
+            .http_status_as_error(false)
+            .user_agent(USER_AGENT);
+        let a =
+            net.parts().map_err(|e| e.message)?.agent(config, ureq::unversioned::resolver::DefaultResolver::default());
+        *self.backoff_until.lock().expect("backoff poisoned") = None;
+        if crate::net::replaces(agent.as_ref().map(|a| a.0), net.generation) {
+            *agent = Some((net.generation, a.clone()));
+        }
+        Ok(a)
+    }
+
     fn fetch(&self, key: &str, url: &str) -> Result<Option<AvatarPayload>, String> {
+        let agent = self.agent()?;
         if self.backoff_until.lock().expect("backoff poisoned").is_some_and(|until| Instant::now() < until) {
             return Err("avatar network backoff: a recent request failed".into());
         }
-        let mut resp = self.agent.get(url).call().map_err(|e| {
+        let mut resp = agent.get(url).call().map_err(|e| {
             *self.backoff_until.lock().expect("backoff poisoned") = Some(Instant::now() + self.backoff);
             format!("avatar request failed: {e}")
         })?;

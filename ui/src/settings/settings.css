@@ -92,6 +92,10 @@
 .title-bar-restart { display: flex; align-items: center; justify-content: flex-end; gap: 8px; height: 30px; }
 .editor-picker { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
 .setting-error { color: var(--status-deleted); font-size: 12px; overflow-wrap: anywhere; }
+/* A control with lines under it (pages/network.tsx): its error, or what it found. */
+.setting-stack { display: flex; flex-direction: column; align-items: stretch; gap: 4px; flex: 1; min-width: 0; }
+.setting-stack > .select { align-self: flex-end; flex: none; min-width: 240px; }
+.setting-stack > .setting-desc, .setting-stack > .setting-error { margin: 0; text-align: right; }
 .setting-hint { color: var(--text-secondary); font-size: 12px; }
 .inline-form { display: contents; }
 

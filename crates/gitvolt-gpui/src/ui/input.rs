@@ -418,6 +418,10 @@ impl TextInput {
         self
     }
 
+    pub(crate) fn set_secret(&mut self, on: bool) {
+        self.secret = on;
+    }
+
     /// Misspelled words get Chromium's red squiggle, and the right-click menu their suggestions: where the web UI's field has
     /// `spellCheck` (Chromium's default for a text field), not where it turns it off.
     pub(crate) fn spell_check(mut self, on: bool) -> Self {

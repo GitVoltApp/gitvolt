@@ -25,11 +25,9 @@ pub struct SigningInfo {
     pub key: Option<String>,
 }
 
-/// With a worktree, git's own resolution there. Without one, the same reads in an empty directory
-/// under the temp dir, with the temp dir as the ceiling so no surrounding repository's config is
-/// read: global and system config plus the profile's extra config.
-pub(crate) async fn git_identity(cli: &GitCli, root: Option<&Path>) -> Result<GitIdentityInfo, GbError> {
-    let (dir, ceiling) = match root {
+/// Where a config read runs, and the ceiling it needs (`git_identity`).
+pub(crate) fn config_dir(root: Option<&Path>) -> Result<(std::path::PathBuf, Option<std::path::PathBuf>), GbError> {
+    Ok(match root {
         Some(r) => (r.to_path_buf(), None),
         None => {
             let temp = std::env::temp_dir();
@@ -38,7 +36,14 @@ pub(crate) async fn git_identity(cli: &GitCli, root: Option<&Path>) -> Result<Gi
                 .map_err(|e| GbError::other(format!("couldn't create {}: {e}", dir.display())))?;
             (dir, Some(temp))
         }
-    };
+    })
+}
+
+/// With a worktree, git's own resolution there. Without one, the same reads in an empty directory
+/// under the temp dir, with the temp dir as the ceiling so no surrounding repository's config is
+/// read: global and system config plus the profile's extra config.
+pub(crate) async fn git_identity(cli: &GitCli, root: Option<&Path>) -> Result<GitIdentityInfo, GbError> {
+    let (dir, ceiling) = config_dir(root)?;
     let inv = |args: &[&str]| {
         let inv = GitInvocation::new(&dir, args.iter().copied());
         match &ceiling {

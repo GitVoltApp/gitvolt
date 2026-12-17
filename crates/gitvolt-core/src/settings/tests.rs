@@ -909,3 +909,60 @@ fn measure_profile_reads() {
     }
     println!("profile_accounts(): {:.1} µs", t.elapsed().as_secs_f64() * 1000.);
 }
+
+// --- network ---
+#[test]
+fn a_profile_saved_before_the_network_settings_loads_with_their_defaults() {
+    let mut v = serde_json::to_value(Profile::default()).unwrap();
+    for k in ["systemCertificates", "extraCaFile", "proxyMode", "proxyUrl", "proxyBypass", "proxyPassword"] {
+        assert!(v.as_object_mut().unwrap().remove(k).is_some(), "{k}");
+    }
+    let p: Profile = serde_json::from_value(v).unwrap();
+    assert!(p.system_certificates, "the system's trust store by default");
+    assert_eq!(p.proxy_mode, crate::network::ProxyMode::Environment);
+    assert_eq!((p.extra_ca_file, p.proxy_url, p.proxy_bypass, p.proxy_password), (None, None, None, None));
+}
+
+#[test]
+fn a_saved_profile_keeps_the_stores_proxy_password_record_and_never_a_password_in_its_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SettingsStore::open(dir.path());
+    store.set_proxy_password(DEFAULT_PROFILE_ID, Some(crate::forge::TokenStorage::Keyring)).unwrap();
+    let mut p = store.active_profile();
+    p.proxy_mode = crate::network::ProxyMode::Manual;
+    p.proxy_url = Some("http://ada:hunter2-proxy@proxy.example.com:3128".into());
+    p.proxy_password = None;
+    store.save_profile(p).unwrap();
+    store.flush_now().unwrap();
+    let p = store.active_profile();
+    assert_eq!(p.proxy_url.as_deref(), Some("http://ada@proxy.example.com:3128"));
+    assert_eq!(p.proxy_password, Some(crate::forge::TokenStorage::Keyring), "the UI's copy doesn't replace it");
+    let file =
+        std::fs::read_to_string(dir.path().join("profiles").join(DEFAULT_PROFILE_ID).join("profile.json")).unwrap();
+    assert!(!file.contains("hunter2-proxy"), "{file}");
+    let mut p = store.active_profile();
+    p.proxy_url = Some("http://ada:hunter2/proxy@proxy.example.com:3128".into());
+    store.save_profile(p).unwrap();
+    store.flush_now().unwrap();
+    assert_eq!(store.active_profile().proxy_url.as_deref(), Some("http://ada@proxy.example.com:3128"));
+    let file =
+        std::fs::read_to_string(dir.path().join("profiles").join(DEFAULT_PROFILE_ID).join("profile.json")).unwrap();
+    assert!(!file.contains("hunter2"), "a / in the password doesn't keep it: {file}");
+}
+
+#[test]
+fn one_profiles_manual_proxy_stays_out_of_another() {
+    let store = SettingsStore::in_memory();
+    let work = store.create_profile("Work", "#ff8800").unwrap();
+    let mut p = store.active_profile();
+    p.proxy_mode = crate::network::ProxyMode::Manual;
+    p.proxy_url = Some("http://proxy.example.com:3128".into());
+    store.save_profile(p).unwrap();
+    let state = store.switch_profile(&work.id).unwrap();
+    assert_eq!(crate::network::NetworkSettings::of(&state.profile), crate::network::NetworkSettings::default());
+    let back = store.switch_profile(DEFAULT_PROFILE_ID).unwrap();
+    assert!(matches!(
+        crate::network::NetworkSettings::of(&back.profile).proxy,
+        crate::network::ProxySetting::Manual { ref url, .. } if url == "http://proxy.example.com:3128"
+    ));
+}

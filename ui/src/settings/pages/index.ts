@@ -15,4 +15,5 @@ import './gitIdentity';
 import './editorFolders';
 import './accounts';
 import './hosts';
+import './network';
 import './repository';

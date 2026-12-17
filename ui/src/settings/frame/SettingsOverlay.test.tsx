@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   saveProfile: vi.fn(async () => null),
   pickFolder: vi.fn(async () => null),
   gitIdentity: vi.fn(async () => ({ identity: null, signing: null })),
+  networkStatus: vi.fn(async () => ({ extraCaError: null, extraCaCount: null, proxyError: null, bypassError: null, environmentProxy: null, git: [] })),
   listOpeners: vi.fn(async () => [
     { id: 'vscode', name: 'Visual Studio Code', kind: 'editor' },
     { id: 'files', name: 'Files', kind: 'fileManager' },

@@ -129,6 +129,8 @@ export const COVERAGE = {
   revert: 'real',
   commitIdentity: 'canned',
   gitIdentity: 'canned',
+  networkStatus: 'canned',
+  setProxyPassword: 'notInDemo',
   integratePreview: 'real',
   rebasePlan: 'real',
   predictRebase: 'real',

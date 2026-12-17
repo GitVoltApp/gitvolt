@@ -5,6 +5,7 @@
 mod effects;
 pub(crate) mod fonts;
 pub(crate) mod frame;
+mod network;
 pub(crate) mod pages;
 pub(crate) mod search;
 pub(crate) mod themes;
@@ -92,6 +93,11 @@ pub(crate) struct SettingsUi {
     /// Git identity's last read: the shown tab's.
     identity: Option<Value>,
     identity_for: Option<(u32, String)>,
+    /// Network's last status read (`networkStatus`), what it was read for, and its rows' own errors
+    /// (a proxy password the core refused), by setting id.
+    pub(crate) network: Option<Value>,
+    network_for: Option<String>,
+    pub(crate) network_errors: HashMap<&'static str, String>,
     /// A preset page's and the file colours page's own state.
     pub(crate) presets: crate::presets::settings_page::PageState,
     pub(crate) file_colours: crate::filecolours::settings_page::PageState,
@@ -143,6 +149,9 @@ impl Default for SettingsUi {
             editor_seq: 0,
             identity: None,
             identity_for: None,
+            network: None,
+            network_for: None,
+            network_errors: HashMap::new(),
             presets: Default::default(),
             file_colours: Default::default(),
             host_kind: "gitlab".into(),

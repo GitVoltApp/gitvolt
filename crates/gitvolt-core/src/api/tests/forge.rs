@@ -640,3 +640,76 @@ async fn the_stack_requests_round_trip_with_prefills_from_the_repository() {
     assert_eq!(s["edited"], serde_json::json!([1, 2]));
     assert!(fake.description(2).contains("| **2** | **!2** | **B** | **Open** |"));
 }
+
+// --- network ---
+#[tokio::test]
+async fn a_proxy_password_goes_to_the_token_store_reaches_the_clients_and_follows_its_profile() {
+    use crate::forge::fake::{FakeConnector, FakeProvider, MemTokens};
+    use crate::forge::{ForgeKind, TokenStorage};
+    use serde_json::json;
+    const PASSWORD: &str = "FAKE-proxy-password";
+    let tokens = MemTokens::new(TokenStorage::Keyring);
+    let api = api().with_forge(
+        FakeConnector::with("glpat-FAKE-test-token", FakeProvider::new(ForgeKind::GitLab, "gitlab.example.com")),
+        tokens.clone(),
+    );
+    let state = api.dispatch(req(json!({"method": "loadState"}))).await.unwrap();
+    let mut profile = state["profile"].clone();
+    profile["proxyMode"] = json!("manual");
+    profile["proxyUrl"] = json!("http://ada@proxy.example.com:3128");
+    api.dispatch(req(json!({"method": "saveProfile", "params": {"profile": profile}}))).await.unwrap();
+    let set = req(json!({"method": "setProxyPassword", "params": {"password": PASSWORD}}));
+    assert!(!format!("{set:?}").contains(PASSWORD), "the dispatch log never shows it");
+    let r = api.dispatch(set).await.unwrap();
+    assert_eq!(r, "keyring");
+    assert_eq!(tokens.token_for("default", ":proxy", "").as_deref(), Some(PASSWORD));
+    let active = crate::network::active().1;
+    assert_eq!(active.proxy_password.as_ref().map(|p| p.expose()), Some(PASSWORD));
+    assert!(matches!(active.settings.proxy, crate::network::ProxySetting::Manual { .. }));
+    // A new password where the old one is kept: the clients get it at once.
+    api.dispatch(req(json!({"method": "setProxyPassword", "params": {"password": "FAKE-proxy-password-2"}})))
+        .await
+        .unwrap();
+    assert_eq!(crate::network::active().1.proxy_password.as_ref().map(|p| p.expose()), Some("FAKE-proxy-password-2"));
+    api.dispatch(req(json!({"method": "setProxyPassword", "params": {"password": PASSWORD}}))).await.unwrap();
+    assert_eq!(crate::network::active().1.proxy_password.as_ref().map(|p| p.expose()), Some(PASSWORD));
+    let state = api.dispatch(req(json!({"method": "loadState"}))).await.unwrap();
+    assert_eq!(state["profile"]["proxyPassword"], "keyring");
+    assert!(!state.to_string().contains(PASSWORD));
+
+    // Another profile has its own settings: the defaults, and no password.
+    let work = api
+        .dispatch(req(json!({"method": "createProfile", "params": {"name": "Work", "color": "#336699"}})))
+        .await
+        .unwrap();
+    api.dispatch(req(json!({"method": "switchProfile", "params": {"id": work["id"]}}))).await.unwrap();
+    assert_eq!(*crate::network::active().1, crate::network::ActiveNetwork::default());
+    api.dispatch(req(json!({"method": "switchProfile", "params": {"id": "default"}}))).await.unwrap();
+    assert_eq!(crate::network::active().1.proxy_password.as_ref().map(|p| p.expose()), Some(PASSWORD));
+
+    let bad =
+        api.dispatch(req(json!({"method": "setProxyPassword", "params": {"password": "a@b"}}))).await.unwrap_err();
+    assert_eq!(bad.kind, GbErrorKind::InvalidInput);
+    assert_eq!(
+        api.dispatch(req(json!({"method": "setProxyPassword", "params": {"password": null}}))).await.unwrap(),
+        json!(null)
+    );
+    assert_eq!(tokens.token_for("default", ":proxy", ""), None);
+    assert_eq!(crate::network::active().1.proxy_password, None);
+}
+
+#[tokio::test]
+async fn the_network_status_reads_gits_config_and_the_settings_problems() {
+    use serde_json::json;
+    let api = api();
+    let state = api.dispatch(req(json!({"method": "loadState"}))).await.unwrap();
+    let mut profile = state["profile"].clone();
+    profile["extraCaFile"] = json!("/nonexistent/gitvolt-test/ca.pem");
+    api.dispatch(req(json!({"method": "saveProfile", "params": {"profile": profile}}))).await.unwrap();
+    let s = api
+        .dispatch(req(json!({"method": "networkStatus", "params": {"repo": null, "worktree": null}})))
+        .await
+        .unwrap();
+    assert!(s["extraCaError"].as_str().unwrap().starts_with("Couldn't read the extra CA certificates in "), "{s}");
+    assert_eq!(s["git"][0]["key"], "http.proxy");
+}

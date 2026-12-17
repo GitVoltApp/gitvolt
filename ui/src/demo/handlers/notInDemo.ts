@@ -38,6 +38,7 @@ const WHAT: Record<NotInDemoMethod, string> = {
   removeForgeAccount: 'forge accounts',
   forgeTokenPage: 'forge accounts',
   detectForge: 'forge accounts',
+  setProxyPassword: 'proxy settings',
   updateDownload: 'updates',
   updateInstall: 'updates',
   updateRestart: 'updates',

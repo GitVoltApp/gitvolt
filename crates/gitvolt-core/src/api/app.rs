@@ -172,13 +172,84 @@ impl Api {
         }))
     }
 
-    pub(super) fn load_state(&self) -> Result<StatePayload, GbError> {
+    pub(super) async fn load_state(&self) -> Result<StatePayload, GbError> {
         self.apply_profile_git_config();
+        self.apply_network().await;
         let mut state = self.store.state();
         state.profile.migrate_repos_folders(self.home.as_deref());
         self.apply_avatar_setting(state.settings.gravatar);
         Ok(state)
     }
+
+    // --- network ---
+    /// The active profile's network settings, for every HTTP client from its next request on
+    /// (`network::set_active`). The manual proxy's password is read from the token store only
+    /// when the settings changed: a profile save (a sidebar drag) mustn't read the keyring.
+    pub(super) async fn apply_network(&self) {
+        let (id, settings, storage) =
+            self.store.with_profile(|p| (p.id.clone(), crate::network::NetworkSettings::of(p), p.proxy_password));
+        let wanted = (id.clone(), settings.clone(), storage);
+        let _held = self.network_applied.lock().await;
+        if self.network_seen.lock().expect("network poisoned").as_ref() == Some(&wanted) {
+            return;
+        }
+        let manual = matches!(settings.proxy, crate::network::ProxySetting::Manual { .. });
+        let proxy_password = match (storage, &self.forge) {
+            (Some(storage), Some(hub)) if manual => match hub.proxy_password(&id, storage).await {
+                Ok(p) => p,
+                Err(e) => {
+                    tracing::warn!("the proxy's password couldn't be read: {}", e.message);
+                    None
+                }
+            },
+            _ => None,
+        };
+        crate::network::set_active(crate::network::ActiveNetwork { settings, proxy_password });
+        *self.network_seen.lock().expect("network poisoned") = Some(wanted);
+    }
+
+    /// Settings › Network's problems, the environment's proxy, and git's own config where git
+    /// would read it (the worktree's, else the global and the profile's extra config).
+    pub(super) async fn network_status(
+        &self,
+        repo: Option<u32>,
+        worktree: Option<String>,
+    ) -> Result<crate::network::NetworkStatus, GbError> {
+        let root = match (repo, worktree) {
+            (Some(repo), Some(worktree)) => {
+                let h = self.handle(repo)?;
+                Some(self.worktree_dir(&h, &worktree).await?)
+            }
+            _ => None,
+        };
+        let profile = self.store.active_profile();
+        let mut status = blocking(move || Ok(crate::network::check(&profile, |v| std::env::var(v).ok()))).await?;
+        status.git = crate::network::git_network(&self.cli, root.as_deref()).await?;
+        Ok(status)
+    }
+
+    /// The manual proxy's password, into the token store (`None` deletes it): where it went.
+    pub(super) async fn set_proxy_password(
+        &self,
+        password: Option<crate::redact::Secret>,
+    ) -> Result<Option<crate::forge::TokenStorage>, GbError> {
+        let hub = self
+            .forge
+            .as_ref()
+            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Proxy passwords aren't available in this build"))?;
+        let password = password.filter(|p| !p.is_empty());
+        if let Some(problem) = password.as_ref().and_then(|p| crate::network::proxy_password_problem(p.expose())) {
+            return Err(GbError::new(GbErrorKind::InvalidInput, problem));
+        }
+        let id = self.store.with_profile(|p| p.id.clone());
+        let storage = hub.set_proxy_password(&id, password).await?;
+        self.store.set_proxy_password(&id, storage)?;
+        // A new password where the old one was kept looks unchanged to `apply_network`: read it again.
+        *self.network_seen.lock().expect("network poisoned") = None;
+        self.apply_network().await;
+        Ok(storage)
+    }
+    // --- end network ---
 
     pub(super) fn save_settings(&self, settings: AppSettings) -> Result<(), GbError> {
         self.apply_avatar_setting(settings.gravatar);
@@ -186,16 +257,18 @@ impl Api {
         Ok(())
     }
 
-    pub(super) fn save_profile(&self, profile: Box<Profile>) -> Result<(), GbError> {
+    pub(super) async fn save_profile(&self, profile: Box<Profile>) -> Result<(), GbError> {
         self.store.save_profile(*profile)?;
         self.apply_profile_git_config();
+        self.apply_network().await;
         Ok(())
     }
 
-    pub(super) fn switch_profile(&self, id: String) -> Result<StatePayload, GbError> {
+    pub(super) async fn switch_profile(&self, id: String) -> Result<StatePayload, GbError> {
         let mut st = self.store.switch_profile(&id)?;
         st.profile.migrate_repos_folders(self.home.as_deref());
         self.apply_profile_git_config();
+        self.apply_network().await;
         Ok(st)
     }
 

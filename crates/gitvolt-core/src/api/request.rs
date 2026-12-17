@@ -949,6 +949,17 @@ pub enum Request {
         repo: Option<u32>,
         worktree: Option<String>,
     },
+    /// Settings › Network (read): `NetworkStatus`, git's own config read as `gitIdentity` does.
+    NetworkStatus {
+        repo: Option<u32>,
+        worktree: Option<String>,
+    },
+    /// The active profile's manual proxy password into the token store; `null` deletes it.
+    /// Returns where it went (`TokenStorage`), or `null`.
+    SetProxyPassword {
+        #[ts(type = "string | null")]
+        password: Option<crate::redact::Secret>,
+    },
     // --- integrate ---
     /// What a merge or rebase of `target` would do (read): relation, predicted
     /// conflicts, stacked branches.
@@ -1698,6 +1709,7 @@ impl Request {
     pub fn is_write(&self) -> bool {
         match self {
             // --- settings and the token store, never the repository ---
+            Request::NetworkStatus { .. } | Request::SetProxyPassword { .. } => false,
             Request::ForgeAccounts | Request::AddForgeAccount { .. } | Request::RemoveForgeAccount { .. } | Request::ForgeTokenPage { .. } | Request::DetectForge { .. } => false,
             Request::ForgeRepoProjects { .. } | Request::ForgeProjectSettings { .. } | Request::ForgeForks { .. } => false,
             // --- forge calls and a read, never a repository write ---
