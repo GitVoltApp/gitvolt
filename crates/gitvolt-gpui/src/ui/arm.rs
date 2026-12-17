@@ -463,6 +463,7 @@ pub(crate) fn age_for_test(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Opened as _;
     use std::prelude::v1::test;
     use std::rc::Rc;
 
@@ -499,7 +500,7 @@ mod tests {
         let host = answers.clone();
         let window = cx
             .update(|cx| cx.open_window(WindowOptions::default(), move |_, cx| cx.new(|_| Host { answers: host })))
-            .unwrap();
+            .opened(cx);
         let v = VisualTestContext::from_window(window.into(), cx);
         v.run_until_parked();
         (v, answers)

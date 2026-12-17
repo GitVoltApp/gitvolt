@@ -1,6 +1,7 @@
 use super::pointer::aims_at;
 use super::row::{first_enabled, step};
 use super::*;
+use crate::Opened as _;
 use std::cell::RefCell;
 use std::prelude::v1::test;
 
@@ -61,7 +62,7 @@ fn open_window(cx: &mut TestAppContext) -> (VisualTestContext, Log) {
                 move |_, cx| cx.new(|_| Host { log: host }),
             )
         })
-        .unwrap();
+        .opened(cx);
     let v = VisualTestContext::from_window(window.into(), cx);
     v.run_until_parked();
     (v, log)

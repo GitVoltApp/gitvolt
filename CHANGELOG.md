@@ -22,6 +22,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **An editor, terminal or folder GitVolt opens comes to the front on Wayland** (the desktop app): the activation
+  token for the click that opened it never reached it, so GNOME left it behind GitVolt's window with a "ready"
+  notification. The web UI opens nothing itself.
 - **The merge tool's panes scroll level, and its strips find the conflicts,** in both apps: Current, Incoming and the
   output now scroll by their lines' correspondence, as Monaco's merge editor does, so corresponding lines stay level
   whatever scrolls them (the wheel, a strip, the keys, Find), where lines one side added used to put them out of step.

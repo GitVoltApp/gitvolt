@@ -517,6 +517,9 @@ mod tests {
 
     #[gpui::test]
     fn a_password_typed_into_the_url_never_stays_in_it_and_the_password_field_never_shows_one(cx: &mut TestAppContext) {
+        // Enter sends the password to the core on the tokio runtime, whose thread wakes the task waiting for the answer:
+        // GPUI's test scheduler fails a test for that unless it's allowed.
+        cx.executor().allow_parking();
         let profile = json!({ "name": "Work", "proxyMode": "manual", "proxyUrl": null, "proxyPassword": "keyring" });
         let (window, mut cx, _rt) = open_on("network", json!({}), profile, cx);
         let url = field(&window, "proxyUrl", &mut cx);

@@ -771,7 +771,7 @@ mod tests {
     /// gives up its name's room and nothing after it is cut off at the column's edge.
     #[gpui::test]
     fn the_first_chip_ellipsizes_and_the_ones_after_it_stay_whole_in_a_narrow_column(cx: &mut TestAppContext) {
-        use crate::visual::{Rect, visible};
+        use crate::visual::{Rect, visible_box};
         const LONG: &str = "feature/an-extremely-long-branch-name-that-never-fits";
         let (window, mut cx, _runtime) = with_rows(cx, 4);
         window
@@ -858,14 +858,10 @@ mod tests {
                         b.right()
                     );
                     let r = Rect::device(b, scale);
-                    let drawn = quads
-                        .iter()
-                        .find(|q| Rect::of(q.bounds).inside(&r) && r.inside(&Rect::of(q.bounds)))
-                        .unwrap_or_else(|| panic!("{width} px at {scale}x: {what}'s box isn't drawn"));
+                    let shown = visible_box(&quads, &r);
                     assert!(
-                        visible(drawn).is_some_and(|v| r.inside(&v)),
-                        "{width} px at {scale}x: {what} is cut off at {:?}",
-                        visible(drawn)
+                        shown.is_some_and(|v| r.inside(&v)),
+                        "{width} px at {scale}x: {what} is cut off at {shown:?}, or its box isn't drawn"
                     );
                 }
             }

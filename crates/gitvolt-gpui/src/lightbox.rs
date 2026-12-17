@@ -147,7 +147,7 @@ pub(crate) fn copy_png(image: Arc<RenderImage>, cx: &mut App) {
         let made = job.await;
         cx.update(|cx| match made {
             Ok(bytes) => {
-                cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, bytes)));
+                cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::PNG, bytes)));
                 crate::ui::toast::show("Image copied", cx);
             }
             // The reason alone, as the web's toast.

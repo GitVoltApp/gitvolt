@@ -6,13 +6,6 @@ use gpui::prelude::*;
 use gpui::*;
 use std::ops::Range;
 
-impl IntoElement for InputElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 /// The visual rows of a shaped line, as index ranges.
 pub(super) fn rows_of(line: &WrappedLine) -> Vec<Range<usize>> {
     let mut out = Vec::with_capacity(line.wrap_boundaries.len() + 1);

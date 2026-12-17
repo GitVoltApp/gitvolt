@@ -71,7 +71,7 @@ webpki-roots = "1"
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 dirs = "7.0.0"
 # "Other…": the xdg-desktop-portal Open With chooser over D-Bus. Already in the
-# tree through GPUI's portals (ashpd); same version.
+# tree through GPUI's accessibility (accesskit_unix); same version. GPUI's portals (ashpd) are on 6.
 zbus = "5.19"
 # The active-tab file watcher: FSEvents on macOS, ReadDirectoryChangesW on Windows.
 notify = "8.2.0"

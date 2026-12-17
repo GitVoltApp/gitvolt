@@ -428,13 +428,6 @@ impl Anchor {
     }
 }
 
-impl IntoElement for Anchor {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Anchor {
     type RequestLayoutState = ();
     type PrepaintState = Option<Hitbox>;
@@ -504,6 +497,7 @@ impl Element for Anchor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Opened as _;
     use std::prelude::v1::test;
 
     struct Host;
@@ -530,7 +524,7 @@ mod tests {
 
     fn open(cx: &mut TestAppContext) -> VisualTestContext {
         cx.update(super::super::init);
-        let window = cx.update(|cx| cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Host))).unwrap();
+        let window = cx.update(|cx| cx.open_window(WindowOptions::default(), move |_, cx| cx.new(|_| Host))).opened(cx);
         let v = VisualTestContext::from_window(window.into(), cx);
         v.run_until_parked();
         v

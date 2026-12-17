@@ -1100,6 +1100,7 @@ impl Render for GitVolt {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::Opened as _;
     #[test]
     fn a_maximized_or_fullscreen_window_has_no_edge_to_resize_and_a_tiled_edge_neither() {
         let free = Tiling::default();
@@ -1191,7 +1192,7 @@ pub(crate) mod tests {
                 let bounds = Bounds::new(point(px(0.), px(0.)), size(px(1600.), px(900.)));
                 cx.open_window(
                     WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() },
-                    |window, cx| {
+                    move |window, cx| {
                         cx.new(|cx| {
                             let mut v = GitVolt::new(api, handle, "Noto Sans".into(), cx);
                             let rows: Vec<RowView> = (0..count).map(row).collect();
@@ -1222,7 +1223,7 @@ pub(crate) mod tests {
                     },
                 )
             })
-            .unwrap();
+            .opened(cx);
         let visual = VisualTestContext::from_window(window.into(), cx);
         (window, visual, runtime)
     }

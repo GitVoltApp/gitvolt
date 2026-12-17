@@ -1028,6 +1028,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Opened as _;
     use std::prelude::v1::test;
 
     #[test]
@@ -1069,7 +1070,7 @@ mod tests {
     #[gpui::test]
     fn a_held_press_drags_the_square_and_a_strip(cx: &mut TestAppContext) {
         cx.update(super::super::init);
-        let window = cx.update(|cx| cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Host))).unwrap();
+        let window = cx.update(|cx| cx.open_window(WindowOptions::default(), move |_, cx| cx.new(|_| Host))).opened(cx);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
         cx.simulate_click(point(px(10.), px(10.)), Modifiers::none());
@@ -1093,7 +1094,7 @@ mod tests {
 
     fn open_swatch(cx: &mut TestAppContext) -> VisualTestContext {
         cx.update(super::super::init);
-        let window = cx.update(|cx| cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Host))).unwrap();
+        let window = cx.update(|cx| cx.open_window(WindowOptions::default(), move |_, cx| cx.new(|_| Host))).opened(cx);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
         cx.simulate_click(point(px(10.), px(10.)), Modifiers::none());

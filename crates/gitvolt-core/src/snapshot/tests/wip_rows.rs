@@ -21,9 +21,9 @@ fn assert_dashed_line(g: &GraphPayload, wip: usize, head: usize) {
     let start = out.iter().find(|s| s.half == Half::Bottom).expect("the WIP's outgoing segment");
     assert!(start.dashed);
     let lane = start.to_lane;
-    for r in wip + 1..head {
+    for (r, row) in g.rows.iter().enumerate().take(head).skip(wip + 1) {
         assert!(
-            unpacked(&g.rows[r]).iter().any(|s| s.half == Half::Full && s.from_lane == lane && s.dashed),
+            unpacked(row).iter().any(|s| s.half == Half::Full && s.from_lane == lane && s.dashed),
             "row {r}: the WIP's dashed lane {lane} passes through"
         );
     }

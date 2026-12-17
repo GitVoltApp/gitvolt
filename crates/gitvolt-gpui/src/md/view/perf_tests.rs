@@ -2,6 +2,7 @@
 //! of showing it and its diff takes.
 
 use super::*;
+use crate::Opened as _;
 use crate::md::sample::reference;
 use gitvolt_core::git::GitCli;
 use gitvolt_core::log::CommandLog;
@@ -30,7 +31,7 @@ pub(super) fn pane(
     let api = Arc::new(Api::new(GitCli::new(Arc::new(CommandLog::new(10))), None));
     let window = cx
         .update(|cx| {
-            cx.open_window(WindowOptions::default(), |_, cx| {
+            cx.open_window(WindowOptions::default(), move |_, cx| {
                 let ctx = MdContext::File { repo: 0, commit: "worktree".into(), path: "docs/api.md".into() };
                 let mut opts = MdOptions::for_comment(0, Default::default(), Flavor::Github, Default::default());
                 opts.ctx = ctx;
@@ -48,7 +49,7 @@ pub(super) fn pane(
                 cx.new(|_| Host { view })
             })
         })
-        .unwrap();
+        .opened(cx);
     let view = window.read_with(cx, |h, _| h.view.clone()).unwrap();
     let visual = VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();

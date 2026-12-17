@@ -441,10 +441,14 @@ fn markdown_mark(color: Hsla) -> impl IntoElement {
             bar(window, 5., 2.5, 1., 1.5);
             bar(window, 4., 3.5, 1., 1.5);
             bar(window, 10., 2.5, 1., 3.);
-            let mut arrow = Path::new(point(px(x + 8.5), px(y + 5.)));
+            let mut arrow = PathBuilder::fill();
+            arrow.move_to(point(px(x + 8.5), px(y + 5.)));
             arrow.line_to(point(px(x + 12.5), px(y + 5.)));
             arrow.line_to(point(px(x + 10.5), px(y + 7.5)));
-            window.paint_path(arrow, color);
+            arrow.close();
+            if let Ok(arrow) = arrow.build() {
+                window.paint_path(arrow, color);
+            }
         },
     )
     .flex_none()

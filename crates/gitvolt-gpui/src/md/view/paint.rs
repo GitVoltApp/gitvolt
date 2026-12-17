@@ -858,7 +858,8 @@ fn paint_triangle(x: f32, y: f32, baseline: f32, size_px: f32, open: bool, color
     let (w, h) = (size_px * 0.68, size_px * 0.68);
     let top = y + baseline - size_px * 0.8;
     let left = x;
-    let mut path = Path::new(if open { point(px(left), px(top + h * 0.12)) } else { point(px(left), px(top)) });
+    let mut path = PathBuilder::fill();
+    path.move_to(if open { point(px(left), px(top + h * 0.12)) } else { point(px(left), px(top)) });
     if open {
         path.line_to(point(px(left + w), px(top + h * 0.12)));
         path.line_to(point(px(left + w / 2.), px(top + h)));
@@ -866,7 +867,10 @@ fn paint_triangle(x: f32, y: f32, baseline: f32, size_px: f32, open: bool, color
         path.line_to(point(px(left + w * 0.88), px(top + h / 2.)));
         path.line_to(point(px(left), px(top + h)));
     }
-    window.paint_path(path, color);
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
 }
 
 fn paint_task(x: f32, y: f32, checked: bool, window: &mut Window, cx: &mut App) {

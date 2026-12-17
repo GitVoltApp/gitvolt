@@ -947,25 +947,39 @@ mod compare_tests {
         let at = |vcx: &mut VisualTestContext, key: &str| {
             vcx.update(|_, cx| crate::ui::Ui::get(cx).anchor(key)).unwrap_or_else(|| panic!("{key} drawn"))
         };
-        let w = |vcx: &mut VisualTestContext, t: &str, weight| {
-            vcx.update(|_, cx| crate::ui::text_width(t, 12., weight, cx))
+        // A text's width rounded up, as the bar measures what fits, or as laid out: each text at its shaped width.
+        let width = |vcx: &mut VisualTestContext, t: &str, weight, round: bool| {
+            let w = vcx.update(|_, cx| crate::ui::Ui::get(cx).advance(t, 12., weight));
+            if round { w.ceil() } else { w }
         };
-        let count = |vcx: &mut VisualTestContext, n: &str, word: &str| {
-            w(vcx, n, FontWeight::SEMIBOLD) + 3. + w(vcx, word, FontWeight::NORMAL)
-        };
+        let w = |vcx: &mut VisualTestContext, t: &str, weight| width(vcx, t, weight, true);
         // The toggle's whole text, its paddings and gaps: then its files, and Compare's label with its gap.
-        let files = count(&mut vcx, "5", "files") + 12.;
-        let whole = 24.
-            + count(&mut vcx, "1", "commit")
-            + files
-            + w(&mut vcx, "+128", FontWeight::NORMAL)
-            + 12.
-            + w(&mut vcx, "−41", FontWeight::NORMAL)
-            + 12.
-            + 12.
-            + w(&mut vcx, "Show commits", FontWeight::NORMAL).max(w(&mut vcx, "Hide commits", FontWeight::NORMAL))
-            + 4.
-            + 12.;
+        let sizes = |vcx: &mut VisualTestContext, round: bool| {
+            let count = |vcx: &mut VisualTestContext, n: &str, word: &str| {
+                width(vcx, n, FontWeight::SEMIBOLD, round) + 3. + width(vcx, word, FontWeight::NORMAL, round)
+            };
+            let files = count(vcx, "5", "files") + 12.;
+            let more = width(vcx, "Show commits", FontWeight::NORMAL, round).max(width(
+                vcx,
+                "Hide commits",
+                FontWeight::NORMAL,
+                round,
+            ));
+            let whole = 24.
+                + count(vcx, "1", "commit")
+                + files
+                + width(vcx, "+128", FontWeight::NORMAL, round)
+                + 12.
+                + width(vcx, "−41", FontWeight::NORMAL, round)
+                + 12.
+                + 12.
+                + more
+                + 4.
+                + 12.;
+            (files, whole)
+        };
+        let (_, whole) = sizes(&mut vcx, true);
+        let (laid_files, laid) = sizes(&mut vcx, false);
         let label = 6. + w(&mut vcx, COMPARE, FontWeight::NORMAL);
         for flyout in [None, Some(crate::forge::mrview::FLYOUT_MAX), Some(crate::forge::mrview::FLYOUT_MIN)] {
             window
@@ -992,7 +1006,7 @@ mod compare_tests {
                 assert!(!fit.labelled, "the narrowest: Compare is its icon alone");
             }
             let more = vcx.debug_bounds("mr-flow-more").expect("Show commits drawn");
-            let shown = whole - if fit.files { 0. } else { files };
+            let shown = laid - if fit.files { 0. } else { laid_files };
             assert!(
                 toggle.size.width.as_f32() >= shown - 1.,
                 "{flyout:?}: the toggle's text whole, {shown}px: {toggle:?}"

@@ -21,7 +21,7 @@ use std::sync::{Arc, RwLock};
 /// Device pixels a logical pixel is on the grid: 0 for no grid. `f32` bits.
 static GRID: AtomicU32 = AtomicU32::new(0f32.to_bits());
 
-const LETTER_SPACING: &str = "ltsp";
+const LETTER_SPACING: FontFeatureTag = FontFeatureTag::expect_valid(*b"ltsp");
 
 /// The bundled UI font: what the UI draws with when the system's UI font isn't there (web: `--font-ui`, after the system's).
 pub(crate) const UI_FONT: &str = "Ubuntu Sans";
@@ -82,7 +82,7 @@ fn last_resort(family: &str, found: impl Fn(&str) -> bool) -> Option<&'static st
 
 /// CSS's `letter-spacing` in ems, for `.font_features(..)`; `spacing(0.)` turns an inherited one off.
 pub(crate) fn spacing(em: f32) -> FontFeatures {
-    FontFeatures(Arc::new(vec![(LETTER_SPACING.to_string(), (em * 1000.).round() as u32)]))
+    FontFeatures::new([(LETTER_SPACING, (em * 1000.).round() as u32)])
 }
 
 /// A line's glyphs on the grid, as Blink's: Skia gives HarfBuzz each glyph's own advance rounded, GPOS adds its kerning to
@@ -110,12 +110,15 @@ fn round_advances(
     };
     for run in &mut layout.runs {
         let extra = spacing(run.font_id);
-        for glyph in &mut run.glyphs {
+        // GPUI keeps a run's glyphs behind its own type, which hands them out to move as a `Vec`.
+        let mut glyphs = std::mem::replace(&mut run.glyphs, ShapedGlyphs::with_capacity(0)).into_vec();
+        for glyph in &mut glyphs {
             let x = glyph.position.x.as_f32();
             at += step(last, x);
             last = Some((x, own(run.font_id, glyph.id), extra));
             glyph.position.x = px(snap(at));
         }
+        run.glyphs = ShapedGlyphs::from_vec(glyphs);
     }
     if last.is_some() {
         layout.width = px(at + step(last, width));
@@ -170,7 +173,7 @@ impl Whole {
 
     /// `id`, its letter spacing noted when `descriptor` asks for one.
     fn spaced(&self, descriptor: &Font, id: FontId) -> Result<FontId> {
-        if let Some((_, em)) = descriptor.features.tag_value_list().iter().find(|(tag, _)| tag == LETTER_SPACING)
+        if let Some((_, em)) = descriptor.features.tag_value_list().iter().find(|(tag, _)| *tag == LETTER_SPACING)
             && let Ok(mut spaced) = self.1.write()
         {
             spaced.insert(id, *em as f32 / 1000.);
@@ -188,6 +191,15 @@ impl PlatformTextSystem for Whole {
     }
     fn all_font_names(&self) -> Vec<String> {
         self.0.all_font_names()
+    }
+    fn generic_font_family(&self, family: GenericFontFamily) -> Option<SharedString> {
+        self.0.generic_font_family(family)
+    }
+    fn font_data(&self, font_id: FontId) -> Option<FontData> {
+        self.0.font_data(font_id)
+    }
+    fn fallback_font(&self, font_id: FontId, character: char, excluded: &[FontId]) -> Option<FontId> {
+        self.0.fallback_font(font_id, character, excluded)
     }
     fn font_id(&self, descriptor: &Font) -> Result<FontId> {
         let id = match self.0.font_id(descriptor) {
@@ -389,7 +401,7 @@ mod tests {
     /// A text system with no fonts but the bundled ones, its system font GPUI's Linux one (IBM Plex Sans), not there.
     #[cfg(target_os = "linux")]
     fn bundled_only() -> (Arc<Whole>, TextSystem) {
-        let cosmic = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts("IBM Plex Sans"));
+        let cosmic = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts("IBM Plex Sans"));
         let whole = Arc::new(Whole::new(cosmic));
         let text = TextSystem::new(whole.clone());
         text.add_fonts(bundled_fonts()).unwrap();

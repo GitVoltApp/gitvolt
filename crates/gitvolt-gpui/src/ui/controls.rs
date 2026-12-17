@@ -584,6 +584,7 @@ pub(crate) fn clearable(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Opened as _;
     use std::prelude::v1::test;
 
     #[test]
@@ -639,7 +640,7 @@ mod tests {
                     cx.new(|cx| Switches { on: state, focus: cx.focus_handle().tab_stop(true) })
                 })
             })
-            .unwrap();
+            .opened(cx);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
         cx.update(|window, cx| window.focus_next(cx));
@@ -689,7 +690,7 @@ mod tests {
                     })
                 })
             })
-            .unwrap();
+            .opened(cx);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
         cx.update(|window, cx| window.focus_next(cx));
@@ -751,7 +752,8 @@ mod tests {
     #[gpui::test]
     fn a_short_label_beside_keycaps_stays_on_one_line(cx: &mut TestAppContext) {
         cx.update(super::super::init);
-        let window = cx.update(|cx| cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Rows(600.)))).unwrap();
+        let window =
+            cx.update(|cx| cx.open_window(WindowOptions::default(), move |_, cx| cx.new(|_| Rows(600.)))).opened(cx);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
         let one = cx.update(|_, cx| super::super::Ui::get(cx).anchor("label2")).expect("drawn").size.height;

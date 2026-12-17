@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
+# GPUI tracks the latest stable Rust (its README, "Pre-1.0 Status").
+rust-version = "1.100"
 
 [[bin]]
 name = "gitvolt-gpui"
@@ -14,13 +16,12 @@ gitvolt-core.workspace = true
 gitvolt-forge.workspace = true
 gitvolt-graph.workspace = true
 regex = "1"
-# Zed v1.27.0 plus GitVolt's patches (layout at 1/64 device px; variable fonts at the weight asked for; colour emoji; a
-# line's baseline; an idle X11 window; tests' assets and scene), from the
-# `gitvolt/v1.27.0` branch of the GitVoltApp/zed fork: docs/decisions/gpui-rewrite.md, "Dependency". crates.io's gpui
-# is a year behind; Zed's advice is to pin a revision until its automated releases land (zed-industries/zed#66275).
-gpui = { git = "https://github.com/GitVoltApp/zed", rev = "8721e674903dde59014fe8de2a11ddb8827c7cde" }
+# zed-industries/gpui's main plus GitVolt's patches (layout at 1/64 device px; colour emoji; a line's baseline; an idle
+# X11 window; tests' assets and scene; activation tokens), from the `gitvolt/main` branch of the GitVoltApp/gpui fork:
+# docs/decisions/gpui-rewrite.md, "Dependency". One revision for every GPUI crate, so cargo builds one copy of each.
+gpui = { git = "https://github.com/GitVoltApp/gpui", rev = "acab24fe43666a3bb2ecbef95c7810e4e875c333" }
 # `font-kit`: macOS' text system (Core Text); without it GPUI draws no text there.
-gpui_platform = { git = "https://github.com/GitVoltApp/zed", rev = "8721e674903dde59014fe8de2a11ddb8827c7cde", features = ["wayland", "x11", "font-kit"] }
+gpui_platform = { git = "https://github.com/GitVoltApp/gpui", rev = "acab24fe43666a3bb2ecbef95c7810e4e875c333", features = ["wayland", "x11", "font-kit"] }
 base64.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 flate2 = "1"
@@ -34,13 +35,13 @@ yaml-rust2 = { version = "0.13", default-features = false }
 # A repository's PDFs and Mermaid diagrams, read and drawn in a process of their own (`src/worker.rs`).
 hayro = "0.9"
 mermaid-rs-renderer = { version = "0.3", default-features = false }
-# A repository's SVGs, drawn with no resource outside the document (`src/svg.rs`). Already in the lockfile through gpui,
-# with the same features.
+# A repository's SVGs, drawn with no resource outside the document (`src/svg.rs`). GPUI is on 0.51, whose resolvers
+# are traits: a second copy until `src/svg.rs` moves to them.
 resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
 usvg = { version = "0.46", default-features = false }
-# A font file's outlines, drawn without adding it to the app's fonts. Already in the lockfile through gpui.
+# A font file's outlines, drawn without adding it to the app's fonts. Already in the lockfile through fontdb and rustybuzz.
 ttf-parser = "0.25"
-# Where a line of rendered Markdown may break. Already in the lockfile through gpui.
+# Where a line of rendered Markdown may break. Already in the lockfile through gpui's cosmic-text.
 unicode-linebreak = "0.1"
 # Oniguruma, the engine TextMate grammars are written for; Shiki runs the same one as WASM.
 onig = { version = "6.5", default-features = false }
@@ -71,8 +72,8 @@ spellbook = "0.4"
 # 1.x's Local Storage (its drafts and view preferences), read once from the CEF profile's LevelDB into memory and opened
 # there (`src/local_storage.rs`). MIT. No default features: no disk access of its own.
 rusty-leveldb = { version = "4", default-features = false }
-# The CEF build's custom dictionary's checksum, when its words come over (`spell/custom.rs`). Already in the lockfile through
-# gpui on Linux.
+# The CEF build's custom dictionary's checksum, when its words come over (`spell/custom.rs`). GPUI's tree has 0.11, whose
+# digest has no `{:x}`.
 md-5 = "0.10"
 # A field's word movement and double click: ICU's word breaks, as Chromium's, without its dictionaries (3.4 MB): a run of
 # CJK or Thai is one word, as Monaco's (`ui/input/words.rs`). Unicode-3.0; `icu_properties` is already in the lockfile through `url`.
@@ -97,9 +98,9 @@ libc.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
-gpui = { git = "https://github.com/GitVoltApp/zed", rev = "8721e674903dde59014fe8de2a11ddb8827c7cde", features = ["test-support"] }
+gpui = { git = "https://github.com/GitVoltApp/gpui", rev = "acab24fe43666a3bb2ecbef95c7810e4e875c333", features = ["test-support"] }
 
 # A text system without the system's fonts (`glyphs.rs`'s tests), and the headless renderer the pixel tier draws with
 # (`src/visual/pixels.rs`). Already in the lockfile through gpui_platform on Linux.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui_wgpu = { git = "https://github.com/GitVoltApp/zed", rev = "8721e674903dde59014fe8de2a11ddb8827c7cde", features = ["test-support"] }
+gpui_renderer_wgpu = { git = "https://github.com/GitVoltApp/gpui", rev = "acab24fe43666a3bb2ecbef95c7810e4e875c333", features = ["test-support"] }

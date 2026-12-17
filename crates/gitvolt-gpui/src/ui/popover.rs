@@ -453,6 +453,7 @@ pub(crate) fn age_for_test(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Opened as _;
     use std::cell::RefCell;
     use std::prelude::v1::test;
     use std::rc::Rc;
@@ -467,7 +468,7 @@ mod tests {
 
     fn open(cx: &mut TestAppContext) -> VisualTestContext {
         cx.update(super::super::init);
-        let window = cx.update(|cx| cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Host))).unwrap();
+        let window = cx.update(|cx| cx.open_window(WindowOptions::default(), move |_, cx| cx.new(|_| Host))).opened(cx);
         let v = VisualTestContext::from_window(window.into(), cx);
         v.run_until_parked();
         v

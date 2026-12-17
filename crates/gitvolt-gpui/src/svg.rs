@@ -1,8 +1,7 @@
 //! A repository's SVGs (the diff, File View, Markdown images, a font's samples, Mermaid's output), drawn by resvg with
 //! nothing outside the document: an `<image>` or `<feImage>` may only be a `data:` URI, as a browser draws an SVG in an
-//! `<img>`, the web UI's. GPUI's `SvgRenderer` keeps usvg's default, which reads a file path from disk (on Windows a
-//! `\\host\share` path reaches that host), and its options can't be changed from here; its `svg()` element still draws
-//! the app's own icons.
+//! `<img>`, the web UI's. GPUI's `SvgRenderer` read a file path from disk (on Windows a `\\host\share` path reached
+//! that host) until zed-industries/gpui#571; its `svg()` element still draws the app's own icons.
 
 use gpui::{RenderImage, SMOOTH_SVG_SCALE_FACTOR};
 use smallvec::SmallVec;
@@ -114,9 +113,11 @@ mod tests {
     #[test]
     fn an_image_outside_the_document_is_never_read() {
         let file = pixel_file("outside").to_str().unwrap().to_string();
-        // GPUI's own renderer reads the file: the case this module exists for.
-        let gpui = gpui::SvgRenderer::new(Arc::new(()));
-        assert_eq!(centre_red(&gpui.render_single_frame(with_image(&file).as_bytes(), 1.).unwrap()), 255);
+        // GPUI's own renderer read the file, the case this module was made for, until it stopped resolving an `href`
+        // that isn't a `data:` URI (zed-industries/gpui#571).
+        let text = Arc::new(gpui::TextSystem::new(Arc::new(gpui::NoopTextSystem::new())));
+        let gpui = gpui::SvgRenderer::new(Arc::new(()), text);
+        assert_eq!(centre_red(&gpui.render_single_frame(with_image(&file).as_bytes(), 1.).unwrap()), 0);
         let relative = std::path::Path::new(&file).file_name().unwrap().to_str().unwrap().to_string();
         for href in [
             file.clone(),

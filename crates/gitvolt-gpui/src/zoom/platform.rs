@@ -18,15 +18,17 @@ impl Platform for Zoomed {
         handle: AnyWindowHandle,
         mut options: WindowParams,
     ) -> anyhow::Result<Box<dyn PlatformWindow>> {
-        options.bounds.size = scaled_up(options.bounds.size);
+        let up = |b: Bounds<Pixels>| Bounds::new(b.origin, scaled_up(b.size));
+        options.window_bounds = match options.window_bounds {
+            WindowBounds::Windowed(b) => WindowBounds::Windowed(up(b)),
+            WindowBounds::Maximized(b) => WindowBounds::Maximized(up(b)),
+            WindowBounds::Fullscreen(b) => WindowBounds::Fullscreen(up(b)),
+        };
         Ok(Box::new(ZoomWindow { inner: self.0.open_window(handle, options)?, out: Rc::default() }))
     }
 
     fn platform_info(&self) -> PlatformInfo {
         self.0.platform_info()
-    }
-    fn background_executor(&self) -> BackgroundExecutor {
-        self.0.background_executor()
     }
     fn foreground_executor(&self) -> ForegroundExecutor {
         self.0.foreground_executor()
@@ -79,11 +81,11 @@ impl Platform for Zoomed {
     fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
         self.0.window_stack()
     }
-    fn is_screen_capture_supported(&self) -> bool {
-        self.0.is_screen_capture_supported()
+    fn text_scale_factor(&self) -> f32 {
+        self.0.text_scale_factor()
     }
-    fn screen_capture_sources(&self) -> oneshot::Receiver<anyhow::Result<Vec<Rc<dyn ScreenCaptureSource>>>> {
-        self.0.screen_capture_sources()
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        self.0.on_text_scale_factor_change(callback)
     }
     fn window_appearance(&self) -> WindowAppearance {
         self.0.window_appearance()
@@ -122,6 +124,9 @@ impl Platform for Zoomed {
     fn open_with_system(&self, path: &Path) {
         self.0.open_with_system(path)
     }
+    fn request_activation_token(&self) -> oneshot::Receiver<Option<String>> {
+        self.0.request_activation_token()
+    }
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {
         self.0.on_quit(callback)
     }
@@ -143,11 +148,8 @@ impl Platform for Zoomed {
     fn gestures(&self) -> Option<Rc<dyn PlatformGestures>> {
         self.0.gestures()
     }
-    fn set_menus(&self, menus: Vec<Menu>, keymap: &Keymap) {
-        self.0.set_menus(menus, keymap)
-    }
-    fn get_menus(&self) -> Option<Vec<OwnedMenu>> {
-        self.0.get_menus()
+    fn install_menus(&self, menus: &[Menu], keymap: &Keymap) {
+        self.0.install_menus(menus, keymap)
     }
     fn set_dock_menu(&self, menu: Vec<MenuItem>, keymap: &Keymap) {
         self.0.set_dock_menu(menu, keymap)
@@ -174,6 +176,9 @@ impl Platform for Zoomed {
     fn on_validate_app_menu_command(&self, callback: Box<dyn FnMut(&dyn Action) -> bool>) {
         self.0.on_validate_app_menu_command(callback)
     }
+    fn debug_state(&self) -> serde_json::Value {
+        self.0.debug_state()
+    }
     fn thermal_state(&self) -> ThermalState {
         self.0.thermal_state()
     }
@@ -195,7 +200,7 @@ impl Platform for Zoomed {
     fn show_system_notification(&self, notification: SystemNotification) {
         self.0.show_system_notification(notification)
     }
-    fn dismiss_system_notification(&self, tag: &str) {
+    fn dismiss_system_notification(&self, tag: &str) -> Task<()> {
         self.0.dismiss_system_notification(tag)
     }
     fn on_system_notification_response(&self, callback: Box<dyn FnMut(SystemNotificationResponse)>) {
@@ -232,6 +237,9 @@ impl Platform for Zoomed {
     fn write_to_clipboard(&self, item: ClipboardItem) {
         self.0.write_to_clipboard(item)
     }
+    fn set_clipboard_image_preferences(&self, preferences: ClipboardImagePreferences) {
+        self.0.set_clipboard_image_preferences(preferences)
+    }
     fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
         self.0.read_from_clipboard_async()
     }
@@ -266,9 +274,6 @@ impl Platform for Zoomed {
     }
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
         self.0.keyboard_layout()
-    }
-    fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
-        self.0.keyboard_mapper()
     }
     fn on_keyboard_layout_change(&self, callback: Box<dyn FnMut()>) {
         self.0.on_keyboard_layout_change(callback)

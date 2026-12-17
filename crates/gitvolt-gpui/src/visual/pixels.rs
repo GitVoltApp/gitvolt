@@ -20,13 +20,13 @@ const STRAYS: usize = 8;
 /// fonts change nothing), the UI's text in the bundled UI font and code in the editor font, the app's icons, and frames
 /// rendered by wgpu, `cx`'s scheduler.
 pub(crate) fn with_renderer(cx: &TestAppContext, test: impl FnOnce(&mut TestAppContext)) {
-    let cosmic = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(crate::glyphs::UI_FONT));
+    let cosmic = Arc::new(gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts(crate::glyphs::UI_FONT));
     let text = Arc::new(crate::glyphs::Whole::new(cosmic));
     gpui::PlatformTextSystem::add_fonts(&*text, crate::glyphs::bundled_fonts()).expect("the bundled fonts");
     // The test app's UI font (`app::tests`), as a desktop's that isn't installed here: the bundled one draws, as in the app.
     crate::glyphs::set_ui_family("Noto Sans".into());
     let renderer = || {
-        let r = gpui_wgpu::WgpuHeadlessRenderer::new()?;
+        let r = gpui_renderer_wgpu::WgpuHeadlessRenderer::new()?;
         Ok(Some(Box::new(r) as Box<dyn PlatformHeadlessRenderer>))
     };
     let mut app = TestAppContext::build_with_assets(
@@ -50,7 +50,9 @@ pub(crate) fn at_scale(cx: &mut VisualTestContext) {
 
 /// The last frame, rendered.
 pub(crate) fn shot(cx: &mut VisualTestContext) -> RgbaImage {
-    cx.update(|window, _| window.render_to_image()).expect("a frame rendered")
+    let image = cx.update(|window, _| window.render_to_image()).expect("a frame rendered");
+    let size = image.size();
+    RgbaImage::from_raw_bgra(size.width.into(), size.height.into(), image.into_bytes()).expect("four bytes a pixel")
 }
 
 /// A region of `shot` in logical pixels (`x, y, w, h`), in device pixels at [`SCALE`].
@@ -190,8 +192,8 @@ mod tests {
     }
 
     /// d174b4f2, 05b7de9f: a picture drawn larger than its pixels, at 125 %, packed in the atlas next to another of
-    /// another colour, keeps its colour to its edge when it's held in a border of its own edge pixels; without the
-    /// border its edge blends with the atlas's next picture or empty space.
+    /// another colour, keeps its colour to its edge when it's held in a border of its own edge pixels. Without the
+    /// border its edge blended with the atlas's next picture or empty space, until gpui#370.
     #[gpui::test]
     #[ignore = "pixels: just visual"]
     fn probe_a_bordered_picture_drawn_larger_has_no_foreign_colour_at_its_edge(cx: &mut TestAppContext) {
@@ -214,9 +216,12 @@ mod tests {
             let shot = shot(&mut vcx);
             assert_eq!(foreign(&shot, at(0), red, 2), 0, "the bordered red picture, edge to edge");
             assert_eq!(foreign(&shot, at(1), green, 2), 0, "the bordered green one");
-            assert!(
-                foreign(&shot, at(2), red, 2) + foreign(&shot, at(3), green, 2) > 0,
-                "the probe sees a bleed: unbordered pictures have one at their edge"
+            // Since gpui#370 GPUI samples an image only inside its atlas tile: unbordered pictures keep theirs too, so
+            // the border is no longer what holds the edge.
+            assert_eq!(
+                foreign(&shot, at(2), red, 2) + foreign(&shot, at(3), green, 2),
+                0,
+                "unbordered pictures, edge to edge"
             );
         });
     }

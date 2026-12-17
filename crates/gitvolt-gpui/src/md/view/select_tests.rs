@@ -2,6 +2,7 @@
 //! paragraph, and the drags and Shift+clicks after them by the same unit.
 
 use super::*;
+use crate::Opened as _;
 use gitvolt_core::git::GitCli;
 use gitvolt_core::log::CommandLog;
 use std::cell::Cell;
@@ -44,7 +45,7 @@ pub(super) fn rendered_in(
     let text: Arc<str> = text.into();
     let window = cx
         .update(|cx| {
-            cx.open_window(WindowOptions::default(), |_, cx| {
+            cx.open_window(WindowOptions::default(), move |_, cx| {
                 let mut opts =
                     MdOptions::for_comment(0, Default::default(), crate::md::ast::Flavor::Github, Default::default());
                 opts.pane = pane;
@@ -56,7 +57,7 @@ pub(super) fn rendered_in(
                 cx.new(|_| Host { view, top })
             })
         })
-        .unwrap();
+        .opened(cx);
     let view = window.read_with(cx, |h, _| h.view.clone()).unwrap();
     let visual = VisualTestContext::from_window(window.into(), cx);
     for _ in 0..50 {

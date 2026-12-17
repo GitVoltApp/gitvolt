@@ -1,4 +1,5 @@
 use super::*;
+use crate::Opened as _;
 use std::prelude::v1::test;
 
 fn buf(text: &str) -> Buffer {
@@ -122,7 +123,7 @@ fn host(cx: &mut TestAppContext, multi: bool) -> (Entity<Host>, VisualTestContex
     cx.update(bind_keys);
     let window = cx
         .update(|cx| {
-            cx.open_window(WindowOptions::default(), |window, cx| {
+            cx.open_window(WindowOptions::default(), move |window, cx| {
                 let input =
                     cx.new(|cx| if multi { TextInput::multiline(cx) } else { TextInput::new(cx).claim_escape() });
                 window.focus(&input.read(cx).focus.clone(), cx);
@@ -132,7 +133,7 @@ fn host(cx: &mut TestAppContext, multi: bool) -> (Entity<Host>, VisualTestContex
                 })
             })
         })
-        .unwrap();
+        .opened(cx);
     let view = window.root(cx).unwrap();
     let visual = VisualTestContext::from_window(window.into(), cx);
     (view, visual)
@@ -532,7 +533,7 @@ fn spell_host(cx: &mut TestAppContext) -> (Entity<Host>, VisualTestContext) {
     crate::spell::load_for_test();
     let window = cx
         .update(|cx| {
-            cx.open_window(WindowOptions::default(), |window, cx| {
+            cx.open_window(WindowOptions::default(), move |window, cx| {
                 let input = cx.new(|cx| TextInput::multiline(cx).spell_check(true));
                 window.focus(&input.read(cx).focus.clone(), cx);
                 cx.new(|cx| {
@@ -541,7 +542,7 @@ fn spell_host(cx: &mut TestAppContext) -> (Entity<Host>, VisualTestContext) {
                 })
             })
         })
-        .unwrap();
+        .opened(cx);
     let view = window.root(cx).unwrap();
     (view, VisualTestContext::from_window(window.into(), cx))
 }
@@ -811,7 +812,7 @@ fn pair(cx: &mut TestAppContext, multi: bool, height: f32, text: &str) -> (Entit
     let text = text.to_string();
     let window = cx
         .update(|cx| {
-            cx.open_window(WindowOptions::default(), |window, cx| {
+            cx.open_window(WindowOptions::default(), move |window, cx| {
                 let input = cx.new(|cx| {
                     let mut i = if multi { TextInput::multiline(cx) } else { TextInput::new(cx) };
                     i.set_text(&text, cx);
@@ -825,7 +826,7 @@ fn pair(cx: &mut TestAppContext, multi: bool, height: f32, text: &str) -> (Entit
                 })
             })
         })
-        .unwrap();
+        .opened(cx);
     let view = window.root(cx).unwrap();
     let visual = VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();
@@ -1034,7 +1035,7 @@ fn a_pages_text_selects_as_chromiums_and_takes_only_copy(cx: &mut TestAppContext
     cx.update(bind_keys);
     let window = cx
         .update(|cx| {
-            cx.open_window(WindowOptions::default(), |_, cx| {
+            cx.open_window(WindowOptions::default(), move |_, cx| {
                 let text = cx.new(|cx| {
                     let mut i = TextInput::multiline(cx).plain();
                     i.set_text("Fix the ferry times\n\nThe timetable's late boats.", cx);
@@ -1043,7 +1044,7 @@ fn a_pages_text_selects_as_chromiums_and_takes_only_copy(cx: &mut TestAppContext
                 cx.new(|_| Page { text })
             })
         })
-        .unwrap();
+        .opened(cx);
     let input = window.read_with(cx, |p, _| p.text.clone()).unwrap();
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     cx.run_until_parked();

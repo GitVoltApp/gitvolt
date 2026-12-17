@@ -7,8 +7,8 @@ have their sections at the end.
 
 ## Toolchain
 
-- **Rust** (stable, through rustup), **just**, **Node 22** with npm, **Python 3** (the scripts) and
-  **git** 2.40 or newer.
+- **Rust** 1.100 or newer (stable, through rustup; GPUI follows the latest stable: `rustup update
+  stable`), **just**, **Node 22** with npm, **Python 3** (the scripts) and **git** 2.40 or newer.
 - **The web UI's packages:** `cd ui && npm ci`, once and after a lockfile change. The web UI's
   tests, the e2e suite and the demo need them, and so does `just licenses`, which reads the
   licenses of the npm packages the app embeds data from (`ui/node_modules`). The website has its

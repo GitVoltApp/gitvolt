@@ -91,10 +91,50 @@ impl PlatformWindow for ZoomWindow {
         Bounds::new(down(b.origin), scaled_down(b.size))
     }
 
-    fn draw(&self, scene: &Scene) {
+    fn draw(&self, scene: &Scene) -> DrawOutcome {
         let before = std::time::Instant::now();
-        self.inner.draw(scene);
+        let outcome = self.inner.draw(scene);
         frame_drawn(before);
+        outcome
+    }
+
+    fn set_bounds(&mut self, bounds: Bounds<Pixels>, display_id: Option<DisplayId>) {
+        self.inner.set_bounds(Bounds::new(bounds.origin, scaled_up(bounds.size)), display_id);
+    }
+
+    fn set_client_corner_radii(&self, radii: Corners<Pixels>) {
+        self.inner.set_client_corner_radii(radii.map(|r| *r * factor()));
+    }
+
+    fn on_hit_test_native_view(&self, mut callback: Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>) {
+        self.inner.on_hit_test_native_view(Box::new(move |p| callback(down(p))));
+    }
+
+    unsafe fn attach_native_view(
+        &self,
+        id: NativeViewId,
+        view: std::ptr::NonNull<std::ffi::c_void>,
+    ) -> Option<Box<dyn std::any::Any>> {
+        // SAFETY: the caller's guarantees for `view` are passed on unchanged.
+        unsafe { self.inner.attach_native_view(id, view) }
+    }
+    fn set_focused_native_view(&self, id: Option<NativeViewId>) {
+        self.inner.set_focused_native_view(id)
+    }
+    fn on_native_view_focused(&self, callback: Box<dyn FnMut(NativeViewId)>) {
+        self.inner.on_native_view_focused(callback)
+    }
+    fn on_key_down_before_native_view(&self, callback: Box<dyn FnMut(KeyDownEvent) -> bool>) {
+        self.inner.on_key_down_before_native_view(callback)
+    }
+    fn can_preview_files(&self) -> bool {
+        self.inner.can_preview_files()
+    }
+    fn preview_file(&self, path: &std::path::Path, dismiss_keystrokes: Vec<KeybindingKeystroke>) {
+        self.inner.preview_file(path, dismiss_keystrokes)
+    }
+    fn debug_state(&self) -> serde_json::Value {
+        self.inner.debug_state()
     }
 
     fn is_maximized(&self) -> bool {
@@ -241,6 +281,10 @@ impl PlatformWindow for ZoomWindow {
     #[cfg(target_os = "macos")]
     fn set_traffic_light_position(&self, position: Point<Pixels>) {
         self.inner.set_traffic_light_position(position)
+    }
+    #[cfg(target_os = "macos")]
+    fn set_native_titlebar_visibility(&self, visible: bool) {
+        self.inner.set_native_titlebar_visibility(visible)
     }
     fn show_character_palette(&self) {
         self.inner.show_character_palette()

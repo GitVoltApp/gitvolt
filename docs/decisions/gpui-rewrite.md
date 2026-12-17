@@ -540,6 +540,13 @@ Videos weren't tried on macOS (its libmpv lookup has a unit test only; POSIX sha
 
 The forge's flows ran by script against the harness's fake forge only (GitLab, GitHub, Forgejo), never a real one; by real input against the same fake forge, GitLab only.
 
+GPUI from zed-industries/gpui ("Dependency"), from the GitVoltApp/gpui fork's `gitvolt/main`. Not run on the new GPUI: the app by hand on any platform, macOS at all (no build), the activation token on a Wayland compositor,
+an idle X11 window's wakeups. What it makes removable, not removed: `src/svg.rs` (GPUI no longer reads an SVG's
+outside files, gpui#571) and `src/bordered.rs` (GPUI samples an image only inside its atlas tile, gpui#370; the pixel
+probe now checks that unbordered pictures keep their edge too). A GPUI test task woken from a tokio thread fails the test
+unless the test allows parking (v1.27's scheduler had the same check): `settings::network`'s password test failed so
+in two of four Windows runs and now allows it; other tests that await the runtime could do the same.
+
 **Not planned:** comments on a rendered Markdown diff's blocks.
 
 On Windows, Alt+Space's window menu (the web's `window.menu`, under GitVolt's own title bar): `chrome::win::system_menu` shows it for a right click, at the pointer; the key would show it at the window's corner. `just parity-strings` lists it as left.
@@ -858,81 +865,95 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
 
 ## Dependency
 
-`gpui` and `gpui_platform` are pinned to a revision, as
-[zed-industries/zed#66275](https://github.com/zed-industries/zed/issues/66275) advises: crates.io's
-0.2.2 is a year behind. Both are Apache-2.0. Zed's `editor`, `multi_buffer`, `language`, `markdown`
-and `ui` are GPL, so GitVolt can't use them; the diff editor has to be its own. `image` (MIT/Apache) was
-already in the lockfile through gpui. `spellbook` (MPL-2.0, unmodified: docs/licensing.md) checks spelling; its `hashbrown` and `foldhash` were in the lockfile, as was `md-5` (through gpui on Linux), which reads the CEF build's custom dictionary's checksum. The revision is Zed's `v1.27.0` commit plus six patches of GitVolt's, see below. Every crate the
-binary links on Linux is under an allowed license, checked by `cargo about generate --offline --locked --fail -c about.toml -m crates/gitvolt-gpui/Cargo.toml` (cargo-about 0.9.2, under `target/bench/work/tools`), the first time that's been run on this crate: nothing refused, on 593 crates: 537 MIT, 19 Unicode-3.0, 16 Apache-2.0, 10 BSD-3-Clause, 6 ISC, 3 Zlib, 2 CC0-1.0, 2 MPL-2.0 (`option-ext`, `uluru`: the allow-list's weak, file-level copyleft), 1 BSD-2-Clause, 1 CDLA-Permissive-2.0. No copyleft is chosen: the only GPL in an expression is `self_cell`'s `Apache-2.0 OR GPL-2.0-only`, used as Apache-2.0. `about.toml`'s `private = { ignore = true }` leaves out what isn't published, so Zed's crates (`gpui_*`, `collections`, `refineable`, `scheduler`, `sum_tree`, `http_client`, all Apache-2.0 by `cargo metadata`) aren't in that list and need adding by hand or by a config of this build's own. Its packages ship `scripts/licenses-gpui.sh`'s notices, made for the platform built on ("Packages and updates").
+GPUI comes from [zed-industries/gpui](https://github.com/zed-industries/gpui), its own repository since 2026-12-09
+(gpui.rs): Zed's history of its crates was split out (the commits that touched them, rewritten, so no hash matches
+Zed's; the crates of Zed's `v1.27.0` are its `de97311`), and since then it has its own workspace, CI, AGENTS.md and
+CONTRIBUTING.md (a CLA, a PR template, release note fragments in `release_notes/`), and crates.io releases cut from `main` by a job in
+Zed's repository (0.3.0 on 2026-12-09; the next is 0.4.0). Its crates were renamed for crates.io: `gpui_linux`,
+`gpui_windows`, `gpui_macos`, `gpui_apple`, `gpui_ios` and `gpui_web` are `gpui_platform_*`, `gpui_wgpu` is
+`gpui_renderer_wgpu`, D3D11 and Metal have renderer crates of their own, `scheduler` is `gpui_scheduler`, and
+`collections` and `ztracing` are gone. Every crate is Apache-2.0 with its own `LICENSE-APACHE`. GitVolt pins a revision
+of a fork, because crates.io's releases trail `main` by weeks and the patches below aren't upstream: `gpui`,
+`gpui_platform` and, for the Linux tests, `gpui_renderer_wgpu`, one revision for all three. GPUI follows the latest
+stable Rust, so `gitvolt-gpui` needs 1.100 (`rust-version`).
 
-### Zed, patched
+What moving from Zed v1.27.0 to GPUI's `main` of 2026-12-17 (`439fa28`, 430 commits later) changed in GitVolt: a window
+opens in a task (`App::open_window` returns a `Task`; tests wait for it with `Opened::opened`), `WindowParams::bounds`
+is `window_bounds` (the zoom scales whichever state it carries), `PlatformWindow::draw` returns a `DrawOutcome`,
+`Element` types get `IntoElement` from a blanket impl, `FontFeatures` holds parsed `FontFeatureTag`s (the letter
+spacing's `ltsp`), `ShapedGlyphs` hands its glyphs out only as a `Vec` (`glyphs::round_advances`), paths are built with
+`PathBuilder`, a screenshot is a `BgraImage`, and `SvgRenderer` takes the text system. `zoom::Zoomed` and `ZoomWindow`
+delegate the trait methods that came with it (menus through `install_menus`, the text scale, native views,
+`set_bounds`, corner radii, debug state) and lost screen capture. GPUI draws a box with a border or round corners as
+its inside and the strips around it, each the whole quad clipped to its part, so the tests that look a box up in a
+frame's quads take them together (`visual::visible_box`). The pixel tier's goldens moved by a device pixel where a
+control follows or ends with text (the MR card's buttons, the reveal menu's segments, a chip's icons, the merge tool's
+buttons): a text's box is its shaped width now (below), not the next whole pixel; looked at one by one, nothing else
+moved, and they were rewritten. `zoom::Zoomed` hadn't passed `request_activation_token` on, so the core never got a
+token and an editor GitVolt opened stayed behind its window on GNOME; it does now. GPUI's `SvgRenderer` no longer resolves an `href` that isn't a `data:` URI (gpui#571), so the reason
+for `src/svg.rs` is gone: it stays, on resvg 0.46 next to GPUI's 0.51, until it's removed or moved to 0.51's
+resolvers. The tree also carries GPUI's zbus 6 (its portals) next to the core's 5, and md-5 0.11 next to the spell
+check's 0.10, whose digest prints with `{:x}`.
 
-Every Zed crate comes from the `gitvolt/v1.27.0` branch of the
-[GitVoltApp/zed](https://github.com/GitVoltApp/zed/tree/gitvolt/v1.27.0) fork, at
-[`8721e67`](https://github.com/GitVoltApp/zed/commit/8721e674903dde59014fe8de2a11ddb8827c7cde), one revision for all of
-them in `crates/gitvolt-gpui/Cargo.toml` so cargo doesn't build two copies of any. The branch is Zed's `v1.27.0`
-(`c84af5b`) and seven commits, each written to go upstream as it is:
+Zed's `editor`, `multi_buffer`, `language`, `markdown` and `ui` are GPL, so GitVolt can't use them; the diff editor has
+to be its own. `image` (MIT/Apache) is in the lockfile through gpui. `spellbook` (MPL-2.0, unmodified:
+docs/licensing.md) checks spelling; its `hashbrown` and `foldhash` were in the lockfile, and `md-5` reads the CEF
+build's custom dictionary's checksum. Every crate the binary links on Linux is under an allowed license, checked by
+`cargo about generate --offline --locked --fail -c about.toml -m crates/gitvolt-gpui/Cargo.toml` (cargo-about 0.9.2,
+under `target/bench/work/tools`; `just licenses` runs it): on GPUI's `439fa28`, nothing refused on 652 crates (561
+MIT, 29 Apache-2.0, 23 Unicode-3.0, 13 BSD-3-Clause, 13 MPL-2.0 (`option-ext`, `uluru`, `spellbook` and Symphonia's
+ten: the allow-list's weak, file-level copyleft), 6 ISC, 3 Zlib, 2 CC0-1.0, 1 BSD-2-Clause, 1 CDLA-Permissive-2.0). No copyleft is chosen: the only GPL in an expression is
+`self_cell`'s `Apache-2.0 OR GPL-2.0-only`, used as Apache-2.0. GPUI's workspace sets `publish = false` (the release
+job writes publishable manifests), so `about.toml`'s `private = { ignore = true }` leaves its crates out and
+`scripts/licenses.sh` adds them back from `cargo metadata`, each with the `LICENSE-APACHE` beside its manifest. Its
+packages ship `scripts/licenses-gpui.sh`'s notices, made for the platform built on ("Packages and updates").
 
-- [`9cd1dd5`](https://github.com/GitVoltApp/zed/commit/9cd1dd55dcb24e194e44e2399bb77884f96e2a84) `gpui`: layout at
-  1/64 device px. GPUI rounds every authored length and measured text box to whole device pixels before layout, then
-  snaps the edges after it; Chromium lays out in 1/64 px and snaps only the edges. At 120 % a 28 px graph row came out
-  34 device px instead of 33.6, so the graph drifted a pixel every few rows. Now lengths are rounded to 1/64 (borders
-  keep whole pixels, edges are still snapped), measured leaves round up to 1/64, and `layout_as_root` returns the size
-  as laid out, so a uniform list stacks its rows 33.6 apart.
-- [`377fef1`](https://github.com/GitVoltApp/zed/commit/377fef17169435a7089a863e1b40d8b4a26d6a72) `gpui_wgpu`: a
-  variable font drawn and measured at the weight asked for. The cosmic-text system loaded every face at normal weight
-  and drew with no variation coordinates, so Ubuntu as Ubuntu 26.04 ships it (one `[wdth,wght]` file per style) had
-  no bold and was lighter than Chromium's. A face with a `wght` axis asked for another weight now gets an instance at
-  that weight, shaped, measured and drawn there; static faces are untouched.
-- [`9055325`](https://github.com/GitVoltApp/zed/commit/90553259a662abf6e9b505dafe2b2c3cc38260df) `gpui_wgpu`: colour
-  emoji, as a browser picks the font. A face without Latin letters was dropped when its family loaded, so "Noto Color
-  Emoji" never reached a font's fallbacks and cosmic-text's own fallback drew "☹️", "❤️" or "😀" from a black-and-white
-  font (DejaVu Sans), and the emoji variation selector was ignored. Such a face now loads (it leads a font only when
-  fallbacks follow it, as a CSS list can, so the settings' preview of "Noto Color Emoji" draws as Chromium's), and a
-  grapheme that asks for emoji presentation goes to a colour font: the font's own, else the system's. Text presentation
-  stays text. With the system's colour emoji font after every chain, a character that is emoji only with U+FE0F after it
-  (↔, ☹, ™, a digit) went to it when the primary lacked it: the graph header's "dev ↔ origin/dev" drew a colour arrow.
-  Such a grapheme now takes a font of the chain that isn't a colour one, else cosmic-text's own fallback, as a browser
-  does; emoji presentation still goes to the colour font.
-- [`a5b11dd`](https://github.com/GitVoltApp/zed/commit/a5b11dd325feb25b63e66dbd76822ab71370134b) `gpui`: a line's
-  baseline as Blink places it. `paint_line` centred the unrounded ascent and descent; Blink rounds each to whole
-  device pixels and floors the half-leading, from the window's scale factor. It replaced `glyphs::baseline_nudge`, a
-  move of branch chips' names only. Measured at a real 120 % against CEF 1.8.1 (`gpui-verify-4`, `rows` and
-  `R7-commit`), it moved none of the text sampled (graph rows, sidebar, file list, details), which already sat on
-  Chromium's device rows; without the nudge, chip names now end on Chromium's row where the nudge had them one higher.
-  What still differs by a device pixel is where each app snaps a row at a fractional position (33.6 device px apart:
-  Chromium steps 33, 34, 34, 33, 34…, GPUI 34, 33, 34…), both ways, so some rows' text is a pixel off either side.
-- [`074773c`](https://github.com/GitVoltApp/zed/commit/074773c04040d84222bc9c1e206f89eeaad774da) `gpui_linux`: an
-  idle X11 window's refresh loop stops. The X11 refresh timer ticked at the display's rate for as long as a window was
-  visible, waking the main thread about 65 times a second with nothing to draw; after a few ticks that asked for no
-  frame it now parks, as Wayland's frame loop does, and `schedule_frame` wakes it. Measured in the verify container
-  (Xvfb, the `churn` fixture, 30 s idle): see "Fixed, idle work behind an ignored file" above.
-- [`c05c807`](https://github.com/GitVoltApp/zed/commit/c05c80733e047d7628d4573a78de6c130df16182) `gpui`: tests draw
-  icons and read the whole scene. A `TestAppContext` had the `()` asset source, so an SVG icon painted from its path
-  never reached a test frame, and only the quads and underlines of a frame were readable (`painted_quads`).
-  `TestAppContext::build_with_assets` takes a text system, an asset source and an optional headless renderer (as
-  `HeadlessAppContext::with_platform` does, keeping the test context's API), and `Window::rendered_scene` returns the
-  last frame's scene, its sprites included. Test-only; nothing in the app changes ("What a frame paints, tested").
-- [`8721e67`](https://github.com/GitVoltApp/zed/commit/8721e674903dde59014fe8de2a11ddb8827c7cde) `gpui`: an
-  activation token for a program the app starts. GPUI asked the compositor for an xdg-activation token only for its own
-  `open_uri` and `reveal_path`, so an editor GitVolt started stayed behind its window under GNOME's focus-stealing
-  prevention. `App::request_activation_token` gets one for the latest press (a click or a key) and the window it went
-  to, on Wayland (`None` on X11 and the other platforms); the app puts it on the core's `OpenIn` and `OpenFolder`, and
-  the core hands it to the app it starts. Each request carries its own reply channel, so two in flight don't take each
-  other's token, as GPUI's one pending activation would.
+### GPUI, patched
 
-To move to a newer Zed: rebase the branch (or a new `gitvolt/<tag>` one) onto the tag, push it, and point every Zed
-entry in `crates/gitvolt-gpui/Cargo.toml` at the new commit. A patch that Zed has taken upstream drops out of the
-rebase; once both have, point back at `zed-industries/zed`. Zed's crates aren't published, so `about.toml`'s `private
-= { ignore = true }` leaves them out wherever they come from; `scripts/licenses.sh` adds them back from `cargo
-metadata` (Apache-2.0, the fork's root `LICENSE-APACHE`).
+Every GPUI crate comes from the `gitvolt/main` branch of GitVoltApp/gpui, a fork of zed-industries/gpui, at the
+revision in `crates/gitvolt-gpui/Cargo.toml`. The branch is GPUI's `main` at
+[`439fa28`](https://github.com/zed-industries/gpui/commit/439fa28a) (2026-12-17) and seven commits, the first six each
+written to go upstream as it is, with its tests and release note fragment. `main` rather than the 0.3.0 tag: 0.3.0
+is a release-only commit off `main` of 2026-12-09, the pull requests go against `main`, and `main` moves under CI with a merge queue. GPUI took
+none of the seven patches GitVolt had on Zed v1.27.0; it made one unnecessary, the rest were ported:
 
-Zed has announced a standalone GPUI repository, [zed-industries/gpui](https://github.com/zed-industries/gpui) (homepage
-gpui.rs). On 2026-11-23 it was reset to a README saying "See you in a few weeks"; the code is still in the Zed
-monorepo, and crates.io's `gpui` is 0.2.2. When it lands, the fork moves to it: a `gitvolt/<tag>` branch on that
-repository's tag with these patch commits rebased onto it (their paths change with the move), every Zed entry in
-`crates/gitvolt-gpui/Cargo.toml` pointed there, and `scripts/licenses.sh` checked against its crates. Upstream
-pull requests for the patches go to that repository then, not to `zed-industries/zed`.
+- `gpui`: `TestAppContext::build_with_assets` (a text system, an asset source and a headless renderer) and
+  `Window::rendered_scene` under `test-support` as well as `bench-support`. Test-only; it's what "What a frame paints,
+  tested" and the pixel tier stand on. Ported as it was, with a test.
+- `gpui`: `App::request_activation_token`, an xdg-activation token for the latest press, for a program the app
+  starts (Wayland; `None` elsewhere). Reworked onto `SerialTracker::activation_context` and a `PendingActivation::Token`,
+  which GPUI added for its own `open_uri` since v1.27.0. A public API: upstream wants it discussed first.
+- `gpui_platform_linux`: an idle X11 window's refresh timer parks after four ticks that asked for no frame, and
+  `schedule_frame` or `frame_waker` (which X11 now implements) wakes it; 65 wakeups a second to none (see "Fixed, idle
+  work behind an ignored file" above). Applied as it was, with a test. Upstream, gpui#504 asks for zed#67988's
+  PresentNotifyMSC pacing, which would replace it, and gpui#714 pauses minimized windows.
+- `gpui`: layout at 1/64 device px. Lengths, stretched roots and measured baselines round to 1/64, measured leaves up
+  to it (keeping gpui#527's rule that a leaf given what it asked for still fits), borders keep whole pixels, edges are
+  still snapped, and `layout_as_root` returns the size as laid out, so a uniform list stacks rows 33.6 apart at 120 %.
+  Since gpui#527 text leaves its rounding to the layout, so with this a text's box is its shaped width to 1/64 at
+  every scale, as Chromium's, where on Zed's tree it grew to the next whole logical pixel: the MR card's toggle test
+  now checks the laid-out widths, not the rounded-up ones the bar decides what fits with.
+- `gpui`: a line's baseline as Blink places it: ascent and descent rounded to device pixels, the half-leading floored.
+  `LineLayout::baseline_offset` takes the scale factor, so `items_baseline` (new upstream) aligns on the same baseline
+  that's painted.
+- `gpui_renderer_wgpu`: colour emoji, as a browser picks the font. A grapheme that asks for emoji presentation goes to
+  the first font of the run that maps it to a colour glyph, else to the system's colour emoji font after the run's
+  fallbacks; any other skips colour glyphs, so "dev ↔ origin/dev" keeps a text arrow. Reworked onto GPUI's per-glyph
+  colour detection (`FontFaceInfo::is_color_glyph`), which replaced the font-name check; faces without Latin letters
+  now load as fallbacks upstream (gpui#471), which was the other half of the old patch.
+- `gpui_renderer_wgpu`: a face without Latin letters can lead a font that has fallbacks, as a CSS list can, so the
+  settings' preview of "Noto Color Emoji" draws as Chromium's. GitVolt's fork only: `em_width` and `em_advance` then
+  fail for such a font, which GitVolt never measures but an editor would.
+
+Dropped: v1.27.0's variable fonts at the weight asked for. GPUI's cosmic-text system draws a variable face at any
+weight on its axis, and fallback faces at the weight asked for (gpui#313, gpui#359), which covers Ubuntu 26.04's
+`[wdth,wght]` files.
+
+To move to a newer GPUI: rebase `gitvolt/main` onto zed-industries/gpui's `main`, push it, and set the revision in
+`crates/gitvolt-gpui/Cargo.toml` (all three entries). A commit upstream has merged drops out of the rebase; once all
+have, point back at zed-industries/gpui. `cargo update` then may need `-p` for crates GitVolt shares with it (the move
+to `439fa28` needed `async-task`, `async-process`, `async-io`, `async-channel` and `tokio`). Upstream pull requests go
+to zed-industries/gpui, one commit each.
 
 `assets/generate.mjs` makes what's embedded from the web UI's npm packages, so both draw the same:
 252 grammars (1.9 MB gzipped: the 233 `ui/src/diff/shikiLanguages.ts` keeps for their licenses, and the

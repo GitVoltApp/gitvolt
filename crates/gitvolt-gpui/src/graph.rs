@@ -361,8 +361,10 @@ mod tests {
             }
             let tile = image.tile.bounds.size;
             assert_eq!((b.w().round() as i32, b.h().round() as i32), (tile.width.0, tile.height.0), "1:1 {at}");
-            let rings: Vec<Rect> =
+            // GPUI draws a bordered box as its inside and the strips around it, each on the box's bounds.
+            let mut rings: Vec<Rect> =
                 f.quads.iter().filter(|q| q.border_color == ring_colour).map(|q| Rect::of(q.bounds)).collect();
+            rings.dedup_by(|a, b| a.same(b));
             let [ring] = rings[..] else { panic!("one ring {at}: {rings:?}") };
             assert!((b.l - ring.l - (ring.r - b.r)).abs() < 0.01, "centred across {at}: {b:?} in {ring:?}");
             assert!((b.t - ring.t - (ring.b - b.b)).abs() < 0.01, "centred down {at}: {b:?} in {ring:?}");
@@ -389,12 +391,13 @@ mod tests {
                 &[0.],
                 |_, _| {},
                 |f| {
-                    let squares: Vec<Rect> = f
+                    let mut squares: Vec<Rect> = f
                         .quads
                         .iter()
                         .filter(|q| q.border_color == colour && q.background.as_solid() != Some(colour))
                         .map(|q| Rect::of(q.bounds))
                         .collect();
+                    squares.dedup_by(|a, b| a.same(b));
                     let [square] = squares[..] else { panic!("one stash square at {}x: {squares:?}", f.scale) };
                     let icons: Vec<Rect> = f
                         .sprites
@@ -422,7 +425,7 @@ mod tests {
             "tobin@example.com",
             image::RgbaImage::from_fn(460, 460, |x, y| {
                 let (dx, dy) = (x as f32 - 230., y as f32 - 230.);
-                let ring = ((dx * dx + dy * dy) / 2500.) as u32 % 2 == 0;
+                let ring = (((dx * dx + dy * dy) / 2500.) as u32).is_multiple_of(2);
                 image::Rgba(if ring { [236, 180, 60, 255] } else { [40, 90, 160, 255] })
             }),
         );

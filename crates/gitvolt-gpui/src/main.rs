@@ -97,6 +97,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+/// GPUI opens a window in a task of its own: a test's window, once that task has run.
+#[cfg(test)]
+pub(crate) trait Opened<V> {
+    fn opened(self, cx: &TestAppContext) -> WindowHandle<V>;
+}
+
+#[cfg(test)]
+impl<V: 'static> Opened<V> for Task<anyhow::Result<WindowHandle<V>>> {
+    fn opened(self, cx: &TestAppContext) -> WindowHandle<V> {
+        cx.foreground_executor().block_test(self).unwrap()
+    }
+}
+
 /// The window's root: the app, cached, so a frame of what turns over it (`ui::spin`) doesn't lay it out and paint it again.
 struct Root {
     app: Entity<GitVolt>,
@@ -517,7 +530,7 @@ fn main() {
                 ..Default::default()
             };
             let mut forwarded = forwarded.take();
-            let result = cx.open_window(options, |window, cx| {
+            let result = cx.open_window(options, move |window, cx| {
                 bench::mark("window_open");
                 let view = cx.new(|cx| GitVolt::new(api.clone(), handle.clone(), font.clone(), cx));
                 view.update(cx, |v, cx| {
@@ -607,10 +620,13 @@ fn main() {
                 let layer = ui::spin::SpinLayer::new(window, cx);
                 cx.new(|_| Root { app: view, layer })
             });
-            if let Err(e) = result {
-                eprintln!("Couldn't open a window: {e}");
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(e) = result.await {
+                    eprintln!("Couldn't open a window: {e}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
             cx.activate(true);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {

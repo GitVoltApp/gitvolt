@@ -2,6 +2,7 @@
 //! order and their clipped bounds (`Window::painted_quads`). Paint bugs that a layout test can't see show here: a menu
 //! under a floating panel, the same mark 1 or 2 device px by where it falls, a hairline that rounds to nothing.
 
+use crate::Opened as _;
 use gpui::prelude::*;
 use gpui::{
     App, AssetSource, Bounds, Hsla, MonochromeSprite, Pixels, PolychromeSprite, Quad, SharedString, TestAppContext,
@@ -53,7 +54,7 @@ impl Rect {
         self.l >= o.l - 1. && self.t >= o.t - 1. && self.r <= o.r + 1. && self.b <= o.b + 1.
     }
 
-    fn same(&self, o: &Rect) -> bool {
+    pub(crate) fn same(&self, o: &Rect) -> bool {
         self.inside(o) && o.inside(self)
     }
 }
@@ -70,16 +71,28 @@ pub(crate) fn visible(q: &Quad) -> Option<Rect> {
     (r.l < r.r && r.t < r.b).then_some(r)
 }
 
+/// What shows of the box drawn on `bounds`. GPUI draws a box with a border or round corners as its inside and the strips
+/// around it, each the whole quad clipped to its part, so what shows is all of them together.
+pub(crate) fn visible_box(quads: &[Quad], bounds: &Rect) -> Option<Rect> {
+    quads.iter().filter(|q| Rect::of(q.bounds).same(bounds)).filter_map(visible).reduce(|a, b| Rect {
+        l: a.l.min(b.l),
+        t: a.t.min(b.t),
+        r: a.r.max(b.r),
+        b: a.b.max(b.b),
+    })
+}
+
 /// That the element boxed by `top` is drawn over every quad of what's under `under` it overlaps. `top`'s quads are its
 /// box (the first quad drawn on those bounds) and what's inside it drawn after; every other quad inside `under` that
 /// shares a device pixel with one of them must come earlier in the draw order.
 #[track_caller]
 pub(crate) fn assert_drawn_over(quads: &[Quad], top: Rect, under: Rect, what: &str) {
     let shown: Vec<(u32, Rect)> = quads.iter().filter_map(|q| Some((q.order, visible(q)?))).collect();
-    let base = shown
+    // The box's first piece: GPUI may draw it as its inside and the strips around it (`visible_box`).
+    let base = quads
         .iter()
-        .filter(|(_, r)| r.same(&top))
-        .map(|(o, _)| *o)
+        .filter(|q| Rect::of(q.bounds).same(&top) && visible(q).is_some())
+        .map(|q| q.order)
         .min()
         .unwrap_or_else(|| panic!("{what}: no quad boxes {top:?}"));
     let (mine, others): (Vec<_>, Vec<_>) = shown.iter().partition(|(o, r)| *o >= base && r.inside(&top));
@@ -193,7 +206,7 @@ pub(crate) fn painted(
 ) -> (VisualTestContext, impl FnMut(f32, &mut VisualTestContext)) {
     let offset = Rc::new(Cell::new(0.));
     let host = Canvas { offset: offset.clone(), paint: Rc::new(paint) };
-    let window = cx.update(|cx| cx.open_window(Default::default(), |_, cx| cx.new(|_| host))).unwrap();
+    let window = cx.update(|cx| cx.open_window(Default::default(), move |_, cx| cx.new(|_| host))).opened(cx);
     let set = move |o: f32, cx: &mut VisualTestContext| {
         offset.set(o);
         cx.update(|window, _| window.refresh());

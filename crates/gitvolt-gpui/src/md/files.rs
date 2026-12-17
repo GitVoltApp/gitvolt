@@ -599,6 +599,7 @@ fn paint_ruler(b: Bounds<Pixels>, view: &Entity<MdView>, split: bool, window: &m
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Opened as _;
     use std::prelude::v1::test;
 
     #[gpui::test]
@@ -679,7 +680,7 @@ mod tests {
         };
         let window = cx
             .update(|cx| {
-                cx.open_window(WindowOptions::default(), |_, cx| {
+                cx.open_window(WindowOptions::default(), move |_, cx| {
                     let mut opts = MdOptions::for_comment(0, Default::default(), Flavor::Github, Default::default());
                     opts.ctx = MdContext::File { repo: 0, commit: "worktree".into(), path: "docs/orchard.md".into() };
                     opts.pane = true;
@@ -693,7 +694,7 @@ mod tests {
                     cx.new(|_| Pane { view, ruled })
                 })
             })
-            .unwrap();
+            .opened(cx);
         let view = window.read_with(cx, |p, _| p.view.clone()).unwrap();
         let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
         visual.simulate_scale_factor_change(scale);

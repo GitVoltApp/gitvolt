@@ -285,7 +285,7 @@ fn a_right_click_offers_the_image_under_it_first_and_copies_it_as_a_png(cx: &mut
     cx.run_until_parked();
     let png = cx.read_from_clipboard().and_then(|c| {
         c.entries().iter().find_map(|e| match e {
-            ClipboardEntry::Image(i) if i.format == ImageFormat::Png => Some(i.bytes.clone()),
+            ClipboardEntry::Image(i) if i.format == ImageFormat::PNG => Some(i.bytes.clone()),
             _ => None,
         })
     });

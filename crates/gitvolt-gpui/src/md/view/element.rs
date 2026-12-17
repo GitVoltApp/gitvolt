@@ -16,13 +16,6 @@ struct MdElement {
     state: Rc<RefCell<MdState>>,
 }
 
-impl IntoElement for MdElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for MdElement {
     type RequestLayoutState = ();
     /// Where the pointer's over the text, for its cursor.

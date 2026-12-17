@@ -574,6 +574,7 @@ pub(crate) fn prompt(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Opened as _;
     use std::cell::RefCell;
     use std::prelude::v1::test;
 
@@ -631,7 +632,7 @@ mod tests {
                     cx.new(|_| Host { focus, keys: host })
                 })
             })
-            .unwrap();
+            .opened(cx);
         let v = VisualTestContext::from_window(window.into(), cx);
         v.run_until_parked();
         (v, keys)
