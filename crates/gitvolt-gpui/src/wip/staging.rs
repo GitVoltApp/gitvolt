@@ -62,7 +62,7 @@ pub(super) fn follow_target(open: &FileChange, files: &Files) -> Option<FileChan
 }
 
 impl GitVolt {
-    /// Reads the panel for a WIP row: the worktree's unstaged changes, then its staged ones.
+    /// Reads the panel for a WIP row: the worktree's unstaged and staged changes, its staging state and identity.
     /// One at a time for a worktree: a change meanwhile reads once more after it, so lists never land out of order.
     pub(crate) fn read_wip(&mut self, repo: u32, worktree: String, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
@@ -78,27 +78,7 @@ impl GitVolt {
         }
         let api = self.api.clone();
         let tree = worktree.clone();
-        let read = self.rt.spawn(async move {
-            let unstaged = api
-                .dispatch(Request::FileList {
-                    repo: crate::app::core_repo(repo),
-                    spec: gitvolt_core::diff::DiffSpec::Wip { worktree: worktree.clone(), staged: false },
-                })
-                .await?;
-            let staged = api
-                .dispatch(Request::FileList {
-                    repo: crate::app::core_repo(repo),
-                    spec: gitvolt_core::diff::DiffSpec::Wip { worktree: worktree.clone(), staged: true },
-                })
-                .await?;
-            let staging = api
-                .dispatch(Request::StagingState { repo: crate::app::core_repo(repo), worktree: worktree.clone() })
-                .await
-                .ok();
-            let identity =
-                api.dispatch(Request::CommitIdentity { repo: crate::app::core_repo(repo), worktree }).await.ok();
-            Ok::<_, gitvolt_core::error::GbError>((unstaged, staged, staging, identity))
-        });
+        let read = self.rt.spawn(async move { crate::reads::wip(&*api, crate::app::core_repo(repo), &worktree).await });
         cx.spawn(async move |this, cx| {
             let answer = crate::app::answer(read.await);
             this.update(cx, |this, cx| {

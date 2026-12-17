@@ -75,13 +75,14 @@ impl GitVolt {
         let asked = path.clone();
         let api = self.api.clone();
         let opened = self.rt.spawn(async move {
-            let v = api.dispatch(Request::OpenRepo { path }).await?;
+            let v = crate::reads::open(&api, path, |repo, worktree| {
+                if activate {
+                    // Its watch reads the worktree shown first, the others' after.
+                    api.show_worktree(repo, worktree);
+                }
+            })
+            .await?;
             let id = v["id"].as_u64().unwrap_or(0) as u32;
-            if activate {
-                // Its watch reads the worktree shown first, the others' after.
-                api.show_worktree(crate::app::core_repo(id), v["worktree"].as_str().unwrap_or_default());
-            }
-            api.dispatch(Request::WatchRepo { repo: crate::app::core_repo(id) }).await?;
             Ok::<_, gitvolt_core::error::GbError>((
                 id,
                 v["name"].as_str().unwrap_or_default().to_string(),
@@ -271,31 +272,17 @@ impl GitVolt {
         let worktree = tab.worktree.clone();
         let asked = worktree.clone();
         let limit = tab.limit.unwrap_or_else(|| commit_limit(&self.settings));
+        let held = tab.held_graph.clone();
         let (view, pin) = self.graph_options(repo);
         let read = self.rt.spawn(async move {
             // The tab's own worktree: its HEAD, labels and row-0 WIP, as `withActive` and the core's `active` have them.
-            let graph = api
-                .graph_payload(
-                    core_repo(repo),
-                    Some(limit),
-                    pin,
-                    None,
-                    (!worktree.is_empty()).then(|| worktree.clone()),
-                    view,
-                    shown,
-                )
-                .await?;
-            let (mut sidebar, fresh) = match cached {
-                Some(s) => (s, None),
-                None => {
-                    let s = api.dispatch(Request::Sidebar { repo: core_repo(repo) }).await?;
-                    (s.clone(), Some(s))
-                }
-            };
+            let active = (!worktree.is_empty()).then(|| worktree.clone());
+            let ask = crate::reads::GraphAsk { repo: core_repo(repo), limit, pin, active, view, shown, since: 0 };
+            let (held, mut sidebar, fresh) = crate::reads::tab(&*api, ask, held, cached).await?;
             crate::sidebar::with_active_sidebar(&mut sidebar, &worktree);
-            let view_json = graph.view.as_ref().and_then(|v| serde_json::to_value(v).ok());
+            let view_json = held.1.view.as_ref().and_then(|v| serde_json::to_value(v).ok());
             let sections = SendSections(sections_of(&sidebar, &worktree, view_json.as_ref()));
-            Ok::<_, gitvolt_core::error::GbError>((SendGraph(graph_view(&graph)), sections, sidebar, fresh))
+            Ok::<_, gitvolt_core::error::GbError>((SendGraph(graph_view(&held.1)), sections, sidebar, fresh, held))
         });
         // A test waits for the read here: its answer coming in on the runtime's thread would wake the task below from
         // there, which GPUI's test scheduler refuses as not deterministic, whenever the task got there first.
@@ -325,7 +312,8 @@ impl GitVolt {
                 let was_selected = tab.selected.is_some() || tab.revealed.is_some();
                 let mut took_wip_place: Option<usize> = None;
                 match result {
-                    Ok(Ok((graph, sections, raw, fresh))) => {
+                    Ok(Ok((graph, sections, raw, fresh, held))) => {
+                        tab.held_graph = Some(held);
                         if let Some(fresh) = fresh {
                             this.sidebars.insert(core, (changes, Rc::new(fresh)));
                         }

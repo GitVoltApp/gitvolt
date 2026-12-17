@@ -52,6 +52,7 @@ mod palette;
 mod pdf;
 mod presets;
 mod profiles;
+mod reads;
 mod refs;
 mod selection;
 mod settings;

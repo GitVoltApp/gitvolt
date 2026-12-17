@@ -2,6 +2,7 @@
 //! naming one gets only what changed (`gitvolt_graph::GraphReply`). Every tab on the repository
 //! shares them: a version names one payload, whichever tab, worktree or view it was laid out for.
 
+use crate::api::GraphAnswer;
 use gitvolt_graph::{GraphFull, GraphPayload, GraphReply, diff_payloads};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -24,12 +25,7 @@ impl GraphVersions {
     /// `payload` as the next version, and the reply to a read holding `since`: a delta from it
     /// when it's still kept, else the whole payload. Returns the reply as JSON.
     pub(crate) fn reply(&self, payload: GraphPayload, since: u32) -> Result<serde_json::Value, serde_json::Error> {
-        let (version, base) = {
-            let mut k = self.inner.lock().expect("graph versions poisoned");
-            // 0 never names one: the UI's "none yet".
-            k.last = k.last.wrapping_add(1).max(1);
-            (k.last, k.payloads.iter().find(|(v, _)| *v == since && since != 0).map(|(_, p)| p.clone()))
-        };
+        let (version, base) = self.next(since);
         let (json, payload) = match base {
             Some(base) => {
                 (serde_json::to_value(GraphReply::Delta(diff_payloads(&base, &payload, since, version)))?, payload)
@@ -41,12 +37,36 @@ impl GraphVersions {
                 (json, full.graph)
             }
         };
+        self.keep(version, Arc::new(payload));
+        Ok(json)
+    }
+
+    /// `reply`, typed (a native UI's): the whole payload is the one kept, shared rather than copied.
+    pub(crate) fn answer(&self, payload: GraphPayload, since: u32) -> GraphAnswer {
+        let (version, base) = self.next(since);
+        let payload = Arc::new(payload);
+        let answer = match base {
+            Some(base) => GraphAnswer::Delta(Box::new(diff_payloads(&base, &payload, since, version))),
+            None => GraphAnswer::Full { version, graph: payload.clone() },
+        };
+        self.keep(version, payload);
+        answer
+    }
+
+    /// The next version, and `since`'s payload if it's still kept.
+    fn next(&self, since: u32) -> (u32, Option<Arc<GraphPayload>>) {
         let mut k = self.inner.lock().expect("graph versions poisoned");
-        k.payloads.push_back((version, Arc::new(payload)));
+        // 0 never names one: the UI's "none yet".
+        k.last = k.last.wrapping_add(1).max(1);
+        (k.last, k.payloads.iter().find(|(v, _)| *v == since && since != 0).map(|(_, p)| p.clone()))
+    }
+
+    fn keep(&self, version: u32, payload: Arc<GraphPayload>) {
+        let mut k = self.inner.lock().expect("graph versions poisoned");
+        k.payloads.push_back((version, payload));
         while k.payloads.len() > KEPT {
             k.payloads.pop_front();
         }
-        Ok(json)
     }
 }
 
@@ -95,5 +115,17 @@ mod tests {
             v.reply(payload(4), 0).unwrap();
         }
         assert_eq!(v.reply(payload(4), 2).unwrap()["kind"], "full", "too old");
+    }
+
+    #[test]
+    fn a_typed_answer_shares_the_kept_payload_and_takes_turns_with_json_replies() {
+        let v = GraphVersions::default();
+        let GraphAnswer::Full { version: 1, graph } = v.answer(payload(3), 0) else { panic!("a full answer first") };
+        assert!(Arc::ptr_eq(&graph, &v.inner.lock().unwrap().payloads[0].1), "not copied");
+        assert_eq!(v.reply(payload(4), 1).unwrap()["kind"], "delta", "a JSON read diffs against a typed one's");
+        let GraphAnswer::Delta(d) = v.answer(payload(5), 2) else { panic!("a delta") };
+        assert_eq!((d.since, d.version, d.rows), (2, 3, 5));
+        assert_eq!(gitvolt_graph::apply_delta(&payload(4), &d).map(|g| g.rows.len()), Some(5));
+        assert!(matches!(v.answer(payload(5), 99), GraphAnswer::Full { version: 4, .. }), "unknown");
     }
 }

@@ -451,14 +451,17 @@ Each step ships on its own; nothing is user-visible before the SSH UI (the third
 1. **Spike (this).** Agent over stdio, RTT bench, size. Done; not merged.
 2. **Agent and transport, no UI.**
    - The app's chatty spots joined (above): a small change to `wip/staging.rs`,
-     `details/commit.rs` and `app/lifecycle.rs`, measured locally and through the bench.
+     `details/commit.rs` and `app/lifecycle.rs`, measured locally and through the bench. Done
+     (`crates/gitvolt-gpui/src/reads.rs`, with delta graph reads): with 50 ms added to each request
+     in process, 410 ms to the graph became 300 and 210 ms to a commit's files 83; a reload after a
+     commit is 2.9 KB of delta, not 765 KB (`reads::tests::round_trips_measured`).
    - `crates/gitvolt-agent`: the agent (framing with compression and chunking, events with
      coalescing, the reverse call, the hello and protocol version, the folder lock and stale-agent
      cleanup, askpass on its own socket, logs to stderr).
    - The core's `desktop` feature for the agent build, `Request` decoding by method, the regex and
      gix features, ICF and non-PIE linking ([Size](#size)); the write pipeline's `dyn` refactor
      separately, measured. The `RepoFacts` split for the forge handlers.
-   - In the native app, the `Backend` trait with `Local` and `Remote`, id mapping, delta graph reads.
+   - In the native app, the `Backend` trait with `Local` and `Remote` (from `reads::Core`), id mapping.
    - The release workflow builds and publishes the two agents (static musl, xz'd) with their SHA-256s;
      the app downloads, checks and caches the one a remote needs, and refreshes it with app updates.
    - Tests: the agent over a local pipe in the harness's integration tests (`tests/it/`): spawn

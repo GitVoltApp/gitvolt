@@ -88,6 +88,8 @@ pub(crate) struct Tab {
     /// The hidden commits of the reveal panels clicked in, by id: what the picks' hidden spots are.
     pub(crate) hidden_picks: HashMap<SharedString, crate::selection::HiddenPick>,
     pub(crate) graph: Option<Rc<GraphView>>,
+    /// The payload `graph` was made from and its version: the next read asks for what changed since.
+    pub(crate) held_graph: Option<crate::reads::Held>,
     pub(crate) side: SideState,
     /// Each MR/PR view's own state, by number: it outlives closing the view.
     pub(crate) mr_views: HashMap<u64, crate::forge::mrview::MrUi>,
@@ -285,6 +287,7 @@ impl Tab {
             revealed: None,
             hidden_picks: HashMap::new(),
             graph: None,
+            held_graph: None,
             side: SideState::new(id, cx),
             mr_views: HashMap::new(),
             nav: Default::default(),

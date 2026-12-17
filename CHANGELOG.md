@@ -20,6 +20,16 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   before), is none, or is your own http, https or SOCKS proxy with a bypass list, its password kept in the keyring. The
   page shows git's own `http.proxy` and `http.sslCAInfo`, which push, pull and fetch keep using.
 
+### Changed
+
+- **The desktop app asks the core's reads together, and a reload reads only what changed:** opening a tab no longer
+  waits for its watch before reading, the graph and the sidebar are read at once, as are the WIP panel's four reads
+  and a commit's details, message and files; a reload asks for the graph's changes since the version the tab holds
+  (as the web UI does), and reads it whole when the core no longer has that version. On a 20,000-commit repository,
+  time to the graph went from 221 to 192 ms here (410 to 300 ms with 50 ms added to each request, as a remote link
+  would), a commit's files from 69 to 35 ms (210 to 83 ms), and a reload after a commit sends 2.9 KB instead of
+  765 KB, in the same time.
+
 ### Fixed
 
 - **A colour font draws its own digits and spaces in Settings' font previews** (the desktop app), as in the web UI:

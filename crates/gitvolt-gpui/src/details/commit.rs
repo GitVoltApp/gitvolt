@@ -152,12 +152,8 @@ impl GitVolt {
         })
         .detach();
         let read = self.rt.spawn(async move {
-            let core = crate::app::core_repo(repo);
-            let details = api.dispatch(Request::CommitDetails { repo: core, id: id.clone() }).await;
-            let message = api.dispatch(Request::CommitMessage { repo: core, id: id.clone() }).await;
-            let spec = gitvolt_core::diff::DiffSpec::Commit { id: id.clone(), parent: parent as u32 };
-            let files = api.dispatch(Request::FileList { repo: core, spec }).await;
-            (details.and_then(|d| Ok((d, message?))), files, id)
+            let (header, files) = crate::reads::commit(&*api, crate::app::core_repo(repo), &id, parent as u32).await;
+            (header, files, id)
         });
         // A test waits for the read here, as `reload_with` does: its answer waking the task below from the runtime's
         // thread is what GPUI's test scheduler refuses.
@@ -243,20 +239,9 @@ impl GitVolt {
         for (n, read_whole) in whole.into_iter().map(|n| (n, true)).chain(people.into_iter().map(|n| (n, false))) {
             let api = self.api.clone();
             let asked = n.clone();
-            let read = self.rt.spawn(async move {
-                let core = crate::app::core_repo(repo);
-                let details = api.dispatch(Request::CommitDetails { repo: core, id: asked.clone() }).await.ok()?;
-                if details["signed"] == true {
-                    let _ = api.dispatch(Request::Signature { repo: core, id: asked.clone() }).await;
-                }
-                if !read_whole {
-                    return Some((details, None));
-                }
-                let message = api.dispatch(Request::CommitMessage { repo: core, id: asked.clone() }).await.ok()?;
-                let spec = gitvolt_core::diff::DiffSpec::Commit { id: asked, parent: 0 };
-                let files = api.dispatch(Request::FileList { repo: core, spec }).await.ok()?;
-                Some((details, Some((message, files))))
-            });
+            let read = self
+                .rt
+                .spawn(async move { crate::reads::near(&*api, crate::app::core_repo(repo), &asked, read_whole).await });
             cx.spawn(async move |this, cx| {
                 let got = read.await.ok().flatten();
                 this.update(cx, |this, _| {
@@ -1301,5 +1286,28 @@ mod tests {
                 assert_eq!(offset(v), Some(px(0.)), "another commit opens at its top");
             })
             .unwrap();
+    }
+
+    /// The panel's three reads (asked together, `reads::commit`) land for the commit still shown, each failure in its
+    /// own place; for one left meanwhile, nothing lands.
+    #[gpui::test]
+    fn a_commits_reads_land_only_while_it_is_shown(cx: &mut TestAppContext) {
+        let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 2);
+        let errors = |v: &GitVolt| (v.tabs[0].details_error.clone(), v.tabs[0].files_error.clone());
+        // No repository 1 in this core: every read fails.
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.tabs[0].selected = Some(0);
+                v.read_commit(1, format!("{:040}", 0), cx);
+                v.tabs[0].selected = Some(1);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(window.read_with(&cx, |v, _| errors(v)).unwrap(), (None, None), "left meanwhile: dropped");
+        window.update(&mut cx, |v, _, cx| v.read_commit(1, format!("{:040}", 1), cx)).unwrap();
+        cx.run_until_parked();
+        let (details, files) = window.read_with(&cx, |v, _| errors(v)).unwrap();
+        assert_eq!(details.map(|d| d.0), Some(format!("{:040}", 1)));
+        assert_eq!(files.map(|f| f.0), Some(format!("{:040}", 1)));
     }
 }

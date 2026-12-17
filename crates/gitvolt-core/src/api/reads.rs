@@ -38,6 +38,14 @@ pub enum GraphRead {
     Versioned(#[ts(as = "gitvolt_graph::GraphReply")] serde_json::Value),
 }
 
+/// A versioned `graph` read's answer, typed (`GraphReply` without the JSON): a native UI's. The
+/// whole payload is the one the core keeps to diff the next read against, shared.
+#[derive(Debug, Clone)]
+pub enum GraphAnswer {
+    Full { version: u32, graph: Arc<GraphPayload> },
+    Delta(Box<gitvolt_graph::GraphDelta>),
+}
+
 /// The common ancestor of `a` and `b`, each a full hex object id or a full ref name (`refs/...`,
 /// resolved and peeled to its commit; no rev-parse expressions); `None` when the repository lacks one of them (an MR's
 /// commits not fetched yet) or they share no history.
@@ -211,6 +219,23 @@ impl Api {
         }
     }
 
+    /// `graph_payload` naming the version the caller holds (`since`, 0 for none): only what changed
+    /// since, when the core still keeps that version (`GraphVersions`), else the whole payload.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn graph_since(
+        &self,
+        repo: u32,
+        limit: Option<u32>,
+        pin: Option<PinSetting>,
+        active: Option<String>,
+        view: Option<gitvolt_graph::ViewSpec>,
+        shown: bool,
+        since: u32,
+    ) -> Result<GraphAnswer, GbError> {
+        let (h, payload) = self.build_graph(repo, limit, pin, None, active, view, shown).await?;
+        Ok(h.graphs.answer(payload, since))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn graph(
         &self,
@@ -223,6 +248,28 @@ impl Api {
         since: Option<u32>,
         shown: bool,
     ) -> Result<GraphRead, GbError> {
+        let (h, payload) = self.build_graph(repo, limit, pin, rescan, active, view, shown).await?;
+        match since {
+            Some(since) => h
+                .graphs
+                .reply(payload, since)
+                .map(GraphRead::Versioned)
+                .map_err(|e| GbError::other(format!("serialize: {e}"))),
+            None => Ok(GraphRead::Plain(Box::new(payload))),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn build_graph(
+        &self,
+        repo: u32,
+        limit: Option<u32>,
+        pin: Option<PinSetting>,
+        rescan: Option<bool>,
+        active: Option<String>,
+        view: Option<gitvolt_graph::ViewSpec>,
+        shown: bool,
+    ) -> Result<(Arc<RepoHandle>, GraphPayload), GbError> {
         let h = self.handle(repo)?;
         let mut opts = self.build_options(&h, limit, pin, active, view).await?;
         let laid_out = opts.active.as_deref().unwrap_or(&h.workdir);
@@ -244,14 +291,7 @@ impl Api {
             let next = crate::find::FindSnapshot::new(texts, snapshot.as_deref());
             *snapshot = Some(Arc::new(next));
         }
-        match since {
-            Some(since) => h
-                .graphs
-                .reply(payload, since)
-                .map(GraphRead::Versioned)
-                .map_err(|e| GbError::other(format!("serialize: {e}"))),
-            None => Ok(GraphRead::Plain(Box::new(payload))),
-        }
+        Ok((h, payload))
     }
 
     #[allow(clippy::too_many_arguments)]
