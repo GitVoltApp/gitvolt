@@ -343,45 +343,20 @@ fn a_panes_caret_takes_monacos_keys_and_clicks(cx: &mut TestAppContext) {
     assert_eq!(cx.read_from_clipboard().and_then(|i| i.text()).as_deref(), Some("mid\n"), "Cmd+C is");
 }
 
-/// A press on the ruler or the minimap holds that one's slider (its thumb stays bright), until it's let go.
+/// A press on the strip holds its slider (its thumb stays bright), until it's let go.
 #[gpui::test]
-fn a_press_on_the_ruler_or_the_minimap_holds_its_slider_until_let_go(cx: &mut TestAppContext) {
+fn a_press_on_the_strip_holds_its_slider_until_let_go(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point, px};
-    let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
-    window
-        .update(&mut cx, |v, _, cx| {
-            let file = crate::details::FileChange {
-                path: "a.rs".into(),
-                old_path: None,
-                status: 'U',
-                additions: None,
-                deletions: None,
-                old: serde_json::Value::Null,
-                new: serde_json::Value::Null,
-                conflict: None,
-                submodule: None,
-                origin: Origin::Wip { worktree: "/w".into(), staged: false },
-            };
-            v.tabs[0].diff = Some(crate::diff::view::DiffState::new(file));
-            v.tabs[0].merge = Some(tool(cx));
-            cx.notify();
-        })
-        .unwrap();
-    cx.run_until_parked();
+    let (window, mut cx, _rt) = shown(cx, file());
     let b = window.read_with(&cx, |v, _| v.tabs[0].merge.as_ref().unwrap().view(0).body.get()).unwrap();
     let drag = |cx: &mut gpui::VisualTestContext| {
         window.read_with(cx, |v, _| v.tabs[0].merge.as_ref().unwrap().view(0).drag).unwrap()
     };
-    let y = b.origin.y + px(20.);
-    for (x, held) in [
-        (b.origin.x + b.size.width - px(RULER_W / 2.), PaneDrag::Strip { minimap: false }),
-        (b.origin.x + b.size.width - px(RULER_W + 4.), PaneDrag::Strip { minimap: true }),
-    ] {
-        cx.simulate_mouse_down(point(x, y), MouseButton::Left, Modifiers::none());
-        assert_eq!(drag(&mut cx), held);
-        cx.simulate_mouse_up(point(x, y), MouseButton::Left, Modifiers::none());
-        assert_eq!(drag(&mut cx), PaneDrag::None);
-    }
+    let at = point(b.right() - px(STRIP_W / 2.), b.origin.y + px(20.));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(drag(&mut cx), PaneDrag::Strip);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(drag(&mut cx), PaneDrag::None);
 }
 
 /// Delete file, in the prompt for a conflict that isn't text, arms in place first: nothing's sent on the first click.
@@ -623,44 +598,319 @@ fn ctrl_f_in_a_pane_seeds_the_box_from_its_selection(cx: &mut TestAppContext) {
     assert_eq!(query(&mut cx), ("kite kite kite".into(), 1), "from the box, the same search");
 }
 
-/// A held slider, the minimap's or the ruler's, moves exactly as far as the pointer, step by step, on a file whose map
-/// scrolls too (3000 lines at 2 px a line, taller than the strip).
-#[gpui::test]
-fn a_held_minimap_or_ruler_slider_moves_as_far_as_the_pointer(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, MouseButton, point, px};
+/// `f` with 3000 more lines in common at its end.
+fn long(mut f: ConflictFile) -> ConflictFile {
     let long: String = (0..3000).map(|i| format!("line {i}\n")).collect();
-    let mut f = file();
-    f.segments.push(Segment::Common(long.clone()));
+    match f.segments.last_mut() {
+        Some(Segment::Common(t)) => t.push_str(&long),
+        _ => f.segments.push(Segment::Common(long.clone())),
+    }
     for p in [f.current.as_mut(), f.incoming.as_mut()].into_iter().flatten() {
         p.text.push_str(&long);
     }
-    let (window, mut cx, _rt) = shown(cx, f);
+    f
+}
+
+/// A press on the strip's track jumps there, the slider centred on the press, as Monaco's scrollbar with `scrollByPage`
+/// off; a press on the slider moves nothing. Held, the slider moves exactly as far as the pointer, step by step, on a
+/// long file, the point pressed staying under it.
+#[gpui::test]
+fn the_strip_jumps_to_a_press_and_its_held_slider_follows_the_pointer(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let (window, mut cx, _rt) = shown(cx, long(file()));
     let b = window.read_with(&cx, |v, _| v.tabs[0].merge.as_ref().unwrap().view(0).body.get()).unwrap();
     let strip = b.size.height.as_f32();
-    for minimap in [true, false] {
-        let x = if minimap { b.right() - px(RULER_W + 4.) } else { b.right() - px(RULER_W / 2.) };
-        let mut y = b.origin.y + px(150.);
-        cx.simulate_mouse_down(point(x, y), MouseButton::Left, Modifiers::none());
-        let top = |cx: &mut gpui::VisualTestContext| {
-            window
-                .read_with(cx, |v, _| {
-                    let v = v.tabs[0].merge.as_ref().unwrap().view(0);
-                    assert_eq!(v.drag, PaneDrag::Strip { minimap });
-                    assert!(v.line_count() as f32 * MINIMAP_LINE > strip * 2., "the map scrolls");
-                    b.origin.y.as_f32() + v.strip_slider(minimap, strip).unwrap().top
-                })
-                .unwrap()
-        };
-        let grab = y.as_f32() - top(&mut cx);
-        for dy in [7., 13., -5., 40., 3., -60.] {
-            y += px(dy);
-            cx.simulate_mouse_move(point(x, y), Some(MouseButton::Left), Modifiers::none());
-            let off = y.as_f32() - top(&mut cx);
-            assert!(
-                (off - grab).abs() < 0.01,
-                "{minimap}: {dy} px on, the slider's {off} px over the pointer, not {grab}"
-            );
-        }
-        cx.simulate_mouse_up(point(x, y), MouseButton::Left, Modifiers::none());
+    let x = b.right() - px(STRIP_W / 2.);
+    // The slider's top and height on the window, and the view's scroll.
+    let slider = |cx: &mut gpui::VisualTestContext| {
+        window
+            .read_with(cx, |v, _| {
+                let v = v.tabs[0].merge.as_ref().unwrap().view(0);
+                let s = v.strip_slider(strip).unwrap();
+                (b.origin.y.as_f32() + s.top, s.height, v.scroll)
+            })
+            .unwrap()
+    };
+    let (_, height, scroll) = slider(&mut cx);
+    assert_eq!(scroll, 0.);
+    // Three quarters down the track, far below the slider.
+    let mut y = b.origin.y + px(strip * 0.75);
+    cx.simulate_mouse_down(point(x, y), MouseButton::Left, Modifiers::none());
+    let (top2, _, scroll) = slider(&mut cx);
+    assert!(scroll > 0., "it jumped");
+    assert!((top2 + height / 2. - y.as_f32()).abs() <= 0.5, "the slider's centred on the press: {top2} + {height} / 2");
+    let grab = y.as_f32() - top2;
+    for dy in [7., 13., -5., 40., 3., -60., -200.] {
+        y += px(dy);
+        cx.simulate_mouse_move(point(x, y), Some(MouseButton::Left), Modifiers::none());
+        let (top, ..) = slider(&mut cx);
+        assert!(
+            (y.as_f32() - top - grab).abs() < 0.01,
+            "{dy} px on, the slider's {} px over the pointer, not {grab}",
+            y.as_f32() - top
+        );
     }
+    cx.simulate_mouse_up(point(x, y), MouseButton::Left, Modifiers::none());
+    // On the slider: nothing moves until it's dragged, then it follows from the point pressed.
+    let (top, height, scroll) = slider(&mut cx);
+    let mut y = px(top + height / 4.);
+    cx.simulate_mouse_down(point(x, y), MouseButton::Left, Modifiers::none());
+    assert_eq!(slider(&mut cx).2, scroll, "a press on the slider moves nothing");
+    for dy in [5., 11., -3.] {
+        y += px(dy);
+        cx.simulate_mouse_move(point(x, y), Some(MouseButton::Left), Modifiers::none());
+        let (now, ..) = slider(&mut cx);
+        assert!((y.as_f32() - now - height / 4.).abs() < 0.5, "{dy}: the point pressed stays under the pointer");
+    }
+    cx.simulate_mouse_up(point(x, y), MouseButton::Left, Modifiers::none());
+}
+
+/// A piece of a conflicted file, as `git merge-file` would see it: in both sides, one side's own change (in that side and
+/// in the merged text), or a conflict.
+enum Piece {
+    Both(String),
+    Ours(String),
+    Theirs(String),
+    /// Current keeps the base's line, Incoming changes it.
+    TheirsFor(String, String),
+    Clash(Vec<String>, Vec<String>),
+}
+
+/// The core's payload for `pieces`: each side's text, the merged segments and each region's place in each pane.
+fn conflict_of(pieces: Vec<Piece>) -> ConflictFile {
+    let (mut cur, mut inc, mut common) = (String::new(), String::new(), String::new());
+    let (mut segments, mut cur_regions, mut inc_regions) = (Vec::new(), Vec::new(), Vec::new());
+    let line = |t: &str| t.matches('\n').count() + 1;
+    for (id, p) in pieces.into_iter().enumerate() {
+        match p {
+            Piece::Both(l) => {
+                cur.push_str(&l);
+                inc.push_str(&l);
+                common.push_str(&l);
+            }
+            Piece::Ours(l) => {
+                cur.push_str(&l);
+                common.push_str(&l);
+            }
+            Piece::Theirs(l) => {
+                inc.push_str(&l);
+                common.push_str(&l);
+            }
+            Piece::TheirsFor(b, n) => {
+                cur.push_str(&b);
+                inc.push_str(&n);
+                common.push_str(&n);
+            }
+            Piece::Clash(c, i) => {
+                if !common.is_empty() {
+                    segments.push(Segment::Common(std::mem::take(&mut common)));
+                }
+                let id = id as u32;
+                cur_regions.push(PaneRegion { id, start: line(&cur), lines: c.len() });
+                inc_regions.push(PaneRegion { id, start: line(&inc), lines: i.len() });
+                cur.push_str(&c.concat());
+                inc.push_str(&i.concat());
+                segments.push(Segment::Conflict(ConflictSegment { id, current: c, incoming: i }));
+            }
+        }
+    }
+    if !common.is_empty() {
+        segments.push(Segment::Common(common));
+    }
+    ConflictFile {
+        segments,
+        current: Some(PaneData { text: cur, regions: cur_regions }),
+        incoming: Some(PaneData { text: inc, regions: inc_regions }),
+        ..file()
+    }
+}
+
+/// A file with a change of each side's own besides its two conflicts, Incoming's inserting lines, and a long line.
+fn fuel() -> ConflictFile {
+    use Piece::*;
+    let l = |s: &str| format!("{s}\n");
+    let mut p: Vec<Piece> = (0..8).map(|i| Both(l(&format!("fn gauge_{i}() {{}}")))).collect();
+    p.insert(4, Ours(l("// ours: retry the pump")));
+    p[7] = TheirsFor(l("fn gauge_6() {}"), l("fn gauge_6() -> u8 { 6 }"));
+    p.push(Clash(vec![l("let fuel = 10;"), l("let gauge = 2;")], vec![l("let fuel = 12;")]));
+    for i in 0..30 {
+        p.push(Both(l(&format!("    step({i});"))));
+        if i == 5 {
+            p.extend((0..3).map(|k| Theirs(l(&format!("    log({k}); // theirs")))));
+        }
+    }
+    let wide = format!("return fuel * gauge; // {}", "wide ".repeat(60));
+    p.push(Clash(vec![l("return fuel;")], vec![l(&wide)]));
+    p.extend((0..40).map(|i| Both(l(&format!("// tail {i}")))));
+    conflict_of(p)
+}
+
+/// The merge view: Current and Incoming over the output, each with its strip of marks.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+#[ignore = "pixels: just visual"]
+fn golden_the_merge_view(cx: &mut TestAppContext) {
+    use crate::visual::pixels::{assert_golden, at_scale, region, shot, with_renderer};
+    with_renderer(cx, |cx| {
+        let (window, mut cx, _rt) = shown(cx, fuel());
+        at_scale(&mut cx);
+        let (pane, out) = window
+            .read_with(&cx, |v, _| {
+                let m = v.tabs[0].merge.as_ref().unwrap();
+                (m.view(0).body.get(), m.view(2).body.get())
+            })
+            .unwrap();
+        let (x, y) = (pane.origin.x.as_f32(), pane.origin.y.as_f32() - BAR_H);
+        let (w, h) = (out.size.width.as_f32(), out.bottom().as_f32() - y);
+        assert_golden("merge-view", &region(&shot(&mut cx), (x, y, w, h)));
+    });
+}
+
+/// Each side's own changes besides its conflicts: tinted in its pane as the diff tints an added line, and marked in its
+/// strip's right lane, its conflicts in the left; the output's strip has its regions.
+#[gpui::test]
+fn each_sides_own_changes_are_tinted_and_marked_beside_its_conflicts(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = shown(cx, fuel());
+    view::paint::PAINTED.take();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    window
+        .read_with(&cx, |v, _| {
+            let m = v.tabs[0].merge.as_ref().unwrap();
+            assert_eq!(m.panes[0].changes, [Range { start: 4, end: 5 }], "Current's inserted comment");
+            assert_eq!(m.panes[1].changes, [6..7, 15..18], "Incoming's changed line and its three logs");
+            let added = crate::theme::diff_inserted_line();
+            let tint = |i: usize, n: usize| view::pane_decos(m, &m.panes[i]).get(&n).and_then(|d| d.tint);
+            assert_eq!(tint(0, 4), Some(added));
+            assert_eq!(tint(1, 16), Some(added));
+            assert_eq!(tint(0, 5), None, "a line both sides have as the base had it");
+            assert_ne!(tint(0, 9), Some(added), "a conflict's line is its side's colour");
+            let lanes =
+                |i: usize| view::pane_marks(&m.panes[i]).iter().map(|k| (k.first, k.lines, k.lane)).collect::<Vec<_>>();
+            assert_eq!(lanes(0), [(9, 2, 0), (41, 1, 0), (4, 1, 1)]);
+            assert_eq!(lanes(1), [(8, 1, 0), (42, 1, 0), (6, 1, 1), (15, 3, 1)]);
+            let out = view::output_marks(m, m.output.as_ref().unwrap());
+            assert_eq!(out.iter().map(|k| (k.first, k.lines, k.lane)).collect::<Vec<_>>(), [(9, 0, 0), (42, 0, 0)]);
+        })
+        .unwrap();
+    // Painted: a pane's changes in the right half of its strip, its conflicts in the left; the output's across it.
+    let painted = view::paint::PAINTED.take();
+    let b = window.read_with(&cx, |v, _| v.tabs[0].merge.as_ref().unwrap().view(0).body.get()).unwrap();
+    let left = b.right() - gpui::px(STRIP_W);
+    let lane_x = |i: usize, lane: usize| {
+        painted.iter().find(|(e, k, _)| *e == i && k.lane == lane).map(|(_, _, at)| (at.origin.x, at.size.width))
+    };
+    assert_eq!(lane_x(0, 0), Some((left, gpui::px(STRIP_W / 2.))));
+    assert_eq!(lane_x(0, 1), Some((left + gpui::px(STRIP_W / 2.), gpui::px(STRIP_W / 2.))));
+    assert_eq!(lane_x(2, 0).map(|x| x.1), Some(gpui::px(STRIP_W)));
+}
+
+/// The pointer over each of an editor's areas: the strip's and the sideways bar's arrow, the text's I-beam, the hand
+/// over the hunk column and the line buttons' lane on a region's lines, the numbers' arrow; none sticks once it's left.
+#[gpui::test]
+fn each_area_of_an_editor_has_its_own_pointer(cx: &mut TestAppContext) {
+    use crate::ui::cursor::{forget, shown_at};
+    use gpui::{CursorStyle, Modifiers, point, px};
+    let (window, mut cx, _rt) = shown(cx, kites());
+    let b = window.read_with(&cx, |v, _| v.tabs[0].merge.as_ref().unwrap().view(1).body.get()).unwrap();
+    let line = |n: usize| b.origin.y + px((n as f32 + 0.5) * crate::metrics::line_h());
+    let cursor_at = |at: gpui::Point<gpui::Pixels>, cx: &mut gpui::VisualTestContext| {
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        forget();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.update(|window, _| shown_at(at, window))
+    };
+    let text_mid = b.origin.x + px(pane_gutter() + 100.);
+    let cases = [
+        (point(b.right() - px(STRIP_W / 2.), line(2)), Some(CursorStyle::Arrow), "the strip"),
+        (point(text_mid, line(2)), Some(CursorStyle::IBeam), "the text"),
+        (
+            point(text_mid, b.bottom() - px(4.)),
+            Some(CursorStyle::Arrow),
+            "the sideways bar, Incoming's line being wide",
+        ),
+        (point(b.origin.x + px(HUNK_W / 2.), line(1)), Some(CursorStyle::PointingHand), "a region's hunk column"),
+        (
+            point(b.origin.x + px(pane_gutter() - LANE_W / 2.), line(3)),
+            Some(CursorStyle::PointingHand),
+            "its line button",
+        ),
+        (point(b.origin.x + px(HUNK_W / 2.), line(0)), None, "the hunk column off a region"),
+        (point(b.origin.x + px(HUNK_W + 10.), line(2)), None, "the numbers"),
+    ];
+    for (at, want, what) in cases {
+        assert_eq!(cursor_at(at, &mut cx), want, "{what}");
+    }
+    cursor_at(point(b.right() - px(STRIP_W / 2.), line(2)), &mut cx);
+    assert_eq!(
+        cx.update(|window, _| shown_at(point(px(800.), px(6.)), window)),
+        None,
+        "left for the top bar: none sticks"
+    );
+}
+
+/// Corresponding lines stay level whatever scrolls (the wheel on a pane or the output, a pane's strip), across lines one
+/// side inserted that shift the other: each editor's top line is the same line of the file, as far into it.
+#[gpui::test]
+fn the_editors_keep_corresponding_lines_level(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, point, px};
+    let (window, mut cx, _rt) = shown(cx, long(fuel()));
+    let body = |cx: &mut gpui::VisualTestContext, i: usize| {
+        window.read_with(cx, |v, _| v.tabs[0].merge.as_ref().unwrap().view(i).body.get()).unwrap()
+    };
+    // Each editor's top line's text and how far into it the top is.
+    let tops = |cx: &mut gpui::VisualTestContext| {
+        window
+            .read_with(cx, |v, _| {
+                let m = v.tabs[0].merge.as_ref().unwrap();
+                (0..3)
+                    .map(|i| {
+                        let v = m.view(i);
+                        let n = (v.scroll / crate::metrics::line_h()) as usize;
+                        let into = v.scroll - n as f32 * crate::metrics::line_h();
+                        (v.lines.lines[n].text.to_string(), (into * 100.).round() / 100.)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap()
+    };
+    let wheel = |cx: &mut gpui::VisualTestContext, i: usize, dy: f32| {
+        let b = body(cx, i);
+        let at = point(b.origin.x + px(200.), b.origin.y + px(40.));
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-dy))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    for (i, dy) in [(0, 900.), (0, 37.), (1, 211.), (2, 3000.), (1, -1300.)] {
+        wheel(&mut cx, i, dy);
+        let t = tops(&mut cx);
+        assert!(t[0].0.starts_with("line ") || t[0].0.starts_with("// tail"), "{i} {dy}: past the changes: {t:?}");
+        assert_eq!(t[0], t[1], "{i} {dy}: the panes are level");
+        assert_eq!(t[0], t[2], "{i} {dy}: and the output");
+    }
+    // Incoming's strip, pressed and dragged.
+    let b = body(&mut cx, 1);
+    let x = b.right() - px(STRIP_W / 2.);
+    cx.simulate_mouse_down(point(x, b.origin.y + px(200.)), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(point(x, b.origin.y + px(230.)), Some(MouseButton::Left), Modifiers::none());
+    let t = tops(&mut cx);
+    assert_eq!((&t[0], &t[1]), (&t[2], &t[0]), "by the strip");
+    cx.simulate_mouse_up(point(x, b.origin.y + px(230.)), MouseButton::Left, Modifiers::none());
+    // Near the top, Incoming's three logs: while Current has nothing for them, it waits at the line after them.
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.with_merge(cx, |m, _| {
+                m.panes[1].view.scroll = 16. * crate::metrics::line_h();
+                m.sync_scroll(1);
+            })
+        })
+        .unwrap();
+    let t = tops(&mut cx);
+    assert_eq!(t[1].0, "    log(1); // theirs");
+    assert_eq!(t[0].0, "    step(6);", "Current at the line after Incoming's insertion");
 }

@@ -1,6 +1,7 @@
 //! The merge tool's panel: the file's header, Current and Incoming over the output, or the buttons of a conflict
 //! that isn't text (`MergeTool.tsx`, `mergeTool.css`, `NonTextConflict.tsx`). Each editor is one canvas, with
-//! Monaco's metrics: 18 px lines, the hunk column, the numbers, the line buttons' lane, a minimap and a 10 px ruler.
+//! Monaco's metrics: 18 px lines, the hunk column, the numbers and the line buttons' lane; at its right edge a strip
+//! like the diff's overview ruler, of where its conflicts and its side's own changes are.
 
 use super::model::*;
 use super::*;
@@ -11,15 +12,11 @@ use crate::ui::tooltip::tip;
 use gpui::prelude::*;
 
 mod input;
-mod paint;
+pub(super) mod paint;
 
 use paint::paint_editor;
 
 const SCROLLBAR_H: f32 = 10.;
-/// Monaco's overview ruler draws a mark at least this tall.
-const MIN_RULER_MARK: f32 = 6.;
-/// What Monaco's minimap keeps clear on its left.
-const MINIMAP_GUTTER: f32 = 8.;
 
 fn side_color(side: Side) -> Hsla {
     match side {
@@ -34,13 +31,20 @@ fn tinted(color: Hsla, share: f32) -> Hsla {
 
 /// What a line of an editor is drawn with.
 #[derive(Clone, Copy, Default)]
-struct LineDeco {
-    tint: Option<Hsla>,
+pub(super) struct LineDeco {
+    pub(super) tint: Option<Hsla>,
     hunk: Option<Hsla>,
-    /// A rule where an empty region's lines would go: below this line, or above.
+    /// A rule where an empty region's lines, or lines a side removed, would go: below this line, or above.
     rule: Option<(bool, Hsla)>,
-    /// The minimap's and the ruler's mark.
-    mark: Option<Hsla>,
+}
+
+/// A mark on the strip: lines from `first` (none: a rule's place, before it), in lane `lane` of `lanes`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::merge) struct StripMark {
+    pub(in crate::merge) first: usize,
+    pub(in crate::merge) lines: usize,
+    pub(in crate::merge) lane: usize,
+    pub(in crate::merge) colour: Hsla,
 }
 
 struct Snapshot {
@@ -54,8 +58,11 @@ struct Snapshot {
     /// Where the text starts, and the widths from the right.
     gutter: f32,
     pane: bool,
-    minimap: f32,
-    minimap_hover: bool,
+    marks: Vec<StripMark>,
+    /// The strip's lanes: a pane's conflicts and its own changes, the output's conflicts alone.
+    lanes: usize,
+    /// The lines the hunk column and the line buttons' lane take a press on: a pane's regions'.
+    pressable: Vec<Range<usize>>,
     drag: PaneDrag,
     hover_button: Option<(usize, bool)>,
     current_line: usize,
@@ -70,19 +77,29 @@ struct Snapshot {
     weak: WeakEntity<GitVolt>,
 }
 
-fn pane_decos(tool: &MergeTool, pane: &SidePane) -> HashMap<usize, LineDeco> {
+pub(super) fn pane_decos(tool: &MergeTool, pane: &SidePane) -> HashMap<usize, LineDeco> {
     let Some(file) = tool.file() else { return HashMap::new() };
     let color = side_color(pane.side);
     let count = pane.view.line_count();
     let mut out: HashMap<usize, LineDeco> = HashMap::new();
+    // Its own changes besides the conflicts, as the diff tints an added line (Monaco's merge editor's input change
+    // decorations); lines it removed, a rule where they were.
+    for c in &pane.changes {
+        if c.is_empty() {
+            let below = c.start > 0;
+            let n = if below { c.start - 1 } else { 0 }.min(count - 1);
+            out.entry(n).or_default().rule = Some((below, theme::ruler_added()));
+        }
+        for n in c.clone() {
+            out.entry(n).or_default().tint = Some(theme::diff_inserted_line());
+        }
+    }
     for r in &pane.data.regions {
         if r.lines == 0 {
             // Nothing on this side: a rule where its lines would go.
             let below = r.start > 1;
             let n = if below { r.start - 2 } else { 0 }.min(count - 1);
-            let d = out.entry(n).or_default();
-            d.rule = Some((below, color));
-            d.mark = Some(color);
+            out.entry(n).or_default().rule = Some((below, color));
             continue;
         }
         let pick = tool.picks.get(&r.id);
@@ -100,16 +117,34 @@ fn pane_decos(tool: &MergeTool, pane: &SidePane) -> HashMap<usize, LineDeco> {
             let on = pick.is_some_and(|p| p.of(pane.side).get(i).copied().unwrap_or(false));
             out.insert(
                 r.start - 1 + i,
-                LineDeco {
-                    tint: Some(tinted(color, if on { 0.34 } else { 0.18 })),
-                    hunk: Some(hunk),
-                    rule: None,
-                    mark: Some(color),
-                },
+                LineDeco { tint: Some(tinted(color, if on { 0.34 } else { 0.18 })), hunk: Some(hunk), rule: None },
             );
         }
     }
     out
+}
+
+/// A pane's strip: its conflicts in its side's colour on the left, its own changes in the diff's added colour on the right
+/// (the diff's ruler has removed lines left, added right).
+pub(super) fn pane_marks(pane: &SidePane) -> Vec<StripMark> {
+    let color = side_color(pane.side);
+    let conflict =
+        |r: &PaneRegion| StripMark { first: r.start.saturating_sub(1), lines: r.lines, lane: 0, colour: color };
+    let change = |c: &Range<usize>| StripMark { first: c.start, lines: c.len(), lane: 1, colour: theme::ruler_added() };
+    pane.data.regions.iter().map(conflict).chain(pane.changes.iter().map(change)).collect()
+}
+
+/// The output's strip: each region in the base colour, dimmer once it's resolved.
+pub(super) fn output_marks(tool: &MergeTool, o: &Output) -> Vec<StripMark> {
+    let base = theme::conflict_base();
+    o.regions
+        .iter()
+        .map(|r| {
+            let resolved = o.edited.contains(&r.id) || tool.picks.get(&r.id).is_some_and(Pick::any);
+            let colour = if resolved { Hsla { a: 0.5, ..base } } else { base };
+            StripMark { first: r.start.saturating_sub(1), lines: r.lines, lane: 0, colour }
+        })
+        .collect()
 }
 
 fn output_decos(tool: &MergeTool, o: &Output) -> HashMap<usize, LineDeco> {
@@ -118,14 +153,10 @@ fn output_decos(tool: &MergeTool, o: &Output) -> HashMap<usize, LineDeco> {
     for r in &o.regions {
         let pick = tool.picks.get(&r.id);
         let edited = o.edited.contains(&r.id);
-        let resolved = edited || pick.is_some_and(Pick::any);
-        let mark = if resolved { Hsla { a: 0.5, ..base } } else { base };
         if r.lines == 0 {
             let below = r.start > 1;
             let n = if below { r.start - 2 } else { 0 };
-            let d = out.entry(n).or_default();
-            d.rule = Some((below, base));
-            d.mark = Some(mark);
+            out.entry(n).or_default().rule = Some((below, base));
             continue;
         }
         for (i, tint) in tint_kinds(pick, r.lines, edited).into_iter().enumerate() {
@@ -133,9 +164,7 @@ fn output_decos(tool: &MergeTool, o: &Output) -> HashMap<usize, LineDeco> {
                 OutputTint::From(s) => side_color(s),
                 OutputTint::Edited => base,
             };
-            let d = out.entry(r.start - 1 + i).or_default();
-            d.tint = Some(tinted(color, 0.18));
-            d.mark = Some(mark);
+            out.entry(r.start - 1 + i).or_default().tint = Some(tinted(color, 0.18));
         }
     }
     out
@@ -144,15 +173,7 @@ fn output_decos(tool: &MergeTool, o: &Output) -> HashMap<usize, LineDeco> {
 fn editor(s: Snapshot, cx: &mut Context<GitVolt>) -> AnyElement {
     let (index, focus, pane) = (s.index, s.focus.clone(), s.pane);
     let id: SharedString = format!("merge-editor-{index}").into();
-    let el = div()
-        .id(id)
-        .relative()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .overflow_hidden()
-        .cursor(CursorStyle::IBeam)
-        .track_focus(&focus);
+    let el = div().id(id).relative().flex_1().min_h_0().w_full().overflow_hidden().track_focus(&focus);
     let el =
         if pane {
             el.key_context("MergePane")
@@ -228,8 +249,11 @@ fn editor(s: Snapshot, cx: &mut Context<GitVolt>) -> AnyElement {
     }))
     .child(
         canvas(
-            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-            move |bounds, hitbox, window, cx| paint_editor(&s, bounds, hitbox, window, cx),
+            {
+                let areas = paint::Areas::of(&s);
+                move |bounds, window, _| areas.hitboxes(bounds, window)
+            },
+            move |bounds, hits, window, cx| paint_editor(&s, bounds, hits, window, cx),
         )
         .size_full(),
     )
@@ -506,8 +530,15 @@ fn snapshot_pane(tool: &MergeTool, i: usize, find: &crate::find::FindState, cx: 
         widest: p.view.widest,
         gutter: pane_gutter(),
         pane: true,
-        minimap: minimap_width(p.view.width, pane_gutter()),
-        minimap_hover: p.view.minimap_hover,
+        marks: pane_marks(p),
+        lanes: 2,
+        pressable: p
+            .data
+            .regions
+            .iter()
+            .map(|r| r.start - 1..r.start - 1 + r.lines)
+            .filter(|r| !r.is_empty())
+            .collect(),
         drag: p.view.drag,
         hover_button,
         current_line: p.caret.0,
@@ -539,8 +570,9 @@ fn snapshot_output(tool: &MergeTool, find: &crate::find::FindState, cx: &mut Con
         widest: o.view.widest,
         gutter: out_gutter(),
         pane: false,
-        minimap: minimap_width(o.view.width, out_gutter()),
-        minimap_hover: o.view.minimap_hover,
+        marks: output_marks(tool, o),
+        lanes: 1,
+        pressable: Vec::new(),
         drag: o.view.drag,
         hover_button: None,
         current_line: caret.0,
@@ -797,7 +829,7 @@ pub(crate) fn merge_panel(
         .into_any_element()
 }
 
-/// The find box over the top right of the editor it searches, as Monaco's widget is over its editor, left of its minimap.
+/// The find box over the top right of the editor it searches, as Monaco's widget is over its editor, left of its strip.
 fn find_box(
     tool: &MergeTool,
     find: &crate::find::FindState,
@@ -807,12 +839,9 @@ fn find_box(
 ) -> AnyElement {
     let i = find.merge_editor.min(tool.editor_count() - 1);
     let (v, width) = (tool.view(i), tool.view(tool.editor_count() - 1).width);
-    let gutter = if i < tool.panes.len() { pane_gutter() } else { out_gutter() };
     // The left pane's right edge is where the right one starts.
     let beside = if i == 0 { width - v.width } else { 0. };
-    let right = (beside + minimap_width(v.width, gutter))
-        .min(width - crate::find::EDITOR_BOX_W - crate::find::EDITOR_BOX_GAP)
-        .max(0.);
+    let right = (beside + STRIP_W).min(width - crate::find::EDITOR_BOX_W - crate::find::EDITOR_BOX_GAP).max(0.);
     // As far into the editor as the diff's box is into its text.
     let top = crate::metrics::panel_bar_h() + if i < tool.panes.len() { BAR_H } else { panes_h + BAR_H } + 4.;
     crate::find::editor_find(find, top, right, window, cx)

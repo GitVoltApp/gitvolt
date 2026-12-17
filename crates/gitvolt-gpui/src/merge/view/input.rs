@@ -5,12 +5,12 @@ use crate::app::{GitVolt, Tab};
 use crate::diff::motion::{self, At, Text};
 use crate::diff::view::mono;
 use crate::merge::model::empty_picks;
-use crate::merge::{HUNK_W, MergeTool, PaneDrag, RULER_W, minimap_width, out_gutter, pane_gutter};
+use crate::merge::{HUNK_W, MergeTool, PaneDrag, STRIP_W, out_gutter, pane_gutter};
 use crate::theme;
 use gpui::*;
 
 impl GitVolt {
-    /// A press in an editor: the hunk column, a line's button, the strips, or the text.
+    /// A press in an editor: the hunk column, a line's button, the strip, the sideways bar, or the text.
     pub(super) fn merge_press(
         &mut self,
         index: usize,
@@ -29,13 +29,11 @@ impl GitVolt {
         let (x, y) = ((e.position.x - b.origin.x).as_f32(), (e.position.y - b.origin.y).as_f32());
         let (width, height) = (b.size.width.as_f32(), b.size.height.as_f32());
         let gutter = if index < 2 { pane_gutter() } else { out_gutter() };
-        let mini = minimap_width(v.width, gutter);
-        // The minimap and the ruler.
-        if x >= width - RULER_W - mini {
-            let minimap = x < width - RULER_W;
+        // The strip.
+        if x >= width - STRIP_W {
             let v = m.view_mut(index);
-            v.press_strip(minimap, y, height);
-            v.drag = PaneDrag::Strip { minimap };
+            v.press_strip(y, height);
+            v.drag = PaneDrag::Strip;
             m.sync_scroll(index);
             cx.notify();
             return;
@@ -170,8 +168,8 @@ impl GitVolt {
         let gutter = if index < 2 { pane_gutter() } else { out_gutter() };
         let height = b.size.height.as_f32();
         match v.drag {
-            PaneDrag::Strip { minimap } => {
-                m.view_mut(index).drag_strip(minimap, y, height);
+            PaneDrag::Strip => {
+                m.view_mut(index).drag_strip(y, height);
                 m.sync_scroll(index);
             }
             PaneDrag::Horizontal => {
@@ -258,7 +256,7 @@ impl GitVolt {
                 // A held thumb's colour goes.
                 if matches!(
                     std::mem::replace(&mut m.view_mut(i).drag, PaneDrag::None),
-                    PaneDrag::Strip { .. } | PaneDrag::Horizontal
+                    PaneDrag::Strip | PaneDrag::Horizontal
                 ) {
                     cx.notify();
                 }
@@ -274,14 +272,10 @@ impl GitVolt {
         let v = m.view_mut(index);
         let b = v.body.get();
         let (x, y) = ((e.position.x - b.origin.x).as_f32(), (e.position.y - b.origin.y).as_f32());
-        let over = x < b.size.width.as_f32()
-            - RULER_W
-            - minimap_width(v.width, if index < 2 { pane_gutter() } else { out_gutter() });
+        let over = x < b.size.width.as_f32() - STRIP_W;
         let hover =
             (over && y >= 0. && y < b.size.height.as_f32() && (y + v.scroll) < v.content()).then(|| v.line_at(y));
-        let strip = !over && x < b.size.width.as_f32() - RULER_W && y >= 0. && y < b.size.height.as_f32();
-        let changed = hover != v.hover || !v.pointer_in || strip != v.minimap_hover;
-        v.minimap_hover = strip;
+        let changed = hover != v.hover || !v.pointer_in;
         v.hover = hover;
         v.pointer_in = true;
         if changed {

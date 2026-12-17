@@ -1,24 +1,101 @@
-//! The merge editors' canvases: the text with its tints, the hunk column and numbers, the minimap and the ruler.
+//! The merge editors' canvases: the text with its tints, the hunk column and numbers, the strip, and each area's pointer.
 
-use super::{MIN_RULER_MARK, MINIMAP_GUTTER, SCROLLBAR_H, Snapshot};
-use crate::diff::model::slider_of;
+use super::{SCROLLBAR_H, Snapshot};
+use crate::diff::model::{mark_span, slider_of};
 use crate::diff::view::{HPane, mono, runs};
-use crate::merge::{
-    COLOUR_CHUNK, HUNK_W, LANE_W, MINIMAP_LINE, PaneDrag, RULER_W, minimap_first, minimap_slider, minimap_width,
-    out_gutter, pane_gutter,
-};
+use crate::merge::{COLOUR_CHUNK, HUNK_W, LANE_W, PaneDrag, STRIP_W, out_gutter, pane_gutter};
 use crate::theme;
-use crate::ui::scrollbar::{minimap_slider_colour, pointer_on, thumb_colour};
+use crate::ui::cursor;
+use crate::ui::scrollbar::{pointer_on, thumb_colour};
 use gpui::*;
+use std::ops::Range;
 
-pub(super) fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, hitbox: Hitbox, window: &mut Window, cx: &mut App) {
+/// What an editor's areas are, for their hitboxes: the text's, the strip's, the sideways bar's and the hunk column's and
+/// line buttons' cells on a pane's region lines.
+pub(super) struct Areas {
+    gutter: f32,
+    widest: usize,
+    scroll: f32,
+    pressable: Vec<Range<usize>>,
+}
+
+/// The editor's hitboxes: the whole, the text (the I-beam), the strip and the sideways bar (the arrow, as the diff's
+/// scrollbars), and the cells a press ticks in (the hand, the web's `.merge-hunk` and `.merge-line-btn`). The numbers keep
+/// the arrow, Monaco's.
+pub(super) struct Hits {
+    body: Hitbox,
+    text: Hitbox,
+    strip: Hitbox,
+    bar: Option<Hitbox>,
+    cells: Vec<Hitbox>,
+}
+
+impl Areas {
+    pub(super) fn of(s: &Snapshot) -> Self {
+        Self { gutter: s.gutter, widest: s.widest, scroll: s.scroll, pressable: s.pressable.clone() }
+    }
+
+    fn hpane(&self, width: f32) -> HPane {
+        HPane {
+            left: self.gutter,
+            room: width - STRIP_W - self.gutter,
+            content: self.widest as f32 * crate::metrics::advance(),
+        }
+    }
+
+    pub(super) fn hitboxes(&self, b: Bounds<Pixels>, window: &mut Window) -> Hits {
+        let (width, height) = (b.size.width.as_f32(), b.size.height.as_f32());
+        let view_right = width - STRIP_W;
+        let bar = self.hpane(width).max() > 0.;
+        let at = |x: f32, y: f32, w: f32, h: f32| {
+            Bounds::new(b.origin + point(px(x), px(y)), size(px(w.max(0.)), px(h.max(0.))))
+        };
+        let normal = HitboxBehavior::Normal;
+        let text_h = if bar { height - SCROLLBAR_H } else { height };
+        let line_h = crate::metrics::line_h();
+        let mut cells = Vec::new();
+        for r in &self.pressable {
+            let (top, bottom) =
+                ((r.start as f32 * line_h - self.scroll).max(0.), (r.end as f32 * line_h - self.scroll).min(height));
+            if bottom > top {
+                let lane = HUNK_W + crate::diff::view::num_w();
+                cells.push(window.insert_hitbox(at(0., top, HUNK_W, bottom - top), normal));
+                cells.push(window.insert_hitbox(at(lane, top, LANE_W, bottom - top), normal));
+            }
+        }
+        Hits {
+            body: window.insert_hitbox(b, normal),
+            text: window.insert_hitbox(at(self.gutter, 0., view_right - self.gutter, text_h), normal),
+            strip: window.insert_hitbox(at(view_right, 0., STRIP_W, height), normal),
+            bar: bar
+                .then(|| window.insert_hitbox(at(self.gutter, text_h, view_right - self.gutter, SCROLLBAR_H), normal)),
+            cells,
+        }
+    }
+}
+
+pub(super) fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, hits: Hits, window: &mut Window, cx: &mut App) {
     s.body.set(b);
     if let Some(entity) = &s.input {
         window.handle_input(&s.focus, ElementInputHandler::new(b, entity.clone()), cx);
     }
     let focused = s.focus.is_focused(window);
     let (width, height) = (b.size.width.as_f32(), b.size.height.as_f32());
-    let view_right = width - RULER_W - s.minimap;
+    let view_right = width - STRIP_W;
+    // A held slider keeps the arrow wherever the pointer goes, as the diff's; else each area its own.
+    if matches!(s.drag, PaneDrag::Strip | PaneDrag::Horizontal) {
+        cursor::held(window, CursorStyle::Arrow);
+    } else {
+        cursor::over(window, CursorStyle::IBeam, &hits.text);
+        cursor::over(window, CursorStyle::Arrow, &hits.strip);
+        if let Some(bar) = &hits.bar {
+            cursor::over(window, CursorStyle::Arrow, bar);
+        }
+        for c in &hits.cells {
+            cursor::over(window, CursorStyle::PointingHand, c);
+        }
+    }
+    let hitbox = hits.body;
     let font = mono();
     let lines = &s.lines.lines;
     let count = lines.len().max(1);
@@ -112,8 +189,7 @@ pub(super) fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, hitbox: Hitbox, wind
                 window.paint_svg(glyph, if on { "icons/minus.svg" } else { "icons/plus.svg" }.into(), None, TransformationMatrix::unit(), theme::text_on_accent(), cx).ok();
             }
         }
-        paint_minimap(s, b, view_right, window);
-        paint_ruler(s, b, hovered_pointer, window);
+        paint_strip(s, b, window);
         // Sideways: only while the pointer is over the text, or it's scrolled.
         let pane = HPane {
             left: s.gutter,
@@ -144,10 +220,8 @@ pub(super) fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, hitbox: Hitbox, wind
                 }
                 let v = m.view_mut(index);
                 v.scroll = (v.scroll - dy.as_f32()).clamp(0., v.max_scroll());
-                let content = v.widest as f32 * crate::metrics::advance();
-                let gutter = if index < 2 { pane_gutter() } else { out_gutter() };
-                let track = v.width - RULER_W - minimap_width(v.width, gutter) - gutter;
-                v.hscroll = (v.hscroll - dx.as_f32()).clamp(0., (content - track).max(0.));
+                let reach = v.hpane(if index < 2 { pane_gutter() } else { out_gutter() }).max();
+                v.hscroll = (v.hscroll - dx.as_f32()).clamp(0., reach);
                 m.sync_scroll(index);
             });
         })
@@ -155,89 +229,31 @@ pub(super) fn paint_editor(s: &Snapshot, b: Bounds<Pixels>, hitbox: Hitbox, wind
     });
 }
 
-/// The file in small, each character a pixel wide, a region's lines marked across.
-fn paint_minimap(s: &Snapshot, b: Bounds<Pixels>, view_right: f32, window: &mut Window) {
-    if s.minimap <= 0. {
-        return;
+/// The strip, the diff's overview ruler: each mark in its lane, at least 2 px, where it is in the file (the strip's whole
+/// height is the file's, or the view's while the file's shorter), and the viewport's slider over them.
+fn paint_strip(s: &Snapshot, b: Bounds<Pixels>, window: &mut Window) {
+    let height = b.size.height.as_f32();
+    let x = b.origin.x + b.size.width - px(STRIP_W);
+    let line_h = crate::metrics::line_h();
+    let content = s.lines.lines.len().max(1) as f32 * line_h;
+    let ratio = height / content.max(height);
+    let lane_w = STRIP_W / s.lanes.max(1) as f32;
+    for m in &s.marks {
+        let (top, h) = mark_span(m.first as f32 * line_h, m.lines as f32 * line_h, ratio, height);
+        let at = Bounds::new(point(x + px(m.lane as f32 * lane_w), b.origin.y + px(top)), size(px(lane_w), px(h)));
+        window.paint_quad(fill(at, m.colour));
+        #[cfg(test)]
+        PAINTED.with_borrow_mut(|p| p.push((s.index, *m, at)));
     }
-    let (height, x) = (b.size.height.as_f32(), b.origin.x + px(view_right + MINIMAP_GUTTER));
-    let count = s.lines.lines.len().max(1);
-    let shown = (height / MINIMAP_LINE) as usize;
-    let slider = minimap_slider(s.scroll, count, height, height);
-    let first = minimap_first(s.scroll, slider.top);
-    let width = s.minimap - MINIMAP_GUTTER;
-    let area = Bounds::new(point(x, b.origin.y), size(px(width), b.size.height));
-    let held = s.drag == PaneDrag::Strip { minimap: true };
-    if s.minimap_hover || held {
-        let at = Bounds::new(point(x, b.origin.y + px(slider.top)), size(px(width), px(slider.height)));
-        let colour = minimap_slider_colour(pointer_on(at, window), held);
+    if let Some(thumb) = slider_of(height, content, s.scroll, height) {
+        let at = Bounds::new(point(x, b.origin.y + px(thumb.top)), size(px(STRIP_W), px(thumb.height)));
+        let colour = thumb_colour(pointer_on(at, window), s.drag == PaneDrag::Strip);
         window.paint_quad(fill(at, colour));
     }
-    window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-        for (i, n) in (first..count.min(first + shown)).enumerate() {
-            let y = b.origin.y + px(i as f32 * MINIMAP_LINE);
-            if let Some(mark) = s.decos.get(&n).and_then(|d| d.mark) {
-                window.paint_quad(fill(Bounds::new(point(x, y), size(px(width), px(MINIMAP_LINE))), mark));
-            }
-            let Some(line) = s.lines.lines.get(n) else { continue };
-            let text = line.text.as_bytes();
-            let cols = width as usize;
-            let mut paint = |from: usize, to: usize, color: Hsla| {
-                let to = to.min(cols);
-                let mut at = from;
-                while at < to {
-                    if text.get(at) == Some(&b' ') {
-                        at += 1;
-                        continue;
-                    }
-                    let end = (at..to).find(|k| text.get(*k) == Some(&b' ')).unwrap_or(to);
-                    window.paint_quad(fill(
-                        Bounds::new(point(x + px(at as f32), y), size(px((end - at) as f32), px(MINIMAP_LINE - 0.5))),
-                        color,
-                    ));
-                    at = end;
-                }
-            };
-            let spans =
-                s.colours.get(n / COLOUR_CHUNK).and_then(|p| p.get(n % COLOUR_CHUNK)).map_or(&[][..], Vec::as_slice);
-            if spans.is_empty() {
-                paint(0, text.len(), Hsla { a: 0.6, ..theme::editor().foreground });
-            } else {
-                for t in spans {
-                    paint(t.start as usize, (t.end as usize).min(text.len()), Hsla { a: 0.75, ..theme::c(t.color) });
-                }
-            }
-        }
-    });
 }
 
-/// The 10 px ruler: each region's mark, and the thumb while the pointer's over the editor.
-fn paint_ruler(s: &Snapshot, b: Bounds<Pixels>, hovered: bool, window: &mut Window) {
-    let height = b.size.height.as_f32();
-    let x = b.origin.x + b.size.width - px(RULER_W);
-    let count = s.lines.lines.len().max(1) as f32;
-    let scale = (height / (count * crate::metrics::line_h()).max(height)) * crate::metrics::line_h();
-    let mut lines: Vec<(usize, Hsla)> = s.decos.iter().filter_map(|(n, d)| d.mark.map(|m| (*n, m))).collect();
-    lines.sort_by_key(|l| l.0);
-    let mut at = 0;
-    while at < lines.len() {
-        let (first, color) = lines[at];
-        let mut end = at + 1;
-        while end < lines.len() && lines[end].0 == lines[end - 1].0 + 1 {
-            end += 1;
-        }
-        let rows = (end - at) as f32;
-        let h = (rows * scale).max(MIN_RULER_MARK);
-        let y = first as f32 * scale + (rows * scale - h) / 2.;
-        window.paint_quad(fill(Bounds::new(point(x, b.origin.y + px(y.max(0.))), size(px(RULER_W), px(h))), color));
-        at = end;
-    }
-    let held = s.drag == PaneDrag::Strip { minimap: false };
-    if (hovered || held)
-        && let Some(thumb) = slider_of(height, count * crate::metrics::line_h(), s.scroll, height)
-    {
-        let at = Bounds::new(point(x, b.origin.y + px(thumb.top)), size(px(RULER_W), px(thumb.height)));
-        let colour = thumb_colour(pointer_on(at, window), held);
-        window.paint_quad(fill(at, colour));
-    }
+#[cfg(test)]
+thread_local! {
+    /// Each strip mark as painted, with its editor and bounds, for the tests.
+    pub(in crate::merge) static PAINTED: std::cell::RefCell<Vec<(usize, super::StripMark, Bounds<Pixels>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }

@@ -22,6 +22,14 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **The merge tool's panes scroll level, and its strips find the conflicts,** in both apps: Current, Incoming and the
+  output now scroll by their lines' correspondence, as Monaco's merge editor does, so corresponding lines stay level
+  whatever scrolls them (the wheel, a strip, the keys, Find), where lines one side added used to put them out of step.
+  Each side's own changes besides the conflicts are tinted in its pane, as the diff tints an added line. The minimap is
+  gone: a narrow strip like the diff's overview ruler marks each conflict in the side's colour and the side's changes in
+  green, with the view over them; the text gets the width. A press on the strip jumps there and a held slider follows
+  the pointer, where the minimap moved by a little; the strip and the sideways bar show the arrow, not the text's
+  I-beam, and the hunk column and line buttons the hand.
 - **Push after a second rebase forces with the right lease,** in both apps: a branch rebased in GitVolt, pushed from
   outside it (a terminal, an editor), then rebased again had Push force with the lease from before the first rebase,
   which the server refused as if someone else had pushed ("origin/x has commits x doesn't have"). A push from outside

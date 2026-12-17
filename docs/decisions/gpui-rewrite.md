@@ -307,7 +307,9 @@ action started and sends again, an error toasts, the answer updates the journal,
   create, delete and push, a branch dragged onto a chip, and the real Fast-forward, Merge and Rebase rows.
 - **Managing:** add and remove a remote, Copy URL, create, remove and switch a worktree, Create file, a submodule's update.
 - **The merge tool (`src/merge/`):** a conflicted WIP file opens it in the diff's place: Current and Incoming over the output, each with its hunk
-  column, line numbers, the hovered line's take or drop button, minimap and ruler; ticks by hunk, by line (Space, Shift+Space for the hunk) and by side;
+  column, line numbers, the hovered line's take or drop button, each side's own changes tinted, and a strip like the diff's overview ruler (its conflicts
+  left, its changes right, the view over them; a press jumps there, as Monaco's scrollbar with `scrollByPage` off); the three scroll level by their lines'
+  correspondence (`merge/align.rs`, Monaco's merge editor's `ScrollSynchronizer`); ticks by hunk, by line (Space, Shift+Space for the hunk) and by side;
   the output edited by hand, its regions tracked as Monaco tracks them, a tick an undoable edit that takes the ticks back too; F7 and the arrows;
   Ctrl+S or Save and mark resolved, arming for what's left unresolved; a stale save's Reload from disk or Overwrite; a file deleted on disk; binary,
   delete/modify and other non-text conflicts' buttons; a conflicted row's Take current, Take incoming, Mark resolved and a folder's; moving to the next
@@ -700,8 +702,8 @@ Known, in the area that's there:
   and Paste in the output, not Monaco's whole menu. The work lives in the open tool: every way of leaving asks first, so there's no store of drafts behind it,
   it goes with the app (the web UI's goes with its window's session); coming back to a file opens where you were, as the web's, while its conflict is
   the same. An undo of a hand edit takes its region's "edited" mark back too. A hunk's checkbox and Take all aren't Tab stops: Shift+Space on a pane's line takes its
-  hunk, and Take all from Current or Incoming are in the palette. The minimap draws its characters as bars; the ruler's thumb shows while
-  the pointer's over the editor, not on a scroll. The unsaved and stale questions are the centred popover. No fade on a line button; its + and − are icons.
+  hunk, and Take all from Current or Incoming are in the palette. The strip's thumb always shows, where Monaco's fades in on a scroll or under
+  the pointer. The unsaved and stale questions are the centred popover. No fade on a line button; its + and − are icons.
 - **Interactive rebase:** The action dropdown's rows have no tooltip beside them while the menu's
   on the keyboard. Start, Reset and Take all's keyboard way is the palette, not Tab. A deleted chip's and a dropped row's line is drawn over the text, a little under where Chromium's goes. A stop's
   question from Drop commit (the autostash) is a popover, as it comes after the row's menu closed. The title's chips don't truncate with an ellipsis.

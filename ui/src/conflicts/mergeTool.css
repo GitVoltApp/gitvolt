@@ -40,6 +40,11 @@
 .merge-incoming-line { background: color-mix(in srgb, var(--conflict-theirs) 18%, transparent); }
 .merge-current-line.picked { background: color-mix(in srgb, var(--conflict-ours) 34%, transparent); }
 .merge-incoming-line.picked { background: color-mix(in srgb, var(--conflict-theirs) 34%, transparent); }
+/* A side's own changes besides its conflicts, as the diff tints an added line (Monaco's merge editor's input change
+   decorations); lines it removed, a rule where they were. */
+.merge-change-line { background: var(--diff-inserted-line); }
+.merge-change-gap-below { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--green) 60%, transparent); }
+.merge-change-gap-above { box-shadow: inset 0 2px 0 color-mix(in srgb, var(--green) 60%, transparent); }
 
 /* The panes' gutter, left to right: the hunk column (the glyph margin), the line numbers, the
    line buttons. Every cell is always there (fixed widths), so nothing moves as states change. */

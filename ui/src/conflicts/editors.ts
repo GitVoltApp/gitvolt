@@ -11,7 +11,8 @@ import { followEditorSettings, monaco, openLinksInBrowser } from '../diff/monaco
 import { appEditorTheme, ensureLanguage } from '../diff/monaco/shiki';
 import { useTheme } from '../theme/store';
 import { createCheckBox } from './checkBox';
-import { createHoverTracker, regionMarks, resolveMarkColors } from './lineMarks';
+import { lineMap, linesOf, ownChanges, project, takenFrom, type Stretch } from './align';
+import { changeMarks, createHoverTracker, regionMarks, resolveMarkColors } from './lineMarks';
 import type { Span } from './mergeDrafts';
 import { buildOutput, changeHits, emptyPicks, eolText, hunkState, regionLines, regionText, sideOrder, type CheckState, type ConflictSegment, type OutRegion, type Picks, type Side } from './model';
 
@@ -74,9 +75,17 @@ const SCROLL_IMMEDIATE = 1;
 export const LINE_BUTTONS_PX = 22;
 const SIDE_NAME: Record<Side, string> = { current: 'Current', incoming: 'Incoming' };
 
+/** The merge editors show no minimap whatever the setting: the overview ruler marks where the conflicts and each side's
+ * changes are, and the room goes to the text. */
+const NO_MINIMAP = { minimap: { enabled: false } } as const;
+/** The scrollbar, which holds the overview ruler, as wide as the diff's overview ruler (the native app's strip). */
+const RULER_PX = 30;
+
 /** Options for the three editors: the diff host's fixed ones and the editor settings (options.ts),
- * plus, in the panes, the glyph margin (the hunk column) and a wider line-decorations lane (the
- * line buttons). Plain data, so it's unit-testable. */
+ * plus, in the panes, the glyph margin (the hunk column), a wider line-decorations lane (the
+ * line buttons) and an overview ruler of two lanes (conflicts left, the side's own changes right).
+ * A press on the scrollbar's track jumps there, and a held slider follows the pointer. Plain data, so it's
+ * unit-testable. */
 export function mergeEditorOptions(readOnly: boolean, s: EditorSettings) {
   return {
     readOnly,
@@ -84,13 +93,14 @@ export function mergeEditorOptions(readOnly: boolean, s: EditorSettings) {
     renderValidationDecorations: 'off' as const,
     contextmenu: true,
     ...editorDisplayOptions(s),
-    scrollbar: { ...EDITOR_SCROLLBAR },
+    ...NO_MINIMAP,
+    scrollbar: { ...EDITOR_SCROLLBAR, verticalScrollbarSize: RULER_PX, scrollByPage: false },
     fixedOverflowWidgets: true,
     unicodeHighlight: { ...UNICODE_HIGHLIGHT },
     renderOverviewRuler: true,
     folding: false,
     glyphMargin: readOnly,
-    ...(readOnly ? { lineDecorationsWidth: LINE_BUTTONS_PX } : {}),
+    ...(readOnly ? { lineDecorationsWidth: LINE_BUTTONS_PX, overviewRulerLanes: 2 } : {}),
     scrollBeyondLastLine: false,
     wordWrap: 'off' as const,
   };
@@ -101,7 +111,7 @@ export function mergeEditorOptions(readOnly: boolean, s: EditorSettings) {
 export function followSettingsLive(editors: readonly { updateOptions(o: ReturnType<typeof editorDisplayOptions>): void }[]): () => void {
   return useAppState.subscribe((s, prev) => {
     if (!editorSettingsChanged(s.settings, prev.settings)) return;
-    const display = editorDisplayOptions(s.settings);
+    const display = { ...editorDisplayOptions(s.settings), ...NO_MINIMAP };
     for (const ed of editors) ed.updateOptions(display);
   });
 }
@@ -117,12 +127,17 @@ export interface ScrollSyncEditor {
   setScrollLeft(left: number, type?: number): void;
 }
 
+/** Where editor `to` scrolls to as editor `from` scrolls to `top` px (`align.ts`'s `project`). */
+export type Projector = (from: number, to: number, top: number) => number;
+
 /**
- * The editors scroll together: down, to the same fraction of each one's scroll range (their texts
- * differ in length); sideways (a horizontal wheel, Shift+wheel, a scrollbar), to the same px (the
- * same font: columns line up). `quiet` runs `fn` without syncing (a reveal places each itself).
+ * The editors scroll together: down, by their lines' correspondence (`project`), so corresponding
+ * lines stay level whichever one scrolled; the panes keep level by their own, so as the output
+ * (the third) scrolls, Incoming follows Current. Sideways (a horizontal wheel, Shift+wheel, a
+ * scrollbar), to the same px (the same font: columns line up). `quiet` runs `fn` without syncing
+ * (a reveal places each itself).
  */
-export function syncScroll(editors: ScrollSyncEditor[]): { subs: { dispose(): void }[]; quiet(fn: () => void): void } {
+export function syncScroll(editors: ScrollSyncEditor[], project: Projector): { subs: { dispose(): void }[]; quiet(fn: () => void): void } {
   let syncing = false;
   const quiet = (fn: () => void) => {
     syncing = true;
@@ -132,18 +147,18 @@ export function syncScroll(editors: ScrollSyncEditor[]): { subs: { dispose(): vo
       syncing = false;
     }
   };
-  const scrollRange = (ed: ScrollSyncEditor) => Math.max(0, ed.getScrollHeight() - ed.getLayoutInfo().height);
-  const subs = editors.map((ed) => ed.onDidScrollChange((e) => {
+  const subs = editors.map((ed, from) => ed.onDidScrollChange((e) => {
     if (syncing) return;
-    const max = scrollRange(ed);
-    const f = max > 0 ? ed.getScrollTop() / max : 0;
     const left = ed.getScrollLeft();
     quiet(() => {
-      for (const o of editors) {
-        if (o === ed) continue;
-        if (e.scrollTopChanged) o.setScrollTop(f * scrollRange(o), SCROLL_IMMEDIATE);
+      editors.forEach((o, to) => {
+        if (to === from) return;
+        if (e.scrollTopChanged) {
+          const via = from === 2 && to === 1 ? 0 : from;
+          o.setScrollTop(project(via, to, editors[via].getScrollTop()), SCROLL_IMMEDIATE);
+        }
         if (e.scrollLeftChanged) o.setScrollLeft(left, SCROLL_IMMEDIATE);
-      }
+      });
     });
   }));
   return { subs, quiet };
@@ -270,11 +285,29 @@ export function createMergeEditors(host: { current: HTMLElement; incoming: HTMLE
     subs.push(paneEd[side].onMouseLeave(() => tracker.leave()));
   }
 
+  // Each side's own changes besides its conflicts, tinted and marked in its overview ruler (Monaco's merge editor's
+  // input change decorations).
+  const paneLines: Record<Side, string[]> = { current: linesOf(panes.current.text), incoming: linesOf(panes.incoming.text) };
+  const own: Record<Side, Array<[number, number]>> = {
+    current: ownChanges(paneLines.current, paneLines.incoming, takenFrom(file.segments, 'incoming')),
+    incoming: ownChanges(paneLines.incoming, paneLines.current, takenFrom(file.segments, 'current')),
+  };
+
   const HUNK_CLASS: Record<string, string> = { all: ' on', some: ' some', none: '' };
   function paintPanes() {
     for (const side of ['current', 'incoming'] as const) {
       const decos: MonacoNs.editor.IModelDeltaDecoration[] = [];
       const lineCount = paneEd[side].getModel()?.getLineCount() ?? 1;
+      for (const [a, z] of own[side]) {
+        if (z === a) {
+          // Lines it removed: a rule where they were.
+          const below = a > 0;
+          const n = Math.min(lineCount, below ? a : 1);
+          decos.push({ range: new monaco.Range(n, 1, n, 1), options: { isWholeLine: true, className: `merge-change-gap-${below ? 'below' : 'above'}`, ...changeMarks(marks) } });
+          continue;
+        }
+        decos.push({ range: new monaco.Range(a + 1, 1, z, 1), options: { isWholeLine: true, className: 'merge-change-line', ...changeMarks(marks) } });
+      }
       for (const r of panes[side].regions) {
         const seg = byId.get(r.id);
         if (r.lines === 0) {
@@ -466,7 +499,23 @@ export function createMergeEditors(host: { current: HTMLElement; incoming: HTMLE
     paintOutput();
   };
 
-  const sync = syncScroll(editors);
+  // Current against Incoming, and each against the output as it is (worked out again once it's changed).
+  const between = lineMap(paneLines.current, paneLines.incoming);
+  let toOutput: { version: number; maps: [Stretch[], Stretch[]] } | null = null;
+  const outputMaps = (): [Stretch[], Stretch[]] => {
+    const version = outModel.getVersionId();
+    if (toOutput?.version !== version) {
+      const lines = outModel.getLinesContent();
+      toOutput = { version, maps: [lineMap(paneLines.current, lines), lineMap(paneLines.incoming, lines)] };
+    }
+    return toOutput.maps;
+  };
+  const projector: Projector = (from, to, top) => {
+    const h = out.getOption(monaco.editor.EditorOption.lineHeight);
+    if (from < 2 && to < 2) return project(between, top, h, from === 1);
+    return to === 2 ? project(outputMaps()[from], top, h) : project(outputMaps()[to], top, h, true);
+  };
+  const sync = syncScroll(editors, projector);
   subs.push(...sync.subs);
 
   const reveal = (id: number, focus = true) => sync.quiet(() => {

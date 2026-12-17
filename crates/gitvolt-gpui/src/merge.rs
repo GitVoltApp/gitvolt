@@ -5,6 +5,7 @@
 //! (`GitVolt::ask_unsaved`), and a hidden tab keeps it. Saving marks the file resolved.
 
 mod actions;
+pub(crate) mod align;
 mod find;
 pub(crate) mod model;
 pub(crate) mod view;
@@ -12,7 +13,7 @@ pub(crate) mod view;
 use crate::app::Tab;
 use crate::details::{FileChange, Origin};
 use crate::diff::edit::EditState;
-use crate::diff::model::{Side as Lines, Slider, map_slider, scroll_held, slider_of};
+use crate::diff::model::{Side as Lines, Slider, scroll_held, slider_grab, slider_of};
 use crate::diff::textmate::Span as TmSpan;
 use crate::diff::view::HPane;
 use crate::ui::arm::Origin as ArmOrigin;
@@ -21,6 +22,7 @@ use gpui::*;
 use model::*;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,7 +35,9 @@ pub(crate) const MERGE_SAVE_FIRST: &str = "Save the merge first";
 
 /// What the panes' header and the output's bar take of the height.
 const BAR_H: f32 = 29.;
-const RULER_W: f32 = 10.;
+/// Each editor's strip at its right edge: where its conflicts and changes are, and its viewport; as wide as the diff's
+/// overview ruler.
+const STRIP_W: f32 = crate::diff::view::RULER_W;
 /// The panes' gutter: the hunk column, the numbers, the line buttons' lane.
 const HUNK_W: f32 = 18.;
 const LANE_W: f32 = 22.;
@@ -43,29 +47,6 @@ fn pane_gutter() -> f32 {
 fn out_gutter() -> f32 {
     crate::diff::view::num_w() + 10.
 }
-const MINIMAP_MAX: f32 = 120.;
-const MINIMAP_LINE: f32 = 2.;
-
-/// Monaco's minimap for an editor this wide: a character a pixel wide, 8 px of gutter, 120 columns at most.
-fn minimap_width(width: f32, gutter: f32) -> f32 {
-    (((width - gutter - 12.) / 9.).floor().max(0.) + 8.).min(MINIMAP_MAX)
-}
-
-/// The minimap's slider over `count` lines, `visible` px of them in view, on a strip `strip` tall: the diff's
-/// (`MinimapLayout`), less the scrolling past the last line these editors don't do.
-fn minimap_slider(scroll: f32, count: usize, visible: f32, strip: f32) -> Slider {
-    let height = (visible / crate::metrics::line_h() * MINIMAP_LINE).floor();
-    let furthest = count as f32 * MINIMAP_LINE - height;
-    let max = (count as f32 * crate::metrics::line_h() - visible).max(0.);
-    map_slider(scroll, height, furthest, strip, max)
-}
-
-/// The minimap's first line, its slider at `top`: a long file's map moves slower than the file, so the slider lies over
-/// the lines it stands for (`MinimapLayout`'s start line).
-fn minimap_first(scroll: f32, top: f32) -> usize {
-    ((scroll / crate::metrics::line_h()) as usize).saturating_sub((top / MINIMAP_LINE) as usize)
-}
-
 /// The conflict's file, whichever side of the worktree shows it.
 pub(crate) fn is_conflict(file: &FileChange) -> bool {
     file.status == 'U' && matches!(file.origin, Origin::Wip { .. })
@@ -75,10 +56,8 @@ pub(crate) fn is_conflict(file: &FileChange) -> bool {
 pub(crate) enum PaneDrag {
     None,
     Text,
-    /// The minimap's slider (`minimap`), or the ruler's.
-    Strip {
-        minimap: bool,
-    },
+    /// The strip's slider.
+    Strip,
     Horizontal,
 }
 
@@ -95,10 +74,8 @@ pub(crate) struct TextView {
     pub(crate) body: Rc<Cell<Bounds<Pixels>>>,
     hover: Option<usize>,
     pointer_in: bool,
-    /// The pointer's over the minimap: its slider shows, Monaco's `showSlider: mouseover`.
-    minimap_hover: bool,
     pub(crate) drag: PaneDrag,
-    /// The held slider's point: a share of the minimap's or the ruler's slider, or px into the sideways thumb.
+    /// The held slider's point: a share of the strip's slider, or px into the sideways thumb.
     grab: f32,
     focus: FocusHandle,
 }
@@ -118,7 +95,6 @@ impl TextView {
             body: Rc::default(),
             hover: None,
             pointer_in: false,
-            minimap_hover: false,
             drag: PaneDrag::None,
             grab: 0.,
             focus: cx.focus_handle(),
@@ -163,38 +139,23 @@ impl TextView {
         (((y + self.scroll) / crate::metrics::line_h()).max(0.) as usize).min(self.line_count() - 1)
     }
 
-    /// The minimap's slider (`minimap`) on a strip `strip` tall, the diff's, less the scrolling past the last line these
-    /// editors don't do; or the ruler's, Monaco's scrollbar's.
-    fn strip_slider(&self, minimap: bool, strip: f32) -> Option<Slider> {
-        if self.max_scroll() <= 0. {
-            return None;
-        }
-        if !minimap {
-            return slider_of(self.height, self.content(), self.scroll, strip);
-        }
-        Some(minimap_slider(self.scroll, self.line_count(), self.height, strip))
+    /// The strip's slider, on a strip `strip` tall: Monaco's scrollbar's (the diff's overview ruler's).
+    fn strip_slider(&self, strip: f32) -> Option<Slider> {
+        slider_of(self.height, self.content(), self.scroll, strip)
     }
 
-    /// A press at `y` on the minimap or the ruler, `strip` tall: on its slider it holds the point it's on. Off it the view
-    /// centres there: on the minimap on the line pressed, as Monaco's, on the ruler by how far along (the diff's strips).
-    fn press_strip(&mut self, minimap: bool, y: f32, strip: f32) {
-        let Some(s) = self.strip_slider(minimap, strip) else { return };
-        let on_it = y >= s.top && y < s.top + s.height;
-        if minimap && !on_it {
-            let first = minimap_first(self.scroll, s.top);
-            self.scroll = self.centre_on(first + (y / MINIMAP_LINE) as usize);
-        }
-        let s = self.strip_slider(minimap, strip).unwrap_or(s);
-        // Off the minimap's slider, the pointer keeps its distance from it (the diff's).
-        self.grab = if on_it || minimap { (y - s.top) / s.height.max(1.) } else { 0.5 };
-        if !minimap {
-            self.scroll = scroll_held(&s, y, self.grab, self.max_scroll());
-        }
+    /// A press at `y` on the strip, `strip` tall: on its slider it holds the point it's on and nothing moves; off it the view
+    /// jumps so the slider centres there, as Monaco's scrollbar with `scrollByPage` off. The held point then stays under the
+    /// pointer.
+    fn press_strip(&mut self, y: f32, strip: f32) {
+        let Some(s) = self.strip_slider(strip) else { return };
+        self.grab = slider_grab(y, self.height, self.content(), self.scroll, strip);
+        self.scroll = scroll_held(&s, y, self.grab, self.max_scroll());
     }
 
     /// The held slider follows the pointer, at `y`: it moves exactly as far.
-    fn drag_strip(&mut self, minimap: bool, y: f32, strip: f32) {
-        if let Some(s) = self.strip_slider(minimap, strip) {
+    fn drag_strip(&mut self, y: f32, strip: f32) {
+        if let Some(s) = self.strip_slider(strip) {
             self.scroll = scroll_held(&s, y, self.grab, self.max_scroll());
         }
     }
@@ -203,7 +164,7 @@ impl TextView {
     fn hpane(&self, gutter: f32) -> HPane {
         HPane {
             left: gutter,
-            room: self.width - RULER_W - minimap_width(self.width, gutter) - gutter,
+            room: self.width - STRIP_W - gutter,
             content: self.widest as f32 * crate::metrics::advance(),
         }
     }
@@ -217,6 +178,8 @@ struct SidePane {
     pub(crate) side: Side,
     view: TextView,
     pub(crate) data: PaneData,
+    /// Its own changes besides its conflicts, lines from 0 (an empty range: lines it removed, before its start).
+    changes: Vec<Range<usize>>,
     caret: (usize, usize),
     anchor: Option<(usize, usize)>,
     want_col: Option<usize>,
@@ -372,6 +335,16 @@ pub(crate) struct MergeTool {
     pub(crate) base: Option<String>,
     /// While the conflict's read again: what was there, to keep its ticks if the conflict is the same.
     kept: Option<(Rc<ConflictFile>, Picks, bool)>,
+    aligned: Aligned,
+}
+
+/// How the editors' lines correspond (`align`): Current's against Incoming's, each pane's against the output as of the
+/// output's version, and each editor's scroll as the last sync left it.
+#[derive(Default)]
+struct Aligned {
+    panes: align::LineMap,
+    output: Option<(u64, [align::LineMap; 2])>,
+    at: [f32; 3],
 }
 
 impl MergeTool {
@@ -391,6 +364,7 @@ impl MergeTool {
             generation: 0,
             base: None,
             kept: None,
+            aligned: Aligned::default(),
         }
     }
 
@@ -426,17 +400,24 @@ impl MergeTool {
             let eol = eol_text(&file.eol);
             let (text, _) = build_output(&file.segments, &picks, eol);
             let mut panes = Vec::new();
+            let texts = [Side::Current, Side::Incoming].map(|s| file.pane(s).map_or(String::new(), |p| p.text.clone()));
+            let lines = [align::lines_of(&texts[0]), align::lines_of(&texts[1])];
             for side in [Side::Current, Side::Incoming] {
                 let data = file.pane(side).cloned().unwrap_or_default();
+                let (i, o) = (side.index(), 1 - side.index());
+                let taken = align::taken_from(&file.segments, if o == 0 { Side::Current } else { Side::Incoming });
+                let changes = align::own_changes(&lines[i], &lines[o], &align::lines_of(&taken));
                 panes.push(SidePane {
                     side,
                     view: TextView::new(&data.text, cx),
                     data,
+                    changes,
                     caret: (0, 0),
                     anchor: None,
                     want_col: None,
                 });
             }
+            tool.aligned.panes = align::LineMap::of(&lines[0], &lines[1]);
             let edit = EditState::new(&text, None, base.unwrap_or_default(), worktree, cx);
             let view = TextView::new(edit.buffer.flat(), cx);
             let spans = spans_of_built(&file.segments, &picks, eol);
@@ -504,24 +485,52 @@ impl MergeTool {
         o.view.scroll = o.view.centre_on(line);
     }
 
-    /// The others follow one that scrolled: down, to the same fraction of each one's range (their texts differ
-    /// in length); sideways, to the same px, as far as each goes.
+    /// The others follow one that scrolled. Down, by their lines' correspondence (`align`), so corresponding lines stay
+    /// level whatever scrolled it: the panes by their own, so as the output scrolls, Incoming follows Current; and only once
+    /// it's scrolled down, so a sideways scroll or a caret that stays in view moves nothing down. Sideways, to the same px,
+    /// as far as each goes.
     pub(crate) fn sync_scroll(&mut self, from: usize) {
-        let (top, left, max) = {
+        let (top, left) = {
             let v = self.view(from);
-            (v.scroll, v.hscroll, v.max_scroll())
+            (v.scroll, v.hscroll)
         };
-        let f = if max > 0. { top / max } else { 0. };
-        for i in 0..3 {
-            if i == from || i >= self.editor_count() {
+        let count = self.editor_count();
+        let down = count == 3 && top != self.aligned.at[from];
+        for to in 0..count {
+            if to == from {
                 continue;
             }
-            let gutter = if i < self.panes.len() { pane_gutter() } else { out_gutter() };
-            let v = self.view_mut(i);
-            v.scroll = f * v.max_scroll();
+            if down {
+                let via = if from == 2 && to == 1 { 0 } else { from };
+                let at = self.project(via, to, self.view(via).scroll);
+                let v = self.view_mut(to);
+                v.scroll = at.clamp(0., v.max_scroll());
+            }
+            let gutter = if to < self.panes.len() { pane_gutter() } else { out_gutter() };
+            let v = self.view_mut(to);
             // No further than its own text goes, as each Monaco clamps the scroll it's given.
             v.hscroll = left.min(v.hpane(gutter).max());
         }
+        for i in 0..count {
+            self.aligned.at[i] = self.view(i).scroll;
+        }
+    }
+
+    /// Where editor `to` scrolls to as editor `from` scrolls to `top`.
+    fn project(&mut self, from: usize, to: usize, top: f32) -> f32 {
+        let h = crate::metrics::line_h();
+        if from < 2 && to < 2 {
+            return self.aligned.panes.project(top, h, from == 1);
+        }
+        let Some(o) = self.output.as_ref() else { return top };
+        let version = o.edit.buffer.version();
+        if self.aligned.output.as_ref().is_none_or(|(v, _)| *v != version) {
+            let out = align::lines_of(o.edit.buffer.flat());
+            let map = |p: &SidePane| align::LineMap::of(&align::lines_of(&p.data.text), &out);
+            self.aligned.output = Some((version, [map(&self.panes[0]), map(&self.panes[1])]));
+        }
+        let maps = &self.aligned.output.as_ref().expect("just made").1;
+        if to == 2 { maps[from].project(top, h, false) } else { maps[to].project(top, h, true) }
     }
 
     pub(crate) fn editor_count(&self) -> usize {
