@@ -18,6 +18,11 @@ describe('graph.css label-connector contract', () => {
     expect(css).toMatch(/\.graph-row\s*>\s*\.col-labels\s*\{[^}]*padding-right:\s*0/);
   });
 
+  it('keeps the chips after the first whole: only the first gives up room in a narrow column', () => {
+    const next = css.match(/\.ref-label\.ref-label-next\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(next).toMatch(/flex:\s*none/);
+  });
+
   it('does not put a flex gap between the ref chip, the "+N" badge and the connector', () => {
     const refLabelsRule = css.match(/\.ref-labels\s*\{([^}]*)\}/)?.[1] ?? '';
     expect(refLabelsRule).not.toMatch(/gap:/);

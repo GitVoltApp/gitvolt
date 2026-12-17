@@ -134,7 +134,7 @@ pub(crate) fn preview_graph(width: f32, cx: &App) -> AnyElement {
                 .child("main")
         });
         let geometry = RowGeometry {
-            chips_end: chips_end(row, LABELS, cx),
+            chips_end: chips_end(row, LABELS, None, cx),
             graph_x: LABELS,
             graph_w,
             clipped: false,

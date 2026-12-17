@@ -96,3 +96,14 @@ export function fitCount(widths: readonly number[], avail: number, compact = fal
   for (let k = n - 1; k >= 2; k--) if (cum[k - 1] + moreWidth(n - k) <= room) return k;
   return 1;
 }
+
+/**
+ * The first chip's floor (the rebasing chip's, else the first label's): `full` less its name's
+ * width, so the name ellipsizes away but never its icons, which would run under the chips after
+ * it. Those (`trailing`: the chips after it and the `+N`, with their spacing) never shrink
+ * (graph.css `.ref-label-next`), so they're never cut off at the column's edge. Less only when
+ * they leave less of `avail` (the column at its narrowest).
+ */
+export function leadMin(full: number, name: number, trailing: number, avail: number): number {
+  return Math.max(0, Math.min(full - name, avail - CONNECTOR_MIN - trailing));
+}

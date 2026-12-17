@@ -266,7 +266,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                         .filter(|_| is_selected || hover_chip.as_ref() == Some(&row.id));
                     let filter = keep.as_ref().is_some_and(|k| !k.contains(&ix));
                     let branch = branch_keep.as_ref().is_some_and(|k| !k.contains(&ix));
-                    let chips_stop = chips_end(row, cols.labels, cx);
+                    let rebasing = rebasing_branch.as_deref().filter(|_| head_sha.as_deref() == Some(row.id.as_ref()));
+                    let chips_stop = chips_end(row, cols.labels, rebasing, cx);
                     let chips_stop = match &member {
                         Some(m)
                             if !row.chips.is_empty()
@@ -445,7 +446,6 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                     let outlined = menu::is_target(&menu_key, cx);
                     let off = |c: Col| hidden.contains(&c);
                     let menu_weak = weak.clone();
-                    let rebasing = rebasing_branch.as_deref().filter(|_| head_sha.as_deref() == Some(row.id.as_ref()));
                     let editor = view
                         .tabs
                         .get(view.active)
@@ -764,6 +764,112 @@ mod tests {
         assert_eq!(fit_count(&[50., 50., 50.], 200., more), 3);
         assert_eq!(fit_count(&[50., 50., 50.], 145., more), 2);
         assert_eq!(fit_count(&[50., 50., 50.], 100., more), 1);
+    }
+
+    /// The rebased branch's chip, first at HEAD's row while its worktree rebases, then the detached HEAD's check and
+    /// tree; a long local branch with its remote, a tag in its `+N`. In any column width, at any scale, the first chip
+    /// gives up its name's room and nothing after it is cut off at the column's edge.
+    #[gpui::test]
+    fn the_first_chip_ellipsizes_and_the_ones_after_it_stay_whole_in_a_narrow_column(cx: &mut TestAppContext) {
+        use crate::visual::{Rect, visible};
+        const LONG: &str = "feature/an-extremely-long-branch-name-that-never-fits";
+        let (window, mut cx, _runtime) = with_rows(cx, 4);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let wt = v.tabs[0].worktree.clone();
+                let g = Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+                g.rows.iter_mut().for_each(|r| r.kind = NodeKind::Commit);
+                g.head_sha = Some(g.rows[1].id.to_string());
+                g.rows[1].chips = vec![Chip {
+                    name: "ferry".into(),
+                    head: true,
+                    checked_out: Some("/work/ferry".into()),
+                    ..Default::default()
+                }];
+                g.rows[2].chips = vec![
+                    Chip {
+                        name: LONG.into(),
+                        local: true,
+                        remotes: vec![("origin".into(), format!("refs/remotes/origin/{LONG}"))],
+                        ..Default::default()
+                    },
+                    Chip { name: "v1.0.0".into(), tag: true, ..Default::default() },
+                ];
+                g.in_progress.insert(
+                    wt,
+                    gitvolt_graph::InProgress::Rebase {
+                        onto: "abcdef1".into(),
+                        head_name: format!("refs/heads/{LONG}"),
+                        step: 1,
+                        total: 3,
+                        stopped_at: None,
+                        edit_stop: None,
+                        edit_base: None,
+                        edit_added: Vec::new(),
+                        edit_changed: false,
+                        edit_conflict: false,
+                        message_failed: None,
+                        gitvolt: true,
+                        conflicted: 0,
+                        message: String::new(),
+                    },
+                );
+                cx.notify();
+            })
+            .unwrap();
+        let at = |cx: &mut VisualTestContext, key: &str| cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(key));
+        let set_width = |cx: &mut VisualTestContext, w: f32| {
+            window
+                .update(cx, |v, _, cx| {
+                    v.tabs[0].column_prefs.labels = w;
+                    cx.notify();
+                })
+                .unwrap();
+            cx.run_until_parked();
+        };
+        let head = "chip:1:ferry";
+        set_width(&mut cx, 800.);
+        let whole = at(&mut cx, head).expect("HEAD's chip").size.width;
+        let full = at(&mut cx, "chip-rebasing:1").unwrap().size.width;
+        for scale in [1.0, 1.25, 1.5] {
+            cx.simulate_scale_factor_change(scale);
+            for width in [80., 120., 200., 320.] {
+                set_width(&mut cx, width);
+                let rebasing = at(&mut cx, "chip-rebasing:1").unwrap();
+                // The cell's right edge: the rebasing chip starts after its left padding.
+                let edge = rebasing.left() - px(crate::metrics::cell_pad()) + px(width);
+                let chip = at(&mut cx, head).unwrap();
+                assert!(rebasing.size.width < full, "{width} px at {scale}x: the rebased branch's name ellipsizes");
+                assert!(
+                    (chip.size.width - whole).abs() < px(1.),
+                    "{width} px at {scale}x: HEAD's chip keeps its width"
+                );
+                assert!(chip.left() >= rebasing.right(), "{width} px at {scale}x: after the rebasing chip");
+                let lead = at(&mut cx, &format!("chip:2:{LONG}")).unwrap();
+                let more = at(&mut cx, "chip-more:2").expect("the tag in +1");
+                assert!(more.left() >= lead.right(), "{width} px at {scale}x: the +1 after the branch");
+                // Its laptop and remote icons, its padding and their gaps: its name gives up its room, not them.
+                assert!(lead.size.width >= px(CHIP_PAD + 2. * ICON + 2. * CHIP_GAP - 0.5), "{width} px at {scale}x");
+                let quads = cx.update(|window, _| window.rendered_scene().quads.clone());
+                for (what, b) in [("HEAD's chip", chip), ("the +1", more)] {
+                    assert!(
+                        b.right() <= edge + px(0.5),
+                        "{width} px at {scale}x: {what} ends at {:?}, past {edge:?}",
+                        b.right()
+                    );
+                    let r = Rect::device(b, scale);
+                    let drawn = quads
+                        .iter()
+                        .find(|q| Rect::of(q.bounds).inside(&r) && r.inside(&Rect::of(q.bounds)))
+                        .unwrap_or_else(|| panic!("{width} px at {scale}x: {what}'s box isn't drawn"));
+                    assert!(
+                        visible(drawn).is_some_and(|v| r.inside(&v)),
+                        "{width} px at {scale}x: {what} is cut off at {:?}",
+                        visible(drawn)
+                    );
+                }
+            }
+        }
     }
 
     #[test]

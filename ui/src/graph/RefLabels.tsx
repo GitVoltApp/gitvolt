@@ -9,7 +9,7 @@ import { useUiFont } from '../theme/fontSettings';
 import { useTheme } from '../theme/store';
 import { chipRefs, type BranchMembership } from './membership';
 import { useHoverTooltip } from '../ui/HoverTooltip';
-import { CHIP_SPACING, chipFont, chipWidth, fitCount, rebasingWidth } from './chipFit';
+import { CHIP_SPACING, chipFont, chipWidth, fitCount, leadMin, moreWidth, rebasingWidth, textWidth } from './chipFit';
 import { UpstreamWarning } from '../branches/UpstreamWarning';
 import { TagTip } from '../tags/TagTip';
 import { tagSources } from '../tags/sources';
@@ -81,10 +81,11 @@ const inStack = { placement: 'right-of', rightOf: (t: HTMLElement) => t.closest(
  * a spinner and the name, dashed. HEAD is detached then, so the branch has no chip of its own.
  * A `Chip` like the others: hovered, it floats its untruncated copy over its
  * neighbours. */
-function RebasingChip({ name }: { name: string }) {
+function RebasingChip({ name, minWidth }: { name: string; minWidth?: number }) {
   return (
     <Chip
       className="ref-label ref-label-head ref-rebasing"
+      minWidth={minWidth}
       ariaLabel={`${name} (rebasing)`}
       tip={`${name} is being rebased`}
       content={(full) => (
@@ -157,7 +158,7 @@ function ChipContent({ label, full = false, compact = false }: { label: RefLabel
  * collapses once the pointer leaves the copy. The copy is never smaller than the chip it covers,
  * so expanding can't move the pointer "out" and back in (no flicker at the edge).
  */
-function Chip({ color, className = 'ref-label', content, refs = NO_REFS, onBranchHover, onContextMenu, onDoubleClick, onClick, stack, tip, ariaLabel, dragRef }: { onClick?: (e: MouseEvent<HTMLElement>) => void; /** Omitted: the lane colour inherited from `.ref-labels`. */ color?: string; className?: string; content: (full: boolean) => ReactNode; stack?: () => ReactNode; refs?: readonly string[]; onBranchHover?: BranchHover; onContextMenu?: (e: MouseEvent<HTMLElement>) => void; onDoubleClick?: (e: MouseEvent<HTMLElement>) => void; /** The chip's own instant tooltip (the rebasing, the icon-only detached HEAD and the worktree chips). */ tip?: ReactNode; ariaLabel?: string; /** A local branch's chip: its ref, as a branch drag's source or target (branchDrag.ts). */ dragRef?: string | null }) {
+function Chip({ color, className = 'ref-label', content, refs = NO_REFS, onBranchHover, onContextMenu, onDoubleClick, onClick, stack, tip, ariaLabel, dragRef, minWidth }: { onClick?: (e: MouseEvent<HTMLElement>) => void; /** Omitted: the lane colour inherited from `.ref-labels`. */ color?: string; className?: string; content: (full: boolean) => ReactNode; stack?: () => ReactNode; refs?: readonly string[]; onBranchHover?: BranchHover; onContextMenu?: (e: MouseEvent<HTMLElement>) => void; onDoubleClick?: (e: MouseEvent<HTMLElement>) => void; /** The chip's own instant tooltip (the rebasing, the icon-only detached HEAD and the worktree chips). */ tip?: ReactNode; ariaLabel?: string; /** A local branch's chip: its ref, as a branch drag's source or target (branchDrag.ts). */ dragRef?: string | null; /** The first chip's floor (chipFit.ts `leadMin`). */ minWidth?: number }) {
   const [expanded, setExpanded] = useState(false);
   const dragClass = useBranchDragClass(dragRef);
   // Its stack, once open, lies under it: the tooltip goes beside it.
@@ -185,7 +186,7 @@ function Chip({ color, className = 'ref-label', content, refs = NO_REFS, onBranc
       className={`${className}${dragClass}`}
       aria-label={ariaLabel}
       data-drag-branch={dragRef ?? undefined}
-      style={color === undefined ? undefined : { ['--lane-color' as string]: color }}
+      style={color === undefined && minWidth === undefined ? undefined : { ...(color !== undefined && { ['--lane-color' as string]: color }), ...(minWidth !== undefined && { minWidth }) }}
       onMouseEnter={enter}
       onMouseLeave={leave}
       onContextMenu={onContextMenu}
@@ -357,10 +358,16 @@ export function RefLabels({ labels, color, membership = null, onBranchHover, com
   const font = chipFont();
   // The rebasing chip comes first and takes its room before the others are fitted.
   const room = width === undefined ? undefined : width - (rebasing ? rebasingWidth(rebasing, font) + CHIP_SPACING : 0);
-  const shown = room === undefined || compact || labels.length === 1
-    ? 1
-    : fitCount(labels.map((l, i) => chipWidth(l, font, iconOnly(l), badged[i])), room);
+  const chipW = (l: RefLabel, i: number) => chipWidth(l, font, iconOnly(l), badged[i]);
+  const shown = room === undefined || compact || labels.length === 1 ? 1 : fitCount(labels.map(chipW), room);
   const hidden = labels.length - shown;
+  // Only the first chip gives up room: its name ellipsizes, the chips after it stay whole. A lone
+  // chip has none after it.
+  const after = (rebasing ? labels.slice(0, shown) : labels.slice(1, shown)).map((l, i) => chipW(l, rebasing ? i : i + 1));
+  const trailing = after.reduce((s, w) => s + w + CHIP_SPACING, 0) + (hidden > 0 ? moreWidth(hidden) : 0);
+  const floor = width === undefined || trailing === 0 ? undefined : rebasing
+    ? leadMin(rebasingWidth(rebasing, font), textWidth(rebasing, font), trailing, width)
+    : leadMin(chipW(labels[0], 0), iconOnly(labels[0]) ? 0 : textWidth(labels[0].name, font), trailing, width);
   // The checked-out branch (HEAD's label always sorts first): its chip is always lit and its
   // connector is the graph line's width and colour (graph.css; draw.ts `headRow`).
   const head = labels[0].isHead;
@@ -369,7 +376,7 @@ export function RefLabels({ labels, color, membership = null, onBranchHover, com
     // `--lane-color` is set here (not just on the chip) so `.ref-connector`, a sibling of the
     // chip, can read it too: it continues the connector drawn in the canvas (see draw.ts).
     <span className={head ? 'ref-labels ref-labels-head' : 'ref-labels'} style={{ ['--lane-color' as string]: c, ...(line && { ['--conn-top' as string]: `${line.top}px`, ['--conn-h' as string]: `${line.height}px` }) }}>
-      {rebasing && <RebasingChip name={rebasing} />}
+      {rebasing && <RebasingChip name={rebasing} minWidth={floor} />}
       {labels.slice(0, shown).map((l, i) => (
         <Chip
           key={`${i}:${l.name}`}
@@ -382,6 +389,7 @@ export function RefLabels({ labels, color, membership = null, onBranchHover, com
           onDoubleClick={onDoubleClick && ((e) => { e.stopPropagation(); onDoubleClick(l, e); })}
           onClick={(e) => { altClickChip(tabId, l, e); }}
           stack={i === 0 ? stack : undefined}
+          minWidth={i === 0 && !rebasing ? floor : undefined}
           content={(full) => <ChipContent label={l} full={full} compact={iconOnly(l)} />}
           tip={l.tag ? <TagTip annotation={l.annotation} sha={sha} /> : detachedWorktreeOf(l) ? worktreeTip(detachedWorktreeOf(l)!, sha) : !compact && iconOnly(l) ? `HEAD (detached at ${sha ? sha.slice(0, 7) : 'this commit'})` : undefined}
         />

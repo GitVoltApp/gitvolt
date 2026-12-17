@@ -90,14 +90,49 @@ pub(super) fn fit_count(widths: &[f32], avail: f32, more: impl Fn(usize) -> f32)
     1
 }
 
-/// Where a row's chips end, for the connector to start: what fits, and the `+N` for the rest.
-pub(super) fn chips_end(row: &RowView, width: f32, cx: &App) -> f32 {
-    let widths: Vec<f32> = row.chips.iter().map(|c| chip_width(c, icon_only(row, c, false), cx)).collect();
+/// The rebasing chip's width (`chipFit.ts`'s `rebasingWidth`): the spinner, the name and the dashed border.
+fn rebasing_width(name: &str, cx: &App) -> f32 {
+    CHIP_PAD + 12. + CHIP_GAP + crate::ui::text_width(name, 13., FontWeight::NORMAL, cx) + 2.
+}
+
+/// How a row's chips sit in its cell. Only the first (the rebasing chip, else the first label's) gives up room; the
+/// chips after it and the `+N` keep theirs, so a narrow column ellipsizes its name rather than cutting off the chips
+/// beside it at the column's edge.
+struct Fit {
+    /// The labels shown as chips, the rest in `+N`.
+    shown: usize,
+    /// The first chip's floor: its name ellipsizes away, never its icons, which would run under the next chip. Less
+    /// only when the chips after it and the `+N` leave less (the column at its narrowest).
+    lead_min: f32,
+    /// Where the last chip, or the `+N`, ends: the connector starts there.
+    end: f32,
+}
+
+fn fit(row: &RowView, width: f32, rebasing: Option<&str>, cx: &App) -> Fit {
+    let bare = |c: &Chip| icon_only(row, c, rebasing.is_some());
+    let widths: Vec<f32> = row.chips.iter().map(|c| chip_width(c, bare(c), cx)).collect();
     let more_w = |n: usize| crate::ui::text_width(&format!("+{n}"), 11., FontWeight::NORMAL, cx) + 8. + CHIP_SPACING;
-    let shown = fit_count(&widths, width - crate::metrics::cell_pad(), more_w);
-    let hidden = widths.len().saturating_sub(shown);
-    let sum: f32 = widths.iter().take(shown).sum::<f32>() + shown.saturating_sub(1) as f32 * CHIP_SPACING;
-    (crate::metrics::cell_pad() + sum + if hidden > 0 { more_w(hidden) } else { 0. }).min(width)
+    let avail = width - crate::metrics::cell_pad();
+    // The rebasing chip comes first and takes its room before the labels are fitted.
+    let shown = fit_count(&widths, avail - rebasing.map_or(0., |n| rebasing_width(n, cx) + CHIP_SPACING), more_w);
+    let hidden = widths.len() - shown;
+    let name_w = |n: &str| crate::ui::text_width(n, 13., FontWeight::NORMAL, cx);
+    let (lead, lead_name, after) = if let Some(n) = rebasing {
+        (rebasing_width(n, cx), name_w(n), &widths[..shown])
+    } else if let Some(c) = row.chips.first() {
+        (widths[0], if bare(c) { 0. } else { name_w(&c.name) }, &widths[1..shown])
+    } else {
+        return Fit { shown: 0, lead_min: 0., end: 0. };
+    };
+    let trailing = after.iter().map(|w| w + CHIP_SPACING).sum::<f32>() + if hidden > 0 { more_w(hidden) } else { 0. };
+    let lead_min = (lead - lead_name).min(avail - trailing).max(0.);
+    let end = crate::metrics::cell_pad() + lead.min(avail - trailing).max(lead_min) + trailing;
+    Fit { shown, lead_min, end: end.min(width) }
+}
+
+/// Where a row's chips end, for the connector to start: what fits, and the `+N` for the rest.
+pub(super) fn chips_end(row: &RowView, width: f32, rebasing: Option<&str>, cx: &App) -> f32 {
+    fit(row, width, rebasing, cx).end
 }
 
 /// A chip's part in a branch drag (`branchDrag.ts`'s classes).
@@ -443,13 +478,8 @@ pub(super) fn chips_cell(
     let lane = row.color as usize;
     let chips = &row.chips;
     let bare = |c: &Chip| icon_only(row, c, rebasing.is_some());
-    let widths: Vec<f32> = chips.iter().map(|c| chip_width(c, bare(c), cx)).collect();
-    let more_w = |n: usize| crate::ui::text_width(&format!("+{n}"), 11., FontWeight::NORMAL, cx) + 8. + CHIP_SPACING;
-    let room = rebasing.map_or(0., |n| {
-        crate::ui::text_width(n, 13., FontWeight::NORMAL, cx) + CHIP_PAD + 12. + CHIP_GAP + CHIP_SPACING + 2.
-    });
-    let shown = fit_count(&widths, width - crate::metrics::cell_pad() - room, more_w);
-    let hidden = chips.len().saturating_sub(shown);
+    let Fit { shown, lead_min, end } = fit(row, width, rebasing, cx);
+    let hidden = chips.len() - shown;
     let sha = row.id.to_string();
     let lit = selected || held;
     let hovers = |part: Part, stacks: bool| {
@@ -475,8 +505,10 @@ pub(super) fn chips_cell(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     if let Some(n) = rebasing {
         // A chip like the others: hovered, it floats its untruncated copy.
-        let body =
-            rebasing_chip(n, lane, false).id(("chip-rebasing", ix)).on_hover(hovers(Part::Chip(REBASING), false));
+        let body = rebasing_chip(n, lane, false)
+            .min_w(px(lead_min))
+            .id(("chip-rebasing", ix))
+            .on_hover(hovers(Part::Chip(REBASING), false));
         cell = cell.child(crate::ui::anchor(format!("chip-rebasing:{ix}"), body).tip(format!("{n} is being rebased")));
     }
     for (i, c) in chips.iter().take(shown).enumerate() {
@@ -485,6 +517,8 @@ pub(super) fn chips_cell(
         let role = drag.and_then(|d| d.role(c));
         let look = Look { full: false, lit, icon_only: bare(c), pending: chip_pending(c, pending), drag: role };
         let body = chip_inner(c, lane, look, Some(group.clone()), Placement::Below).children(badge);
+        let lead = i == 0 && rebasing.is_none();
+        let body = if lead { body.min_w(px(lead_min)) } else { body.flex_none() };
         let body = drop_outline(body, role, lane)
             .id(("chip", ix * 64 + i))
             .cursor_pointer()
@@ -526,9 +560,8 @@ pub(super) fn chips_cell(
         cell = cell.child(e);
     }
     if let Some(m) = member {
-        let used = chips_end(row, width, cx);
         let w = dim_chip_width(&m, cx);
-        if row.chips.is_empty() || used + CHIP_SPACING + w <= width {
+        if row.chips.is_empty() || end + CHIP_SPACING + w <= width {
             let body = dim_chip(&m, ix, row.chips.is_empty(), cx).on_hover(hovers(Part::Chip(DIM), false));
             cell = cell.child(crate::ui::anchor(format!("chip-dim:{ix}"), body));
         }

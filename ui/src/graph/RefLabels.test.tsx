@@ -4,7 +4,7 @@ import type { RefLabel } from '../api/gen/RefLabel';
 import type { RemoteRefLabel } from '../api/gen/RemoteRefLabel';
 import type { TagRemoteLabel } from '../api/gen/TagRemoteLabel';
 import type { TagRemoteState } from '../api/gen/TagRemoteState';
-import { chipWidth } from './chipFit';
+import { CHIP_GAP, CHIP_PAD, chipFont, chipWidth, textWidth } from './chipFit';
 import { chipRefs } from './membership';
 import { RefLabels } from './RefLabels';
 import { useBranchDrag } from './branchDrag';
@@ -40,6 +40,28 @@ describe('RefLabels', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent(`${LONG} is being rebased`);
     fireEvent.mouseLeave(chip);
     expect(chip.querySelector('.ref-label-full')).toBeNull();
+  });
+
+  it('in a column too narrow for them, the rebasing chip ellipsizes and the chips after it stay whole', () => {
+    const detached: RefLabel = { row: 0, name: 'HEAD', local: null, tag: false, isHead: true, worktree: null, checkedOut: '/work/ferry', remotes: [] };
+    const { container } = render(<RefLabels labels={[detached]} color={0} rebasing={LONG} width={160} />);
+    const rebasing = screen.getByLabelText(`${LONG} (rebasing)`);
+    // Its floor is its spinner, padding and border: the name gives up its room, not its icon.
+    expect(rebasing.style.minWidth).toBe(`${CHIP_PAD + 12 + CHIP_GAP + 2}px`);
+    const head = container.querySelector<HTMLElement>('.ref-labels > .ref-label-head:not(.ref-rebasing)')!;
+    // `.ref-label-next` never shrinks (graph.css), so it isn't cut off at the column's edge.
+    expect(head).toHaveClass('ref-label-next');
+    expect(head.style.minWidth).toBe('');
+  });
+
+  it("a long first chip's floor keeps its icons, so the chip after it isn't pushed past the column's edge", () => {
+    const first: RefLabel = { row: 0, name: LONG, local: `refs/heads/${LONG}`, tag: false, isHead: false, worktree: null, checkedOut: null, remotes: [remote('origin', LONG)] };
+    const tag: RefLabel = { row: 0, name: 'v1', local: null, tag: true, isHead: false, worktree: null, checkedOut: null, remotes: [] };
+    const { container } = render(<RefLabels labels={[first, tag]} color={0} width={2000} />);
+    const chips = container.querySelectorAll<HTMLElement>('.ref-labels > .ref-label');
+    expect(chips).toHaveLength(2);
+    expect(chips[0].style.minWidth).toBe(`${chipWidth(first, chipFont()) - textWidth(LONG, chipFont())}px`);
+    expect(chips[1]).toHaveClass('ref-label-next');
   });
 
   it('a detached HEAD beside other chips is icon-only, named by its tooltip, and expands to "HEAD" on hover', () => {

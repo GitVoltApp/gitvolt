@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHIP_PAD, CHIP_SPACING, CONNECTOR_MIN, chipWidth, fitCount, moreWidth, textWidth } from './chipFit';
+import { CHIP_PAD, CHIP_SPACING, CONNECTOR_MIN, chipWidth, fitCount, leadMin, moreWidth, textWidth } from './chipFit';
 
 describe('fitCount', () => {
   const w = [80, 60, 70];
@@ -18,6 +18,15 @@ describe('fitCount', () => {
     expect(fitCount(w, 1000, true)).toBe(1);
     expect(fitCount([50], 10)).toBe(1);
     expect(fitCount([], 10)).toBe(0);
+  });
+});
+
+describe('leadMin', () => {
+  it("the first chip's name ellipsizes away, never its icons; less only when the chips after it leave less", () => {
+    // A 100 px chip, 60 of it name, beside 30 px of chips that keep theirs.
+    expect(leadMin(100, 60, 30, 400)).toBe(40);
+    expect(leadMin(100, 60, 30, 30 + 25 + CONNECTOR_MIN)).toBe(25);
+    expect(leadMin(100, 60, 30, 20)).toBe(0);
   });
 });
 

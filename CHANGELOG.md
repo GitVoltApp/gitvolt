@@ -26,6 +26,10 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   outside it (a terminal, an editor), then rebased again had Push force with the lease from before the first rebase,
   which the server refused as if someone else had pushed ("origin/x has commits x doesn't have"). A push from outside
   now ends the first rebase's lease, and the next rewrite leases what that push left.
+- **The graph's Branch / Tag column no longer cuts off a chip at its edge,** in both apps: while a rebase runs, the
+  detached HEAD's chip after the rebased branch's long name was squeezed and half hidden under the Graph column. Only
+  the first chip now gives up room, ellipsizing its name but keeping its icons; the chips after it and the `+N` stay
+  whole, and the connector starts after the rebasing chip instead of under it.
 
 ## [2.0.7] - 2026-12-14
 

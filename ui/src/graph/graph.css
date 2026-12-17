@@ -198,8 +198,10 @@
    chip is the active branch, otherwise dimmed like the other chips. */
 .graph-row:hover .ref-more, .graph-row[aria-selected="true"] .ref-more { --chip-mix: 45%; color: var(--text-selected); }
 .ref-more.ref-more-head { --chip-mix: 45%; color: var(--text-selected); }
-/* Chips after the first: a 4 px gap. */
-.ref-label.ref-label-next { margin-left: 4px; }
+/* Chips after the first: a 4 px gap, and never shrunk: in a column too narrow for them all, the
+   first chip's name ellipsizes (its floor inline: chipFit.ts leadMin) rather than these being cut
+   off at the column's edge. */
+.ref-label.ref-label-next { margin-left: 4px; flex: none; }
 /* Continues the label connector drawn on the canvas (see draw.ts) from the chip to the canvas
    edge. No gap in .ref-labels and no margin here: it must touch the chip (or the "+N" badge)
    with zero space, so the DOM and canvas segments read as one unbroken line. `flex-shrink: 0`
