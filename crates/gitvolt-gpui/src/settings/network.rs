@@ -36,7 +36,7 @@ pub(crate) fn defs() -> Vec<Def> {
             "Use the system's trusted certificates",
             "Certificates",
             "tls https certificate ca trust store root keychain windows certificate store linux bundle internal self-signed",
-            "On: GitVolt's own HTTPS (forge APIs, images, update checks) trusts what your system trusts: the Windows certificate store, the macOS Keychain, the Linux CA bundle. Off: only the certificates bundled with GitVolt.",
+            &system_certificates_description(),
             Ctl::Switch,
             Binding::Profile("systemCertificates", || json!(true)),
         ),
@@ -95,6 +95,17 @@ pub(crate) fn defs() -> Vec<Def> {
             Binding::None,
         ),
     ]
+}
+
+/// The two lines under the system-certificates switch; the bundled store's version and size are the build's
+/// own (the web UI spells them out, and a test keeps both the same).
+fn system_certificates_description() -> String {
+    format!(
+        "• On: GitVolt's own HTTPS (forge APIs, images, update checks) trusts what your system trusts: the Windows certificate store, the macOS Keychain, the Linux CA bundle, plus any extra CA below.\n• Off: only Mozilla's root store, bundled with GitVolt (webpki-roots {} of {}, {} certificates), plus any extra CA below.",
+        gitvolt_forge::net::BUNDLED_ROOTS_VERSION,
+        gitvolt_forge::net::BUNDLED_ROOTS_RELEASED,
+        gitvolt_forge::net::bundled_roots_count()
+    )
 }
 
 /// The manual proxy's rows show only with the manual proxy; a search finds them all the same.
@@ -449,6 +460,20 @@ mod tests {
     use super::*;
     use crate::settings::test_support::{field, open_on};
     use std::prelude::v1::test;
+
+    #[test]
+    fn the_system_certificates_text_is_two_bullets_and_the_web_uis_the_same() {
+        let text = system_certificates_description();
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.lines().all(|l| l.starts_with("• ")));
+        assert!(text.contains(&format!(
+            "webpki-roots {} of {}, ",
+            gitvolt_forge::net::BUNDLED_ROOTS_VERSION,
+            gitvolt_forge::net::BUNDLED_ROOTS_RELEASED
+        )));
+        let web = include_str!("../../../../ui/src/settings/pages/network.tsx");
+        assert!(web.contains(&text.replace('\n', "\\n")), "the web UI's text differs");
+    }
 
     #[test]
     fn the_notes_say_what_the_status_found() {

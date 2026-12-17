@@ -15,7 +15,7 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   for the mode the system is in.
 - **Settings › Network,** per profile, in both apps (#40): GitVolt's own HTTPS (forge accounts, avatars, update
   checks) now trusts the system's certificates by default (the Windows certificate store, the macOS Keychain, the Linux
-  CA bundle), so a forge behind an internal CA works; "Extra CA certificates" adds a PEM file's CAs either way, its
+  CA bundle; off, Mozilla's bundled root store, its webpki-roots version, release month and size named on the page), so a forge behind an internal CA works; "Extra CA certificates" adds a PEM file's CAs either way, its
   errors shown on the page and in the requests'. The proxy comes from the environment (`HTTPS_PROXY`, `NO_PROXY`…, as
   before), is none, or is your own http, https or SOCKS proxy with a bypass list, its password kept in the keyring. The
   page shows git's own `http.proxy` and `http.sslCAInfo`, which push, pull and fetch keep using.

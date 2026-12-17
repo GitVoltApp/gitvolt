@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -117,5 +119,17 @@ describe('Settings › Network', () => {
     fireEvent.submit(field.closest('form')!);
     await waitFor(() => expect(field.value).toBe(''));
     expect(setProxyPassword).toHaveBeenLastCalledWith('FAKE-new-pw');
+  });
+});
+
+describe('Settings › Network, the bundled roots', () => {
+  it('says On and Off as two bullets, with the bundled store named and versioned as in Cargo.lock', () => {
+    const lines = settingDef('systemCertificates')!.description!.split('\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^• On: /);
+    expect(lines[1]).toMatch(/^• Off: only Mozilla's root store, bundled with GitVolt \(webpki-roots \d+\.\d+\.\d+ of [A-Z][a-z]+ \d{4}, \d+ certificates\)/);
+    const lock = readFileSync(resolve(__dirname, '../../../../Cargo.lock'), 'utf8');
+    const version = /name = "webpki-roots"\nversion = "(1\.[^"]+)"/.exec(lock)![1];
+    expect(lines[1]).toContain(`webpki-roots ${version} of `);
   });
 });

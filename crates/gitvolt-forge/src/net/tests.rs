@@ -369,3 +369,17 @@ fn a_bypass_entry_ureq_would_match_too_widely_is_refused_or_left_out() {
     assert!(!p.is_no_proxy(&uri("10.evil.example")));
     assert!(p.is_no_proxy(&uri("git.example.org")));
 }
+
+#[test]
+fn the_bundled_roots_version_is_the_one_in_cargo_lock() {
+    let lock = include_str!("../../../../Cargo.lock");
+    let entry = lock
+        .split("[[package]]")
+        .find(|p| p.trim_start().starts_with("name = \"webpki-roots\"\nversion = \"1."))
+        .unwrap();
+    assert!(
+        entry.contains(&format!("version = \"{BUNDLED_ROOTS_VERSION}\"")),
+        "bump BUNDLED_ROOTS_VERSION, BUNDLED_ROOTS_RELEASED (its crates.io date) and the web text"
+    );
+    assert_eq!(bundled_roots_count(), 121, "update the count in both Settings texts");
+}

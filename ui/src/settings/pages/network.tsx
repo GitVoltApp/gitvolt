@@ -181,7 +181,7 @@ const offs = [
     {
       id: 'systemCertificates', label: "Use the system's trusted certificates", page: 'network', group: 'Certificates',
       keywords: 'tls https certificate ca trust store root keychain windows certificate store linux bundle internal self-signed',
-      description: "On: GitVolt's own HTTPS (forge APIs, images, update checks) trusts what your system trusts: the Windows certificate store, the macOS Keychain, the Linux CA bundle. Off: only the certificates bundled with GitVolt.",
+      description: "• On: GitVolt's own HTTPS (forge APIs, images, update checks) trusts what your system trusts: the Windows certificate store, the macOS Keychain, the Linux CA bundle, plus any extra CA below.\n• Off: only Mozilla's root store, bundled with GitVolt (webpki-roots 1.0.9 of July 2026, 121 certificates), plus any extra CA below.",
       Control: switchControl('systemCertificates'), binding: profileField('systemCertificates', true),
     },
     {

@@ -158,3 +158,6 @@ ui/src/graph/RefLabels.tsx: origin → <branch> (Remote
 # Left for later: Alt+Space's window menu on Windows (Windows only, not run by hand yet).
 ui/src/chrome/feature.ts: Open the window menu: restore, move, size, minimize, maximize, close
 ui/src/chrome/feature.ts: Window menu
+
+# The native text is built with the bundled roots' version and count (a test compares it with this one).
+ui/src/settings/pages/network.tsx: • On: GitVolt's own HTTPS (forge APIs, images, update checks) trusts what your system trusts: the Windows certificate store, the macOS Keychain, the Linux CA bundle, plus any extra CA below. • Off: only Mozilla's root store, bundled with GitVolt (webpki-roots 1.0.9 of July 2026, 121 certificates), plus any extra CA below

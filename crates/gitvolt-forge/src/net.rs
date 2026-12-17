@@ -244,5 +244,18 @@ impl Transport for TlsTransport {
     }
 }
 
+/// The version of the `webpki-roots` crate GitVolt bundles Mozilla's root store from; a test keeps it equal to
+/// Cargo.lock's, and the web UI's Settings text (it can't link the crate) equal to both.
+pub const BUNDLED_ROOTS_VERSION: &str = "1.0.9";
+
+/// When that version was published on crates.io, as `Month YYYY`: webpki-roots records no date for its Mozilla data,
+/// so its release is the nearest. Bump it with `BUNDLED_ROOTS_VERSION` (the test that catches a version bump says so).
+pub const BUNDLED_ROOTS_RELEASED: &str = "July 2026";
+
+/// How many root certificates the bundled store has.
+pub fn bundled_roots_count() -> usize {
+    webpki_roots::TLS_SERVER_ROOTS.len()
+}
+
 #[cfg(test)]
 mod tests;
