@@ -22,6 +22,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **A colour font draws its own digits and spaces in Settings' font previews** (the desktop app), as in the web UI:
+  "Noto Color Emoji" took them from the fonts after it.
 - **An editor, terminal or folder GitVolt opens comes to the front on Wayland** (the desktop app): the activation
   token for the click that opened it never reached it, so GNOME left it behind GitVolt's window with a "ready"
   notification. The web UI opens nothing itself.

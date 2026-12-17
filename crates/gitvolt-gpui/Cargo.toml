@@ -19,9 +19,9 @@ regex = "1"
 # zed-industries/gpui's main plus GitVolt's patches (layout at 1/64 device px; colour emoji; a line's baseline; an idle
 # X11 window; tests' assets and scene; activation tokens), from the `gitvolt/main` branch of the GitVoltApp/gpui fork:
 # docs/decisions/gpui-rewrite.md, "Dependency". One revision for every GPUI crate, so cargo builds one copy of each.
-gpui = { git = "https://github.com/GitVoltApp/gpui", rev = "acab24fe43666a3bb2ecbef95c7810e4e875c333" }
+gpui = { git = "https://github.com/GitVoltApp/gpui", rev = "3116239e0c906e77e6d629012d84e208095e9696" }
 # `font-kit`: macOS' text system (Core Text); without it GPUI draws no text there.
-gpui_platform = { git = "https://github.com/GitVoltApp/gpui", rev = "acab24fe43666a3bb2ecbef95c7810e4e875c333", features = ["wayland", "x11", "font-kit"] }
+gpui_platform = { git = "https://github.com/GitVoltApp/gpui", rev = "3116239e0c906e77e6d629012d84e208095e9696", features = ["wayland", "x11", "font-kit"] }
 base64.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 flate2 = "1"
@@ -98,9 +98,9 @@ libc.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
-gpui = { git = "https://github.com/GitVoltApp/gpui", rev = "acab24fe43666a3bb2ecbef95c7810e4e875c333", features = ["test-support"] }
+gpui = { git = "https://github.com/GitVoltApp/gpui", rev = "3116239e0c906e77e6d629012d84e208095e9696", features = ["test-support"] }
 
 # A text system without the system's fonts (`glyphs.rs`'s tests), and the headless renderer the pixel tier draws with
 # (`src/visual/pixels.rs`). Already in the lockfile through gpui_platform on Linux.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui_renderer_wgpu = { git = "https://github.com/GitVoltApp/gpui", rev = "acab24fe43666a3bb2ecbef95c7810e4e875c333", features = ["test-support"] }
+gpui_renderer_wgpu = { git = "https://github.com/GitVoltApp/gpui", rev = "3116239e0c906e77e6d629012d84e208095e9696", features = ["test-support"] }

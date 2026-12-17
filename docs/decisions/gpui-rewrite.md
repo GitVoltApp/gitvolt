@@ -893,7 +893,9 @@ moved, and they were rewritten. `zoom::Zoomed` hadn't passed `request_activation
 token and an editor GitVolt opened stayed behind its window on GNOME; it does now. GPUI's `SvgRenderer` no longer resolves an `href` that isn't a `data:` URI (gpui#571), so the reason
 for `src/svg.rs` is gone: it stays, on resvg 0.46 next to GPUI's 0.51, until it's removed or moved to 0.51's
 resolvers. The tree also carries GPUI's zbus 6 (its portals) next to the core's 5, and md-5 0.11 next to the spell
-check's 0.10, whose digest prints with `{:x}`.
+check's 0.10, whose digest prints with `{:x}`. Moving on to `2dabead` (the same day) changed less: `sprite_atlas` returns
+an `Rc` (the atlas stays on the renderer's thread, gpui#741), which `ZoomWindow` passes on, and the activation token
+comes as an `ActivationToken`; no golden moved.
 
 Zed's `editor`, `multi_buffer`, `language`, `markdown` and `ui` are GPL, so GitVolt can't use them; the diff editor has
 to be its own. `image` (MIT/Apache) is in the lockfile through gpui. `spellbook` (MPL-2.0, unmodified:
@@ -912,8 +914,9 @@ packages ship `scripts/licenses-gpui.sh`'s notices, made for the platform built 
 
 Every GPUI crate comes from the `gitvolt/main` branch of GitVoltApp/gpui, a fork of zed-industries/gpui, at the
 revision in `crates/gitvolt-gpui/Cargo.toml`. The branch is GPUI's `main` at
-[`439fa28`](https://github.com/zed-industries/gpui/commit/439fa28a) (2026-12-17) and seven commits, the first six each
-written to go upstream as it is, with its tests and release note fragment. `main` rather than the 0.3.0 tag: 0.3.0
+[`2dabead`](https://github.com/zed-industries/gpui/commit/2dabeada) (2026-12-17) and seven commits, the first six each
+the commit of an upstream pull request as it is on its `pr/*` branch, with its tests and release note fragment. The tag
+`gitvolt/2026-12-17` keeps the branch's earlier tip (`acab24fe`, on `439fa28`) fetchable for the commits that pin it. `main` rather than the 0.3.0 tag: 0.3.0
 is a release-only commit off `main` of 2026-12-09, the pull requests go against `main`, and `main` moves under CI with a merge queue. GPUI took
 none of the seven patches GitVolt had on Zed v1.27.0; it made one unnecessary, the rest were ported:
 
@@ -921,12 +924,12 @@ none of the seven patches GitVolt had on Zed v1.27.0; it made one unnecessary, t
   `Window::rendered_scene` under `test-support` as well as `bench-support`. Test-only; it's what "What a frame paints,
   tested" and the pixel tier stand on. Ported as it was, with a test.
 - `gpui`: `App::request_activation_token`, an xdg-activation token for the latest press, for a program the app
-  starts (Wayland; `None` elsewhere). Reworked onto `SerialTracker::activation_context` and a `PendingActivation::Token`,
+  starts (Wayland; `None` elsewhere), as an `ActivationToken` read with `as_str`. Reworked onto `SerialTracker::activation_context` and a `PendingActivation::Token`,
   which GPUI added for its own `open_uri` since v1.27.0. A public API: upstream wants it discussed first.
 - `gpui_platform_linux`: an idle X11 window's refresh timer parks after four ticks that asked for no frame, and
-  `schedule_frame` or `frame_waker` (which X11 now implements) wakes it; 65 wakeups a second to none (see "Fixed, idle
-  work behind an ignored file" above). Applied as it was, with a test. Upstream, gpui#504 asks for zed#67988's
-  PresentNotifyMSC pacing, which would replace it, and gpui#714 pauses minimized windows.
+  `schedule_frame`, `frame_waker` (which X11 now implements) or `request_redraw` wakes it; 65 wakeups a second to none
+  (see "Fixed, idle work behind an ignored file" above). Applied as it was, with a test. Upstream, gpui#504 asks for
+  zed#67988's PresentNotifyMSC pacing, which would replace it; gpui#714, in the base, pauses minimized windows.
 - `gpui`: layout at 1/64 device px. Lengths, stretched roots and measured baselines round to 1/64, measured leaves up
   to it (keeping gpui#527's rule that a leaf given what it asked for still fits), borders keep whole pixels, edges are
   still snapped, and `layout_as_root` returns the size as laid out, so a uniform list stacks rows 33.6 apart at 120 %.
@@ -938,11 +941,13 @@ none of the seven patches GitVolt had on Zed v1.27.0; it made one unnecessary, t
   that's painted.
 - `gpui_renderer_wgpu`: colour emoji, as a browser picks the font. A grapheme that asks for emoji presentation goes to
   the first font of the run that maps it to a colour glyph, else to the system's colour emoji font after the run's
-  fallbacks; any other skips colour glyphs, so "dev ↔ origin/dev" keeps a text arrow. Reworked onto GPUI's per-glyph
+  fallbacks; any other skips a fallback's colour glyphs, so "dev ↔ origin/dev" keeps a text arrow, while the primary
+  font keeps whatever it maps, since the application chose it. Reworked onto GPUI's per-glyph
   colour detection (`FontFaceInfo::is_color_glyph`), which replaced the font-name check; faces without Latin letters
   now load as fallbacks upstream (gpui#471), which was the other half of the old patch.
 - `gpui_renderer_wgpu`: a face without Latin letters can lead a font that has fallbacks, as a CSS list can, so the
-  settings' preview of "Noto Color Emoji" draws as Chromium's. GitVolt's fork only: `em_width` and `em_advance` then
+  settings' preview of "Noto Color Emoji" draws as Chromium's (its digits and spaces from the emoji face, the letters
+  from the fallbacks). GitVolt's fork only: `em_width` and `em_advance` then
   fail for such a font, which GitVolt never measures but an editor would.
 
 Dropped: v1.27.0's variable fonts at the weight asked for. GPUI's cosmic-text system draws a variable face at any

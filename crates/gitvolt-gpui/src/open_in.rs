@@ -198,7 +198,7 @@ pub(crate) fn activation_token(cx: &App) -> impl Future<Output = Option<Secret>>
     let timeout = cx.background_executor().timer(Duration::from_millis(500));
     async move {
         match futures::future::select(token, std::pin::pin!(timeout)).await {
-            futures::future::Either::Left((Ok(Some(token)), _)) => Some(Secret::new(token)),
+            futures::future::Either::Left((Ok(Some(token)), _)) => Some(Secret::new(token.as_str())),
             _ => None,
         }
     }

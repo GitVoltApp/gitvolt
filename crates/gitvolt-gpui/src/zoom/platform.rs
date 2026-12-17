@@ -124,7 +124,7 @@ impl Platform for Zoomed {
     fn open_with_system(&self, path: &Path) {
         self.0.open_with_system(path)
     }
-    fn request_activation_token(&self) -> oneshot::Receiver<Option<String>> {
+    fn request_activation_token(&self) -> oneshot::Receiver<Option<ActivationToken>> {
         self.0.request_activation_token()
     }
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>) {

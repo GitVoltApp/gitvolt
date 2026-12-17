@@ -9,7 +9,6 @@ use futures::channel::oneshot;
 use gpui::*;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use std::rc::Rc;
-use std::sync::Arc;
 
 impl HasWindowHandle for ZoomWindow {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
@@ -251,7 +250,7 @@ impl PlatformWindow for ZoomWindow {
     fn schedule_frame(&self) {
         self.inner.schedule_frame()
     }
-    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+    fn sprite_atlas(&self) -> Rc<dyn PlatformAtlas> {
         self.inner.sprite_atlas()
     }
     fn is_subpixel_rendering_supported(&self) -> bool {
