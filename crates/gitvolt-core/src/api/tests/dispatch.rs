@@ -542,3 +542,27 @@ fn every_request_declares_its_reply() {
     assert!(methods.len() > 100, "{methods:?}");
     assert_eq!(methods, replies);
 }
+
+/// The remote agent's core refuses what only the desktop app serves (the router's
+/// `#[cfg(feature = "desktop")]` rows), by name, and serves the rest.
+#[tokio::test]
+async fn a_remote_agents_core_refuses_the_desktops_requests() {
+    let desktop = |j: serde_json::Value| req(j).desktop_only();
+    assert!(desktop(serde_json::json!({"method": "forgeMrList", "params": {"repo": 1, "filter": "all"}})));
+    assert!(desktop(serde_json::json!({"method": "loadState"})));
+    assert!(desktop(serde_json::json!({"method": "fontFamilies", "params": {"refresh": false}})));
+    assert!(!desktop(serde_json::json!({"method": "openRepo", "params": {"path": "/r"}})));
+    assert!(!desktop(serde_json::json!({"method": "commandLog"})));
+    assert!(!desktop(serde_json::json!({"method": "mergeBase", "params": {"repo": 1, "a": "x", "b": "y"}})));
+
+    let r = TestRepo::new();
+    r.commit("Initial commit");
+    let agent = api().as_remote_agent();
+    let err = agent.dispatch(req(serde_json::json!({"method": "loadState"}))).await.unwrap_err();
+    assert_eq!(
+        (err.kind, err.message.as_str()),
+        (GbErrorKind::InvalidInput, "loadState isn't served by the remote agent: it runs in the app")
+    );
+    assert!(open(&agent, &r).await > 0);
+    assert!(api().dispatch(req(serde_json::json!({"method": "loadState"}))).await.is_ok(), "the app serves it");
+}

@@ -1,0 +1,24 @@
+[package]
+name = "gitvolt-remote"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The remote agent's pipe, both ends' share of it: the frames, the hello and the app's client
+# (docs/decisions/remote-agent.md). The agent (crates/gitvolt-agent) serves it; the native app will
+# connect with `AgentClient`. Builds everywhere the app does.
+
+[dependencies]
+# Without the desktop's routes: only the types both ends share (`Request`, `AppEvent`, `GbError`).
+gitvolt-core = { path = "../gitvolt-core", default-features = false }
+tokio.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+# Frames over 1 KB: the 2,000-row graph is 808 KB of JSON and 87 KB at level 3.
+zstd = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

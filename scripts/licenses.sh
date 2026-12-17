@@ -10,6 +10,7 @@
 #                                   (crates/gitvolt-gpui/assets/fonts), with theirs
 #   DICTIONARY-en-US-LICENSE.txt    the spell-check dictionary's source and license (crates/gitvolt-gpui/assets/dictionaries/)
 #   LICENSE                         GitVolt's license
+# It also checks the remote agent's crates (crates/gitvolt-agent) against the same allow-list; their notices aren't written yet.
 # The packages install them (scripts/package-deb.sh: /usr/share/doc/gitvolt/; Windows' licenses\ beside GitVolt.exe;
 # GitVolt.app's Contents/Resources/licenses/); a build run from target/ finds them here. The crate graph is this platform's
 # (Linux, Windows in Git for Windows' bash, or macOS). The spell check's dictionary (Chromium's en-US one) is built in.
@@ -36,6 +37,10 @@ cargo about generate --format json --locked --fail -c "$root/about.toml" ${targe
 cargo metadata --format-version 1 --locked --filter-platform "$triple" --manifest-path "$manifest" > "$out/metadata.json"
 "$python" "$here/notices.py" gpui-rust "$out/about.json" "$out/metadata.json" "$out/THIRD-PARTY-NOTICES-rust.txt"
 rm "$out/about.json" "$out/metadata.json"
+# The remote agent's crates (a download of its own, docs/decisions/remote-agent.md): the same allow-list.
+cargo about generate --format json --locked --fail -c "$root/about.toml" ${target[@]+"${target[@]}"} \
+  -m "$root/crates/gitvolt-agent/Cargo.toml" -o "$out/about-agent.json"
+rm "$out/about-agent.json"
 "$python" "$here/notices.py" gpui-assets "$root/ui" "$out/THIRD-PARTY-NOTICES-assets.txt"
 cp "$root/crates/gitvolt-gpui/assets/dictionaries/en-US-LICENSE.txt" "$out/DICTIONARY-en-US-LICENSE.txt"
 cp "$root/LICENSE" "$out/LICENSE"

@@ -1,0 +1,274 @@
+//! The remote agent's end of the pipe (docs/decisions/remote-agent.md): the core's own
+//! Request/answer API, served over a byte stream (`gitvolt-agent --stdio`: ssh's or
+//! `docker exec -i`'s stdin and stdout). The frames, the hello and the client are `gitvolt-remote`'s.
+//!
+//! [`serve`] says hello, reads the app's welcome, then runs each request as its own task, so
+//! replies go out in the order they finish; controls are applied in the order they come, before the
+//! next message is read. The core's events go out as they happen, an op's progress coalesced when
+//! the pipe falls behind. When the app hangs up, the agent cancels its operations (no one can answer
+//! their prompts), lets go of its watchers and returns.
+
+pub mod folder;
+
+use gitvolt_core::api::{Api, Reply, Request};
+use gitvolt_core::error::{GbError, GbErrorKind};
+use gitvolt_core::events::AppEvent;
+use gitvolt_remote::frame::{Inbox, Kind, read_frame};
+use gitvolt_remote::outbox::Outbox;
+use gitvolt_remote::{AgentSettings, Call, Control, Hello, PROTOCOL, RemoteFacts, Welcome};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{broadcast, oneshot};
+use tokio_util::task::TaskTracker;
+
+/// Once the app hung up: how long the requests still running get to end (their ops cancelled),
+/// and the replies still queued to go out.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
+
+/// The agent's version, as the hello says it.
+pub fn version() -> &'static str {
+    option_env!("GITVOLT_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+/// Where the agent writes: an async stream (a test's), or a blocking one on a thread of its own
+/// (stdout: tokio's would buffer megabytes ahead of the pipe, `Outbox::run_blocking`).
+pub enum Writer {
+    Async(Box<dyn AsyncWrite + Unpin + Send>),
+    Blocking(Box<dyn std::io::Write + Send>),
+}
+
+/// Serves one pipe until the app closes it. `Err` when the app was refused (its welcome missing or
+/// of another protocol): the agent then exits with the message on its stderr.
+pub async fn serve<R>(api: Arc<Api>, mut reader: R, writer: Writer, facts: RemoteFacts) -> Result<(), GbError>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    let outbox = Outbox::new();
+    let writing = match writer {
+        Writer::Async(w) => tokio::spawn(outbox.clone().run(w)),
+        Writer::Blocking(w) => {
+            let outbox = outbox.clone();
+            tokio::task::spawn_blocking(move || outbox.run_blocking(w))
+        }
+    };
+    let hello = Hello { protocol: PROTOCOL, agent_version: version().into(), facts };
+    outbox.send(Kind::Hello, 0, json(&hello));
+    let mut inbox = Inbox::default();
+    let welcome = read_welcome(&mut reader, &mut inbox).await.and_then(|w| match w.protocol == PROTOCOL {
+        true => Ok(w),
+        false => Err(GbError::new(
+            GbErrorKind::InvalidInput,
+            format!("This agent ({}) speaks protocol {PROTOCOL}, and the app {}", version(), w.protocol),
+        )),
+    });
+    let welcome = match welcome {
+        Ok(w) => w,
+        Err(e) => {
+            // The refusal is the last thing the app reads.
+            outbox.send(Kind::Error, 0, json(&e));
+            outbox.close();
+            let _ = tokio::time::timeout(SHUTDOWN_WAIT, writing).await;
+            return Err(e);
+        }
+    };
+    apply_settings(&api, &welcome.settings);
+    let calls = Arc::new(Calls {
+        outbox: outbox.clone(),
+        next_id: AtomicU32::new(1),
+        waiting: Mutex::new(Some(HashMap::new())),
+    });
+    if let Some(askpass) = api.askpass() {
+        let calls = calls.clone();
+        askpass.set_forge_ssh_url(Arc::new(move |url: String| {
+            let calls = calls.clone();
+            Box::pin(async move {
+                match calls.call(Call::ForgeSshUrl { url }).await {
+                    Ok(v) => v.as_str().map(str::to_string),
+                    Err(e) => {
+                        tracing::info!("the app had no SSH URL: {}", e.message);
+                        None
+                    }
+                }
+            })
+        }));
+    }
+    let events = tokio::spawn(forward_events(api.subscribe(), outbox.clone()));
+    let tasks = TaskTracker::new();
+    let end = loop {
+        let frame = match read_frame(&mut reader).await {
+            Ok(Some(frame)) => frame,
+            Ok(None) => break Ok(()),
+            Err(e) => break Err(e),
+        };
+        let msg = match inbox.push(frame) {
+            Ok(Some(msg)) => msg,
+            Ok(None) => continue,
+            Err(e) => break Err(e),
+        };
+        match msg.kind {
+            Kind::Request => {
+                tasks.spawn(answer(api.clone(), outbox.clone(), msg.id, msg.payload));
+            }
+            Kind::Control => match serde_json::from_slice::<Control>(&msg.payload) {
+                Ok(Control::ShowWorktree { repo, worktree }) => api.show_worktree(repo, &worktree),
+                Ok(Control::Settings(s)) => apply_settings(&api, &s),
+                Err(e) => tracing::warn!("an unknown control: {e}"),
+            },
+            Kind::CallJson => {
+                let answer = serde_json::from_slice(&msg.payload).map_err(|e| GbError::other(e.to_string()));
+                calls.answer(msg.id, answer);
+            }
+            Kind::CallError => calls.answer(msg.id, Err(decode_error(&msg.payload))),
+            other => tracing::warn!("the app sent {other:?}, which only the agent sends"),
+        }
+    };
+    if let Err(e) = end {
+        tracing::warn!("the pipe broke: {e}");
+    }
+    // The app hung up: nobody can answer an op's prompts or see its end.
+    for op in api.ops().running() {
+        api.ops().cancel(op.id);
+    }
+    let _ = api.dispatch(Request::UnwatchAll).await;
+    let _ = api.dispatch(Request::ReleaseAll).await;
+    calls.fail_all();
+    tasks.close();
+    let _ = tokio::time::timeout(SHUTDOWN_WAIT, tasks.wait()).await;
+    events.abort();
+    outbox.close();
+    let _ = tokio::time::timeout(SHUTDOWN_WAIT, writing).await;
+    Ok(())
+}
+
+async fn read_welcome<R: AsyncRead + Unpin>(reader: &mut R, inbox: &mut Inbox) -> Result<Welcome, GbError> {
+    let refused = |m: String| GbError::new(GbErrorKind::InvalidInput, m);
+    loop {
+        let frame = read_frame(reader).await.map_err(|e| refused(format!("The pipe broke before the welcome: {e}")))?;
+        let Some(frame) = frame else { return Err(refused("The app closed the pipe before its welcome".into())) };
+        let Some(msg) = inbox.push(frame).map_err(|e| refused(e.to_string()))? else { continue };
+        if msg.kind != Kind::Welcome {
+            return Err(refused(format!("The app began with {:?}, not its welcome", msg.kind)));
+        }
+        // A welcome from another protocol may not read as this one's: its version alone first.
+        let v: serde_json::Value =
+            serde_json::from_slice(&msg.payload).map_err(|e| refused(format!("An unreadable welcome: {e}")))?;
+        let protocol = v.get("protocol").and_then(|p| p.as_u64()).unwrap_or(0) as u32;
+        if protocol != PROTOCOL {
+            return Ok(Welcome { protocol, settings: AgentSettings::default() });
+        }
+        return serde_json::from_value(v).map_err(|e| refused(format!("An unreadable welcome: {e}")));
+    }
+}
+
+/// One request: its reply, or its error, with its id.
+async fn answer(api: Arc<Api>, outbox: Arc<Outbox>, id: u32, payload: Vec<u8>) {
+    let answer = match serde_json::from_slice::<Request>(&payload) {
+        Ok(req) => api.call(req).await,
+        Err(e) => Err(GbError::new(GbErrorKind::InvalidInput, format!("not a request this agent knows: {e}"))),
+    };
+    match answer {
+        Ok(Reply::Json(v)) => outbox.send(Kind::Json, id, json(&v)),
+        Ok(Reply::Bytes(b)) => outbox.send(Kind::Bytes, id, b),
+        Err(e) => outbox.send(Kind::Error, id, json(&e)),
+    }
+}
+
+/// The core's events, each a frame; an op's progress replaces its last one still queued.
+async fn forward_events(mut events: broadcast::Receiver<AppEvent>, outbox: Arc<Outbox>) {
+    use broadcast::error::RecvError;
+    loop {
+        match events.recv().await {
+            Ok(ev) => {
+                let payload = json(&ev);
+                match ev {
+                    AppEvent::OpProgress { op, .. } => outbox.send_latest(Kind::Event, 0, payload, op),
+                    _ => outbox.send(Kind::Event, 0, payload),
+                }
+            }
+            Err(RecvError::Lagged(n)) => tracing::warn!("{n} events lost before the pipe"),
+            Err(RecvError::Closed) => break,
+        }
+    }
+}
+
+/// The app's settings into the core: its store (in memory) and the account emails.
+pub fn apply_settings(api: &Api, s: &AgentSettings) {
+    let mut settings = api.store().with_settings(|a| a.clone());
+    settings.prune = s.prune;
+    settings.push_follow_tags = s.push_follow_tags;
+    api.store().save_settings(settings);
+    api.set_account_emails(Some(s.me_emails.clone()));
+}
+
+/// The agent's calls into the app, waiting for their answers.
+struct Calls {
+    outbox: Arc<Outbox>,
+    next_id: AtomicU32,
+    /// `None` once the pipe ended: a call then fails at once.
+    waiting: Mutex<Option<HashMap<u32, oneshot::Sender<CallAnswer>>>>,
+}
+
+impl Calls {
+    fn waiting(&self) -> std::sync::MutexGuard<'_, Option<HashMap<u32, oneshot::Sender<CallAnswer>>>> {
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    async fn call(&self, call: Call) -> CallAnswer {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        match self.waiting().as_mut() {
+            Some(waiting) => waiting.insert(id, tx),
+            None => return Err(GbError::other("the app hung up")),
+        };
+        self.outbox.send(Kind::Call, id, json(&call));
+        rx.await.unwrap_or_else(|_| Err(GbError::other("the app hung up")))
+    }
+
+    fn answer(&self, id: u32, answer: CallAnswer) {
+        if let Some(tx) = self.waiting().as_mut().and_then(|w| w.remove(&id)) {
+            let _ = tx.send(answer);
+        }
+    }
+
+    fn fail_all(&self) {
+        self.waiting().take();
+    }
+}
+
+type CallAnswer = Result<serde_json::Value, GbError>;
+
+fn json<T: serde::Serialize + ?Sized>(v: &T) -> Vec<u8> {
+    serde_json::to_vec(v).unwrap_or_else(|e| json(&GbError::other(format!("serialize: {e}"))))
+}
+
+fn decode_error(payload: &[u8]) -> GbError {
+    serde_json::from_slice(payload).unwrap_or_else(|_| GbError::other(String::from_utf8_lossy(payload).into_owned()))
+}
+
+/// What the hello says about this machine. `folder`: the agent's folder, else the system's temp
+/// folder (where its private one is).
+pub fn facts(folder: Option<&Path>) -> RemoteFacts {
+    let git_version = std::process::Command::new("git")
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    let temp = std::env::temp_dir();
+    let at = folder.unwrap_or(&temp);
+    RemoteFacts {
+        os: std::env::consts::OS.into(),
+        arch: std::env::consts::ARCH.into(),
+        git_version,
+        folder: folder.map(|f| f.display().to_string()),
+        folder_writable: tempfile::NamedTempFile::new_in(at).is_ok(),
+        folder_exec: folder::runs_programs(at),
+        pid: std::process::id(),
+    }
+}

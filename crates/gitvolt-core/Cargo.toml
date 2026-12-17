@@ -6,6 +6,11 @@ publish.workspace = true
 license.workspace = true
 
 [features]
+default = ["desktop"]
+# What only the desktop app serves: the forge, settings and profiles, openers, updates, fonts, logs (the
+# router's `#[cfg(feature = "desktop")]` rows). The remote agent builds the core without it
+# (docs/decisions/remote-agent.md).
+desktop = ["dep:fontdb"]
 testing = ["gitvolt-graph/testing"]
 
 [dependencies]
@@ -30,7 +35,7 @@ base64.workspace = true
 dirs.workspace = true
 notify.workspace = true
 unicode-normalization.workspace = true
-fontdb.workspace = true
+fontdb = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The layout's continuity check runs in the core's unit tests too.

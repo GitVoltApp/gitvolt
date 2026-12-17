@@ -91,8 +91,10 @@ impl Api {
             }
         };
         let mut out: Vec<String> = Vec::new();
-        let accounts: Vec<String> =
-            self.store.with_profile(|p| p.forge_accounts.iter().flat_map(|a| a.user.emails.clone()).collect());
+        let sent = self.account_emails.lock().expect("account emails poisoned").clone();
+        let accounts: Vec<String> = sent.unwrap_or_else(|| {
+            self.store.with_profile(|p| p.forge_accounts.iter().flat_map(|a| a.user.emails.clone()).collect())
+        });
         for e in repo_email.into_iter().chain(accounts) {
             let e = e.trim().to_lowercase();
             if !e.is_empty() && !out.contains(&e) {

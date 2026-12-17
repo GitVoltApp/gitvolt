@@ -1,9 +1,11 @@
 //! The system's font families, for the font pickers (Settings › Appearance › Fonts, Diffs and
 //! editors › Editor). `fontdb` reads the font files' own name and `post` tables from the
 //! platform's font folders (on Linux, the ones fontconfig's configuration lists): no system
-//! library, and nothing but names leaves this module.
+//! library, and nothing but names leaves this module. Desktop only: the remote agent has no fonts
+//! to list (`fontFamilies` runs in the app).
 
 use serde::Serialize;
+#[cfg(feature = "desktop")]
 use std::path::Path;
 use ts_rs::TS;
 
@@ -20,6 +22,7 @@ pub struct FontFamily {
 /// `db`'s families, sorted case-insensitively, each once (CSS matches family names without
 /// regard to case): monospace when any of its faces is. Hidden ones (macOS's `.SF NS`, named
 /// with a leading dot) are left out.
+#[cfg(feature = "desktop")]
 pub fn families(db: &fontdb::Database) -> Vec<FontFamily> {
     let mut all: Vec<FontFamily> = db
         .faces()
@@ -42,6 +45,7 @@ pub fn families(db: &fontdb::Database) -> Vec<FontFamily> {
 
 /// The installed families: the system's font folders and the user's. Reads every font file's
 /// header (memory-mapped), so it runs on the blocking pool, once per session unless refreshed.
+#[cfg(feature = "desktop")]
 pub fn system_families() -> Vec<FontFamily> {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
@@ -49,13 +53,14 @@ pub fn system_families() -> Vec<FontFamily> {
 }
 
 /// The families of the fonts in `dir` and its subfolders (tests, a fixed harness list).
+#[cfg(feature = "desktop")]
 pub fn dir_families(dir: &Path) -> Vec<FontFamily> {
     let mut db = fontdb::Database::new();
     db.load_fonts_dir(dir);
     families(&db)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "desktop"))]
 mod tests {
     use super::*;
 

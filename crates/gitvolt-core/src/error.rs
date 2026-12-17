@@ -1,9 +1,9 @@
 //! Typed errors returned by every backend command.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub enum GbErrorKind {
     AuthFailed,
@@ -31,7 +31,7 @@ pub enum GbErrorKind {
 }
 
 /// What a write error needs beyond its kind. Tagged by `kind`, camelCase in TS.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum ErrorDetail {
@@ -105,14 +105,15 @@ pub enum ErrorDetail {
 }
 
 /// One remote a fetch couldn't get, with a short reason ("couldn't reach host", "authentication failed").
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct FailedRemote {
     pub name: String,
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize, TS, thiserror::Error)]
+/// `Deserialize` too: the remote agent's errors come back over its pipe as JSON.
+#[derive(Debug, Clone, Serialize, Deserialize, TS, thiserror::Error)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 #[error("{message}")]

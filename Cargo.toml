@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/gitvolt-graph", "crates/gitvolt-graph-wasm", "crates/gitvolt-core", "crates/gitvolt-forge", "crates/gitvolt-harness", "crates/gitvolt-gpui"]
+members = ["crates/gitvolt-graph", "crates/gitvolt-graph-wasm", "crates/gitvolt-core", "crates/gitvolt-forge", "crates/gitvolt-harness", "crates/gitvolt-gpui", "crates/gitvolt-remote", "crates/gitvolt-agent"]
 
 [workspace.package]
 version = "2.0.7"
@@ -107,3 +107,14 @@ incremental = true
 # The website demo's WebAssembly graph: small over fast (it downloads with the page).
 [profile.release.package.gitvolt-graph-wasm]
 opt-level = "s"
+
+# The remote agent's build (docs/decisions/remote-agent.md, "Size"): small over fast, since the app
+# downloads it and streams it to each remote. `cargo build -p gitvolt-agent --profile agent`.
+[profile.agent]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+incremental = false
+strip = true

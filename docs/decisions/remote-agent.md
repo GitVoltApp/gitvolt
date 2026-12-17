@@ -1,10 +1,11 @@
 # Working over SSH and in containers: a remote agent
 
-**Status: decided, not built.** Issue #41 ("Work over SSH"): some development environments have
-no display, a remote machine or a container, and GitVolt only works on repositories on the
-machine it runs on. This records what was decided, how it would fit the code as it is (2.0.7),
-and what a spike in December 2026 measured. The spike's code is on the `remote-spike` branch
-(`crates/gitvolt-agent`) and isn't part of main.
+**Status: decided; the agent and its pipe are built, with no UI yet.** Issue #41 ("Work over SSH"):
+some development environments have no display, a remote machine or a container, and GitVolt only
+works on repositories on the machine it runs on. This records what was decided, how it fits the
+code as it is (2.0.7), and what a spike in December 2026 measured. The agent is
+`crates/gitvolt-agent`, the pipe both ends share and the app's client `crates/gitvolt-remote`
+([What's built](#whats-built)); the spike's throwaway code is on the `remote-spike` branch.
 
 **Decision:** a headless `gitvolt-agent`, built from the core, runs on the remote machine or in
 the container and answers the core's own Request/answer API over its stdin and stdout, as VS Code
@@ -142,8 +143,9 @@ What the pipe needs that the in-process bus doesn't:
 
 ### The pipe
 
-Frames, as the spike has them (`crates/gitvolt-agent/src/lib.rs`): a `u32` length, a kind byte, a
-`u32` id, the payload. Requests and replies are JSON, exactly what `Api::call` takes and returns;
+Frames, as the spike had them (now `crates/gitvolt-remote/src/frame.rs`, [The pipe as
+built](#the-pipe-as-built)): a `u32` length, a kind byte, a `u32` id, the payload. Requests and
+replies are JSON, exactly what `Api::call` takes and returns;
 `blobBytes`' reply is the bytes as they are, as the harness sends a binary WebSocket frame. Kinds:
 request, control (the typed calls), JSON reply, bytes reply, error, event, and for the reverse
 direction a call from the agent and its answer.
@@ -274,6 +276,144 @@ there unchanged.
 | Drag a folder onto the window to open it | local paths only |
 | Spell check, themes, keyboard shortcuts | local, unchanged |
 
+## What's built
+
+The agent and its pipe, tested over a local pipe; nothing in the app uses them yet.
+
+### The crates
+
+- **`gitvolt-remote`**: what both ends share and the app's end. `frame` (the frames, zstd, the 64 KB
+  chunks and their reassembly), `outbox` (each end's one writer: chunks round robin, an op's progress
+  coalesced), `proto` (the hello, the welcome, the settings, controls, calls) and `client`
+  (`AgentClient`). A crate of its own so the app links the client without the agent's serve loop,
+  folder and askpass relay, and so it builds on every platform the app does; the agent is
+  Linux-only in what ships. Its core dependency is without the `desktop` feature: it needs only
+  `Request`, `AppEvent` and `GbError` (now `Deserialize` too, for errors coming back).
+- **`gitvolt-agent`**: the binary (`src/main.rs`), the serve loop (`src/lib.rs`, `serve` over any
+  `AsyncRead`/`AsyncWrite`) and the folder (`src/folder.rs`). It builds the core with
+  `default-features = false`.
+- **The core's `desktop` feature** (default on): the router's rows only the desktop serves carry
+  `#[cfg(feature = "desktop")]` (the forge's 53, settings and profiles, openers, updates, fonts,
+  logs, `pickFolder`, `saveExport`, `networkStatus`, `setProxyPassword`, `launchRepo`,
+  `takeOpenRequests`: 83 of 217), and `fontdb` is optional. The `Request` enum stays whole, so
+  either end reads any request; `routes!` also makes `Request::desktop_only` from those rows, and
+  `Api::as_remote_agent` refuses them at run time too (`<method> isn't served by the remote agent:
+  it runs in the app`), so a workspace build, where Cargo turns the feature on for every member,
+  answers the same. The desktop's modules still compile without the feature (`lib.rs` allows their
+  dead code there), and fat LTO leaves out what nothing reaches.
+
+### The pipe as built
+
+A frame is `u32` length, kind byte, `u32` id, payload, as the spike's. The kind byte's top bits
+are flags: `0x80` compressed, `0x40` more frames of this message follow.
+
+| Kind | Direction | Id | Payload |
+|---|---|---|---|
+| `Hello` | agent → app, first | 0 | `{protocol, agentVersion, facts: {os, arch, gitVersion, folder, folderWritable, folderExec, pid}}` |
+| `Welcome` | app → agent, the answer | 0 | `{protocol, settings: {prune, pushFollowTags, meEmails}}` |
+| `Request` | app → agent | the app's | a `Request` as JSON |
+| `Json`, `Bytes`, `Error` | agent → app | the request's | its reply, `blobBytes`' bytes as they are, or its `GbError` |
+| `Control` | app → agent | 0 | `{control: "showWorktree" \| "settings", params}`, no reply |
+| `Event` | agent → app | 0 | an `AppEvent` |
+| `Call` | agent → app | the agent's | `{call: "forgeSshUrl", params: {url}}` |
+| `CallJson`, `CallError` | app → agent | the call's | its answer, or a `GbError` |
+
+- **Compression and chunks.** A message over 1 KB is zstd-compressed (level 3) whole when that
+  makes it smaller, then cut in 64 KB frames. Each end has one writer and one queue (`Outbox`); it
+  writes one frame of the message at its head and puts the rest at the back, so a small reply waits
+  behind at most one chunk of a big one. A message is reassembled by its kind and id; over 1 GiB,
+  assembled or decompressed, the pipe is refused.
+- **Events.** The agent subscribes to the core's bus once and sends each event as it comes. An
+  `opProgress` replaces the same op's progress still queued (the newer one goes at the end, so it
+  never overtakes what came before it): when the pipe falls behind, only the latest goes.
+- **Hello.** The agent speaks first; the app answers with the welcome, and nothing else is read
+  before it. A welcome of another protocol (`PROTOCOL`, 1) is answered with an `Error` of id 0
+  saying both versions, then the agent closes the pipe and exits 2 with the same line on stderr.
+  The client refuses a hello of another protocol the same way.
+- **Controls** are applied in the order they come, before the next message is read: a request sent
+  after `settings` sees them. Requests each run as their own task, so their replies come in the
+  order they finish.
+- **The reverse call.** The agent starts askpass on its own socket in its folder, with itself as
+  `GIT_ASKPASS`; an HTTPS prompt's "Use SSH instead" asks the app `forgeSshUrl` (two seconds at
+  most, as locally), and a `null` or an error falls back to the URL derived from the HTTPS one.
+- **Shutdown.** When stdin closes, the agent cancels every running op (no one can answer its
+  prompts), unwatches, releases its holds, gives the requests still running five seconds, sends
+  what's queued and exits 0. In the client, a closed pipe ends every request waiting with a
+  `Network` error, "The connection to the remote agent closed", whose `stderr` is the agent's last
+  50 lines.
+- **A crash.** The agent's panic hook writes one line, `gitvolt-agent: internal error: <message>
+  (<file>:<line>)`, redacted; with the `agent` profile's `panic = "abort"` it's the last thing on
+  stderr. The client makes it the disconnect's message ("The remote agent stopped on an internal
+  error: …").
+
+### What the next steps get
+
+**The native app's `Backend`** (from `reads::Core`): `gitvolt_remote::AgentClient`.
+
+- `AgentClient::spawn(&mut cmd, settings, calls)` starts the command (the bootstrap's `ssh …`) with
+  piped stdio, keeps its stderr (each line also goes to the app's log, target
+  `gitvolt_remote::agent`) and returns the client and the `Child`; `connect(reader, writer, …)` does
+  the same over any pipe. Both wait up to 30 s for the hello and send the welcome.
+- `hello()`: the agent's version and the remote's facts.
+- `call(&request)` and `dispatch(&request)`, as `Api::call` and `Api::dispatch`: any `Serialize`
+  that writes `{"method", "params"}`. `Request` is `Deserialize` only today; the `Backend` derives
+  `Serialize` on it (the desktop's variants with secrets, `addForgeAccount`'s token and
+  `setProxyPassword`'s password, never go to an agent, so a `skip`-free derive is fine there).
+- `control(&Control::ShowWorktree { repo, worktree })`, `set_settings(AgentSettings::of(&settings,
+  &profile))` whenever Settings › Git or the profile's accounts change.
+- `subscribe()`: the agent's `AppEvent`s; the `Backend` rewrites their `repo` to the app's id.
+- `close()`, and `disconnected()`, which resolves with why the pipe ended: "Reconnecting…" starts
+  there.
+- The `CallHandler` answers `Call::ForgeSshUrl { url }` with `ForgeHub::ssh_clone_url` (what
+  `Api::start_askpass` wires locally); `refuse_calls()` answers nothing.
+- The graph: `graph` with `since`, whose JSON is `GraphReply`; turning it into a `GraphAnswer`
+  needs `Deserialize` on `GraphPayload`, `GraphDelta` and their parts (not done).
+
+**The bootstrap and download.** The script's last step is
+`exec <folder>/agent-<version>-<sha256 prefix>/gitvolt-agent --stdio --root <folder>`.
+
+- `--root` must be a directory of this user's, not a link, mode 0700; otherwise the agent exits 2
+  with "<folder> isn't this user's private folder" on stderr, before any frame. The script's own
+  checks come first; this is the agent not trusting them.
+- Data in `<folder>/data/` (the journal, temp index files, remote tags), the askpass socket in
+  `<folder>/`: nothing outside it.
+- Each agent holds a shared `flock` on `<its subfolder>/.lock` and sets its time on start; it
+  removes the other `agent-*` subfolders whose lock it can take and whose `.lock` (or, without one,
+  the subfolder) is a day old. The script needs no cleanup of its own.
+- `--version` prints `gitvolt-agent <version>` (`GITVOLT_BUILD_VERSION` when set at build time,
+  else `Cargo.toml`'s): the script's "is this the expected version" check.
+- `--no-login-shell` skips the login shell's environment (on by default: `ssh host cmd` runs a
+  non-login shell). A forwarded `SSH_AUTH_SOCK` winning over a profile's own isn't done yet.
+- Exit codes: 0 when the app closed the pipe, 2 refused (folder, protocol, welcome), 64 a usage
+  error; a crash is an abort (signal 6) with its line on stderr. `GITVOLT_AGENT_LOG` sets the log
+  filter (`warn` by default).
+- `hello.facts.folderExec` says whether the folder is mounted `noexec`, for a folder the user named.
+
+**The release.** `cargo build -p gitvolt-agent --profile agent --target x86_64-unknown-linux-musl`
+(and `aarch64-unknown-linux-musl`). zstd is C (`zstd-sys`), so a cross build needs a C compiler for
+the target: `cargo zigbuild` gives one. `just licenses` checks the agent's crates against the
+allow-list too.
+
+### Tests
+
+- `gitvolt-remote`'s unit tests: frames, compression, chunks and their reassembly interleaved,
+  refused lengths and kinds; the outbox's round robin, coalescing, waiting and a gone reader; the
+  client refusing another protocol, and failing what's in flight when the pipe closes.
+- `gitvolt-agent`'s folder tests: a folder that isn't private refused, its own subfolder found,
+  stale agents removed and running or recent ones kept.
+- `crates/gitvolt-agent/tests/pipe.rs`: the built agent as a child process over its stdio, on the
+  core's fictional fixtures. Opening a repository, the graph whole then as a delta after a commit
+  made through the agent, the WIP list, a diff, staging, the commit and its undo; the watcher's
+  `repoChanged` after a file change; an HTTPS prompt (a local always-401 server) whose
+  "Use SSH instead" calls back into the app, the fetch waiting on it while a later request is
+  answered first; an 8 MB `blobBytes` in 128 chunks with a small reply among its first; settings
+  sent again reaching the core (`--prune`, then `--no-prune`); a desktop request refused by name;
+  another protocol refused with exit 2; stdin closed, exit 0. They live in the agent's package, not
+  the harness's: only a package's own tests get its binary built for them (`CARGO_BIN_EXE_*`), and
+  they need nothing of the harness but the core's fixtures.
+- The core: `Request::desktop_only` and `as_remote_agent`'s refusal
+  (`api::tests::dispatch::a_remote_agents_core_refuses_the_desktops_requests`).
+
 ## The spike
 
 ### What it is
@@ -394,6 +534,14 @@ for gix's many small allocations (mimalloc, about 0.1 MB). Sizes in MB (10^6 byt
 | That, non-PIE (`-C relocation-model=static`), `-C force-unwind-tables=no` | 11.80 | 3.66 | 3.94 |
 | `"z"` + ICF, the 75 desktop-only routes' handlers stubbed out (measurement only) | 11.80 | 3.63 | |
 | `"z"`, each route's future boxed in the router (measurement only) | 12.63 | 3.85 | |
+| **The agent as built** (the `agent` profile: `"z"`, fat LTO, abort; the core without `desktop`) | **12.49** | **3.84** | **4.13** |
+
+The agent as built weighs what the spike's did. The `desktop` feature took 0.16 MB off
+`gitvolt_core`'s symbols (4.43 to 4.27 MB) and `fontdb` (0.05 MB) out; what the spike lacked put it
+back: zstd's C library 0.33 MB, the log to stderr (`tracing-subscriber`'s formatter and filter)
+0.09 MB, the agent and its pipe about 0.1 MB. The rest of [Making it smaller](#making-it-smaller)
+is still to do: `Request` decoded by method and the write pipeline over `dyn` are the big ones (with
+LTO, gating the desktop's modules as well as their routes would save little: nothing reaches them).
 
 For scale: the desktop binary is 110 MB, and the 2.0.7 installers are 32 MB (rpm, Arch) to 46 MB
 (deb). Both agents in every installer would add about 7.6 MB compressed today; that's why the agent
@@ -455,19 +603,20 @@ Each step ships on its own; nothing is user-visible before the SSH UI (the third
      (`crates/gitvolt-gpui/src/reads.rs`, with delta graph reads): with 50 ms added to each request
      in process, 410 ms to the graph became 300 and 210 ms to a commit's files 83; a reload after a
      commit is 2.9 KB of delta, not 765 KB (`reads::tests::round_trips_measured`).
-   - `crates/gitvolt-agent`: the agent (framing with compression and chunking, events with
-     coalescing, the reverse call, the hello and protocol version, the folder lock and stale-agent
-     cleanup, askpass on its own socket, logs to stderr).
-   - The core's `desktop` feature for the agent build, `Request` decoding by method, the regex and
-     gix features, ICF and non-PIE linking ([Size](#size)); the write pipeline's `dyn` refactor
+   - `crates/gitvolt-agent` and `crates/gitvolt-remote`: the agent (framing with compression and
+     chunking, events with coalescing, the reverse call, the hello and protocol version, the folder
+     lock and stale-agent cleanup, askpass on its own socket, logs to stderr) and the app's client.
+     Done ([What's built](#whats-built)).
+   - The core's `desktop` feature for the agent build: done for the routes and `fontdb`. Still to
+     do: `Request` decoding by method, the regex and gix features, ICF and non-PIE linking ([Size](#size)); the write pipeline's `dyn` refactor
      separately, measured. The `RepoFacts` split for the forge handlers.
    - In the native app, the `Backend` trait with `Local` and `Remote` (from `reads::Core`), id mapping.
    - The release workflow builds and publishes the two agents (static musl, xz'd) with their SHA-256s;
      the app downloads, checks and caches the one a remote needs, and refreshes it with app updates.
-   - Tests: the agent over a local pipe in the harness's integration tests (`tests/it/`): spawn
-     the built agent, run the requests the existing API tests run, and compare answers with the
-     in-process `Api` (as `just demo-golden` compares the demo's). Frame and chunking unit tests.
-     The bench stays as a manual check, not a test.
+   - Tests: the agent over a local pipe (`crates/gitvolt-agent/tests/pipe.rs`, not the harness:
+     [Tests](#tests)), frame and chunking unit tests: done. Still to do: running the requests the
+     existing API tests run through the agent and comparing answers with the in-process `Api` (as
+     `just demo-golden` compares the demo's). The bench stays as a manual check, not a test.
    - The release workflow builds `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`
      (cross or `cargo zigbuild`), xz-compresses them and puts them in every package's resources.
      `just licenses` covers the agent's tree (a subset of the core's).

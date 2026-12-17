@@ -65,20 +65,40 @@ use std::sync::Arc;
 use ts_rs::TS;
 
 /// The router: one row per `Request` variant, `Variant { fields } -> ReplyType => handler`, where
-/// the handler is an expression of type `Result<ReplyType, GbError>`. The rows make two things, so
+/// the handler is an expression of type `Result<ReplyType, GbError>`. The rows make three things, so
 /// a reply type is declared once, next to its handler:
 /// - `Api::call_inner`, one exhaustive match: a variant without a row doesn't compile, and
 ///   `reply::<ReplyType>` refuses a handler whose value is another type;
 /// - `RequestReplies`, each method's reply type for the UI (`ui/src/api/gen/RequestReplies.ts`:
-///   its fields are the methods, camelCased as serde names them).
+///   its fields are the methods, camelCased as serde names them);
+/// - `Request::desktop_only`: the rows under `#[cfg(feature = "desktop")]`, which only the desktop
+///   app serves. Without the feature (the remote agent's build) their handlers aren't compiled and
+///   the request is refused; with it, an `Api::as_remote_agent` refuses them all the same.
 ///
 /// `self` comes in as `$api`, so the rows' handlers and the method they expand into share it.
 macro_rules! routes {
-    ($api:ident, $req:ident; $( $(#[cfg($cfg:meta)])* $variant:ident $({ $($field:ident),* $(,)? })? -> $reply:ty => $handler:expr, )*) => {
+    ($api:ident, $req:ident; $( $(#[$($attr:tt)*])* $variant:ident $({ $($field:ident),* $(,)? })? -> $reply:ty => $handler:expr, )*) => {
         impl Api {
             pub(super) async fn call_inner(&$api, $req: Request) -> Result<Reply, GbError> {
+                if $api.remote_agent && $req.desktop_only() {
+                    return Err(super::not_served(&$req));
+                }
                 match $req {
-                    $( $(#[cfg($cfg)])* Request::$variant $({ $($field),* })? => reply::<$reply>($handler), )*
+                    $( $(#[$($attr)*])* Request::$variant $({ $($field),* })? => reply::<$reply>($handler), )*
+                    #[cfg(not(feature = "desktop"))]
+                    other => Err(super::not_served(&other)),
+                }
+            }
+        }
+
+        impl Request {
+            /// Whether only the desktop app serves it (a `#[cfg(feature = "desktop")]` row of
+            /// `routes!`): the forge, settings, openers, updates, fonts, logs.
+            pub fn desktop_only(&self) -> bool {
+                match self {
+                    $( $(#[$($attr)*])* Request::$variant { .. } => false $(|| is_desktop!($($attr)*))*, )*
+                    #[allow(unreachable_patterns)]
+                    _ => true,
                 }
             }
         }
@@ -88,20 +108,36 @@ macro_rules! routes {
         #[ts(export, rename_all = "camelCase")]
         #[allow(non_snake_case, dead_code)]
         pub struct RequestReplies {
-            $( $(#[cfg($cfg)])* $variant: $reply, )*
+            $( $(#[$($attr)*])* $variant: $reply, )*
         }
+    };
+}
+
+/// Whether a row's attribute is the desktop's `cfg` (`routes!`). Without the feature, only rows
+/// with another `cfg` ask it, and maybe none.
+#[cfg_attr(not(feature = "desktop"), allow(unused_macros))]
+macro_rules! is_desktop {
+    (cfg(feature = "desktop")) => {
+        true
+    };
+    ($($other:tt)*) => {
+        false
     };
 }
 
 routes! { self, req;
     BlobBytes { repo, path, side } -> Bytes => self.blob_bytes(repo, path, side).await,
+    #[cfg(feature = "desktop")]
     LogFrontend { level, message, stack } -> () => {
         crate::logging::log_frontend(level, &message, stack.as_deref());
         Ok(())
     },
+    #[cfg(feature = "desktop")]
     SetDebugLogging { debug } -> () => self.set_debug_logging(debug),
+    #[cfg(feature = "desktop")]
     LogsDir -> Option<String> => Ok(self.log.as_ref().map(|h| h.dir().display().to_string())),
     Diagnostics { ui } -> String => self.diagnostics(ui).await,
+    #[cfg(feature = "desktop")]
     OpenLogsFolder -> () => self.open_logs_folder().await,
     OpenRepo { path } -> RepoSummary => self.open_repo(&path).await,
     Graph { repo, limit, pin, rescan, active, view, since } -> GraphRead => self.graph(repo, limit, pin, rescan, active, view, since, true).await,
@@ -116,7 +152,9 @@ routes! { self, req;
     SearchHistory { repo, query } -> Vec<HistoryHit> => self.search_history(repo, &query).await,
     CommandLog -> Vec<CommandLogEntry> => Ok(self.cli.log().entries()),
     RequestLog -> Vec<RequestLogEntry> => Ok(self.requests.entries()),
+    #[cfg(feature = "desktop")]
     LaunchRepo -> Option<String> => Ok(self.launch_repo.clone()),
+    #[cfg(feature = "desktop")]
     TakeOpenRequests -> Vec<String> => Ok(self.take_open_requests()),
     CommitMessage { repo, id } -> CommitMessage => self.commit_message(repo, id).await,
     CommitDetails { repo, id } -> CommitDetailsPayload => self.commit_details(repo, id).await,
@@ -129,26 +167,44 @@ routes! { self, req;
     WorktreePathKind { repo, worktree, path } -> Option<PathKind> => self.worktree_path_kind(repo, worktree, path).await,
     PeekRepo { path } -> RepoPeek => blocking(move || crate::details::peek_repo(Path::new(&path))).await,
     Signature { repo, id } -> SignaturePayload => self.signature(repo, id).await,
+    #[cfg(feature = "desktop")]
     Avatar { email, repo, name } -> Option<AvatarPayload> => self.avatar(email, repo, name).await,
+    #[cfg(feature = "desktop")]
     ForgeAvatarImage { url } -> Option<AvatarPayload> => self.forge_avatar_image(url).await,
+    #[cfg(feature = "desktop")]
     ForgeImage { repo, url, user_allowed } -> ForgeImage => self.forge_image(repo, url, user_allowed).await,
+    #[cfg(feature = "desktop")]
     ForgeVideo { repo, url, user_allowed } -> ForgeImage => self.forge_video(repo, url, user_allowed).await,
+    #[cfg(feature = "desktop")]
     ForgeOpenVideo { repo, url, user_allowed } -> () => self.forge_open_video(repo, url, user_allowed).await,
+    #[cfg(feature = "desktop")]
     FontFamilies { refresh } -> Arc<Vec<FontFamily>> => self.font_families(refresh).await,
+    #[cfg(feature = "desktop")]
     ListOpeners -> Vec<OpenerPayload> => self.list_openers(None).await,
+    #[cfg(feature = "desktop")]
     ListOpenersFor { repo } -> Vec<OpenerPayload> => {
         let workdir = self.handle(repo)?.workdir.display().to_string();
         self.list_openers(Some(workdir)).await
     },
+    #[cfg(feature = "desktop")]
     ValidateEditorTemplate { template } -> () => self.validate_editor_template(template).await,
+    #[cfg(feature = "desktop")]
     OpenIn { repo, worktree, path, line, opener, source, fallback, activation } -> () => self.open_in(repo, worktree, path, line, opener, source, fallback, activation).await,
+    #[cfg(feature = "desktop")]
     OpenFolder { repo, worktree, path, opener, activation } -> () => self.open_folder(repo, worktree, path, opener, activation).await,
+    #[cfg(feature = "desktop")]
     OpenUrl { url } -> () => self.open_url(url).await,
+    #[cfg(feature = "desktop")]
     LoadState -> StatePayload => self.load_state().await,
+    #[cfg(feature = "desktop")]
     SaveSettings { settings } -> () => self.save_settings(settings),
+    #[cfg(feature = "desktop")]
     SaveProfile { profile } -> () => self.save_profile(profile).await,
+    #[cfg(feature = "desktop")]
     CreateProfile { name, color } -> ProfileMeta => self.store.create_profile(&name, &color),
+    #[cfg(feature = "desktop")]
     SwitchProfile { id } -> StatePayload => self.switch_profile(id).await,
+    #[cfg(feature = "desktop")]
     DeleteProfile { id } -> Vec<ProfileMeta> => self.delete_profile(id).await,
     AuthAnswer { prompt, answer } -> () => self.auth_answer(prompt, answer),
     AuthUseSsh { prompt } -> () => self.auth_use_ssh(prompt),
@@ -167,82 +223,141 @@ routes! { self, req;
     SubmoduleSync { repo, worktree } -> WriteResult<SubmoduleOutcome> => crate::write::run_write(self, repo, &worktree, Default::default(), crate::write::submodules::SyncSubmodules).await,
     SubmoduleAdd { repo, worktree, url, path, branch } -> WriteResult<SubmoduleOutcome> => crate::write::run_write(self, repo, &worktree, Default::default(), crate::write::submodules::AddSubmodule { url, path, branch }).await,
     SubmoduleRemove { repo, worktree, path } -> WriteResult<SubmoduleOutcome> => crate::write::run_write(self, repo, &worktree, Default::default(), crate::write::submodules::RemoveSubmodule { path }).await,
+    #[cfg(feature = "desktop")]
     ForgeAccounts -> Vec<ForgeAccountView> => Ok(self.forge.as_ref().map(|f| f.accounts(&self.store)).unwrap_or_default()),
+    #[cfg(feature = "desktop")]
     AddForgeAccount { host, kind, token, account } -> ForgeAccountView => self.forge_hub()?.add_account(&self.store, &host, kind, token, account).await,
+    #[cfg(feature = "desktop")]
     RemoveForgeAccount { host, account } -> () => {
         self.forge_hub()?.remove_account(&self.store, &host, account).await?;
         Ok(())
     },
+    #[cfg(feature = "desktop")]
     DetectForge { host } -> HostKind => self.detect_forge(host).await,
+    #[cfg(feature = "desktop")]
     ForgeTokenPage { host, kind, classic } -> String => self.forge_token_page(host, kind, classic),
+    #[cfg(feature = "desktop")]
     ForgeRepoProjects { repo, refresh } -> RepoProjects => self.forge_repo_projects(repo, refresh).await,
+    #[cfg(feature = "desktop")]
     ForgeProjectSettings { repo, remote } -> ForgeProjectSettings => self.forge_project_settings(repo, remote).await,
+    #[cfg(feature = "desktop")]
     ForgeForks { repo, remote, page, per_page } -> ForkPage => self.forge_forks(repo, remote, page, per_page).await,
+    #[cfg(feature = "desktop")]
     ForgeMrList { repo, filter } -> MrList => self.forge_mr_list(repo, filter).await,
+    #[cfg(feature = "desktop")]
     ForgeBranchMrs { repo, refs } -> BranchMrs => self.forge_branch_mrs(repo, refs).await,
+    #[cfg(feature = "desktop")]
     ForgeCachedMrs { repo, refs, filter } -> Option<CachedMrs> => self.forge_cached_mrs(repo, refs, filter).await,
+    #[cfg(feature = "desktop")]
     ForgeMrDetail { repo, number } -> Fresh<ForgeMrDetail> => self.forge_mr_detail(repo, number).await,
+    #[cfg(feature = "desktop")]
     ForgeMrCard { repo, number } -> Fresh<ForgeMrDetail> => self.forge_mr_card(repo, number).await,
+    #[cfg(feature = "desktop")]
     ForgeRefresh { repo } -> () => self.forge_refresh(repo).await,
+    #[cfg(feature = "desktop")]
     ForgeMrDiscussions { repo, number } -> Fresh<Vec<ForgeDiscussion>> => self.forge_mr_discussions(repo, number).await,
+    #[cfg(feature = "desktop")]
     ForgeProjectByPath { repo, path } -> ForgeProject => self.forge_project_by_path(repo, path).await,
+    #[cfg(feature = "desktop")]
     ForgeReply { repo, number, discussion, body } -> ForgeNote => self.forge_reply(repo, number, discussion, body).await,
+    #[cfg(feature = "desktop")]
     ForgeApprove { repo, number } -> () => self.forge_approve(repo, number).await,
+    #[cfg(feature = "desktop")]
     ForgeRequestChanges { repo, number, body } -> () => self.forge_request_changes(repo, number, body).await,
+    #[cfg(feature = "desktop")]
     ForgeReview { repo, number, review } -> ReviewOutcome => self.forge_review(repo, number, review).await,
+    #[cfg(feature = "desktop")]
     ForgePeopleLimits { repo, remote } -> PeopleLimits => self.forge_people_limits(repo, remote).await,
+    #[cfg(feature = "desktop")]
     ForgeSetSubscribed { repo, number, on } -> bool => self.forge_set_subscribed(repo, number, on).await,
     // --- comment actions ---
+    #[cfg(feature = "desktop")]
     ForgeReact { repo, number, note, name, on } -> Vec<ForgeReaction> => self.forge_react(repo, number, note, name, on).await,
+    #[cfg(feature = "desktop")]
     ForgeEditNote { repo, number, note, body } -> ForgeNote => self.forge_edit_note(repo, number, note, body).await,
+    #[cfg(feature = "desktop")]
     ForgeDeleteNote { repo, number, note } -> () => self.forge_delete_note(repo, number, note).await,
+    #[cfg(feature = "desktop")]
     ForgeResolve { repo, number, discussion, resolved } -> ThreadState => self.forge_resolve(repo, number, discussion, resolved).await,
     // --- end comment actions ---
     // --- review comments ---
+    #[cfg(feature = "desktop")]
     ForgeReviewDiff { repo, number, refs } -> ReviewDiff => self.forge_review_diff(repo, number, refs).await,
+    #[cfg(feature = "desktop")]
     ForgeReviewDrafts { repo, number } -> ReviewDrafts => self.forge_review_drafts(repo, number).await,
+    #[cfg(feature = "desktop")]
     ForgeAddDraft { repo, number, comment } -> ReviewDraft => self.forge_add_draft(repo, number, comment).await,
+    #[cfg(feature = "desktop")]
     ForgeEditDraft { repo, number, id, body } -> ReviewDraft => self.forge_edit_draft(repo, number, id, body).await,
+    #[cfg(feature = "desktop")]
     ForgeDeleteDraft { repo, number, id } -> () => self.forge_delete_draft(repo, number, id).await,
+    #[cfg(feature = "desktop")]
     ForgeSubmitReview { repo, number, review } -> SubmitOutcome => self.forge_submit_review(repo, number, review).await,
+    #[cfg(feature = "desktop")]
     ForgeDiscardReview { repo, number } -> u32 => self.forge_discard_review(repo, number).await,
+    #[cfg(feature = "desktop")]
     ForgeCommentNow { repo, number, comment } -> ForgeDiscussion => self.forge_comment_now(repo, number, comment).await,
     // --- end review comments ---
+    #[cfg(feature = "desktop")]
     ForgeMerge { repo, number, options } -> ForgeMr => self.forge_merge(repo, number, options).await,
+    #[cfg(feature = "desktop")]
     ForgeEditMr { repo, number, edit } -> ForgeMr => self.forge_edit_mr(repo, number, edit).await,
+    #[cfg(feature = "desktop")]
     ForgeSetDraft { repo, number, draft } -> ForgeMr => self.forge_set_draft(repo, number, draft).await,
     // --- auto-merge ---
+    #[cfg(feature = "desktop")]
     ForgeSetAutoMerge { repo, number, options } -> ForgeMr => self.forge_set_auto_merge(repo, number, options).await,
+    #[cfg(feature = "desktop")]
     ForgeCancelAutoMerge { repo, number } -> ForgeMr => self.forge_cancel_auto_merge(repo, number).await,
     // --- end auto-merge ---
+    #[cfg(feature = "desktop")]
     ForgeUpdateBranch { repo, number, how, expected_sha } -> ForgeMr => self.forge_update_branch(repo, number, how, expected_sha).await,
     MergeBase { repo, a, b } -> Option<String> => merge_base(&self.handle(repo)?.repo.to_thread_local(), &a, &b),
     RangeCommits { repo, base, tip, limit } -> Option<RangeCommits> => range_commits(&self.handle(repo)?.repo.to_thread_local(), &base, &tip, limit),
+    #[cfg(feature = "desktop")]
     ForgeCreateContext { repo, remote, source_remote, branch, target } -> CreateContext => self.forge_create_context(repo, remote, source_remote, branch, target).await,
+    #[cfg(feature = "desktop")]
     ForgeSearchUsers { repo, remote, query } -> Vec<ForgeUser> => self.forge_search_users(repo, remote, query).await,
+    #[cfg(feature = "desktop")]
     ForgeLabels { repo, remote, query } -> Vec<ForgeLabel> => self.forge_labels(repo, remote, query).await,
+    #[cfg(feature = "desktop")]
     ForgeCreateMr { repo, remote, req } -> CreateOutcome => self.forge_create_mr(repo, remote, req).await,
+    #[cfg(feature = "desktop")]
     ForgeCompleteCreate { repo, remote, number, req, parts } -> Vec<PartFailure> => self.forge_complete_create(repo, remote, number, req, parts).await,
+    #[cfg(feature = "desktop")]
     ForgeStack { repo, branches, base, base_ref } -> StackView => self.forge_stack(repo, branches, base, base_ref).await,
+    #[cfg(feature = "desktop")]
     ForgeSyncStack { repo, branches, base } -> StackSync => self.forge_sync_stack(repo, branches, base).await,
+    #[cfg(feature = "desktop")]
     ForgeRetarget { repo, number, target } -> ForgeMr => self.forge_retarget(repo, number, target).await,
     Clone { url, dest } -> RepoSummary => self.clone_repo(url, dest).await,
     RepoInfo { repo } -> RepoInfoPayload => self.repo_info(repo).await,
     Sidebar { repo } -> SidebarPayload => self.sidebar(repo).await,
     LastPush { repo, remote_ref } -> Option<LastPushPayload> => self.last_push(repo, remote_ref).await,
     AppInfo -> AppInfoPayload => Ok(crate::shelldata::app_info_payload(self.git_version().await?, &self.app_version, self.install_kind, self.home.as_deref())),
+    #[cfg(feature = "desktop")]
     UpdateStatus -> UpdateState => Ok(self.updates.as_ref().map_or(crate::updates::UpdateState::Idle, |u| u.state())),
+    #[cfg(feature = "desktop")]
     UpdateCheck -> UpdateState => self.update_check().await,
+    #[cfg(feature = "desktop")]
     UpdateDownload -> UpdateState => self.updates()?.start_download(),
+    #[cfg(feature = "desktop")]
     UpdateCancel -> UpdateState => Ok(self.updates.as_ref().map_or(crate::updates::UpdateState::Idle, |u| u.cancel_download())),
+    #[cfg(feature = "desktop")]
     UpdateInstall -> InstallOutcome => self.updates()?.install().await,
+    #[cfg(feature = "desktop")]
     UpdateRestart -> () => self.updates()?.restart(),
     // The update machinery's runner starts the new process and quits this one.
+    #[cfg(feature = "desktop")]
     RelaunchApp -> () => self.relaunch_app(),
+    #[cfg(feature = "desktop")]
     PickFolder { start } -> Option<String> => self.pick_folder(start).await,
+    #[cfg(feature = "desktop")]
     SaveExport { suggested_name, contents } -> Option<String> => self.save_export(suggested_name, contents).await,
     GitIdentity { repo, worktree } -> GitIdentityInfo => self.git_identity(repo, worktree).await,
+    #[cfg(feature = "desktop")]
     NetworkStatus { repo, worktree } -> crate::network::NetworkStatus => self.network_status(repo, worktree).await,
+    #[cfg(feature = "desktop")]
     SetProxyPassword { password } -> Option<crate::forge::TokenStorage> => self.set_proxy_password(password).await,
     ScanRepos { root, refresh } -> Vec<ScannedRepo> => self.scan_root(root, refresh).await,
     ScanFolders { roots, refresh } -> Vec<ScannedRepo> => self.scan_folders(roots, refresh).await,

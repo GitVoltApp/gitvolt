@@ -1,0 +1,207 @@
+//! The agent's folder on the remote: `/tmp/gitvolt-<uid>/` or `$XDG_RUNTIME_DIR/gitvolt/`, which
+//! the bootstrap made (mode 0700) and streamed the agent into, one subfolder per version:
+//! `<folder>/agent-<version>-<sha256 prefix>/gitvolt-agent`. The agent keeps its data there
+//! (`data/`: the journal, temp index files, remote tags) and its askpass socket, so nothing
+//! outlives the folder.
+//!
+//! Each running agent holds a shared lock on its own subfolder's `.lock`, whose time says when it
+//! last started. On start an agent removes the other versions' subfolders that no agent holds and
+//! that haven't started for [`STALE_AFTER`]: an old version's agent, kept after a disconnect, then
+//! left behind by an update.
+
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// An agent subfolder unused for this long, and not running, goes.
+pub const STALE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+const LOCK: &str = ".lock";
+const PREFIX: &str = "agent-";
+
+pub struct Folder {
+    root: PathBuf,
+    own: Option<PathBuf>,
+    /// The shared lock on `own`'s `.lock`, held for the agent's life.
+    _lock: Option<File>,
+}
+
+impl Folder {
+    /// Opens `root`, refusing one that isn't this user's private folder (a directory, not a link,
+    /// this user's, mode 0700): it's never repaired, as the bootstrap never reuses one. `own` is the
+    /// subfolder this agent runs from, if it's one of `root`'s.
+    pub fn open(root: &Path, own: Option<&Path>) -> io::Result<Folder> {
+        check_private(root)?;
+        let own = own.filter(|o| o.parent() == Some(root)).map(Path::to_path_buf);
+        let lock = match &own {
+            Some(own) => {
+                let f = File::options().create(true).truncate(false).write(true).open(own.join(LOCK))?;
+                f.lock_shared()?;
+                f.set_modified(SystemTime::now())?;
+                Some(f)
+            }
+            None => None,
+        };
+        Ok(Folder { root: root.to_path_buf(), own, _lock: lock })
+    }
+
+    /// The folder an agent binary at `exe` runs from, given its root: `<root>/agent-…/`.
+    pub fn own_of(root: &Path, exe: &Path) -> Option<PathBuf> {
+        let dir = exe.parent()?;
+        let named = dir.file_name()?.to_str()?.starts_with(PREFIX);
+        (named && dir.parent() == Some(root)).then(|| dir.to_path_buf())
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The core's data dir: the journal lasts as long as the folder.
+    pub fn data_dir(&self) -> PathBuf {
+        self.root.join("data")
+    }
+
+    /// Removes the other agent subfolders no agent holds and none started for `older_than`; the
+    /// ones removed. A subfolder without a `.lock` (an upload that never ran) counts from its own
+    /// time.
+    pub fn remove_stale(&self, older_than: Duration) -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(&self.root) else { return Vec::new() };
+        let mut removed = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let named = entry.file_name().to_str().is_some_and(|n| n.starts_with(PREFIX));
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            if !named || !is_dir || self.own.as_deref() == Some(path.as_path()) {
+                continue;
+            }
+            let lock = path.join(LOCK);
+            let held = match File::options().write(true).open(&lock) {
+                Ok(f) => match f.try_lock() {
+                    // Kept until the folder is gone, so no agent starts in it meanwhile.
+                    Ok(()) => Some(f),
+                    Err(_) => continue,
+                },
+                Err(_) => None,
+            };
+            let used = std::fs::metadata(if held.is_some() { &lock } else { &path }).and_then(|m| m.modified());
+            let stale = used.is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= older_than));
+            if stale && std::fs::remove_dir_all(&path).is_ok() {
+                removed.push(path);
+            }
+            drop(held);
+        }
+        removed
+    }
+}
+
+#[cfg(unix)]
+fn check_private(root: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::symlink_metadata(root)?;
+    let ok = m.file_type().is_dir() && m.uid() == nix::unistd::getuid().as_raw() && m.mode() & 0o777 == 0o700;
+    match ok {
+        true => Ok(()),
+        false => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} isn't this user's private folder (a directory of theirs, mode 0700)", root.display()),
+        )),
+    }
+}
+
+#[cfg(not(unix))]
+fn check_private(root: &Path) -> io::Result<()> {
+    match std::fs::symlink_metadata(root)?.file_type().is_dir() {
+        true => Ok(()),
+        false => Err(io::Error::new(io::ErrorKind::NotADirectory, format!("{} isn't a folder", root.display()))),
+    }
+}
+
+/// Whether programs run from `dir`: false on a file system mounted `noexec`.
+#[cfg(unix)]
+pub fn runs_programs(dir: &Path) -> bool {
+    nix::sys::statvfs::statvfs(dir).is_ok_and(|s| !s.flags().contains(nix::sys::statvfs::FsFlags::ST_NOEXEC))
+}
+
+#[cfg(not(unix))]
+pub fn runs_programs(_dir: &Path) -> bool {
+    true
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs::FileTimes;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn root() -> tempfile::TempDir {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(t.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        t
+    }
+
+    fn age(path: &Path, by: Duration) {
+        let t = SystemTime::now() - by;
+        File::open(path).unwrap().set_times(FileTimes::new().set_modified(t)).unwrap();
+    }
+
+    fn agent_dir(root: &Path, name: &str) -> PathBuf {
+        let d = root.join(name);
+        std::fs::create_dir(&d).unwrap();
+        std::fs::write(d.join("gitvolt-agent"), b"").unwrap();
+        d
+    }
+
+    #[test]
+    fn a_folder_that_isnt_private_is_refused() {
+        let t = root();
+        std::fs::set_permissions(t.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let err = Folder::open(t.path(), None).err().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        let link = t.path().join("link");
+        let real = root();
+        std::os::unix::fs::symlink(real.path(), &link).unwrap();
+        assert!(Folder::open(&link, None).is_err(), "a link to a private folder");
+    }
+
+    #[test]
+    fn its_own_folder_is_found_from_the_binary() {
+        let t = root();
+        let exe = t.path().join("agent-2.1.0-ab12cd34").join("gitvolt-agent");
+        assert_eq!(Folder::own_of(t.path(), &exe), exe.parent().map(Path::to_path_buf));
+        assert_eq!(Folder::own_of(t.path(), &t.path().join("bin").join("gitvolt-agent")), None);
+        assert_eq!(Folder::own_of(t.path(), Path::new("/usr/bin/gitvolt-agent")), None);
+    }
+
+    #[test]
+    fn stale_agents_go_and_running_or_recent_ones_stay() {
+        let t = root();
+        let own = agent_dir(t.path(), "agent-2.1.0-aaaa");
+        let folder = Folder::open(t.path(), Some(&own)).unwrap();
+        assert!(own.join(LOCK).exists());
+
+        let old = agent_dir(t.path(), "agent-2.0.0-bbbb");
+        std::fs::write(old.join(LOCK), b"").unwrap();
+        age(&old.join(LOCK), 2 * STALE_AFTER);
+
+        let running = agent_dir(t.path(), "agent-2.0.5-cccc");
+        let held = File::options().create(true).truncate(false).write(true).open(running.join(LOCK)).unwrap();
+        held.lock_shared().unwrap();
+        age(&running.join(LOCK), 2 * STALE_AFTER);
+
+        let recent = agent_dir(t.path(), "agent-2.0.9-dddd");
+        std::fs::write(recent.join(LOCK), b"").unwrap();
+
+        let never_ran = agent_dir(t.path(), "agent-1.9.0-eeee");
+        age(&never_ran, 2 * STALE_AFTER);
+
+        let data = t.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        age(&data, 2 * STALE_AFTER);
+
+        let mut removed = folder.remove_stale(STALE_AFTER);
+        removed.sort();
+        assert_eq!(removed, [never_ran, old]);
+        assert!(own.exists() && running.exists() && recent.exists() && data.exists());
+        drop(held);
+    }
+}

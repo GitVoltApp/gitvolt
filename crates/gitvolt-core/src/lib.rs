@@ -1,5 +1,9 @@
 //! GitVolt core: all git access, graph layout and the API surface. No Tauri dependency.
 
+// Without the `desktop` feature (the remote agent's build) the desktop's handlers have no caller
+// left: the router's rows for them are gone, the code behind them stays.
+#![cfg_attr(not(feature = "desktop"), allow(dead_code, unused_imports))]
+
 pub mod api;
 pub mod askpass;
 pub mod avatar;

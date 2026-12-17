@@ -156,6 +156,11 @@ pub struct Api {
     pub(crate) install_kind: crate::updates::install::InstallKind,
     /// The update check, download and install (`with_updates`); `None`: updates refuse.
     pub(crate) updates: Option<Arc<crate::updates::Updates>>,
+    /// The remote agent's core (`as_remote_agent`): the desktop's requests are refused.
+    pub(crate) remote_agent: bool,
+    /// The profile's account emails as the app sent them (`set_account_emails`): the remote agent
+    /// has no forge accounts of its own to read them from. `None`: the profile's.
+    pub(crate) account_emails: Mutex<Option<Vec<String>>>,
 }
 
 /// The most forwarded paths kept for a UI that never takes them (the oldest go first).
@@ -199,6 +204,15 @@ const OPENER_REFRESH: Duration = Duration::from_secs(30);
 const REQUEST_LOG_CAPACITY: usize = 1000;
 fn to_json<T: serde::Serialize>(v: T) -> Result<serde_json::Value, GbError> {
     serde_json::to_value(v).map_err(|e| GbError::other(format!("serialize: {e}")))
+}
+
+/// A request this core doesn't serve: the remote agent's answer to one of the desktop's
+/// (`Request::desktop_only`).
+fn not_served(req: &Request) -> GbError {
+    let name = name_in(&format!("{req:?}"));
+    let mut chars = name.chars();
+    let method = chars.next().map(|c| c.to_ascii_lowercase().to_string() + chars.as_str()).unwrap_or_default();
+    GbError::new(GbErrorKind::InvalidInput, format!("{method} isn't served by the remote agent: it runs in the app"))
 }
 
 pub async fn catch_panics<F, T>(method: &str, fut: F) -> Result<T, GbError>
@@ -253,7 +267,10 @@ impl Api {
             default_app: None,
             opener_refresh: OPENER_REFRESH,
             open_cache: None,
+            #[cfg(feature = "desktop")]
             font_source: Arc::new(crate::fonts::system_families),
+            #[cfg(not(feature = "desktop"))]
+            font_source: Arc::new(Vec::new),
             font_families: tokio::sync::Mutex::new(None),
             bus: EventBus::new(),
             store: SettingsStore::in_memory(),
@@ -283,7 +300,22 @@ impl Api {
             app_version: env!("CARGO_PKG_VERSION").into(),
             install_kind: crate::updates::install::InstallKind::Unpackaged,
             updates: None,
+            remote_agent: false,
+            account_emails: Mutex::new(None),
         }
+    }
+
+    /// The core of the remote agent (`gitvolt-agent`): the requests only the desktop app serves
+    /// (`Request::desktop_only`) are refused, whatever features this build has.
+    pub fn as_remote_agent(mut self) -> Self {
+        self.remote_agent = true;
+        self
+    }
+
+    /// The emails that say which branches are the user's, beside the repository's own
+    /// (`me.rs`): what the app's profile has, sent to the remote agent. `None`: the profile's.
+    pub fn set_account_emails(&self, emails: Option<Vec<String>>) {
+        *self.account_emails.lock().expect("account emails poisoned") = emails;
     }
 
     /// The build's own version (`GITVOLT_BUILD_VERSION`: `0.2.0+202610072046.d1d4d7d` for a

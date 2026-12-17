@@ -93,6 +93,13 @@ no title bar, and ☰ stays in the tab bar.
 browser, and adds a fake GitHub/GitLab/Forgejo, fixture repositories and test-only routes. It's what
 the Playwright suite drives; see [Testing](#testing).
 
+**`gitvolt-agent`** is the core on a remote machine or in a container, answering the same
+`Request`s over its stdin and stdout (`gitvolt-agent --stdio`, at the far end of `ssh` or
+`docker exec -i`). It builds the core without its `desktop` feature, the routes only the app serves
+(the forge, settings, openers, updates). **`gitvolt-remote`** is the pipe both ends share (frames,
+compression, the hello) and the app's client, `AgentClient`. Nothing in the app uses them yet; see
+[docs/decisions/remote-agent.md](docs/decisions/remote-agent.md).
+
 **`gitvolt-graph`** is the graph's pure pipeline: the walk's order, the pinned trunk, the WIP rows,
 the lane layout and the labels, from plain data (`GraphInput`) to `GraphPayload`, with no gix and no
 I/O. Core reads the repository with gix and calls it (`snapshot.rs`); **`gitvolt-graph-wasm`**
