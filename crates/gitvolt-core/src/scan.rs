@@ -1,6 +1,7 @@
 //! "Your repos": repositories in a folder the user picks, two levels deep. Pure and
 //! synchronous; the caller (`api.rs`) runs it on the blocking pool and caches it per root.
 
+use crate::error::{GbError, GbErrorKind};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -117,6 +118,84 @@ pub fn suggest_repos_folder(home: Option<&Path>) -> Option<String> {
     p.is_dir().then(|| p.display().to_string())
 }
 
+/// One folder of a listing (`listFolders`): the remote folder browser's rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FolderEntry {
+    pub name: String,
+    pub path: String,
+    /// A repository's working copy (a `.git` in it) or a bare repository.
+    pub repo: bool,
+}
+
+/// A folder's subfolders, one level (`listFolders`): what the remote form's folder browser shows, as a local folder
+/// dialog would, on a machine with no dialog of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct FolderListing {
+    /// The folder listed, absolute and with its links resolved.
+    pub path: String,
+    /// Its parent; `None` at `/`.
+    pub parent: Option<String>,
+    /// By name, hidden ones (`.name`) left out.
+    pub folders: Vec<FolderEntry>,
+    /// More folders than a listing holds ([`MAX_LISTED`]): the rest aren't in `folders`.
+    pub more: bool,
+}
+
+/// The most folders one listing holds, and how many of a folder's entries it reads at most to find them.
+pub const MAX_LISTED: usize = 1000;
+const MAX_READ: usize = 20_000;
+
+/// A bare repository: `HEAD` and `objects/` in the folder itself.
+fn bare_repo(dir: &Path) -> bool {
+    dir.join("HEAD").is_file() && dir.join("objects").is_dir() && dir.join("refs").is_dir()
+}
+
+/// The subfolders of `path`: `~` or nothing is the home folder, `~/x` under it; anything else must be absolute. Any
+/// folder the user can read, as a folder dialog shows.
+pub fn list_folders(path: &str, home: Option<&Path>) -> Result<FolderListing, GbError> {
+    let p = path.trim();
+    let no_home = || GbError::new(GbErrorKind::NotFound, "This machine's home folder isn't known");
+    let asked = match p.strip_prefix('~') {
+        Some("") => home.ok_or_else(no_home)?.to_path_buf(),
+        Some(rest) if rest.starts_with('/') => home.ok_or_else(no_home)?.join(rest.trim_start_matches('/')),
+        _ if p.is_empty() => home.ok_or_else(no_home)?.to_path_buf(),
+        _ if Path::new(p).is_absolute() => PathBuf::from(p),
+        _ => return Err(GbError::new(GbErrorKind::InvalidInput, format!("{p} isn't an absolute path"))),
+    };
+    let io = |e: std::io::Error| {
+        let kind = if e.kind() == std::io::ErrorKind::NotFound { GbErrorKind::NotFound } else { GbErrorKind::Io };
+        GbError::new(kind, format!("Couldn't list {}: {e}", asked.display()))
+    };
+    let dir = std::fs::canonicalize(&asked).map_err(io)?;
+    let mut folders = Vec::new();
+    let mut more = false;
+    for entry in std::fs::read_dir(&dir).map_err(io)?.flatten().take(MAX_READ) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // A link to a folder is one, as a folder dialog shows it.
+        if name.starts_with('.') || !entry.path().is_dir() {
+            continue;
+        }
+        if folders.len() == MAX_LISTED {
+            more = true;
+            break;
+        }
+        let path = entry.path();
+        let repo = git_dir(&path).is_some() || bare_repo(&path);
+        folders.push(FolderEntry { name, path: path.display().to_string(), repo });
+    }
+    folders.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name)));
+    Ok(FolderListing {
+        path: dir.display().to_string(),
+        parent: dir.parent().map(|p| p.display().to_string()),
+        folders,
+        more,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,5 +278,32 @@ mod tests {
         std::fs::create_dir(home.path().join("repos")).unwrap();
         assert_eq!(suggest_repos_folder(Some(home.path())), Some(home.path().join("repos").display().to_string()));
         assert_eq!(suggest_repos_folder(None), None);
+    }
+
+    #[test]
+    fn a_listing_has_the_subfolders_marked_and_the_home_by_its_tilde() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        TestRepo::init_at(&h.join("shop")).commit("a"); // shop/repo
+        std::fs::create_dir_all(h.join("Notes")).unwrap();
+        std::fs::create_dir_all(h.join(".cache")).unwrap();
+        std::fs::write(h.join("file.txt"), "x").unwrap();
+        let bare = h.join("mirror.git");
+        std::process::Command::new("git").args(["init", "-q", "--bare"]).arg(&bare).status().unwrap();
+        let top = list_folders("~", Some(h)).unwrap();
+        let names: Vec<&str> = top.folders.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["mirror.git", "Notes", "shop"], "by name, no hidden folder, no file");
+        assert!(top.folders[0].repo, "a bare repository");
+        assert!(!top.folders[1].repo);
+        assert_eq!(top.path, std::fs::canonicalize(h).unwrap().display().to_string());
+        assert!(top.parent.is_some() && !top.more);
+        let shop = list_folders("~/shop", Some(h)).unwrap();
+        assert!(shop.folders.iter().any(|f| f.name == "repo" && f.repo), "{shop:?}");
+        assert_eq!(list_folders("", Some(h)).unwrap().path, top.path);
+        #[cfg(unix)]
+        assert_eq!(list_folders("/", Some(h)).unwrap().parent, None);
+        assert_eq!(list_folders("relative/x", Some(h)).unwrap_err().kind, GbErrorKind::InvalidInput);
+        assert_eq!(list_folders("~/missing", Some(h)).unwrap_err().kind, GbErrorKind::NotFound);
+        assert_eq!(list_folders("~", None).unwrap_err().kind, GbErrorKind::NotFound);
     }
 }

@@ -219,6 +219,29 @@ Windows) read-only, a proxy URL's user name and password hidden, and changes non
 - Network commands also run with `-c protocol.ext.allow=never`, which disables git's `ext::`
   transport.
 
+### Remote repositories (SSH, containers)
+
+The desktop app opens a repository on another machine through GitVolt's agent there
+(docs/decisions/remote-agent.md): your own `ssh`, `docker exec` or `podman exec` starts it, and its
+stdin and stdout are the only channel. It runs with the rights of the user who connected (the
+container's, or the user named for it), opens no port and makes no connection of its own.
+
+- **Host keys are never accepted for you.** GitVolt's `ssh` command says
+  `-o StrictHostKeyChecking=yes`, so a host whose key isn't in `known_hosts` yet, or whose key
+  changed, fails with "connect once with ssh in a terminal". The terminal shows the fingerprint and
+  ssh's warnings in full; GitVolt's one-line credential prompt would make accepting a key a single
+  "yes". For GitVolt's connections this wins over an ssh config's `accept-new`.
+- **ssh's prompts** (a key's passphrase, a password) come to GitVolt's credential prompt through
+  askpass, as git's do, under an op of their own that lasts only while the agent starts: a prompt
+  after that is denied.
+- **The agent** is the one this build carries the SHA-256 of (PRIVACY.md, "Remote agent"), never
+  run on your computer. On the remote it goes into a folder only that user can read, which the
+  bootstrap creates or checks (a directory, not a link, owned by the user, mode 0700) and refuses
+  otherwise, never repairing it; the agent checks it again. `~/.cache/gitvolt-agent/` is used only
+  once you've said so, when the temp folder can't run programs.
+- **Repository config and hooks run there,** as `git status` in an ssh shell on that machine would.
+  Previews of the repository's files are parsed here, by the same workers as a local repository's.
+
 ### Git hooks and repository config
 
 GitVolt runs `git` the way you would in a terminal, so a repository's hooks and config apply.

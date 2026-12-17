@@ -5,6 +5,7 @@ import type { FileScope } from "./FileScope";
 import type { HostKind } from "./HostKind";
 import type { ProxyMode } from "./ProxyMode";
 import type { RecentRepo } from "./RecentRepo";
+import type { RemoteConnection } from "./RemoteConnection";
 import type { RepoSettings } from "./RepoSettings";
 import type { SavedTabGroup } from "./SavedTabGroup";
 import type { TabGroup } from "./TabGroup";
@@ -27,7 +28,11 @@ closedTabs: Array<ClosedTab>,
 /**
  * Newest first.
  */
-recent: Array<RecentRepo>, reposFolder: string | null, 
+recent: Array<RecentRepo>, 
+/**
+ * Repositories opened on other machines through the remote form, newest first.
+ */
+remoteConnections?: Array<RemoteConnection>, reposFolder: string | null, 
 /**
  * The folders "Your repos" scans, merged. `None` = never set (see `migrate_repos_folders`).
  */

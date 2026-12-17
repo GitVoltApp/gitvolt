@@ -71,9 +71,54 @@ pub(crate) fn git_too_old_screen(
 impl GitVolt {
     /// The tab's banners, from its worktree's journal.
     pub(crate) fn banner_list(&self, tab: &Tab, cx: &mut Context<Self>) -> Vec<Banner> {
-        let Some(state) = self.ops.journal(tab.id, &tab.worktree) else { return Vec::new() };
+        let mut out: Vec<Banner> = self.connection_banner(tab, cx).into_iter().collect();
+        let Some(state) = self.ops.journal(tab.id, &tab.worktree) else { return out };
         let ctx = WriteCtx { repo: tab.id, worktree: tab.worktree.clone() };
-        state.banners.iter().map(|b| self.banner_of(b, &ctx, cx)).collect()
+        out.extend(state.banners.iter().map(|b| self.banner_of(b, &ctx, cx)));
+        out
+    }
+
+    /// A remote tab whose connection dropped: reconnecting, or lost with why (the agent's own words on a crash), with
+    /// Reconnect and Close connection.
+    pub(crate) fn connection_banner(&self, tab: &Tab, cx: &mut Context<Self>) -> Option<Banner> {
+        let label = tab.remote.as_ref()?.to_string();
+        let state = self.api.state(&label)?;
+        let weak = cx.weak_entity();
+        let close = {
+            let (w, l) = (weak.clone(), label.clone());
+            BannerAction {
+                label: "Close connection".into(),
+                tip: Some("Close every tab on that machine".into()),
+                run: Rc::new(move |_, cx| {
+                    let l = l.clone();
+                    w.update(cx, |v, cx| v.close_connection(l, cx)).ok();
+                }),
+            }
+        };
+        let (text, actions) = match state {
+            crate::backend::ConnState::Connected => return None,
+            crate::backend::ConnState::Reconnecting { attempt, why } => {
+                (format!("The connection to {label} dropped ({why}). Reconnecting… (try {attempt})"), vec![close])
+            }
+            crate::backend::ConnState::Lost { why } => {
+                let (w, l) = (weak, label.clone());
+                let again = BannerAction {
+                    label: "Reconnect".into(),
+                    tip: None,
+                    run: Rc::new(move |_, cx| {
+                        let l = l.clone();
+                        w.update(cx, |v, cx| v.reconnect_remote(&l, cx)).ok();
+                    }),
+                };
+                (format!("Lost the connection to {label}: {why}"), vec![again, close])
+            }
+        };
+        Some(Banner {
+            id: format!("banner-conn-{label}").into(),
+            text: text.into(),
+            accent: Some(theme::orange()),
+            actions,
+        })
     }
 
     fn banner_of(&self, b: &journal::Banner, ctx: &WriteCtx, cx: &mut Context<Self>) -> Banner {

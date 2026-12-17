@@ -25,8 +25,23 @@ fn tab_element(
     let renaming = this.strip_ui.renaming.as_ref().filter(|(id, _)| *id == tab.id).map(|(_, input)| input.clone());
     let (fg, state_key) =
         (if active { theme::text_selected() } else { theme::text_secondary() }, format!("tab:{}", tab.state_id));
-    let path = (!tab.is_open_tab()).then(|| tab.repo_path.clone());
-    let label = div().flex_1().min_w_0().truncate().child(tab.name.clone());
+    // A remote tab's machine before its path (`host:path`).
+    let path = (!tab.is_open_tab()).then(|| match &tab.remote {
+        Some(host) => format!("{host}:{}", tab.repo_path),
+        None => tab.repo_path.clone(),
+    });
+    let label = match tab.remote {
+        // On another machine: the server before its name.
+        Some(_) => div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(4.))
+            .child(icon("server", 11., fg))
+            .child(div().flex_1().min_w_0().truncate().child(tab.name.clone())),
+        None => div().flex_1().min_w_0().truncate().child(tab.name.clone()),
+    };
     let group_id: SharedString = format!("tab-close-group-{i}").into();
     div()
         .id(("tab", i))

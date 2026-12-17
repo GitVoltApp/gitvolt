@@ -1,4 +1,4 @@
-import { ArrowLeftToLine, ArrowRightToLine, Code, Copy, CopyPlus, FileX, FolderOpen, FolderPlus, Globe, Info, RotateCcw, X } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, Code, Copy, CopyPlus, FileX, FolderOpen, FolderPlus, Globe, Info, RotateCcw, Server, X } from 'lucide-react';
 import { errorMessage } from '../api/client';
 import type { Profile } from '../api/gen/Profile';
 import { copyText } from '../api/transport';
@@ -63,6 +63,11 @@ const off = registerActions([
       useAppState.getState().setProfile(profile);
       useOpenUi.getState().requestClone(tabId);
     },
+  },
+  {
+    id: 'file.openRemote', label: 'Open remote repository…', group: 'File', icon: Server, tooltip: 'Open a repository over SSH or in a Docker or Podman container',
+    // The web UI can't start ssh or docker: the Open screen's Remote section says it's the desktop app's.
+    run: () => update((p) => openBlankTab(p).profile),
   },
   // Ctrl+W (the user's words: "close tab aka close repo, or close file like ESC if a
   // file is open"): with a file open it closes that file, else the tab — one or the other per

@@ -117,6 +117,7 @@ impl GitVolt {
         self.tabs.insert(at, tab);
         self.active = at;
         self.refresh_open_tabs(cx);
+        self.load_ssh_hosts(id, cx);
         cx.notify();
         id
     }
@@ -125,6 +126,14 @@ impl GitVolt {
     pub(crate) fn open_clone_tab(&mut self, cx: &mut Context<Self>) {
         let id = self.open_blank_tab(cx);
         if let Some(handle) = self.open_tab(id).map(|s| s.url.read(cx).focus.clone()) {
+            self.focus_next_frame = Some(handle);
+        }
+    }
+
+    /// `file.openRemote`: a new Open tab with the keyboard in its remote form's SSH host.
+    pub(crate) fn open_remote_form_tab(&mut self, cx: &mut Context<Self>) {
+        let id = self.open_blank_tab(cx);
+        if let Some(handle) = self.open_tab(id).map(|s| s.remote.host.read(cx).focus.clone()) {
             self.focus_next_frame = Some(handle);
         }
     }

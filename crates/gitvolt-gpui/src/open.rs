@@ -1,5 +1,5 @@
 //! The Open Repository screen (`ui/src/open/`), the whole page of an Open tab: recent repositories, opening a directory,
-//! cloning and "Your repos". What it keeps lasts in the profile, as the web UI's does: `recent`, `reposFolder`, `reposFolders`.
+//! cloning, a repository on another machine (`remote`) and "Your repos". What it keeps lasts in the profile, as the web UI's does: `recent`, `reposFolder`, `reposFolders`.
 
 use crate::app::{GitVolt, Tab};
 use crate::ui::input::{InputEvent, TextInput};
@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 mod actions;
+pub(crate) mod remote;
 mod view;
 
 pub(crate) use view::open_screen;
@@ -55,6 +56,8 @@ pub(crate) struct OpenScreen {
     /// The folders `repos` was scanned for.
     scanned: Vec<String>,
     focus: HashMap<String, FocusHandle>,
+    /// The remote form.
+    pub(crate) remote: remote::RemoteForm,
 }
 
 impl OpenScreen {
@@ -104,6 +107,7 @@ impl OpenScreen {
             scan_error: None,
             scanned: Vec::new(),
             focus: HashMap::new(),
+            remote: remote::RemoteForm::new(id, cx),
         }
     }
 }

@@ -34,7 +34,7 @@ use crate::payload::{
     RepoSummary, SignaturePayload,
 };
 use crate::remotes::HostKind;
-use crate::scan::ScannedRepo;
+use crate::scan::{FolderListing, ScannedRepo};
 use crate::settings::{ProfileMeta, StatePayload};
 use crate::shelldata::{AppInfoPayload, LastPushPayload, RepoInfoPayload, SidebarPayload};
 use crate::submodules::SubmoduleInfo;
@@ -363,6 +363,10 @@ routes! { self, req;
     ScanRepos { root, refresh } -> Vec<ScannedRepo> => self.scan_root(root, refresh).await,
     ScanFolders { roots, refresh } -> Vec<ScannedRepo> => self.scan_folders(roots, refresh).await,
     SuggestReposFolder -> Option<String> => Ok(crate::scan::suggest_repos_folder(self.home.as_deref())),
+    ListFolders { path } -> FolderListing => {
+        let home = self.home.clone();
+        blocking(move || crate::scan::list_folders(&path, home.as_deref())).await
+    },
     WatchRepo { repo } -> () => {
         self.watch_repo(repo).await?;
         Ok(())

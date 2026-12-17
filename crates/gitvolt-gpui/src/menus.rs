@@ -1180,6 +1180,19 @@ impl GitVolt {
                 )
                 .disabled_if(last.then_some("No tabs to the right")),
             ],
+            tab.remote.clone().map_or(Vec::new(), |label| {
+                let weak = this.clone();
+                vec![MenuRow::action(
+                    "tab.closeConnection",
+                    format!("Close connection to {label}"),
+                    "log-out",
+                    "Close every tab on that machine and end GitVolt's agent there",
+                    move |_, cx| {
+                        let label = label.to_string();
+                        weak.update(cx, |v, cx| v.close_connection(label, cx)).ok();
+                    },
+                )]
+            }),
             vec![
                 MenuRow::action(
                     "tab.reopen",
@@ -1233,7 +1246,7 @@ impl GitVolt {
 
     /// The tab bar's empty space.
     pub(crate) fn tabbar_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
-        let (a, b, c) = (this.clone(), this.clone(), this.clone());
+        let (a, b, c, d) = (this.clone(), this.clone(), this.clone(), this.clone());
         let last = self.closed_tabs.last();
         let reopen_label = last.map_or("Reopen closed tab".to_string(), |l| {
             format!("Reopen {}", l.alias.clone().unwrap_or_else(|| crate::os_path::basename(&l.path).to_string()))
@@ -1275,6 +1288,15 @@ impl GitVolt {
                     "Clone a repository into a new tab",
                     move |_, cx| {
                         c.update(cx, |v, cx| v.open_clone_tab(cx)).ok();
+                    },
+                ),
+                MenuRow::action(
+                    "tabbar.openRemote",
+                    "Open remote repository…",
+                    "server",
+                    "Open a repository over SSH or in a Docker or Podman container",
+                    move |_, cx| {
+                        d.update(cx, |v, cx| v.open_remote_form_tab(cx)).ok();
                     },
                 ),
             ],

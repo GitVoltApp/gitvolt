@@ -1,0 +1,519 @@
+use super::*;
+use crate::backend::{ConnState, ConnectSpec, Connector, ConnectorFactory, REMOTE_REPOS};
+use gitvolt_core::error::GbError;
+use gitvolt_remote::bootstrap::{AgentFolder, Progress};
+use gitvolt_remote::frame::{Inbox, Kind, put_frame, read_frame};
+use gitvolt_remote::{AgentClient, Hello, PROTOCOL, RemoteFacts};
+use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+use std::prelude::v1::test;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncWriteExt, DuplexStream};
+
+const SSH_CONFIG: &str = "# A fictional machine's config
+Host devbox
+    HostName devbox.example.test
+    User ada
+Host build-01 build-02 *.internal !gateway
+  Port 2222
+host=jump # the jump host
+Match host foo
+Host \"quoted\"
+Host devbox
+";
+
+#[test]
+fn the_ssh_config_hosts_are_its_host_lines_without_patterns() {
+    assert_eq!(ssh_config_hosts(SSH_CONFIG), ["devbox", "build-01", "build-02", "jump", "quoted"]);
+    assert!(ssh_config_hosts("").is_empty());
+    assert_eq!(container_names("web-1\n\ndb-1\n"), ["web-1", "db-1"]);
+}
+
+fn fields(transport: RemoteTransport, target: &str, path: &str) -> Fields {
+    let mut f = Fields { transport, path: path.into(), keep: true, ..Default::default() };
+    match transport {
+        RemoteTransport::Ssh => f.host = target.into(),
+        _ => f.container = target.into(),
+    }
+    f
+}
+
+#[test]
+fn the_fields_are_checked_for_their_transport() {
+    let f = fields(RemoteTransport::Ssh, "ada@build.example:2222", "/home/ada/shop");
+    assert!(f.ready());
+    assert_eq!(label_of(&f.transport().unwrap()), "ada@build.example:2222");
+    assert_eq!(f.options(), BootOptions { folder: AgentFolder::Tmp, keep: true });
+
+    let bad = fields(RemoteTransport::Ssh, "-oProxyCommand=x", "/home/ada/shop");
+    assert!(bad.problem().unwrap().contains("isn't an SSH host"), "{:?}", bad.problem());
+    assert!(!bad.ready());
+    let relative = fields(RemoteTransport::Ssh, "devbox", "repos/shop");
+    assert_eq!(relative.problem().as_deref(), Some("The path on the remote must be absolute (/home/…)"));
+    assert_eq!(fields(RemoteTransport::Ssh, "", "").problem(), None, "nothing typed, nothing said");
+    assert!(!fields(RemoteTransport::Ssh, "devbox", "").ready(), "a path is needed");
+
+    let mut d = fields(RemoteTransport::Docker, "dev-env", "/work/shop");
+    d.user = "1000".into();
+    assert_eq!(label_of(&d.transport().unwrap()), "1000@dev-env");
+    assert!(d.ready());
+    assert!(fields(RemoteTransport::Podman, "dev env", "/w").problem().unwrap().contains("container name"));
+    assert!(!fields(RemoteTransport::Docker, "", "/w").has_target(), "the host field isn't the container's");
+
+    d.folder = FolderPick::Runtime;
+    d.keep = false;
+    assert_eq!(d.options(), BootOptions { folder: AgentFolder::Runtime, keep: false });
+    d.fallback = Some("cache".into());
+    assert_eq!(d.options().folder, AgentFolder::Cache, "the fallback agreed to comes first");
+    d.fallback = Some("/srv/agents".into());
+    assert_eq!(d.options().folder, AgentFolder::Named("/srv/agents".into()));
+    let saved = d.saved("/work/shop", 7);
+    assert_eq!(
+        saved,
+        json!({"transport": "docker", "target": "dev-env", "user": "1000", "path": "/work/shop", "folder": "/srv/agents",
+               "keep": false, "openedAt": 7})
+    );
+}
+
+#[test]
+fn the_steps_and_failures_say_what_to_do() {
+    use gitvolt_core::updates::agent::AgentArch;
+    assert_eq!(step_text(&BootStep::Connecting), "Connecting…");
+    assert!(step_text(&BootStep::Downloading { arch: AgentArch::X86_64 }).contains("for x86_64 machines"));
+    assert!(step_text(&BootStep::Uploading { arch: AgentArch::Aarch64, size: 4_000_000 }).contains("(3.8 MB,"));
+    let spawn = BootError::Spawn { program: "ssh".into(), message: "No such file or directory".into() };
+    assert_eq!(
+        boot_error_text(&spawn, RemoteTransport::Ssh),
+        "Couldn't run ssh: No such file or directory. Install OpenSSH's client (ssh), or check that it's on the PATH."
+    );
+    let shell = BootError::NoShell { message: String::new() };
+    assert!(boot_error_text(&shell, RemoteTransport::Docker).ends_with("Use a container whose image has a shell."));
+    let key = BootError::HostKey { message: "Host key verification failed.".into() };
+    assert!(boot_error_text(&key, RemoteTransport::Ssh).contains("Connect once with ssh in a terminal"));
+}
+
+#[test]
+fn the_profile_keeps_each_connection_once_newest_first_and_forgets_it() {
+    let mut p = json!({});
+    let a = fields(RemoteTransport::Ssh, "devbox", "/srv/shop").saved("/srv/shop", 1);
+    let b = fields(RemoteTransport::Docker, "dev-env", "/work").saved("/work", 2);
+    remember_connection(&mut p, a.clone());
+    remember_connection(&mut p, b.clone());
+    let mut again = a.clone();
+    again["openedAt"] = json!(3);
+    again["keep"] = json!(false);
+    remember_connection(&mut p, again);
+    let shown = connections_shown(&p);
+    assert_eq!(shown.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(), ["devbox:/srv/shop", "dev-env:/work"]);
+    assert_eq!(shown[0].1["keep"], false, "the newest options");
+    assert_eq!(saved_for(&p, RemoteTransport::Ssh, "devbox").unwrap()["keep"], false);
+    assert!(saved_for(&p, RemoteTransport::Podman, "devbox").is_none());
+    for i in 0..30 {
+        remember_connection(&mut p, fields(RemoteTransport::Ssh, "devbox", "/r").saved(&format!("/r{i}"), 10 + i));
+    }
+    assert_eq!(p["remoteConnections"].as_array().unwrap().len(), MAX_CONNECTIONS);
+    forget_connection(&mut p, &shown[1].1);
+    assert!(connections_shown(&p).iter().all(|(t, _)| t != "dev-env:/work"));
+}
+
+/// A fictional machine: its agent answers the few requests a remote tab's start makes, and its starts can fail.
+#[derive(Clone, Default)]
+struct Machine {
+    starts: Arc<Mutex<Vec<ConnectSpec>>>,
+    /// Every start fails with this.
+    fail: Arc<Mutex<Option<BootError>>>,
+    /// The temp folder is mounted `noexec`: a start there fails, one in another folder doesn't.
+    noexec: bool,
+    /// Ends the agent running now: its pipe closes.
+    drop_now: Arc<tokio::sync::Notify>,
+}
+
+impl Machine {
+    fn starts(&self) -> usize {
+        self.starts.lock().unwrap().len()
+    }
+
+    fn factory(&self) -> ConnectorFactory {
+        let m = self.clone();
+        Arc::new(move |spec: ConnectSpec, progress: Progress, failed| -> Connector {
+            let m = m.clone();
+            Arc::new(move |settings, calls| {
+                let (m, spec, progress, failed) = (m.clone(), spec.clone(), progress.clone(), failed.clone());
+                Box::pin(async move {
+                    m.starts.lock().unwrap().push(spec.clone());
+                    progress(BootStep::Connecting);
+                    let fail = m.fail.lock().unwrap().clone().or_else(|| {
+                        (m.noexec && spec.options.folder == AgentFolder::Tmp)
+                            .then(|| BootError::NoExec { folder: "/tmp/gitvolt-1000".into() })
+                    });
+                    if let Some(e) = fail {
+                        *failed.lock().unwrap() = Some(e.clone());
+                        return Err(GbError::from(e));
+                    }
+                    progress(BootStep::Starting);
+                    let (agent, app) = tokio::io::duplex(1 << 20);
+                    tokio::spawn(serve(agent, m.drop_now.clone()));
+                    let (r, w) = tokio::io::split(app);
+                    let client = AgentClient::connect(r, w, settings, calls).await?;
+                    Ok((client, None))
+                })
+            })
+        })
+    }
+}
+
+async fn serve(stream: DuplexStream, drop_now: Arc<tokio::sync::Notify>) {
+    let (mut r, mut w) = tokio::io::split(stream);
+    let facts = RemoteFacts {
+        os: "linux".into(),
+        arch: "x86_64".into(),
+        git_version: Some("git version 2.50.0".into()),
+        folder: None,
+        folder_writable: true,
+        folder_exec: true,
+        pid: 1,
+    };
+    let hello = Hello { protocol: PROTOCOL, agent_version: "9.9.9".into(), facts };
+    let mut wire = Vec::new();
+    put_frame(&mut wire, Kind::Hello as u8, 0, &serde_json::to_vec(&hello).unwrap());
+    if w.write_all(&wire).await.is_err() {
+        return;
+    }
+    let mut inbox = Inbox::default();
+    // This agent's ids, from 1 in the order it opens them, as a real one's.
+    let mut ids: std::collections::HashMap<String, u32> = Default::default();
+    loop {
+        let frame = tokio::select! {
+            f = read_frame(&mut r) => f,
+            _ = drop_now.notified() => return,
+        };
+        let Ok(Some(frame)) = frame else { return };
+        let Ok(Some(m)) = inbox.push(frame) else { continue };
+        if m.kind != Kind::Request {
+            continue;
+        }
+        let req: Value = serde_json::from_slice(&m.payload).unwrap_or_default();
+        let path = req["params"]["path"].as_str().unwrap_or_default().to_string();
+        let (kind, reply) = match req["method"].as_str().unwrap_or_default() {
+            "openRepo" => {
+                let name = path.rsplit('/').next().unwrap_or_default().to_string();
+                let next = ids.len() as u32 + 1;
+                let id = *ids.entry(path.clone()).or_insert(next);
+                (Kind::Json, json!({"id": id, "name": name, "path": path, "worktree": path}))
+            }
+            "listFolders" => {
+                let at = if path == "~" { "/home/ada".to_string() } else { path };
+                let folders = if at == "/home/ada" {
+                    json!([{"name": "notes", "path": "/home/ada/notes", "repo": false},
+                           {"name": "shop", "path": "/home/ada/shop", "repo": true}])
+                } else {
+                    json!([])
+                };
+                (Kind::Json, json!({"path": at, "parent": "/home", "folders": folders, "more": false}))
+            }
+            "watchRepo" | "unwatchRepo" | "holdRepo" | "releaseRepo" | "releaseAll" | "unwatchAll" => {
+                (Kind::Json, Value::Null)
+            }
+            _ => (Kind::Error, serde_json::to_value(GbError::other("not in this fake")).unwrap()),
+        };
+        let mut wire = Vec::new();
+        put_frame(&mut wire, kind as u8, m.id, &serde_json::to_vec(&reply).unwrap());
+        if w.write_all(&wire).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// A window with an Open tab, its profile loaded, the backends starting `machine`'s agents.
+fn open_tab(
+    cx: &mut TestAppContext,
+    machine: &Machine,
+) -> (WindowHandle<GitVolt>, VisualTestContext, tokio::runtime::Runtime, u32) {
+    let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 0);
+    let id = window
+        .update(&mut cx, |v, _, cx| {
+            v.profile = json!({ "id": "p", "recent": [] });
+            v.api.set_connector_factory(machine.factory());
+            v.open_blank_tab(cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    (window, cx, rt, id)
+}
+
+fn type_in(
+    window: &WindowHandle<GitVolt>,
+    cx: &mut VisualTestContext,
+    id: u32,
+    pick: fn(&RemoteForm) -> &Entity<TextInput>,
+    text: &str,
+) {
+    let text = text.to_string();
+    window
+        .update(cx, |v, _, cx| {
+            let input = pick(v.remote_form_mut(id).unwrap()).clone();
+            input.update(cx, |i, cx| i.set_text(&text, cx));
+        })
+        .unwrap();
+}
+
+fn form<T>(
+    window: &WindowHandle<GitVolt>,
+    cx: &mut VisualTestContext,
+    id: u32,
+    read: impl FnOnce(&RemoteForm) -> T,
+) -> T {
+    window.update(cx, |v, _, _| read(v.remote_form_mut(id).expect("the Open tab"))).unwrap()
+}
+
+/// Waits (a few seconds at most) until the connection to `label` is in `want`.
+fn wait_for(
+    window: &WindowHandle<GitVolt>,
+    cx: &mut VisualTestContext,
+    rt: &tokio::runtime::Runtime,
+    label: &str,
+    want: fn(&ConnState) -> bool,
+) {
+    for _ in 0..500 {
+        let state = window.read_with(cx, |v, _| v.api.state(label)).unwrap();
+        if state.as_ref().is_some_and(want) {
+            cx.run_until_parked();
+            return;
+        }
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(10)).await });
+    }
+    panic!("the connection to {label} never got there");
+}
+
+/// Each transport shows its own fields: SSH its host and the config's suggestions, a container its name and user.
+#[gpui::test]
+fn the_form_shows_the_fields_of_its_transport(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.remote_form_mut(id).unwrap().hosts = ssh_config_hosts(SSH_CONFIG);
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let at = |cx: &mut VisualTestContext, key: &str| cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(key));
+    assert!(at(&mut cx, "remote-host").is_some() && at(&mut cx, "remote-path").is_some());
+    assert!(at(&mut cx, "remote-container").is_none());
+    assert!(at(&mut cx, "remote-browse").is_some() && at(&mut cx, "remote-connect").is_some());
+
+    // A suggestion fills the host.
+    window.update(&mut cx, |v, _, cx| v.take_remote_suggestion(id, "build-01".into(), cx)).unwrap();
+    assert_eq!(form(&window, &mut cx, id, |f| f.host.clone()).read_with(&cx, |i, _| i.text().to_string()), "build-01");
+
+    window.update(&mut cx, |v, _, cx| v.set_remote_transport(id, RemoteTransport::Podman, cx)).unwrap();
+    cx.run_until_parked();
+    assert!(at(&mut cx, "remote-container").is_some() && at(&mut cx, "remote-user").is_some());
+}
+
+/// Connect: the steps show while it runs, the repository opens in the Open tab's place, a remote tab named for its
+/// machine, and the profile remembers how it was reached; a second repository there shares the connection.
+#[gpui::test]
+fn connecting_opens_the_repository_in_the_open_tab_and_remembers_it(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    type_in(&window, &mut cx, id, |f| &f.host, "devbox");
+    type_in(&window, &mut cx, id, |f| &f.path, "/srv/shop");
+    window
+        .update(&mut cx, |v, _, cx| {
+            let f = v.remote_form_mut(id).unwrap();
+            f.keep = false;
+            // A step of the start running now shows; one of an earlier start doesn't.
+            f.busy = Some("Connecting…".into());
+            f.attempt = 4;
+            v.remote_progress(id, 4, &BootStep::Starting, cx);
+            assert_eq!(v.remote_form_mut(id).unwrap().busy.as_deref(), Some("Starting GitVolt's agent…"));
+            v.remote_progress(id, 3, &BootStep::Connecting, cx);
+            assert_eq!(v.remote_form_mut(id).unwrap().busy.as_deref(), Some("Starting GitVolt's agent…"));
+            v.remote_form_mut(id).unwrap().busy = None;
+            v.connect_remote(id, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let (tabs, active, remote, profile) = window
+        .read_with(&cx, |v, _| {
+            let t = &v.tabs[v.active];
+            (v.tabs.len(), t.id, t.remote.as_ref().map(|r| r.to_string()), v.profile.clone())
+        })
+        .unwrap();
+    assert_eq!((tabs, active, remote.as_deref()), (2, REMOTE_REPOS, Some("devbox")), "the Open tab became it");
+    assert_eq!(machine.starts(), 1);
+    assert_eq!(machine.starts.lock().unwrap()[0].options, BootOptions { folder: AgentFolder::Tmp, keep: false });
+    let saved = &profile["remoteConnections"][0];
+    assert_eq!(
+        (saved["target"].as_str(), saved["path"].as_str(), saved["keep"].as_bool()),
+        (Some("devbox"), Some("/srv/shop"), Some(false))
+    );
+
+    // Another repository on the same machine: the same connection.
+    let other = window.update(&mut cx, |v, _, cx| v.open_blank_tab(cx)).unwrap();
+    type_in(&window, &mut cx, other, |f| &f.host, "devbox");
+    type_in(&window, &mut cx, other, |f| &f.path, "/srv/docs");
+    window.update(&mut cx, |v, _, cx| v.connect_remote(other, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(machine.starts(), 1, "one agent for the machine's tabs");
+    assert_eq!(window.read_with(&cx, |v, _| v.tabs.iter().filter(|t| t.remote.is_some()).count()).unwrap(), 2);
+}
+
+/// A failed start says what happened in the form, and the Open tab stays.
+#[gpui::test]
+fn a_failed_start_says_why_in_the_form(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    *machine.fail.lock().unwrap() = Some(BootError::NoShell { message: "exec: sh: not found".into() });
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    window.update(&mut cx, |v, _, cx| v.set_remote_transport(id, RemoteTransport::Docker, cx)).unwrap();
+    type_in(&window, &mut cx, id, |f| &f.container, "distroless-1");
+    type_in(&window, &mut cx, id, |f| &f.path, "/app");
+    window.update(&mut cx, |v, _, cx| v.connect_remote(id, cx)).unwrap();
+    cx.run_until_parked();
+    let (error, busy) = form(&window, &mut cx, id, |f| (f.error.clone(), f.busy.clone()));
+    assert_eq!(
+        error.as_deref(),
+        Some("This container has no shell (sh), which GitVolt's agent needs. Use a container whose image has a shell.")
+    );
+    assert_eq!(busy, None);
+    assert!(window.read_with(&cx, |v, _| v.api.labels().is_empty()).unwrap(), "nothing left connected");
+}
+
+/// A temp folder that can't run programs asks, in place, which folder to use instead; the answer starts it again there.
+#[gpui::test]
+fn a_noexec_temp_folder_asks_for_another_and_connects_there(cx: &mut TestAppContext) {
+    let machine = Machine { noexec: true, ..Default::default() };
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    type_in(&window, &mut cx, id, |f| &f.host, "devbox");
+    type_in(&window, &mut cx, id, |f| &f.path, "/srv/shop");
+    window.update(&mut cx, |v, _, cx| v.connect_remote(id, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(form(&window, &mut cx, id, |f| f.no_exec.clone()).as_deref(), Some("/tmp/gitvolt-1000"));
+    assert!(cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("remote-use-cache")).is_some(), "the question shows");
+
+    // A folder named that isn't absolute is refused before anything starts.
+    type_in(&window, &mut cx, id, |f| &f.named, "agents");
+    window.update(&mut cx, |v, _, cx| v.use_named_folder(id, cx)).unwrap();
+    assert_eq!(machine.starts(), 1);
+    assert!(form(&window, &mut cx, id, |f| f.error.clone()).is_some());
+
+    window.update(&mut cx, |v, _, cx| v.use_cache_folder(id, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(machine.starts.lock().unwrap()[1].options.folder, AgentFolder::Cache);
+    let (active, profile) = window.read_with(&cx, |v, _| (v.tabs[v.active].id, v.profile.clone())).unwrap();
+    assert_eq!(active, REMOTE_REPOS);
+    assert_eq!(profile["remoteConnections"][0]["folder"], "cache", "remembered for the machine");
+}
+
+/// Browse…: connects, lists the home folder (a repository marked), goes into a folder, and "Use this folder" fills the
+/// path; Connect then uses the connection the browser opened.
+#[gpui::test]
+fn the_folder_browser_lists_the_remote_and_fills_the_path(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    type_in(&window, &mut cx, id, |f| &f.host, "devbox");
+    window.update(&mut cx, |v, _, cx| v.browse_remote(id, cx)).unwrap();
+    cx.run_until_parked();
+    let listing = form(&window, &mut cx, id, |f| f.browser.clone()).expect("the browser").listing.unwrap();
+    assert_eq!(listing.path, "/home/ada");
+    assert_eq!(
+        listing.folders.iter().map(|f| (f.name.as_str(), f.repo)).collect::<Vec<_>>(),
+        [("notes", false), ("shop", true)]
+    );
+    window.update(&mut cx, |v, _, cx| v.remote_list(id, "/home/ada/shop".into(), cx)).unwrap();
+    cx.run_until_parked();
+    window.update(&mut cx, |v, _, cx| v.pick_remote_folder(id, cx)).unwrap();
+    let (path, browser) = form(&window, &mut cx, id, |f| (f.path.clone(), f.browser.clone()));
+    assert_eq!(path.read_with(&cx, |i, _| i.text().to_string()), "/home/ada/shop");
+    assert!(browser.is_none());
+    window.update(&mut cx, |v, _, cx| v.connect_remote(id, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(machine.starts(), 1, "the browser's connection");
+    assert_eq!(window.read_with(&cx, |v, _| v.tabs[v.active].id).unwrap(), REMOTE_REPOS);
+}
+
+/// The pipe drops: the connection starts the agent again by itself and the tab stays, the same tab on the same
+/// repository; when the tries fail it's lost, says why, and Reconnect tries again. Close connection closes its tabs and
+/// ends it; Forget drops its saved settings.
+#[gpui::test]
+fn a_dropped_connection_reconnects_keeping_its_tab_then_closes(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    let (window, mut cx, rt, id) = open_tab(cx, &machine);
+    type_in(&window, &mut cx, id, |f| &f.host, "devbox");
+    type_in(&window, &mut cx, id, |f| &f.path, "/srv/shop");
+    window.update(&mut cx, |v, _, cx| v.connect_remote(id, cx)).unwrap();
+    cx.run_until_parked();
+    let state_id = window.read_with(&cx, |v, _| v.tabs[v.active].state_id.clone()).unwrap();
+
+    machine.drop_now.notify_waiters();
+    for _ in 0..500 {
+        if machine.starts() == 2 {
+            break;
+        }
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(10)).await });
+    }
+    assert_eq!(machine.starts(), 2, "started again");
+    wait_for(&window, &mut cx, &rt, "devbox", |s| *s == ConnState::Connected);
+    let (tab_id, same) =
+        window.read_with(&cx, |v, _| (v.tabs[v.active].id, v.tabs[v.active].state_id.clone())).unwrap();
+    assert_eq!((tab_id, same), (REMOTE_REPOS, state_id), "the same tab");
+
+    // The machine goes away: the tries fail, then it's lost and says why.
+    *machine.fail.lock().unwrap() =
+        Some(BootError::Ssh { message: "ssh: connect to host devbox port 22: No route to host".into() });
+    machine.drop_now.notify_waiters();
+    wait_for(&window, &mut cx, &rt, "devbox", |s| matches!(s, ConnState::Lost { .. }));
+    let banner = window
+        .update(&mut cx, |v, _, cx| {
+            let t = v.tabs.iter().find(|t| t.id == REMOTE_REPOS).unwrap();
+            v.connection_banner(t, cx)
+        })
+        .unwrap()
+        .expect("the banner");
+    assert_eq!(
+        banner.text.as_ref(),
+        "Lost the connection to devbox: ssh: connect to host devbox port 22: No route to host"
+    );
+    assert_eq!(
+        banner.actions.iter().map(|a| a.label.to_string()).collect::<Vec<_>>(),
+        ["Reconnect", "Close connection"]
+    );
+
+    // Reconnect, once the machine is back.
+    *machine.fail.lock().unwrap() = None;
+    window.update(&mut cx, |v, _, cx| v.reconnect_remote("devbox", cx)).unwrap();
+    wait_for(&window, &mut cx, &rt, "devbox", |s| *s == ConnState::Connected);
+
+    // Close connection: its tabs close and the connection ends.
+    window.update(&mut cx, |v, _, cx| v.close_connection("devbox".into(), cx)).unwrap();
+    cx.run_until_parked();
+    let (remote_tabs, labels) =
+        window.read_with(&cx, |v, _| (v.tabs.iter().filter(|t| t.remote.is_some()).count(), v.api.labels())).unwrap();
+    assert_eq!((remote_tabs, labels.len()), (0, 0));
+
+    // Forget: the saved connection goes.
+    let saved = window.read_with(&cx, |v, _| v.profile["remoteConnections"][0].clone()).unwrap();
+    window.update(&mut cx, |v, _, cx| v.forget_remote_connection(saved, cx)).unwrap();
+    assert_eq!(window.read_with(&cx, |v, _| v.profile["remoteConnections"].clone()).unwrap(), json!([]));
+}
+
+/// "Open remote repository…" is a command (Ctrl+P, the File menu): a new Open tab with the keyboard in the SSH host.
+#[gpui::test]
+fn the_command_opens_the_form_with_the_keyboard_in_it(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    let (window, mut cx, _rt, _) = open_tab(cx, &machine);
+    let command = crate::commands::get("file.openRemote").expect("in the registry");
+    assert_eq!(window.read_with(&cx, |v, _| command.label_for(v)).unwrap(), "Open remote repository…");
+    let before = window.read_with(&cx, |v, _| v.tabs.len()).unwrap();
+    window.update(&mut cx, |v, window, cx| assert!(crate::commands::invoke("file.openRemote", v, window, cx))).unwrap();
+    cx.run_until_parked();
+    let (tabs, open, focus) = window
+        .update(&mut cx, |v, window, cx| {
+            let t = &v.tabs[v.active];
+            let host = t.open_screen.as_ref().map(|s| s.remote.host.clone()).unwrap();
+            (v.tabs.len(), t.is_open_tab(), host.read(cx).is_focused(window))
+        })
+        .unwrap();
+    assert_eq!((tabs, open, focus), (before + 1, true, true));
+}

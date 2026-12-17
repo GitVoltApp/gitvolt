@@ -15,11 +15,11 @@ use gpui::prelude::*;
 use gpui::*;
 use std::collections::HashMap;
 
-fn dim() -> Hsla {
+pub(super) fn dim() -> Hsla {
     theme::text_disabled()
 }
 
-fn open_btn(id: impl Into<ElementId>, primary: bool, enabled: bool) -> Stateful<Div> {
+pub(super) fn open_btn(id: impl Into<ElementId>, primary: bool, enabled: bool) -> Stateful<Div> {
     div()
         .id(id)
         .flex()
@@ -50,7 +50,7 @@ fn open_btn(id: impl Into<ElementId>, primary: bool, enabled: bool) -> Stateful<
         })
 }
 
-fn icon_btn(id: impl Into<ElementId>, glyph: &'static str, size: f32) -> Stateful<Div> {
+pub(super) fn icon_btn(id: impl Into<ElementId>, glyph: &'static str, size: f32) -> Stateful<Div> {
     div()
         .id(id)
         .group("open-icon")
@@ -66,7 +66,7 @@ fn icon_btn(id: impl Into<ElementId>, glyph: &'static str, size: f32) -> Statefu
         )
 }
 
-fn heading(text: &'static str) -> Div {
+pub(super) fn heading(text: &'static str) -> Div {
     div()
         .flex()
         .flex_none()
@@ -96,7 +96,7 @@ fn filter_box(id: &'static str, input: &Entity<TextInput>, window: &Window, cx: 
     .into_any_element()
 }
 
-fn field(label: &'static str, input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
+pub(super) fn field(label: &'static str, input: &Entity<TextInput>, window: &Window, cx: &App) -> Div {
     let focused = input.read(cx).is_focused(window);
     div().flex().flex_col().flex_none().gap(px(4.)).mb(px(10.)).text_color(theme::text_secondary()).child(label).child(
         div()
@@ -113,16 +113,20 @@ fn field(label: &'static str, input: &Entity<TextInput>, window: &Window, cx: &A
     )
 }
 
-fn error_text(text: impl Into<SharedString>) -> Div {
+pub(super) fn error_text(text: impl Into<SharedString>) -> Div {
     div().my(px(6.)).text_color(theme::stats_deleted_bright()).child(text.into())
 }
 
 /// One keyboard stop: a handle the screen keeps, by what it's for.
-fn stop(screen: &mut HashMap<String, FocusHandle>, key: String, cx: &mut App) -> FocusHandle {
+pub(super) fn stop(screen: &mut HashMap<String, FocusHandle>, key: String, cx: &mut App) -> FocusHandle {
     screen.entry(key).or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()
 }
 
-fn stop_of(el: Stateful<Div>, focus: &FocusHandle, run: impl Fn(&mut Window, &mut App) + 'static) -> Stateful<Div> {
+pub(super) fn stop_of(
+    el: Stateful<Div>,
+    focus: &FocusHandle,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     el.track_focus(focus).focus(|s| s.bg(theme::hover_row())).on_key_down(move |e: &KeyDownEvent, window, cx| {
         let m = &e.keystroke.modifiers;
         if matches!(e.keystroke.key.as_str(), "enter" | "space") && !m.control && !m.alt && !m.shift && !m.platform {
@@ -398,12 +402,16 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
             },
         ),
     );
+    let remote = super::remote::view::remote_section(this, id, window, cx);
     let middle = div()
+        .id("open-middle")
         .flex()
         .flex_col()
         .flex_1()
         .min_w_0()
         .min_h_0()
+        .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .gap(px(20.))
         .child(
             div()
@@ -428,7 +436,8 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
                 .children(problem.filter(|_| !busy).map(error_text))
                 .children(clone_error.map(error_text))
                 .child(div().flex().flex_none().justify_end().child(clone_btn)),
-        );
+        )
+        .child(remote);
 
     // Your repos.
     let Some(screen) = this.open_tab_mut(id) else { return div().into_any_element() };

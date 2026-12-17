@@ -151,5 +151,6 @@ registerMenu<null, TabBarEnv>({
   rows: () => [
     row('tabbar.openRepo', 'Open repository…', ICONS.openRepo, 'Open the Open Repository screen in a new tab', () => runAction('file.openRepo'), { shortcut: resolveChord('Mod+O') }),
     row('tabbar.clone', 'Clone repository…', ICONS.clone, 'Clone a repository into a new tab', () => runAction('file.clone')),
+    row('tabbar.openRemote', 'Open remote repository…', ICONS.openRemote, 'Open a repository over SSH or in a Docker or Podman container', () => runAction('file.openRemote')),
   ],
 });

@@ -1,4 +1,4 @@
-import { ArrowDownAZ, Clock, FolderOpen, FolderTree, GitBranch, List, Pin, PinOff, Plus, RefreshCw, TreePine, X } from 'lucide-react';
+import { ArrowDownAZ, Clock, FolderOpen, FolderTree, GitBranch, List, Pin, PinOff, Plus, RefreshCw, Server, TreePine, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { api, errorMessage } from '../api/client';
 import type { ScannedRepo } from '../api/gen/ScannedRepo';
@@ -267,6 +267,12 @@ export function OpenRepoScreen({ tab }: { tab: TabState }) {
         <section className="open-section" aria-labelledby="open-clone">
           <h2 id="open-clone">Clone</h2>
           <CloneForm tabId={tab.id} autoFocus={focusClone} />
+        </section>
+        {/* The desktop app's remote form (SSH, Docker, Podman): a browser can't start ssh or docker. */}
+        <section className="open-section" aria-labelledby="open-remote">
+          <h2 id="open-remote">Remote</h2>
+          <button type="button" className="open-btn" disabled aria-describedby="open-remote-note"><Server size={14} /> Open remote repository…</button>
+          <p className="dim" id="open-remote-note">Desktop app only: the GitVolt app opens repositories over SSH and in Docker or Podman containers.</p>
         </section>
         </div>
         <YourRepos folders={folders} onOpen={(p) => void open(p)} />

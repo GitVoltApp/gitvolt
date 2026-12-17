@@ -119,9 +119,9 @@ one (`crates/gitvolt-gpui/src/updates.rs`).
 
 ### Remote agent (GitHub Releases)
 
-Working on a repository over SSH or in a container (not in the app yet: the agent and its download
-are built, the screens aren't) needs GitVolt's agent on that machine. GitVolt downloads it from its
-own release (`crates/gitvolt-core/src/updates/agent.rs`).
+Working on a repository over SSH or in a container (the desktop app's Open repository › Remote)
+needs GitVolt's agent on that machine. GitVolt downloads it from its own release
+(`crates/gitvolt-core/src/updates/agent.rs`).
 
 - **When:** the first time you connect to a machine of an architecture (x86_64 or arm64) GitVolt
   has no agent for, and after an update, for the architectures the previous version had fetched.
@@ -136,6 +136,13 @@ own release (`crates/gitvolt-core/src/updates/agent.rs`).
   machine you connect to, through your own `ssh`, `docker` or `podman`, with nothing else.
 - A build from source has no agent to download and asks no one; `GITVOLT_AGENT_BINARY` names a
   local build to send instead.
+- **The machines themselves:** GitVolt connects only to the hosts and containers you name, through
+  your own `ssh`, `docker exec` or `podman exec`; it sends them the agent and your requests about
+  the repository there, and nothing else goes anywhere new. To suggest hosts and containers, the
+  Remote form reads the `Host` lines of your `~/.ssh/config` (never written) and runs
+  `docker ps` / `podman ps` on your computer. What you connected to (the host or container, the
+  path and the agent's options, never a password or key) is kept in the profile, under Recent
+  connections, until you forget it.
 
 ### Avatars
 

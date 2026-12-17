@@ -318,6 +318,15 @@ fn all_on(mac: bool) -> Vec<Command> {
         Command::new("file.clone", "Clone repository…", File, "copy-plus", "Clone a repository into a new tab", &[])
             .run(|v, _, cx| v.open_clone_tab(cx)),
         Command::new(
+            "file.openRemote",
+            "Open remote repository…",
+            File,
+            "server",
+            "Open a repository over SSH or in a Docker or Podman container",
+            &[],
+        )
+        .run(|v, _, cx| v.open_remote_form_tab(cx)),
+        Command::new(
             "file.closeFile",
             "Close file",
             File,

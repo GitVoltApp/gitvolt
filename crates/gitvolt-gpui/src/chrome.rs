@@ -717,7 +717,12 @@ pub(crate) fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> Opti
 /// The title bar's text under Separate, the web's `document.title`: GitVolt and the active tab's repository.
 fn title_text(this: &GitVolt) -> String {
     let tab = this.tabs.get(this.active);
-    title_of(tab.and_then(|t| tab_title(t.is_open_tab(), &t.repo_name, &t.worktree, &t.repo_path)))
+    let name = tab.and_then(|t| tab_title(t.is_open_tab(), &t.repo_name, &t.worktree, &t.repo_path));
+    // A remote tab's machine before it (`host:name`).
+    title_of(name.map(|n| match tab.and_then(|t| t.remote.as_ref()) {
+        Some(host) => format!("{host}:{n}"),
+        None => n,
+    }))
 }
 
 /// A tab's part of the title, the web's `tabLabel` without the alias: a linked worktree's folder, else the repository's

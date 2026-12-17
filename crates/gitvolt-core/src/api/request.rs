@@ -485,6 +485,11 @@ pub enum Request {
     },
     /// `~/repos` when it exists, else `null`.
     SuggestReposFolder,
+    /// A folder's subfolders, one level, those holding a repository marked: `FolderListing`. `~` (or nothing) is the
+    /// home folder. The remote form's folder browser, on the remote agent's machine, which has no folder dialog.
+    ListFolders {
+        path: String,
+    },
     /// Starts the file watcher for this repo (the active tab's); idempotent. `null`.
     WatchRepo {
         repo: u32,
@@ -1852,6 +1857,7 @@ impl Request {
             | Request::ScanRepos { .. }
             | Request::ScanFolders { .. }
             | Request::SuggestReposFolder
+            | Request::ListFolders { .. }
             | Request::WatchRepo { .. }
             | Request::UnwatchRepo { .. }
             | Request::UnwatchAll

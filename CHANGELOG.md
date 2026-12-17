@@ -7,6 +7,16 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Added
 
+- **Work over SSH and in Docker/Podman containers** (#41), in the desktop app: Open repository's Remote form (and
+  "Open remote repository…" in Ctrl+P, the menu and the tab bar's) opens a repository on another machine through your
+  system's `ssh` (a host from `~/.ssh/config` or `user@host:port`), or in a running Docker or Podman container, with a
+  folder browser for its path. GitVolt downloads its agent for that machine's architecture once per version (checked
+  against the SHA-256 the app carries), sends it to `/tmp/gitvolt-<uid>/` or `$XDG_RUNTIME_DIR`, as you choose, and
+  keeps or removes it when you disconnect; a temp folder that can't run programs asks before using
+  `~/.cache/gitvolt-agent/`. ssh's passphrase and password prompts come to GitVolt's credential prompt; a host whose key
+  ssh doesn't know yet says to connect once in a terminal. A remote tab shows `host:path`, reconnects by itself when
+  the connection drops, keeping its state, and Close connection ends it; Recent connections reopens one. The web demo
+  says it's the desktop app's.
 - **A light and a dark theme that follow the system,** in both apps: Settings › Theme's "Follow the system's light or
   dark mode" shows the light theme while the system is in light mode and the dark theme while it's in dark mode,
   switching as soon as the system does. Turning it on keeps the theme on screen, as the light or the dark one by its

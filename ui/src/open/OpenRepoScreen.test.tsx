@@ -46,6 +46,13 @@ describe('OpenRepoScreen', () => {
     expect(useAppState.getState().profile.recent).toEqual([]);
   });
 
+  it('the remote form is the desktop app\'s: here it says so, and its button is off', () => {
+    render(<OpenRepoScreen tab={tab} />);
+    const open = screen.getByRole('button', { name: 'Open remote repository…' });
+    expect(open).toBeDisabled();
+    expect(open).toHaveAccessibleDescription(/^Desktop app only/);
+  });
+
   it('recent: pinned first, then newest; the filter narrows it', () => {
     useAppState.setState({ profile: { ...EMPTY_PROFILE, id: 'p', reposFolder: '/x', recent: [recent('old', false, 1), recent('new', false, 9), recent('pin', true, 0)] } });
     render(<OpenRepoScreen tab={tab} />);

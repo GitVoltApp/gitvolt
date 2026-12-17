@@ -198,6 +198,7 @@ fn read_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
         json!({"method": "scanRepos", "params": {"root": root, "refresh": true}}),
         json!({"method": "scanFolders", "params": {"roots": [root], "refresh": true}}),
         json!({"method": "suggestReposFolder"}),
+        json!({"method": "listFolders", "params": {"path": root}}),
         json!({"method": "watchRepo", "params": {"repo": id}}),
         json!({"method": "recheckRepo", "params": {"repo": id}}),
         json!({"method": "unwatchRepo", "params": {"repo": id}}),

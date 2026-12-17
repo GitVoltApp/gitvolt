@@ -535,6 +535,29 @@ impl GitVolt {
             }
         })
         .detach();
+        // A remote connection reconnecting, lost or closed: its tabs' banner says so.
+        let (changed_tx, mut changed) = tokio::sync::mpsc::unbounded_channel();
+        let mut changes = api.state_changes();
+        rt.spawn(async move {
+            loop {
+                match changes.recv().await {
+                    Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        if changed_tx.send(()).is_err() {
+                            return;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            while changed.recv().await.is_some() {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         self.load_state(cx);
         let info = rt.spawn({
             let api = api.clone();

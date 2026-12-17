@@ -764,6 +764,8 @@ impl GitVolt {
             self.active = ix;
             self.save_tabs(cx);
         }
+        // A machine's last tab closed: its connection ends.
+        self.drop_idle_connections(cx);
     }
 
     fn drop_tab(&mut self, ix: usize, remember: bool, cx: &mut Context<Self>) {

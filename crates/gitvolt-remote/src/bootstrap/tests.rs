@@ -43,6 +43,8 @@ fn the_commands_run_the_script_through_ssh_docker_and_podman() {
             "ControlMaster=auto",
             "-p",
             "2222",
+            "-o",
+            "StrictHostKeyChecking=yes",
             "--",
             "ada@build.example",
             "sh -c 'echo hi'"
@@ -113,6 +115,9 @@ fn the_failures_are_typed_and_worded() {
         (e.kind, e.message.as_str()),
         (GbErrorKind::Network, "ada@build.example: Permission denied (publickey).")
     );
+    let e = GbError::from(BootError::HostKey { message: "Host key verification failed.".into() });
+    assert!(e.message.contains("Connect once with ssh in a terminal"), "{}", e.message);
+    assert_eq!(e.stderr.as_deref(), Some("Host key verification failed."), "ssh's own words, for the details");
     let e = GbError::from(BootError::NoSpace { folder: "/tmp/gitvolt-1000".into() });
     assert_eq!(e.message, "Not enough space in /tmp/gitvolt-1000 (needs about 17 MB)");
 }
@@ -124,6 +129,10 @@ mod local {
     use super::*;
     use std::collections::HashMap;
     use std::os::unix::fs::PermissionsExt;
+
+    fn quiet() -> Progress {
+        std::sync::Arc::new(|_| {})
+    }
 
     const FAKE_AGENT: &str = "#!/bin/sh\ncase \"$1\" in --version) echo \"gitvolt-agent 9.9.9\" ;; \
                               *) echo \"FAKE-AGENT $*\" ;; esac\n";
@@ -240,7 +249,8 @@ mod local {
 
         /// Boots, and reads what the started fake agent said.
         async fn boot(&self, shell: &[&str], source: &dyn AgentSource, options: &BootOptions) -> (Booted, String) {
-            let mut s = boot(self.command(shell, source, options), source).await.unwrap_or_else(|e| panic!("{e:?}"));
+            let mut s =
+                boot(self.command(shell, source, options), source, &quiet()).await.unwrap_or_else(|e| panic!("{e:?}"));
             let mut line = String::new();
             s.reader.read_line(&mut line).await.unwrap();
             s.child.wait().await.unwrap();
@@ -248,7 +258,7 @@ mod local {
         }
 
         async fn fail(&self, shell: &[&str], source: &dyn AgentSource, options: &BootOptions) -> BootError {
-            match boot(self.command(shell, source, options), source).await {
+            match boot(self.command(shell, source, options), source, &quiet()).await {
                 Ok(_) => panic!("it booted"),
                 Err(e) => e,
             }
@@ -312,7 +322,7 @@ mod local {
         let o = BootOptions { folder: AgentFolder::Runtime, keep: true };
         let mut c = r.command(&["sh"], &source, &o);
         c.env("XDG_RUNTIME_DIR", runtime.path());
-        let mut s = boot(c, &source).await.unwrap();
+        let mut s = boot(c, &source, &quiet()).await.unwrap();
         let mut said = String::new();
         s.reader.read_line(&mut said).await.unwrap();
         assert_eq!(said.trim_end(), format!("FAKE-AGENT --stdio --root {}/gitvolt", runtime.path().display()));
@@ -341,7 +351,7 @@ mod local {
         // No key for the remote's architecture: the source says why.
         let local = LocalAgent { file: source.files[&AgentFormat::Raw].clone() };
         let s = script(None, &[(AgentArch::X86_64, KEY.into())], &r.options(true)).unwrap();
-        match boot(r.command_with(&["sh"], s), &local).await.err().unwrap() {
+        match boot(r.command_with(&["sh"], s), &local, &quiet()).await.err().unwrap() {
             BootError::NoAgent { arch, message } => {
                 assert_eq!(arch, "aarch64");
                 assert!(message.contains("is GitVolt's agent for x86_64, and the remote is aarch64"), "{message}");
@@ -389,18 +399,82 @@ mod local {
         let source = Fake::new(AgentFormat::Raw).unwrap();
         let mut c = Command::new("sh");
         c.args(["-c", "echo 'sh: 1: exec: sh: not found' >&2; exit 127"]);
-        match boot(c, &source).await.err().unwrap() {
+        match boot(c, &source, &quiet()).await.err().unwrap() {
             BootError::NoShell { message } => assert_eq!(message, "sh: 1: exec: sh: not found"),
             other => panic!("{other:?}"),
         }
         let mut c = Command::new("sh");
         c.args(["-c", "echo 'GITVOLT-BOOT NEED x86_64 raw'; read -r line; exit 9"]);
-        match boot(c, &source).await.err().unwrap() {
+        match boot(c, &source, &quiet()).await.err().unwrap() {
             BootError::Failed { message, .. } => assert!(message.contains("exit status 9"), "{message}"),
             other => panic!("{other:?}"),
         }
-        let e = boot(Command::new("/nonexistent/ssh"), &source).await.err().unwrap();
+        let e = boot(Command::new("/nonexistent/ssh"), &source, &quiet()).await.err().unwrap();
         assert!(matches!(e, BootError::Spawn { .. }), "{e:?}");
+    }
+
+    /// Each step is told as the start reaches it: the upload only when the agent isn't there, the download only when
+    /// the source hasn't it yet.
+    #[tokio::test]
+    async fn the_steps_are_told_as_they_come() {
+        struct Uncached(Fake);
+        impl AgentSource for Uncached {
+            fn version(&self) -> Option<String> {
+                self.0.version()
+            }
+            fn key(&self, arch: AgentArch) -> Option<String> {
+                self.0.key(arch)
+            }
+            fn cached(&self, _: AgentArch, _: &[AgentFormat]) -> bool {
+                false
+            }
+            fn file<'a>(
+                &'a self,
+                arch: AgentArch,
+                formats: &'a [AgentFormat],
+            ) -> BoxFuture<'a, Result<AgentFile, GbError>> {
+                self.0.file(arch, formats)
+            }
+        }
+        let source = Uncached(Fake::new(AgentFormat::Raw).unwrap());
+        let r = Remote::new();
+        let steps = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let told: Progress = {
+            let steps = steps.clone();
+            std::sync::Arc::new(move |s| steps.lock().unwrap().push(s))
+        };
+        let size = source.0.files[&AgentFormat::Raw].size;
+        boot(r.command(&["sh"], &source, &r.options(true)), &source, &told).await.unwrap();
+        assert_eq!(
+            std::mem::take(&mut *steps.lock().unwrap()),
+            [
+                BootStep::Connecting,
+                BootStep::Downloading { arch: AgentArch::X86_64 },
+                BootStep::Uploading { arch: AgentArch::X86_64, size },
+                BootStep::Starting
+            ]
+        );
+        boot(r.command(&["sh"], &source, &r.options(true)), &source, &told).await.unwrap();
+        assert_eq!(*steps.lock().unwrap(), [BootStep::Connecting, BootStep::Starting], "already there");
+    }
+
+    /// ssh refusing a host's key (unknown, as `StrictHostKeyChecking=yes` makes it, or changed) is its own failure.
+    #[tokio::test]
+    async fn a_host_key_ssh_refuses_says_to_connect_in_a_terminal() {
+        let source = Fake::new(AgentFormat::Raw).unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let ssh = bin.path().join("ssh");
+        std::fs::write(
+            &ssh,
+            "#!/bin/sh\necho 'No ED25519 host key is known for devbox and you have requested strict checking.' >&2\n\
+             echo 'Host key verification failed.' >&2\nexit 255\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        match boot(Command::new(&ssh), &source, &quiet()).await.err().unwrap() {
+            BootError::HostKey { message } => assert!(message.ends_with("Host key verification failed."), "{message}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

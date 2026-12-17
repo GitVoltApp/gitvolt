@@ -169,6 +169,14 @@ impl AgentDownloads {
         format!("{}/{RELEASES_REPO}/releases/download/v{}/{asset}", self.web, self.version)
     }
 
+    /// Whether the agent for `arch` in `format` is here already: what `get` gives at once, without the network.
+    pub fn cached(&self, arch: AgentArch, format: AgentFormat) -> bool {
+        let (Some(name), Some(pin)) = (asset_name(&self.version, arch, format), self.pinned(arch, format)) else {
+            return false;
+        };
+        checked(&self.version_dir().join(name), arch, format, pin).is_some()
+    }
+
     fn version_dir(&self) -> PathBuf {
         self.dir.join(&self.version)
     }
@@ -357,8 +365,10 @@ mod tests {
         assert_eq!(d.version(), "2.1.0");
         assert_eq!(d.key(AgentArch::X86_64), Some(sha(XZ)[..KEY_LEN].to_string()));
         assert_eq!(d.key(AgentArch::Aarch64), None, "no pin, no agent");
+        assert!(!d.cached(AgentArch::X86_64, AgentFormat::Xz), "not downloaded yet");
 
         let f = d.get(AgentArch::X86_64, AgentFormat::Xz).await.unwrap();
+        assert!(d.cached(AgentArch::X86_64, AgentFormat::Xz));
         assert_eq!(f.path, dir.path().join("2.1.0").join("gitvolt-agent-2.1.0-linux-x86_64.xz"));
         assert_eq!((f.size, f.sha256.as_str()), (XZ.len() as u64, sha(XZ).as_str()));
         assert_eq!(std::fs::read(&f.path).unwrap(), XZ);

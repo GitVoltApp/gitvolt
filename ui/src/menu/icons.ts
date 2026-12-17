@@ -1,6 +1,6 @@
 import {
   AppWindow, ArrowRightToLine, Check, CircleAlert, Clock, Flag, Code, Columns3, Copy, Download, ExternalLink, Eye, EyeOff, FileCode, FileDiff, FileText, FolderGit2, FolderOpen, FolderPlus, CopyPlus, Globe, MousePointerClick,
-  GitBranch, GitCommitHorizontal, GitCompare, GitGraph, GitPullRequest, Hash, LoaderCircle, MessageSquare, Pencil, RotateCcw, Settings, SquareArrowOutUpRight, SquareX, Tag, X,
+  GitBranch, GitCommitHorizontal, GitCompare, GitGraph, GitPullRequest, Hash, LoaderCircle, MessageSquare, Pencil, RotateCcw, Server, Settings, SquareArrowOutUpRight, SquareX, Tag, X,
 } from 'lucide-react';
 
 /** One icon per action type, shared by every menu, so the same action always
@@ -43,6 +43,7 @@ export const ICONS = {
   reopen: RotateCcw,
   openRepo: FolderPlus,
   clone: CopyPlus,
+  openRemote: Server,
   repo: FolderGit2,
   columns: Columns3,
   show: Eye,

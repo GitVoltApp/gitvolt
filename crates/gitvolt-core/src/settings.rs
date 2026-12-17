@@ -409,6 +409,43 @@ pub struct RecentRepo {
     pub opened_at: i64,
 }
 
+/// How the remote form reaches another machine (docs/decisions/remote-agent.md).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum RemoteTransport {
+    /// The system's `ssh`.
+    #[default]
+    Ssh,
+    /// `docker exec -i`.
+    Docker,
+    /// `podman exec -i`.
+    Podman,
+}
+
+/// A repository opened on another machine through the remote form: how it was reached and the agent's options there,
+/// kept per profile. Never a password or a key: ssh's own config and agent keep those.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct RemoteConnection {
+    pub transport: RemoteTransport,
+    /// The SSH host (an ssh-config alias, `user@host:port`), or the container's name.
+    pub target: String,
+    /// A container's user (`docker exec -u`); none for SSH, or the image's own.
+    pub user: Option<String>,
+    /// The repository's path on that machine.
+    pub path: String,
+    /// The agent's folder there: `tmp` (`/tmp/gitvolt-<uid>`), `runtime` (`$XDG_RUNTIME_DIR`), `cache`
+    /// (`~/.cache/gitvolt-agent`, when the temp folder can't run programs) or an absolute path the user named.
+    pub folder: String,
+    /// Keep the agent there after disconnecting: the next connection skips the upload.
+    pub keep: bool,
+    /// Unix seconds.
+    #[ts(type = "number")]
+    pub opened_at: i64,
+}
+
 /// The default external editor: one of the openers, by the id
 /// `listOpeners` gives it (`vscode`, `jetbrains-phpstorm`, …), or a custom command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -540,6 +577,9 @@ pub struct Profile {
     pub closed_tabs: Vec<ClosedTab>,
     /// Newest first.
     pub recent: Vec<RecentRepo>,
+    /// Repositories opened on other machines through the remote form, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_connections: Vec<RemoteConnection>,
     pub repos_folder: Option<String>,
     /// The folders "Your repos" scans, merged. `None` = never set (see `migrate_repos_folders`).
     pub repos_folders: Option<Vec<String>>,
@@ -595,6 +635,7 @@ impl Default for Profile {
             saved_groups: Vec::new(),
             closed_tabs: Vec::new(),
             recent: Vec::new(),
+            remote_connections: Vec::new(),
             repos_folder: None,
             repos_folders: None,
             editor: None,

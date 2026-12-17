@@ -8,7 +8,7 @@ use std::prelude::v1::test;
 use tokio::io::{AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
 
 #[cfg(unix)]
-mod agent;
+pub(crate) mod agent;
 
 fn local() -> Arc<Api> {
     Arc::new(Api::new(GitCli::new(Arc::new(CommandLog::new(10))), None))

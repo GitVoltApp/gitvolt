@@ -362,6 +362,29 @@ fn with_updates(api: Api, scripted: bool) -> Api {
     api.with_updates(UpdateConfig { source, runner: Arc::new(runner), dir, kind, exe })
 }
 
+/// The agent the remote form sends to a machine (docs/decisions/remote-agent.md): a local build when
+/// `GITVOLT_AGENT_BINARY` names one, else this version's from its GitHub release, checked against the SHA-256s this build
+/// carries and kept. Made once; an older version's kept agents are replaced by this one's in the background (the network
+/// is asked only when there are some). A build from source carries no SHA-256s and downloads nothing.
+fn agent_source(runtime: &tokio::runtime::Runtime) -> Arc<dyn gitvolt_remote::bootstrap::AgentSource> {
+    use gitvolt_core::updates::agent::{AgentDownloads, GITHUB_WEB, PINNED};
+    match gitvolt_remote::bootstrap::LocalAgent::from_env() {
+        Some(Ok(local)) => return Arc::new(local),
+        Some(Err(e)) => eprintln!("GITVOLT_AGENT_BINARY: {}; the release's agent is used", e.message),
+        None => {}
+    }
+    let dir = gitvolt_core::paths::data_base().join(APP_DIR).join("remote-agent");
+    let releases = Arc::new(gitvolt_forge::updates::GitHubReleases::github());
+    let downloads = Arc::new(AgentDownloads::new(releases, GITHUB_WEB, APP_VERSION, PINNED, dir));
+    let refresh = downloads.clone();
+    runtime.spawn(async move {
+        if let Err(e) = refresh.refresh().await {
+            eprintln!("Couldn't refresh the remote agent: {}", e.message);
+        }
+    });
+    downloads
+}
+
 type Forwarded = std::sync::mpsc::Receiver<Option<String>>;
 
 fn claim_instance(launch: Option<&str>) -> (Option<Arc<gitvolt_core::instance::Primary>>, Option<Forwarded>) {
@@ -452,6 +475,7 @@ fn main() {
         }
         Err(e) => eprintln!("Askpass is unavailable: {e}; credential prompts will fail"),
     }
+    let agent_source = agent_source(&runtime);
     let exit_api = api.clone();
     bench::mark("before_platform");
     // 1.x's drafts and view preferences, from its Chromium profile, before the zoom, layout and drafts are read; once.
@@ -532,9 +556,14 @@ fn main() {
                 ..Default::default()
             };
             let mut forwarded = forwarded.take();
+            let agent_source = agent_source.clone();
             let result = cx.open_window(options, move |window, cx| {
                 bench::mark("window_open");
-                let view = cx.new(|cx| GitVolt::new(api.clone(), handle.clone(), font.clone(), cx));
+                let view = cx.new(|cx| {
+                    let v = GitVolt::new(api.clone(), handle.clone(), font.clone(), cx);
+                    v.api.set_agent_source(agent_source.clone());
+                    v
+                });
                 view.update(cx, |v, cx| {
                     window.focus(&v.focus, cx);
                     v.load_layout();

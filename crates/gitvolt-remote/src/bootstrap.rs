@@ -120,6 +120,9 @@ impl Transport {
                 if let Some(p) = port {
                     c.arg("-p").arg(p.to_string());
                 }
+                // A host whose key ssh doesn't know (or that changed) fails rather than asks: see `BootError::HostKey`.
+                // After the caller's options, so a test's own choice wins (ssh keeps an option's first value).
+                c.args(["-o", "StrictHostKeyChecking=yes"]);
                 // ssh hands the remote login shell one line: the script has no single quote in it.
                 c.arg("--").arg(destination).arg(format!("sh -c '{script}'"));
                 c
@@ -233,6 +236,10 @@ pub trait AgentSource: Send + Sync {
     fn missing(&self, arch: AgentArch) -> GbError {
         GbError::new(GbErrorKind::InvalidInput, format!("GitVolt has no remote agent for {} machines", arch.name()))
     }
+    /// Whether `file` has the agent for `arch` at hand, or must download it first (progress says which).
+    fn cached(&self, _arch: AgentArch, _formats: &[AgentFormat]) -> bool {
+        true
+    }
     /// The agent for `arch` in one of `formats` (the remote's, best first), ready to send.
     fn file<'a>(&'a self, arch: AgentArch, formats: &'a [AgentFormat]) -> BoxFuture<'a, Result<AgentFile, GbError>>;
 }
@@ -248,6 +255,10 @@ impl AgentSource for AgentDownloads {
 
     fn missing(&self, arch: AgentArch) -> GbError {
         AgentDownloads::missing(self, arch)
+    }
+
+    fn cached(&self, arch: AgentArch, formats: &[AgentFormat]) -> bool {
+        formats.iter().find(|f| **f != AgentFormat::Raw).is_some_and(|f| AgentDownloads::cached(self, arch, *f))
     }
 
     fn file<'a>(&'a self, arch: AgentArch, formats: &'a [AgentFormat]) -> BoxFuture<'a, Result<AgentFile, GbError>> {
@@ -343,8 +354,11 @@ pub enum BootError {
     Invalid { message: String },
     /// `ssh`, `docker` or `podman` couldn't be run.
     Spawn { program: String, message: String },
-    /// ssh itself failed (exit 255: host key, authentication, DNS): its own message.
+    /// ssh itself failed (exit 255: authentication, DNS, refused): its own message.
     Ssh { message: String },
+    /// ssh doesn't know the host's key, or it changed: GitVolt never accepts one for the user (the ssh command says
+    /// `StrictHostKeyChecking=yes`); a terminal shows the fingerprint and the warnings in full. ssh's own words.
+    HostKey { message: String },
     /// No `sh` there (exit 126 or 127 before the bootstrap spoke): a distroless container.
     NoShell { message: String },
     /// A program the bootstrap needs isn't there.
@@ -383,6 +397,10 @@ impl fmt::Display for BootError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             BootError::Invalid { message } | BootError::Ssh { message } => f.write_str(message),
+            BootError::HostKey { .. } => f.write_str(
+                "ssh couldn't check this host's key: it isn't in known_hosts yet, or it changed. Connect once with ssh \
+                 in a terminal to check and accept it, then try again",
+            ),
             BootError::Spawn { program, message } => write!(f, "Couldn't run {program}: {message}"),
             BootError::NoShell { .. } => f.write_str("This container has no shell (sh), which GitVolt's agent needs"),
             BootError::MissingTool { tool } => {
@@ -421,7 +439,7 @@ impl From<BootError> for GbError {
     fn from(e: BootError) -> GbError {
         let kind = match &e {
             BootError::Source(e) | BootError::Agent(e) => return *e.clone(),
-            BootError::Ssh { .. } => GbErrorKind::Network,
+            BootError::Ssh { .. } | BootError::HostKey { .. } => GbErrorKind::Network,
             BootError::Spawn { .. } => GbErrorKind::NotFound,
             BootError::NoFolder { .. }
             | BootError::NoSpace { .. }
@@ -431,7 +449,9 @@ impl From<BootError> for GbError {
             _ => GbErrorKind::InvalidInput,
         };
         let stderr = match &e {
-            BootError::Ssh { message } | BootError::NoShell { message } => Some(message.clone()),
+            BootError::Ssh { message } | BootError::HostKey { message } | BootError::NoShell { message } => {
+                Some(message.clone())
+            }
             BootError::Failed { stderr, .. } => Some(stderr.clone()),
             _ => None,
         };
@@ -470,6 +490,22 @@ pub struct Booted {
     pub noise: Vec<String>,
 }
 
+/// Where a start is, for the UI to say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BootStep {
+    /// ssh (or `docker exec`) connects, and the bootstrap checks the remote.
+    Connecting,
+    /// This version's agent for the remote's architecture is being downloaded: once per version.
+    Downloading { arch: AgentArch },
+    /// The agent is being sent over the connection: the first time on that machine, or after an update.
+    Uploading { arch: AgentArch, size: u64 },
+    /// The agent is there: it starts, and says hello.
+    Starting,
+}
+
+/// Told each [`BootStep`] as the start reaches it.
+pub type Progress = std::sync::Arc<dyn Fn(BootStep) + Send + Sync>;
+
 /// A started agent.
 pub struct Remote {
     pub client: AgentClient,
@@ -487,9 +523,14 @@ pub async fn start(
     settings: AgentSettings,
     calls: CallHandler,
 ) -> Result<Remote, BootError> {
+    start_command(command(transport, options, source)?, source, settings, calls).await
+}
+
+/// The command [`start`] runs: the bootstrap for `source`'s agent with `options`, at the end of `transport`. The
+/// caller adds the environment (askpass, for ssh's prompts) and gives it to [`start_command_with`].
+pub fn command(transport: &Transport, options: &BootOptions, source: &dyn AgentSource) -> Result<Command, BootError> {
     let keys = AgentArch::ALL.iter().filter_map(|a| source.key(*a).map(|k| (*a, k))).collect::<Vec<_>>();
-    let script = script(source.version().as_deref(), &keys, options)?;
-    start_command(transport.command(&script), source, settings, calls).await
+    Ok(transport.command(&script(source.version().as_deref(), &keys, options)?))
 }
 
 /// [`start`] over a command already made: `transport.command(&script(…))`, with the caller's
@@ -500,7 +541,18 @@ pub async fn start_command(
     settings: AgentSettings,
     calls: CallHandler,
 ) -> Result<Remote, BootError> {
-    let s = boot(cmd, source).await?;
+    start_command_with(cmd, source, settings, calls, std::sync::Arc::new(|_| {})).await
+}
+
+/// [`start_command`], telling `progress` each step.
+pub async fn start_command_with(
+    cmd: Command,
+    source: &dyn AgentSource,
+    settings: AgentSettings,
+    calls: CallHandler,
+    progress: Progress,
+) -> Result<Remote, BootError> {
+    let s = boot(cmd, source, &progress).await?;
     let client = AgentClient::connect_kept(s.reader, s.writer, settings, calls, s.stderr)
         .await
         .map_err(|e| BootError::Agent(Box::new(e)))?;
@@ -518,8 +570,13 @@ pub(crate) struct Started {
 
 type Upload = tokio::task::JoinHandle<std::io::Result<ChildStdin>>;
 
-pub(crate) async fn boot(mut cmd: Command, source: &dyn AgentSource) -> Result<Started, BootError> {
+pub(crate) async fn boot(
+    mut cmd: Command,
+    source: &dyn AgentSource,
+    progress: &Progress,
+) -> Result<Started, BootError> {
     let program = cmd.as_std().get_program().to_string_lossy().into_owned();
+    progress(BootStep::Connecting);
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -574,6 +631,9 @@ pub(crate) async fn boot(mut cmd: Command, source: &dyn AgentSource) -> Result<S
                 let mut words = rest.split(' ');
                 let arch = words.next().and_then(AgentArch::parse).ok_or_else(|| protocol(said))?;
                 booted.offered = words.filter_map(AgentFormat::parse).collect();
+                if !source.cached(arch, &booted.offered) {
+                    progress(BootStep::Downloading { arch });
+                }
                 let file = source.file(arch, &booted.offered).await.map_err(|e| BootError::Source(Box::new(e)))?;
                 if !booted.offered.contains(&file.format) {
                     return Err(BootError::Source(Box::new(GbError::new(
@@ -582,6 +642,7 @@ pub(crate) async fn boot(mut cmd: Command, source: &dyn AgentSource) -> Result<S
                     ))));
                 }
                 booted.sent = Some((arch, file.format));
+                progress(BootStep::Uploading { arch, size: file.size });
                 upload = Some(tokio::spawn(send(file, stdin)));
             }
             "READY" => {
@@ -593,6 +654,7 @@ pub(crate) async fn boot(mut cmd: Command, source: &dyn AgentSource) -> Result<S
                         .map_err(|e| BootError::Upload { message: e.to_string() })?,
                     _ => return Err(protocol(said)),
                 };
+                progress(BootStep::Starting);
                 return Ok(Started { booted, reader, writer, child, stderr });
             }
             "FAIL" => {
@@ -628,6 +690,11 @@ async fn send(file: AgentFile, mut stdin: ChildStdin) -> std::io::Result<ChildSt
     Ok(stdin)
 }
 
+/// ssh refused the host's key: unknown with `StrictHostKeyChecking=yes`, or changed.
+fn host_key_failed(stderr: &str) -> bool {
+    stderr.contains("Host key verification failed") || stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
+}
+
 /// The remote end closed before READY: why, from its exit status and stderr.
 async fn ended(child: &mut Child, stderr: &KeptStderr, spoke: bool, program: &str) -> BootError {
     let code = tokio::time::timeout(EXIT_WAIT, child.wait()).await.ok().and_then(Result::ok).and_then(|s| s.code());
@@ -635,6 +702,9 @@ async fn ended(child: &mut Child, stderr: &KeptStderr, spoke: bool, program: &st
     let or = |fallback: String| if said.trim().is_empty() { fallback } else { said.trim().to_string() };
     match (code, spoke) {
         (Some(255), false) if program.ends_with("ssh") || program.ends_with("ssh.exe") => {
+            if host_key_failed(&said) {
+                return BootError::HostKey { message: said.trim().to_string() };
+            }
             BootError::Ssh { message: or("ssh couldn't connect (exit status 255)".into()) }
         }
         (Some(126 | 127), false) => BootError::NoShell { message: said },

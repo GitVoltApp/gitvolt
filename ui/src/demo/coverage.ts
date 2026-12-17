@@ -75,6 +75,7 @@ export const COVERAGE = {
   scanRepos: 'canned',
   scanFolders: 'canned',
   suggestReposFolder: 'canned',
+  listFolders: 'notInDemo',
   watchRepo: 'real',
   unwatchRepo: 'real',
   holdRepo: 'canned',

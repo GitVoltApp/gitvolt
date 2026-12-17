@@ -123,6 +123,17 @@ impl Api {
         self.forge.as_ref()?.ssh_clone_url(&self.store, url).await
     }
 
+    /// For `ssh` connecting to a remote agent's machine: askpass's environment under an interactive op of its own,
+    /// registered while the returned guard lives, so a key's passphrase or a password comes to the app's credential
+    /// prompt as a `git fetch`'s does. No event says the op started: it's the prompt's, not an op the UI lists. `None`
+    /// without askpass.
+    pub fn connect_prompts(&self) -> Option<(crate::ops::OpGuard, Vec<(std::ffi::OsString, std::ffi::OsString)>)> {
+        let server = self.askpass.get()?;
+        let op = self.ops.begin(crate::events::OpKind::Clone, None, true);
+        let env = server.env_for(Some(op.id));
+        Some((op, env))
+    }
+
     /// Environment for a network command belonging to `op`: askpass's (none if askpass isn't
     /// running: git then fails a prompt at once, `GIT_TERMINAL_PROMPT=0`), and for a GitVolt-started
     /// (non-interactive) op, `GCM_INTERACTIVE=never` too, so Git Credential Manager never shows

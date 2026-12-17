@@ -11,17 +11,15 @@ use std::time::Duration;
 
 /// The agent, built for this test build's profile: only the agent's own tests get it built for them
 /// (`CARGO_BIN_EXE_*`), so it's built here, once per test process (a no-op when it's up to date).
-fn agent_binary() -> PathBuf {
+pub(crate) fn agent_binary() -> PathBuf {
     static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BUILT
         .get_or_init(|| {
             let exe = std::env::current_exe().expect("the test binary");
-            // Under `target/<profile>/`, how deep depending on cargo's layout: the target dir is the one tagged.
-            let profile_dir = exe
-                .ancestors()
-                .find(|a| a.parent().is_some_and(|t| t.join("CACHEDIR.TAG").exists()))
-                .expect("target/<profile>")
-                .to_path_buf();
+            // Under `target/<profile>/`, how deep depending on cargo's layout (`deps/`, or 1.100's
+            // `build/<package>/<hash>/out/`): the profile's folder is the one with cargo's lock in it.
+            let profile_dir =
+                exe.ancestors().find(|a| a.join(".cargo-lock").exists()).expect("target/<profile>").to_path_buf();
             let target = profile_dir.parent().expect("target").to_path_buf();
             let profile = match profile_dir.file_name().and_then(|n| n.to_str()) {
                 Some("debug") | None => "dev".to_string(),
@@ -41,9 +39,9 @@ fn agent_binary() -> PathBuf {
 }
 
 /// The agent's command, its folder private as the bootstrap makes it, git without the user's config.
-fn agent(f: &Fixture) -> tokio::process::Command {
+fn agent(root: &std::path::Path) -> tokio::process::Command {
     use std::os::unix::fs::PermissionsExt;
-    let root = f.root.join("agent");
+    let root = root.join("agent");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut cmd = tokio::process::Command::new(agent_binary());
@@ -77,8 +75,8 @@ fn a_remote_tab_reads_writes_and_hears_its_agent(cx: &mut TestAppContext) {
     let f = rt.block_on(Fixture::new());
     f.git(&["remote", "add", "origin", "https://forge.example.test/group/shop.git"]);
     let path = f.path.to_string_lossy().into_owned();
-    let cmd = agent(&f);
-    let connect = spawn_connector(cmd);
+    let root = f.root.clone();
+    let connect = spawn_connector(move || agent(&root));
     window.update(&mut cx, |v, _, cx| v.open_remote_tab("devbox".into(), connect, path.clone(), cx)).unwrap();
     cx.run_until_parked();
 

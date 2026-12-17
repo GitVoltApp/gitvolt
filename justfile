@@ -281,9 +281,11 @@ test-upgrade *args:
 
 # The remote agent's bootstrap against a real remote (Docker): an Ubuntu container running sshd (gitvolt-remote-test:1,
 # built once and kept), reached through ssh and docker exec, the built agent uploaded and a fictional repository opened
-# through it, then a noexec folder, a full one and another user's refused (crates/gitvolt-agent/tests/container.rs).
+# through it, then a noexec folder, a full one and another user's refused (crates/gitvolt-agent/tests/container.rs);
+# then the desktop app's remote form through the same container (crates/gitvolt-gpui/src/open/remote/container.rs).
 test-remote-containers:
     cargo nextest run -p gitvolt-agent --test container --run-ignored only
+    cargo nextest run -p gitvolt-gpui --run-ignored only -E 'test(/open::remote::container::/)'
 
 # The .deb updating itself in an Ubuntu container: a fictional newer release from a fake GitHub on 127.0.0.1, found by
 # the automatic check, installed by Install and restart through apt, and the app started again (scripts/test-update.sh).

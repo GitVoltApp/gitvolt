@@ -1,7 +1,7 @@
 # Working over SSH and in containers: a remote agent
 
-**Status: decided; the agent, its pipe, its bootstrap, its download and release build, and the native
-app's side of it are built, with no UI yet.** Issue #41 ("Work over SSH"):
+**Status: decided and built: the agent, its pipe, its bootstrap, its download and release build, the
+native app's side of it and its connection form (Open repository › Remote).** Issue #41 ("Work over SSH"):
 some development environments have no display, a remote machine or a container, and GitVolt only
 works on repositories on the machine it runs on. This records what was decided, how it fits the
 code as it is (2.0.7), and what a spike in December 2026 measured. The agent is
@@ -209,8 +209,9 @@ Failures, each with its own message and no partial state left behind:
 | No `uname`, `head`, `id`, `ls`… | the script's first check | "The remote has no head, which GitVolt needs to start its agent" |
 | Version mismatch | hello's protocol version | a different version's folder is a different path, so an old agent is never run; a stale one is just unused |
 | An old agent left behind | | the agent removes sibling `agent-*` folders on start whose lock isn't held (each agent holds `flock` on its folder while it runs) and that are older than a day |
-| ssh fails (host key, auth, DNS) | ssh's exit status 255 and its stderr | ssh's own message, shown as is; host key questions come through askpass |
-| Host key or passphrase prompts | `SSH_ASKPASS` | GitVolt's credential prompt, as for `git fetch` today |
+| ssh fails (auth, DNS) | ssh's exit status 255 and its stderr | ssh's own message, shown as is |
+| Host key unknown or changed | `StrictHostKeyChecking=yes` on the command: exit 255, "Host key verification failed" | "Connect once with ssh in a terminal" (`BootError::HostKey`); never accepted for the user |
+| Passphrase or password prompts | `SSH_ASKPASS` | GitVolt's credential prompt, as for `git fetch` today |
 
 `$XDG_RUNTIME_DIR` has a catch: systemd-logind removes it when the user's last session ends, and
 an ssh connection is often the only session. Kept agents then don't survive a disconnect there,
@@ -302,8 +303,8 @@ there unchanged.
 
 The agent and its pipe, tested over a local pipe; the bootstrap, tested through a local `sh` and
 through real sshd and `docker exec` in a container; the download, and the release workflow that
-builds and pins the agents; and the native app's side: a tab served by an agent, opened from code
-(`open_remote_tab`). Nothing opens one yet: the connection form comes next.
+builds and pins the agents; the native app's side: a tab served by an agent; and the connection
+form that opens one, with its connections' lifecycle ([The connection form](#the-connection-form)).
 
 ### The crates
 
@@ -440,6 +441,57 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   fetched: the diff says "Large file on another machine — load it?" over "Load (600.0 KB)", which reads it
   whole, and a Markdown image past it says so in its place.
 
+### The connection form
+
+- **The Remote section** of the Open screen (`crates/gitvolt-gpui/src/open/remote.rs`, its `view` and
+  `actions`), under Clone: SSH | Docker | Podman; the SSH host (an ssh-config alias or `user@host:port`,
+  with `~/.ssh/config`'s `Host` names, patterns left out, as chips under it; `Include`s aren't followed),
+  or the container and its user (`docker ps` / `podman ps`'s names, when the CLI answers within 5 s);
+  the repository's path, absolute, with Browse…; the agent's folder, `/tmp/gitvolt-<uid>` ("kept across
+  logouts, until the remote restarts") or `$XDG_RUNTIME_DIR` ("in memory, cleared when you log out"); and
+  "Keep the agent there after disconnecting". Every control is a Tab stop; Enter in a field connects.
+  "Open remote repository…" (`file.openRemote`, in Ctrl+P, the menu's File group and the tab bar's menu)
+  opens an Open tab with the keyboard in the host.
+- **Connect** runs `Backends::connector(spec, progress, failed)`: the bootstrap's `command`, askpass's
+  environment added for ssh (`Api::connect_prompts`: an interactive op of its own, registered only while
+  the agent starts, so ssh's passphrase and password prompts come to the credential prompt), then
+  `start_command_with`. Its `BootStep`s show in place ("Downloading GitVolt's agent for x86_64 machines
+  (once per version)…", "Sending GitVolt's agent to the remote (3.8 MB, …)…", "Starting GitVolt's
+  agent…"), with Cancel; each `BootError` is worded with what to do. The repository opens in the Open
+  tab's place, and the profile keeps the connection (`Profile::remote_connections`: transport, target,
+  user, path, folder, keep; never a secret), listed under "Recent connections" with Forget.
+- **Host keys:** the ssh command says `StrictHostKeyChecking=yes` (after the caller's options, so a
+  test's own wins), and a refused key is `BootError::HostKey`, "connect once with ssh in a terminal".
+  Chosen over passing the question to askpass: the credential prompt is one line, often a password
+  field, and accepting a key there is a single "yes" without the fingerprint and warnings a terminal
+  shows in full. It overrides an ssh config's `accept-new` for GitVolt's connections.
+- **`noexec`:** `BootError::NoExec` asks in place: "Use ~/.cache/gitvolt-agent", or a folder named in a
+  field, then the same start again there; the answer is the saved connection's `folder`, so the machine
+  isn't asked again.
+- **The folder browser:** Browse… connects (or uses the connection open) and asks `listFolders`
+  (`gitvolt_core::scan::list_folders`, a core request the agent serves): one level, `~` the home folder,
+  hidden folders left out, a repository (a `.git`, or a bare one) marked, by name, at most 1,000 of a
+  folder's first 20,000 entries. Any folder the user can read, as a local folder dialog. "Use this
+  folder" fills the path.
+- **Connections** (`backend.rs`): a `Connector` is an `Fn` now, kept to start the agent again. A dropped
+  pipe (`AgentClient::disconnected`) makes the connection `Reconnecting`: up to five tries, 1, 2, 4, 8 and
+  16 s apart, each reopening its repositories under the same app ids (the agent's may differ:
+  `Backend::Remote` and `AgentFacts` hold the app's id and ask the connection for the agent's), showing
+  the worktrees shown and starting the watchers again, then telling each tab to read again
+  (`refsUpdated`, `repoChanged`). After that it's `Lost`, with why (a crash's is the agent's last line),
+  until Reconnect. A remote tab's banner says which, with Reconnect and Close connection. Close
+  connection (also in the tab's menu) closes the machine's tabs, closes the pipe and waits up to 5 s for
+  the agent to exit (removing itself unless kept); a machine whose last tab closes, and an Open tab's
+  browser closed, let go of their connection the same way. Several tabs on one machine share one
+  connection.
+- **Tabs:** a server icon before a remote tab's name; its tooltip and the title say `host:path` and
+  `host:name`. Remote tabs still aren't saved for the next start: Recent connections reopens them.
+- **The web UI** can't start ssh or docker: its Open screen's Remote section shows "Open remote
+  repository…" disabled with "Desktop app only…", and its `file.openRemote` opens the Open screen.
+- **At startup** (`main.rs`'s `agent_source`): `LocalAgent::from_env()` when `GITVOLT_AGENT_BINARY` is set,
+  else `AgentDownloads` over `GitHubReleases::github()` in `<data>/remote-agent`, made once
+  (`Backends::set_agent_source`) and `refresh()`ed in the background.
+
 ### What the next steps get
 
 **The native app's `Backend`** (from `reads::Core`): `gitvolt_remote::AgentClient`.
@@ -462,15 +514,7 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
 - The graph: `graph` with `since`, whose JSON is `GraphReply`; it becomes a `GraphAnswer` (`From<GraphReply>`,
   done).
 
-**The connection form:** `GitVolt::open_remote_tab(label, connect, path, cx)`, `label` the machine as
-the tab names it (`Transport::label()`), `connect` a `backend::Connector`: given the welcome's
-`AgentSettings` and the app's `CallHandler`, the client and the process to keep. For the bootstrap
-that's `bootstrap::start(&transport, &options, &*source, settings, calls)` mapped to
-`(remote.client, Some(remote.child))`, its `BootError` into a `GbError`; tests use
-`backend::spawn_connector(cmd)` (`AgentClient::spawn`). What's left to join them: the form itself, an
-`AgentDownloads` made at startup and kept (an `Arc<dyn AgentSource>`), the askpass environment on the
-ssh command, and the `NoExec` question before connecting again. "Reconnecting…" starts at
-`AgentClient::disconnected()`; a connection isn't closed or forgotten yet.
+**The connection form:** built ([The connection form](#the-connection-form)).
 
 **The bootstrap and download,** for the connect:
 
@@ -559,6 +603,26 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   stage and a commit there and the next graph a newer version, the watcher's `repoChanged` in the app's
   id, the forge here reading its remotes, and the openers saying why not while the local tab beside it
   doesn't.
+- The form (`open::remote::tests`): `~/.ssh/config`'s hosts from a fictional file, the fields each
+  transport checks and the options and saved entry they make, the steps' and failures' words, the
+  profile's connections kept once, newest first, and forgotten; then, in GPUI with a fake machine
+  (`set_connector_factory`): each transport's fields and a suggestion taken; Connect showing only its own
+  start's steps, opening the repository in the Open tab's place and remembering it, a second repository
+  sharing the connection; a failed start's words; the `noexec` question, a relative folder refused, the
+  cache folder connecting and remembered; Browse… listing, going into a folder and filling the path; a
+  dropped pipe reconnecting with the same tab, failed tries ending lost with the banner's words and
+  Reconnect working again, Close connection closing the tabs and the connection, and Forget; the
+  `file.openRemote` command. `backend::tests::agent` builds the agent with a connector that's an `Fn` now.
+- `open::remote::container` (`just test-remote-containers`, Docker, ignored by default): the form's real
+  path into the same sshd container as `gitvolt-agent`'s, with `/tmp` mounted `noexec`: an `ssh` first on
+  the PATH adds the test's key. A host key ssh doesn't know fails with "connect once in a terminal"; the
+  `noexec` question's cache folder opens the repository, whose commit the tab shows; Close connection
+  removes the agent that wasn't kept; then `docker exec -u ada` through the same form.
+- The bootstrap's own: the steps told in order (the download only when the source hasn't the agent, the
+  upload only when the remote hasn't it), a host key ssh refuses as `HostKey`, and the ssh command's
+  `StrictHostKeyChecking=yes` after the caller's options. The core: `listFolders` on a fictional home (a
+  bare repository and a working copy marked, hidden folders and files left out, `~` and `~/x`, a relative
+  path and a missing one refused).
 
 ## The spike
 
@@ -774,7 +838,9 @@ Each step ships on its own; nothing is user-visible before the SSH UI (the third
 3. **SSH in the UI.**
    - The Open/Add repository screen's remote form, the remote folder browser (`listFolders`),
      recents and tabs as `host:path`, "Reconnecting…", every bootstrap failure in the table above
-     shown, the noexec fallback with its question.
+     shown, the noexec fallback with its question: done ([The connection form](#the-connection-form)),
+     with closing and forgetting a connection. Still to do: a forwarded `SSH_AUTH_SOCK` winning over a
+     login profile's own; the release's Linux job checking the binary carries the agents' pins.
    - Settings: the preview threshold (500 KB), keep or remove the agent on disconnect.
    - Remote mode's disabled and adapted features (the inventory), the forge's facts from the
      agent, the `vscode-remote` opener.
@@ -782,11 +848,12 @@ Each step ships on its own; nothing is user-visible before the SSH UI (the third
      ([Tests](#tests)); the container test could run in CI on a Linux runner with Docker.
    - PRIVACY.md and SECURITY.md sections; the GPUI decisions doc's "Better than the web UI" entry.
 4. **Containers.** `docker exec -i` and `podman exec -i`, a container picker (`docker ps`), the
-   user field, the distroless fallback (`docker cp`), Dev Containers' conventions where cheap.
+   user field: done, in the same form. Still to do: the distroless fallback (`docker cp`), Dev
+   Containers' conventions where cheap.
    Tests: the bootstrap against a real container where Docker or Podman is available.
 5. **Polish.** `openTab` batching if real links show it's worth it, `ssh -t` terminal editors,
-   profile git config on the remote, a `gitvolt ssh://host/path` launch argument, reconnect that
-   keeps the tab's state, measuring on real high-latency links.
+   profile git config on the remote, a `gitvolt ssh://host/path` launch argument, measuring on real
+   high-latency links. (Reconnect keeping the tab's state: done.)
 
 ## Open questions
 

@@ -862,10 +862,13 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
 - **A tab's whitespace mark** (Show whitespace) is an arrow across the tab's whole width, on whole device pixels.
   Monaco 0.57's (`whitespace.ts`, `_renderArrow`) is a space wide at the tab's start, with no option to widen it. The
   caret is the same in both: never inside a tab, a press in one going to its nearer edge.
-- **A repository on another machine** (docs/decisions/remote-agent.md): a tab can be served by a remote agent
-  (`backend.rs`, `open_remote_tab`), and Settings › Diffs and editors has its preview limit ("Largest preview loaded
-  by itself", `remotePreviewKb`). The web UI opens no remote repository: it runs over the harness or the demo, so it
-  has neither, and the setting's default is in its state only to keep the two settings types one.
+- **A repository on another machine** (docs/decisions/remote-agent.md): the Open screen's Remote section opens one
+  over SSH or in a Docker or Podman container, served by GitVolt's agent there (`open/remote.rs`, `backend.rs`), with
+  its connections' reconnect, Close connection and Recent connections; Settings › Diffs and editors has its preview
+  limit ("Largest preview loaded by itself", `remotePreviewKb`). The web UI can't start ssh or docker: it runs over
+  the harness or the demo, so its Remote section shows "Open remote repository…" disabled with "Desktop app only…",
+  its `file.openRemote` opens the Open screen, and the setting's default is in its state only to keep the two
+  settings types one.
 
 ## Dependency
 
