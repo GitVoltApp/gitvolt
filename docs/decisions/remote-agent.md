@@ -446,7 +446,7 @@ that's what the app downloads and then uploads to the remote.
 
 ## Plan
 
-Each phase ships on its own, behind nothing user-visible until phase 3.
+Each step ships on its own; nothing is user-visible before the SSH UI (the third).
 
 1. **Spike (this).** Agent over stdio, RTT bench, size. Done; not merged.
 2. **Agent and transport, no UI.**
