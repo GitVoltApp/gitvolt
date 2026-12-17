@@ -232,7 +232,7 @@ pub(crate) fn graph_range(t: &Tab, tip: &str, base: &str) -> Option<Vec<(String,
 /// it has one; else the core's walk (a branch preset hiding the branch, a window that stops short of the base, a range
 /// past `MAX_WALK`), at most `MAX_WALK`, the newest (web: `rangeCommitsOf`).
 pub(crate) async fn range_list(
-    api: std::sync::Arc<gitvolt_core::api::Api>,
+    api: std::sync::Arc<crate::backend::Backends>,
     repo: u32,
     base: String,
     tip: String,
@@ -860,11 +860,11 @@ mod tests {
         let rows = [(base.clone(), "Base".to_string(), Vec::<String>::new())];
         let shown = commits_between(rows.iter().map(|(id, s, p)| (id.as_str(), s.as_str(), p.as_slice())), &tip, &base);
         assert_eq!(shown, None, "the graph without the branch");
-        let listed = range_list(f.api.clone(), f.repo, base.clone(), tip.clone(), shown).await;
+        let listed = range_list(f.backends(), f.repo, base.clone(), tip.clone(), shown).await;
         assert_eq!(listed, Some((vec![(tip.clone(), "Second".to_string())], false)));
         // A repository the core doesn't know would give nothing: the graph's list is what comes back.
         let graph = vec![(tip.clone(), "From the graph".to_string())];
-        assert_eq!(range_list(f.api.clone(), 999, base, tip, Some(graph.clone())).await, Some((graph, false)));
+        assert_eq!(range_list(f.backends(), 999, base, tip, Some(graph.clone())).await, Some((graph, false)));
     }
 
     #[test]

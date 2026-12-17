@@ -11,7 +11,7 @@ use crate::write::names::branch_name_error;
 use crate::write::types::Confirm;
 use crate::write::{Plan, Pre, WriteCx, WriteIntent, config};
 use gix::bstr::ByteSlice;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 fn heads(name: &str) -> String {
@@ -224,7 +224,7 @@ pub(crate) async fn undo_rename(
     if undo { rename(cx, &new, &old).await } else { rename(cx, &old, &new).await }
 }
 
-#[derive(Debug, Clone, Deserialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct UpstreamTarget {

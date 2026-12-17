@@ -543,6 +543,9 @@ pub(super) fn contents(
     if !missing.is_empty() {
         return Read::Notice(Notice::Lfs(missing));
     }
+    if let Some(size) = c.held {
+        return Read::Notice(Notice::Held(size));
+    }
     let binary = |s: &Value| s["binary"].as_bool() == Some(true);
     // A PDF shows as pages in File History too (`FileHistory`'s `PdfBody`).
     if shows_pdf(c) {

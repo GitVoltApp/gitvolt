@@ -12,9 +12,10 @@ use super::layout::*;
 use super::links::ImageSource;
 use super::links::*;
 use super::safe;
+use crate::backend::Backends;
 use crate::diff::textmate::{FONT_BOLD, FONT_ITALIC, Span, Tokenizer};
 use crate::theme;
-use gitvolt_core::api::{Api, Request};
+use gitvolt_core::api::Request;
 use gpui::prelude::*;
 use gpui::*;
 use std::cell::RefCell;
@@ -284,7 +285,7 @@ pub(crate) struct MdState {
     laid_font: Option<Font>,
     /// The column's width or the scale changed: the pictures' smaller copies are made again.
     reshrink: bool,
-    api: Arc<Api>,
+    api: Arc<Backends>,
     rt: tokio::runtime::Handle,
     retired: Rc<RefCell<Vec<Arc<RenderImage>>>>,
     content: Option<Content>,
@@ -462,7 +463,7 @@ impl MdView {
 
     pub(crate) fn new(
         opts: MdOptions,
-        api: Arc<Api>,
+        api: Arc<Backends>,
         rt: tokio::runtime::Handle,
         retired: Rc<RefCell<Vec<Arc<RenderImage>>>>,
         cx: &mut Context<Self>,

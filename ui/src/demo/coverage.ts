@@ -23,6 +23,7 @@ export const COVERAGE = {
   commitMessage: 'real',
   commitDetails: 'real',
   remotes: 'real',
+  forgeFacts: 'notInDemo',
   fileList: 'real',
   diffContents: 'real',
   hexDump: 'real',

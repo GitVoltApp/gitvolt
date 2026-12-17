@@ -7,7 +7,7 @@ use crate::{AsciiRow, render_ascii};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct GraphPayload {
@@ -49,7 +49,7 @@ pub struct GraphPayload {
 
 /// A fork's remotes as the graph sees them: the default pin is the original project's trunk,
 /// and a commit on a local branch standing for a trunk here gets a notice (the commit panel).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ForkPayload {
@@ -74,7 +74,7 @@ pub struct ForkPayload {
 }
 
 /// How a fork was told (`ForkPayload::detected_by`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum ForkDetection {
@@ -86,7 +86,7 @@ pub enum ForkDetection {
 
 /// One usable worktree as the graph sees it: the UI moves the HEAD marker and
 /// the "checked out elsewhere" chips to the tab's active worktree from these, with no request.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct GraphWorktree {
@@ -160,7 +160,7 @@ pub struct WipPayload {
     pub conflicted: u32,
 }
 
-#[derive(Debug, Clone, Default, Serialize, TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct HeadPayload {
@@ -170,7 +170,7 @@ pub struct HeadPayload {
     pub unborn: bool,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct RefLabel {
@@ -201,7 +201,7 @@ pub struct RefLabel {
 }
 
 /// One known remote's tag of a tag chip's name (`RefLabel::tag_remotes`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct TagRemoteLabel {
@@ -216,7 +216,7 @@ pub struct TagRemoteLabel {
     pub commit: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum TagRemoteState {
@@ -244,7 +244,7 @@ pub struct TagAnnotation {
     pub time: i64,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct RemoteRefLabel {

@@ -410,7 +410,8 @@ impl GitVolt {
                         let f = f.clone();
                         w.update(cx, |v, cx| v.open_folder(f, None, cx)).ok();
                     },
-                ),
+                )
+                .disabled_if(self.not_here(tab.id)),
                 self.open_in_editor(
                     Some(tab),
                     "sidebar.submodule.openEditor",

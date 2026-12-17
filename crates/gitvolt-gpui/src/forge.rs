@@ -21,7 +21,8 @@ mod urls;
 pub(crate) mod visit;
 
 use crate::app::{GitVolt, core_repo as app_repo};
-use gitvolt_core::api::{Api, Request};
+use crate::backend::Backends;
+use gitvolt_core::api::Request;
 use gitvolt_core::error::GbError;
 use gitvolt_core::forge::ForgeKind;
 use gpui::*;
@@ -31,7 +32,7 @@ use std::sync::Arc;
 /// A request through the core, off the UI thread, its answer typed. The error is what the UI may show: the core's message,
 /// through its redaction filter.
 async fn ask<T: DeserializeOwned + Send + 'static>(
-    api: Arc<Api>,
+    api: Arc<Backends>,
     rt: tokio::runtime::Handle,
     req: Request,
 ) -> Result<T, String> {
@@ -40,7 +41,7 @@ async fn ask<T: DeserializeOwned + Send + 'static>(
 
 /// `ask`, the error whole: its detail says what kind of refusal it was.
 async fn ask_gb<T: DeserializeOwned + Send + 'static>(
-    api: Arc<Api>,
+    api: Arc<Backends>,
     rt: tokio::runtime::Handle,
     req: Request,
 ) -> Result<T, GbError> {

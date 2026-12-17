@@ -3,5 +3,6 @@ import type { HostKind } from "./HostKind";
 
 /**
  * A remote's parsed URL. The URL itself is never sent: it may carry a token.
+ * `Deserialize`: a remote agent's (`FactsAsk::Remotes`), without the two flags, which the app sets.
  */
 export type RemotePayload = { name: string, host: string | null, path: string | null, hostKind: HostKind, };

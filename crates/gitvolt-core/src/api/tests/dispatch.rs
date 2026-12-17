@@ -566,3 +566,68 @@ async fn a_remote_agents_core_refuses_the_desktops_requests() {
     assert!(open(&agent, &r).await > 0);
     assert!(api().dispatch(req(serde_json::json!({"method": "loadState"}))).await.is_ok(), "the app serves it");
 }
+
+/// A `Request` serializes as it's read, `{method, params}`, so the app can send one to a remote agent: what's read
+/// back is the same request. A secret never goes out: its field is left out.
+#[test]
+fn requests_serialize_as_they_are_read_and_never_with_a_secret() {
+    for json in [
+        serde_json::json!({"method": "openRepo", "params": {"path": "/r"}}),
+        serde_json::json!({"method": "graph", "params": {"repo": 2, "limit": 2000, "since": 7, "pin": {"kind": "off"}}}),
+        serde_json::json!({"method": "fileList", "params": {"repo": 2, "spec": {"kind": "wip", "worktree": "/w", "staged": true}}}),
+        serde_json::json!({"method": "commandLog"}),
+        serde_json::json!({"method": "forgeFacts", "params": {"repo": 2, "ask": {"fact": "badgeRefs", "refs": ["refs/remotes/origin/a"]}}}),
+        serde_json::json!({"method": "discard", "params": {"repo": 2, "worktree": "/w", "scope": {"kind": "all"}}}),
+    ] {
+        let first = req(json.clone());
+        let again: Request = serde_json::from_value(serde_json::to_value(&first).unwrap()).unwrap();
+        assert_eq!(format!("{again:?}"), format!("{first:?}"), "{json}");
+        assert_eq!(serde_json::to_value(&again).unwrap()["method"], json["method"]);
+    }
+    const TOKEN: &str = "glpat-FAKE-test-token";
+    let add = req(
+        serde_json::json!({"method": "addForgeAccount", "params": {"host": "gitlab.example.com", "kind": "gitlab", "token": TOKEN}}),
+    );
+    assert!(!serde_json::to_string(&add).unwrap().contains(TOKEN));
+}
+
+/// The forge's requests on a repository that isn't open here read it through the facts plugged in for it, as the app
+/// does for a remote agent's (`forgeFacts`), and answer as they would on the repository itself.
+#[tokio::test]
+async fn forge_requests_read_a_remote_repository_through_its_facts() {
+    struct Agent(Arc<Api>, u32);
+    impl RepoFacts for Agent {
+        fn key(&self) -> String {
+            "host:/srv/repo".into()
+        }
+        fn ask(&self, ask: FactsAsk) -> futures_util::future::BoxFuture<'_, Result<serde_json::Value, GbError>> {
+            Box::pin(self.0.dispatch(Request::ForgeFacts { repo: self.1, ask }))
+        }
+    }
+    let r = TestRepo::new();
+    r.commit("Initial commit");
+    r.git(&["remote", "add", "origin", "https://forge.example.test/group/project.git"]);
+    r.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let agent = Arc::new(api().as_remote_agent());
+    let on_agent = open(&agent, &r).await as u32;
+    let projects =
+        |repo: u32| req(serde_json::json!({"method": "forgeRepoProjects", "params": {"repo": repo, "refresh": false}}));
+    let here = api();
+    assert!(here.dispatch(projects(77)).await.is_err(), "nothing plugged in yet");
+    here.set_repo_facts(77, Some(Arc::new(Agent(agent.clone(), on_agent))));
+    let remote = here.dispatch(projects(77)).await.unwrap();
+    let local = api();
+    let id = open(&local, &r).await as u32;
+    assert_eq!(remote, local.dispatch(projects(id)).await.unwrap());
+    assert_eq!(remote["remotes"][0]["path"], "group/project");
+    let tips = agent
+        .dispatch(Request::ForgeFacts {
+            repo: on_agent,
+            ask: FactsAsk::BadgeRefs { refs: vec!["refs/remotes/origin/main".into()] },
+        })
+        .await
+        .unwrap();
+    assert_eq!(tips["tips"]["refs/remotes/origin/main"][0], r.git(&["rev-parse", "HEAD"]));
+    here.set_repo_facts(77, None);
+    assert!(here.dispatch(projects(77)).await.is_err());
+}

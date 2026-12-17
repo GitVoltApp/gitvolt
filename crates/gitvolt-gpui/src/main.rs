@@ -10,6 +10,7 @@ mod about;
 mod app;
 mod audio;
 mod avatars;
+mod backend;
 mod bench;
 mod bordered;
 mod chrome;

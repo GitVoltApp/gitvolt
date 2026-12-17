@@ -89,7 +89,9 @@ pub(crate) const GITLAB_PATCH_BYTES: usize = 200 * 1024;
 /// The most of an MR's whole diff worked out here; past it, the forge's is read instead.
 const LOCAL_DIFF_BYTES: u64 = 64 * 1024 * 1024;
 
-/// One file of the MR's diff worked out here, and its diff's size (`GITLAB_PATCH_BYTES`).
+/// One file of the MR's diff worked out here, and its diff's size (`GITLAB_PATCH_BYTES`). Serde: a remote agent's
+/// (`FactsAsk::FilesHere`).
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct FileHere {
     pub file: ReviewFile,
     pub bytes: usize,

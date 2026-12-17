@@ -458,6 +458,12 @@ fn round_trip(old: &GraphPayload, new: &GraphPayload, what: &str) -> GraphDelta 
     let applied =
         apply(old, &d).unwrap_or_else(|| panic!("{what}: the delta doesn't apply to the payload it was made against"));
     assert!(json(&applied) == json(new), "{what}: apply(old, diff(old, new)) != new");
+    // As a remote agent sends them: read back from their JSON, they're the same.
+    let wire: GraphDelta = serde_json::from_value(serde_json::to_value(&d).unwrap())
+        .unwrap_or_else(|e| panic!("{what}: the delta's JSON: {e}"));
+    let read: GraphPayload =
+        serde_json::from_value(json(old)).unwrap_or_else(|e| panic!("{what}: the payload's JSON: {e}"));
+    assert!(apply(&read, &wire).is_some_and(|a| json(&a) == json(new)), "{what}: the delta read back doesn't apply");
     d
 }
 

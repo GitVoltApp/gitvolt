@@ -2565,6 +2565,7 @@ dependencies = [
  "gitvolt-core",
  "gitvolt-forge",
  "gitvolt-graph",
+ "gitvolt-remote",
  "gpui",
  "gpui_platform",
  "gpui_renderer_wgpu",

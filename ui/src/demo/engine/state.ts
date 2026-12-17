@@ -33,6 +33,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fetchIntervalSecs: 60,
   prune: true,
   commitLimit: 2000,
+  remotePreviewKb: 500,
   dateFormat: 'ymd12h',
   relativeDates: false,
   dateColumnTime: 'commit',

@@ -81,7 +81,13 @@ fetchIntervalSecs: number, prune: boolean,
 /**
  * Commits loaded per graph (`snapshot::DEFAULT_COMMIT_LIMIT` by default).
  */
-commitLimit: number, dateFormat: DateFormat, 
+commitLimit: number, 
+/**
+ * A repository on a remote agent's machine: the previews (images, PDFs, videos, sounds, fonts) larger than this
+ * many KB wait for a click ("Load (2.3 MB)") rather than coming over the connection by themselves. The native
+ * app's alone: the web UI opens no remote repository.
+ */
+remotePreviewKb: number, dateFormat: DateFormat, 
 /**
  * Show dates as "5 minutes ago"; the exact format shows on hover.
  */

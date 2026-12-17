@@ -77,6 +77,9 @@ pub(crate) struct Tab {
     pub(crate) worktree: String,
     /// The repository's main path: what the profile's settings for it go by.
     pub(crate) repo_path: String,
+    /// On a remote agent's machine: its name (`backend::Connection::label`). What needs the repository's files on this
+    /// machine (an editor, the file manager) says it can't, and the tab isn't saved for the next start.
+    pub(crate) remote: Option<SharedString>,
     /// What's unfolded this session under its preset, until it switches.
     pub(crate) expanded: Vec<String>,
     /// The reveal panel open, and the hover that may open one.
@@ -280,6 +283,7 @@ impl Tab {
             state_id: crate::tabs::new_tab_state_id(),
             worktree: String::new(),
             repo_path: String::new(),
+            remote: None,
             expanded: Vec::new(),
             reveal: None,
             reveal_hover: 0,

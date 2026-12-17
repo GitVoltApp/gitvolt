@@ -11,7 +11,7 @@ use crate::git::{GitCli, GitInvocation};
 use crate::payload::{BlobSource, FileChange, FileListPayload, SubmoduleState};
 use crate::status::{EntryKind, StatusEntry, SubmoduleFlags, status, status_of};
 use crate::write::queue::RefreshPermit;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -30,7 +30,7 @@ pub const MAX_FORCED_BYTES: u64 = 64 * 1024 * 1024;
 pub const BINARY_SNIFF_BYTES: usize = 8000;
 pub const SUBMODULE_MODE: u32 = 0o160000;
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export)]
 pub enum DiffSpec {

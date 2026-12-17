@@ -17,12 +17,12 @@ use crate::events::{ChangeKind, OpKind};
 use crate::journal::{JournalEntry, RefMove, UndoKind, snapshot};
 use crate::write::{Plan, Pre, WriteCx, WriteIntent, precheck, refs};
 use gix::bstr::ByteSlice;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
 use ts_rs::TS;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum ResetMode {

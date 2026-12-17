@@ -74,6 +74,7 @@
     "readingLineHeight": 1.55,
     "readingLineWidth": 0,
     "relativeDates": false,
+    "remotePreviewKb": 500,
     "smoothScrolling": false,
     "syncButton": "fetchAll",
     "systemTitleBar": false,

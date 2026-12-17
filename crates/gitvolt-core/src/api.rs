@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{OnceCell, broadcast};
 
 mod app;
+mod facts;
 mod forge;
 mod openers;
 mod reads;
@@ -32,6 +33,7 @@ mod request_log;
 mod router;
 mod writes;
 
+pub use facts::{FactsAsk, RepoFacts};
 pub use reads::GraphAnswer;
 pub use reply::{AnyJson, Bytes, Reply};
 pub(crate) use repos::{FileStamp, RepoHandle, config_stamp, file_stamp, odb_nearly_full, open_options};
@@ -161,6 +163,9 @@ pub struct Api {
     /// The profile's account emails as the app sent them (`set_account_emails`): the remote agent
     /// has no forge accounts of its own to read them from. `None`: the profile's.
     pub(crate) account_emails: Mutex<Option<Vec<String>>>,
+    /// The facts of repositories the app knows that aren't open here (a remote agent's), by the app's id for them
+    /// (`set_repo_facts`): what the forge's requests on them read.
+    pub(crate) repo_facts: Mutex<HashMap<u32, Arc<dyn RepoFacts>>>,
 }
 
 /// The most forwarded paths kept for a UI that never takes them (the oldest go first).
@@ -302,6 +307,7 @@ impl Api {
             updates: None,
             remote_agent: false,
             account_emails: Mutex::new(None),
+            repo_facts: Mutex::new(HashMap::new()),
         }
     }
 

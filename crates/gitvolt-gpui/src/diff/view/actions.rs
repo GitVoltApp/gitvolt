@@ -84,6 +84,15 @@ impl GitVolt {
         }
     }
 
+    /// "Load" on a remote repository's held preview (`Notice::Held`): the file read again, whole.
+    pub(crate) fn load_held(&mut self, cx: &mut Context<Self>) {
+        self.with_diff(cx, |d| {
+            d.load_held = true;
+            d.notice = Some(Notice::Loading);
+        });
+        self.read_contents(false, cx);
+    }
+
     /// Reads the open file's sides, aligns them off the UI thread, then colours them.
     pub(crate) fn read_contents(&mut self, force: bool, cx: &mut Context<Self>) {
         self.say_when_slow(cx);
@@ -95,8 +104,8 @@ impl GitVolt {
         if crate::merge::is_conflict(&diff.file) && tab.history.is_none() {
             return self.read_conflict(cx);
         }
-        let (repo, generation, ignore, history_file) =
-            (tab.id, diff.generation, diff.ignore_whitespace, diff.history_file);
+        let (repo, generation, ignore, history_file, load) =
+            (tab.id, diff.generation, diff.ignore_whitespace, diff.history_file, diff.load_held);
         // Shown Rendered or as a table, the source diff waits for Source; once built, a read again builds it again.
         let defer = diff.view == ViewKind::Diff
             && diff.data.as_ref().is_none_or(|d| d.waiting.is_some())
@@ -119,6 +128,7 @@ impl GitVolt {
                 new,
                 force,
                 file.old_path.clone(),
+                load,
             )
             .await?;
             let v = &c.v;

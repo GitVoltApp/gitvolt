@@ -5,8 +5,9 @@
 //! place, its files already beside it. Only the repository is read: never an `http(s):`, `file:` or other URL, a path from
 //! the file system's root, or one that climbs above the repository's.
 
+use crate::backend::Backends;
 use crate::md::safe::{find_ci, read_tag};
-use gitvolt_core::api::{Api, Reply, Request};
+use gitvolt_core::api::{Reply, Request};
 use gitvolt_core::payload::BlobSource;
 use std::collections::{HashSet, VecDeque};
 use std::path::Path;
@@ -182,7 +183,7 @@ pub(crate) fn copy_key(side: &BlobSource) -> Option<String> {
 /// over itself, up to the web's count and bytes. A file that isn't there, or can't be read, is skipped. Returns the paths
 /// written.
 pub(crate) async fn export_assets(
-    api: &Api,
+    api: &Backends,
     repo: u32,
     page: &str,
     html: &str,
@@ -332,7 +333,7 @@ mod tests {
             let cache = fx.root.join("open");
             let html = fx.read("site/index.html");
             let key = copy_key(&BlobSource::AtCommit { commit: old.clone() }).unwrap();
-            let mut written = export_assets(&fx.api, fx.repo, "site/index.html", &html, &BlobSource::AtCommit { commit: old }, &cache, &key).await;
+            let mut written = export_assets(&fx.backends(), fx.repo, "site/index.html", &html, &BlobSource::AtCommit { commit: old }, &cache, &key).await;
             written.sort();
             assert_eq!(written, ["logo.png", "site/css/base.css", "site/css/style.css", "site/fonts/f.woff2"]);
             let at = |p: &str| std::fs::read_to_string(cache.join(&key).join(p)).unwrap();

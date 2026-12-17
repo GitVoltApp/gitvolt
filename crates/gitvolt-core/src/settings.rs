@@ -145,6 +145,10 @@ pub struct AppSettings {
     pub prune: bool,
     /// Commits loaded per graph (`snapshot::DEFAULT_COMMIT_LIMIT` by default).
     pub commit_limit: u32,
+    /// A repository on a remote agent's machine: the previews (images, PDFs, videos, sounds, fonts) larger than this
+    /// many KB wait for a click ("Load (2.3 MB)") rather than coming over the connection by themselves. The native
+    /// app's alone: the web UI opens no remote repository.
+    pub remote_preview_kb: u32,
     pub date_format: DateFormat,
     /// Show dates as "5 minutes ago"; the exact format shows on hover.
     pub relative_dates: bool,
@@ -289,6 +293,7 @@ impl Default for AppSettings {
             fetch_interval_secs: 60,
             prune: true,
             commit_limit: 2000,
+            remote_preview_kb: 500,
             date_format: DateFormat::Ymd12h,
             relative_dates: false,
             date_column_time: DateColumnTime::Commit,

@@ -18,7 +18,7 @@ use crate::forge::hub::ForgeHub;
 use crate::forge::*;
 use crate::payload::RemotePayload;
 use crate::settings::SettingsStore;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use ts_rs::TS;
@@ -104,8 +104,9 @@ pub fn split_remote_ref<'a>(full: &'a str, remotes: &[&str]) -> Option<(&'a str,
         .map(|r| (&rest[..r.len()], &rest[r.len() + 1..]))
 }
 
-/// What the repository says about the refs the badges are for.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// What the repository says about the refs the badges are for. Serde: a remote agent's (`FactsAsk::BadgeRefs`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BadgeRefs {
     /// A remote-tracking ref's current tip: its own commit, or when it's gone (its branch deleted
     /// after a merge), those of the local branches that track it or push to it.

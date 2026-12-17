@@ -348,7 +348,7 @@ pub(crate) fn show_user_card(
     env: (u32, String),
     user: String,
     bounds: Bounds<Pixels>,
-    api: std::sync::Arc<gitvolt_core::api::Api>,
+    api: std::sync::Arc<crate::backend::Backends>,
     rt: tokio::runtime::Handle,
     cx: &mut App,
 ) {

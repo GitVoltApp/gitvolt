@@ -117,6 +117,12 @@ impl Api {
         Ok(())
     }
 
+    /// The forge's SSH clone URL for an HTTPS remote URL, from the profile's accounts (an HTTPS prompt's "Use SSH
+    /// instead"): a remote agent asks the app for it (`gitvolt_remote::Call::ForgeSshUrl`). `None`: none known.
+    pub async fn forge_ssh_url(&self, url: &str) -> Option<String> {
+        self.forge.as_ref()?.ssh_clone_url(&self.store, url).await
+    }
+
     /// Environment for a network command belonging to `op`: askpass's (none if askpass isn't
     /// running: git then fails a prompt at once, `GIT_TERMINAL_PROMPT=0`), and for a GitVolt-started
     /// (non-interactive) op, `GCM_INTERACTIVE=never` too, so Git Credential Manager never shows

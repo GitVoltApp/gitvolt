@@ -1,13 +1,14 @@
 # Working over SSH and in containers: a remote agent
 
-**Status: decided; the agent, its pipe, its bootstrap and its download and release build are
-built, with no UI yet.** Issue #41 ("Work over SSH"):
+**Status: decided; the agent, its pipe, its bootstrap, its download and release build, and the native
+app's side of it are built, with no UI yet.** Issue #41 ("Work over SSH"):
 some development environments have no display, a remote machine or a container, and GitVolt only
 works on repositories on the machine it runs on. This records what was decided, how it fits the
 code as it is (2.0.7), and what a spike in December 2026 measured. The agent is
 `crates/gitvolt-agent`, the pipe both ends share, the app's client and the bootstrap
-`crates/gitvolt-remote`, the download `gitvolt-core`'s `updates/agent.rs`
-([What's built](#whats-built)); the spike's throwaway code is on the `remote-spike` branch.
+`crates/gitvolt-remote`, the download `gitvolt-core`'s `updates/agent.rs`, the app's tabs over it
+`crates/gitvolt-gpui/src/backend.rs` ([What's built](#whats-built)); the spike's throwaway code is on
+the `remote-spike` branch.
 
 **Decision:** a headless `gitvolt-agent`, built from the core, runs on the remote machine or in
 the container and answers the core's own Request/answer API over its stdin and stdout, as VS Code
@@ -301,7 +302,8 @@ there unchanged.
 
 The agent and its pipe, tested over a local pipe; the bootstrap, tested through a local `sh` and
 through real sshd and `docker exec` in a container; the download, and the release workflow that
-builds and pins the agents. Nothing in the app uses them yet.
+builds and pins the agents; and the native app's side: a tab served by an agent, opened from code
+(`open_remote_tab`). Nothing opens one yet: the connection form comes next.
 
 ### The crates
 
@@ -390,6 +392,54 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   stderr. The client makes it the disconnect's message ("The remote agent stopped on an internal
   error: …").
 
+### The app's side
+
+- **Wire forms.** `Request` is `Serialize`, as it's read (`{method, params}`); a field holding a secret
+  (an account's token, the proxy password, an opener's activation token) is skipped, so a secret never
+  leaves as JSON, and those requests are the desktop's anyway. The graph's payload and delta types are
+  `Deserialize`, and a `graph` reply with `since` (`GraphReply`) becomes the `GraphAnswer` a local read
+  gives (`From<GraphReply>`). The delta property test reads each delta and payload back from JSON before
+  applying it.
+- **`Backends`** (`crates/gitvolt-gpui/src/backend.rs`) is what the views ask, in the `Api`'s place:
+  `dispatch`, `call`, `show_worktree`, `subscribe`, and `reads::Core`. With no connection, every request
+  goes to the core here as before, not even serialized. With one, a request whose `params.repo` is a
+  remote repository goes to its agent as JSON, with the agent's id; `cancelOp`, `authAnswer` and
+  `authUseSsh` go by their id's connection; `unwatchAll`, `releaseAll` and `releaseRepo` go to every
+  backend; the desktop's requests (`Request::desktop_only`) and the rest stay here. `Backends::of(repo)`
+  is a tab's `Backend`, `Local(Arc<Api>)` or `Remote(connection, agent id)`, each a `reads::Core`; a
+  remote graph read is always the versioned one.
+- **Ids.** The app numbers remote repositories from `REMOTE_REPOS` (2^19, inside a tab id's 20 core
+  bits), one per connection and agent id, the same each time it's opened; an op's or a credential
+  prompt's id carries its connection's number from bit 40 up. An agent's events come on a stream of their
+  own (`remote_events`, merged with the core's in `GitVolt::listen`) with their repository, op and prompt
+  ids rewritten; one about a repository the app didn't open through it is dropped, and the app's own
+  (`openRequested`, `updateChanged`) never come from an agent. A reply naming an op (a push's, a pull's,
+  the queue's) is rewritten too.
+- **Connections.** `Backends::connect(label, connect)` runs the `Connector` (the bootstrap's `start`, or
+  `spawn_connector(cmd)`'s `AgentClient::spawn`), or takes the connection already open to `label`: a
+  machine's tabs share its agent. The welcome carries `AgentSettings` from
+  the store here, sent again after a `saveSettings`, `saveProfile`, `switchProfile` or an account added or
+  removed. The agent's `forgeSshUrl` call is answered with `Api::forge_ssh_url`.
+- **The forge's facts** (`gitvolt_core::api::RepoFacts`, `api/facts.rs`): the forge's handlers read a
+  repository only through it: its remotes, refs' tips for the badges, a merge base, an MR's files and the
+  lines of those the forge sent no diff for, a stack's prefills, the local templates and a branch's first
+  commit (`FactsAsk`). Here `LocalFacts` answers from the handle, as the handlers did; the agent serves
+  `forgeFacts` (not a desktop request) from the same code; and the app plugs an `AgentFacts` in for each
+  remote repository (`Api::set_repo_facts`), whose profile settings are kept under `host:path`. The
+  remotes aren't cached yet: each forge request asks for them.
+- **`GitVolt::open_remote_tab(label, connect, path)`** (`app/lifecycle.rs`) connects, opens the repository,
+  tells the agent the worktree shown, asks it to watch, and adds the tab after the active one. The tab
+  isn't a recent and isn't saved with the profile's tabs or the closed ones: a start couldn't reconnect it.
+- **What a remote tab disables** (`Tab::remote`): the openers. Its Open in lists say "Not on this
+  machine", with why ("This repository is on another machine: its files can't be opened here"); its Open
+  in file manager rows are disabled with it; the diff header's Open in button doesn't show; and the actions
+  (a file or folder in an editor, the file manager, the default app) say it in a toast. Videos already
+  play from the fetched bytes.
+- **Previews past the limit.** A raw side (an image, a PDF, a video, a sound, a font) larger than
+  Settings › Diffs and editors › "Largest preview loaded by itself" (`remotePreviewKb`, 500 KB) isn't
+  fetched: the diff says "Large file on another machine — load it?" over "Load (600.0 KB)", which reads it
+  whole, and a Markdown image past it says so in its place.
+
 ### What the next steps get
 
 **The native app's `Backend`** (from `reads::Core`): `gitvolt_remote::AgentClient`.
@@ -400,9 +450,8 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   the same over any pipe. Both wait up to 30 s for the hello and send the welcome.
 - `hello()`: the agent's version and the remote's facts.
 - `call(&request)` and `dispatch(&request)`, as `Api::call` and `Api::dispatch`: any `Serialize`
-  that writes `{"method", "params"}`. `Request` is `Deserialize` only today; the `Backend` derives
-  `Serialize` on it (the desktop's variants with secrets, `addForgeAccount`'s token and
-  `setProxyPassword`'s password, never go to an agent, so a `skip`-free derive is fine there).
+  that writes `{"method", "params"}`. `Request` is `Serialize` now, its secret
+  fields skipped ([The app's side](#the-apps-side)).
 - `control(&Control::ShowWorktree { repo, worktree })`, `set_settings(AgentSettings::of(&settings,
   &profile))` whenever Settings › Git or the profile's accounts change.
 - `subscribe()`: the agent's `AppEvent`s; the `Backend` rewrites their `repo` to the app's id.
@@ -410,10 +459,20 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   there.
 - The `CallHandler` answers `Call::ForgeSshUrl { url }` with `ForgeHub::ssh_clone_url` (what
   `Api::start_askpass` wires locally); `refuse_calls()` answers nothing.
-- The graph: `graph` with `since`, whose JSON is `GraphReply`; turning it into a `GraphAnswer`
-  needs `Deserialize` on `GraphPayload`, `GraphDelta` and their parts (not done).
+- The graph: `graph` with `since`, whose JSON is `GraphReply`; it becomes a `GraphAnswer` (`From<GraphReply>`,
+  done).
 
-**The bootstrap and download,** for the `Backend`'s connect:
+**The connection form:** `GitVolt::open_remote_tab(label, connect, path, cx)`, `label` the machine as
+the tab names it (`Transport::label()`), `connect` a `backend::Connector`: given the welcome's
+`AgentSettings` and the app's `CallHandler`, the client and the process to keep. For the bootstrap
+that's `bootstrap::start(&transport, &options, &*source, settings, calls)` mapped to
+`(remote.client, Some(remote.child))`, its `BootError` into a `GbError`; tests use
+`backend::spawn_connector(cmd)` (`AgentClient::spawn`). What's left to join them: the form itself, an
+`AgentDownloads` made at startup and kept (an `Arc<dyn AgentSource>`), the askpass environment on the
+ssh command, and the `NoExec` question before connecting again. "Reconnecting…" starts at
+`AgentClient::disconnected()`; a connection isn't closed or forgotten yet.
+
+**The bootstrap and download,** for the connect:
 
 - `AgentDownloads::new(Arc::new(GitHubReleases::github()), updates::agent::GITHUB_WEB, APP_VERSION,
   updates::agent::PINNED, <data dir>/remote-agent)`, or `LocalAgent::from_env()` first when
@@ -472,7 +531,9 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   the harness's: only a package's own tests get its binary built for them (`CARGO_BIN_EXE_*`), and
   they need nothing of the harness but the core's fixtures.
 - The core: `Request::desktop_only` and `as_remote_agent`'s refusal
-  (`api::tests::dispatch::a_remote_agents_core_refuses_the_desktops_requests`).
+  (`api::tests::dispatch::a_remote_agents_core_refuses_the_desktops_requests`); requests read back from
+  their JSON, without a secret; the forge's requests on a repository read through facts that ask
+  another core's `forgeFacts` (`forge_requests_read_a_remote_repository_through_its_facts`).
 - The bootstrap (`gitvolt-remote`'s `bootstrap/tests.rs`): ssh targets and the three commands; the
   script as one line without quotes, backslashes or `!`, and values that would break out of it
   refused; then the script itself under the system's `sh` (dash), bash and busybox's ash with a
@@ -491,6 +552,13 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   mismatch deleted, a missing asset, a build without pins asking nothing, an update's refresh) and
   `gitvolt-forge`'s `updates::tests::the_remote_agent_downloads_from_the_release_and_is_checked_against_its_pin`
   (a local HTTP server: a match, a mismatch, a 404).
+- The app (`backend::tests`): over a fake agent on a pipe, a remote repository's requests going to it in
+  its ids and the rest staying, ops out and back, events in the app's ids; and, on Unix, the built agent
+  as a child (`backend::tests::agent`, which builds it for its own profile): a remote tab opening a
+  fictional repository and showing its graph, a commit's files, a diff, a big image held until "Load", a
+  stage and a commit there and the next graph a newer version, the watcher's `repoChanged` in the app's
+  id, the forge here reading its remotes, and the openers saying why not while the local tab beside it
+  doesn't.
 
 ## The spike
 
@@ -687,8 +755,13 @@ Each step ships on its own; nothing is user-visible before the SSH UI (the third
      Done ([What's built](#whats-built)).
    - The core's `desktop` feature for the agent build: done for the routes and `fontdb`. Still to
      do: `Request` decoding by method, the regex and gix features, ICF and non-PIE linking ([Size](#size)); the write pipeline's `dyn` refactor
-     separately, measured. The `RepoFacts` split for the forge handlers.
+     separately, measured. The `RepoFacts` split for the forge handlers: done.
    - In the native app, the `Backend` trait with `Local` and `Remote` (from `reads::Core`), id mapping.
+     Done ([The app's side](#the-apps-side)), with the `RepoFacts` split, the preview limit and the
+     openers disabled. Still to do: the forge's remotes cached until a `repoChanged` says the config
+     changed; `appInfo`, `diagnostics` and the logs from both ends; the `vscode-remote` opener; a fork's
+     default trunk from the forge's data (the agent has no forge, so a remote graph tells a fork only by
+     its `upstream` remote).
    - The release workflow builds and publishes the two agents (static musl, xz'd and gzipped) with
      their SHA-256s, which the app carries; the app downloads, checks and caches the one a remote
      needs, and refreshes it with app updates; the bootstrap uploads and starts it. Done, but for

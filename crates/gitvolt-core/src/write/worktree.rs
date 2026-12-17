@@ -22,7 +22,7 @@ pub(crate) fn suggest_worktree_path(main_root: &Path, branch: &str, taken: impl 
     (2..).map(|n| parent.join(format!("{base}-{n}"))).find(|p| !taken(p)).expect("an unused number")
 }
 
-#[derive(Debug, Clone, Deserialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum WorktreeBranch {

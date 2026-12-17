@@ -15,7 +15,8 @@ pub(crate) mod swatch;
 pub(crate) mod textmate;
 pub(crate) mod view;
 
-use gitvolt_core::api::{Api, Reply, Request};
+use crate::backend::Backends;
+use gitvolt_core::api::{Reply, Request};
 use gitvolt_core::error::GbError;
 use gitvolt_core::payload::BlobSource;
 use serde_json::Value;
@@ -28,13 +29,15 @@ pub(crate) struct Contents {
     pub(crate) v: Value,
     pub(crate) old: Option<Arc<Vec<u8>>>,
     pub(crate) new: Option<Arc<Vec<u8>>>,
+    /// A remote repository's raw sides past the preview limit, not read: their size together ("Load (2.3 MB)").
+    pub(crate) held: Option<u64>,
 }
 
 impl Contents {
     /// An answer with no raw side.
     #[cfg(test)]
     pub(crate) fn json(v: Value) -> Self {
-        Self { v, old: None, new: None }
+        Self { v, old: None, new: None, held: None }
     }
 
     /// `"old"`'s or `"new"`'s bytes.
@@ -43,14 +46,18 @@ impl Contents {
     }
 }
 
+/// `load`: a remote repository's raw sides past the preview limit too (`Backends::preview_limit`); without it, they're
+/// `held`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn read_contents(
-    api: &Api,
+    api: &Backends,
     repo: u32,
     path: String,
     old: BlobSource,
     new: BlobSource,
     force: bool,
     old_path: Option<String>,
+    load: bool,
 ) -> Result<Contents, GbError> {
     let v = api
         .dispatch(Request::DiffContents {
@@ -62,9 +69,15 @@ pub(crate) async fn read_contents(
             old_path,
         })
         .await?;
-    let mut out = Contents { v, old: None, new: None };
+    let mut out = Contents { v, old: None, new: None, held: None };
+    let limit = if load { None } else { api.preview_limit(repo) };
     for (key, side) in [("old", old), ("new", new)] {
         if out.v[key]["raw"].as_bool() != Some(true) {
+            continue;
+        }
+        let size = out.v[key]["size"].as_u64().unwrap_or(0);
+        if limit.is_some_and(|l| size > l) {
+            *out.held.get_or_insert(0) += size;
             continue;
         }
         let Reply::Bytes(bytes) = api.call(Request::BlobBytes { repo, path: path.clone(), side }).await? else {

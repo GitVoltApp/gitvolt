@@ -121,7 +121,8 @@ pub(crate) enum KeyArea {
 type FrameHook = Box<dyn FnMut(&mut Tab, &mut Window)>;
 
 pub(crate) struct GitVolt {
-    pub(crate) api: Arc<Api>,
+    /// The core here and the remote agents: each request goes to its repository's (`backend.rs`).
+    pub(crate) api: Arc<crate::backend::Backends>,
     pub(crate) rt: tokio::runtime::Handle,
     pub(crate) tabs: Vec<Tab>,
     pub(crate) active: usize,
@@ -386,7 +387,7 @@ impl GitVolt {
             perf: None,
             merge_asides: HashMap::new(),
             merge_aborting: HashSet::new(),
-            api,
+            api: Arc::new(crate::backend::Backends::new(api)),
             rt,
             tabs: Vec::new(),
             active: 0,
@@ -508,21 +509,24 @@ impl GitVolt {
     /// Follows the core's events and reads the versions the status bar shows.
     pub(crate) fn listen(&mut self, cx: &mut Context<Self>) {
         let (api, rt) = (self.api.clone(), self.rt.clone());
-        let mut events = api.subscribe();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        rt.spawn(async move {
-            loop {
-                match events.recv().await {
-                    Ok(e) => {
-                        if tx.send(e).is_err() {
-                            return;
+        // The core's here and the remote agents' (already in the app's ids), into one stream.
+        for mut events in [api.subscribe(), api.remote_events()] {
+            let tx = tx.clone();
+            rt.spawn(async move {
+                loop {
+                    match events.recv().await {
+                        Ok(e) => {
+                            if tx.send(e).is_err() {
+                                return;
+                            }
                         }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 }
-            }
-        });
+            });
+        }
         cx.spawn(async move |this, cx| {
             while let Some(e) = rx.recv().await {
                 if this.update(cx, |this, cx| this.on_event(e, cx)).is_err() {

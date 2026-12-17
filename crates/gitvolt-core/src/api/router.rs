@@ -159,6 +159,7 @@ routes! { self, req;
     CommitMessage { repo, id } -> CommitMessage => self.commit_message(repo, id).await,
     CommitDetails { repo, id } -> CommitDetailsPayload => self.commit_details(repo, id).await,
     Remotes { repo } -> Vec<RemotePayload> => self.remotes(repo),
+    ForgeFacts { repo, ask } -> super::AnyJson => self.forge_facts(repo, ask).await,
     FileList { repo, spec } -> Arc<FileListPayload> => self.file_list(repo, spec).await,
     DiffContents { repo, path, old, new, force, old_path } -> DiffContentsPayload => self.diff_contents(repo, path, old, new, force, old_path).await,
     HexDump { repo, path, old, new } -> HexDumpPayload => self.hex_dump(repo, path, old, new).await,

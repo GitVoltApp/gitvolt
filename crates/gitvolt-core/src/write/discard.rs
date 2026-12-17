@@ -27,13 +27,13 @@ use crate::write::stage::{files_label, nul_list, stale_paths, unborn};
 use crate::write::stage_patch::{base_now, stale};
 use crate::write::types::{Expect, WriteResult};
 use crate::write::{Plan, Pre, Staging, WriteClass, WriteCx, WriteIntent, run_write};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Mutex;
 use ts_rs::TS;
 
-#[derive(Debug, Clone, Deserialize, TS)]
+#[derive(Debug, Clone, Deserialize, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum DiscardScope {

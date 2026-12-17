@@ -68,7 +68,8 @@ pub struct CommitDetailsPayload {
 }
 
 /// A remote's parsed URL. The URL itself is never sent: it may carry a token.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+/// `Deserialize`: a remote agent's (`FactsAsk::Remotes`), without the two flags, which the app sets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct RemotePayload {

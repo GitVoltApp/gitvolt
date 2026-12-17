@@ -219,9 +219,15 @@ impl MdView {
                     else {
                         return Err("the repository isn't available here".to_string());
                     };
-                    let c = crate::diff::read_contents(&api, repo, path.clone(), old, new, false, None)
+                    let c = crate::diff::read_contents(&api, repo, path.clone(), old, new, false, None, false)
                         .await
                         .map_err(|e| e.message)?;
+                    if let Some(size) = c.held {
+                        return Err(format!(
+                            "{} on the remote machine: open the file to load it",
+                            crate::format::format_bytes(Some(size))
+                        ));
+                    }
                     let known = c.v["image"].as_bool() == Some(true) || path.to_ascii_lowercase().ends_with(".svg");
                     if !known || c.v["tooLarge"].as_bool() == Some(true) {
                         return Err("not found in the repository".to_string());

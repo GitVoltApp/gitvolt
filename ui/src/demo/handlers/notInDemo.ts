@@ -43,6 +43,7 @@ const WHAT: Record<NotInDemoMethod, string> = {
   updateInstall: 'updates',
   updateRestart: 'updates',
   relaunchApp: 'restarting GitVolt',
+  forgeFacts: 'repositories on other machines',
 };
 
 export const notInDemoHandlers = Object.fromEntries(

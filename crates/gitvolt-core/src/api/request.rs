@@ -3,7 +3,7 @@
 use crate::diff::DiffSpec;
 use crate::payload::BlobSource;
 use crate::settings::{AppSettings, PinSetting, Profile};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 fn default_fork_page() -> u32 {
@@ -13,7 +13,10 @@ fn default_fork_per_page() -> u32 {
     10
 }
 
-#[derive(Debug, Deserialize, TS)]
+/// `Serialize` for the native app's remote tabs, whose requests go to an agent as JSON. Secrets never leave as JSON: the
+/// fields holding one are skipped, and a request with one (an account's token, the proxy password, an opener's
+/// activation token) is the desktop's alone, never sent.
+#[derive(Debug, Deserialize, Serialize, TS)]
 #[serde(tag = "method", content = "params", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum Request {
@@ -129,6 +132,12 @@ pub enum Request {
     /// Every remote's parsed host and path, `origin` first (for forge links).
     Remotes {
         repo: u32,
+    },
+    /// What the forge's requests read of a repository (`FactsAsk` says what each answers): a remote agent answers the
+    /// app's forge, which runs in the app.
+    ForgeFacts {
+        repo: u32,
+        ask: super::FactsAsk,
     },
     /// The changed-file list for a commit, a compare, a worktree diff or WIP.
     FileList {
@@ -281,6 +290,7 @@ pub enum Request {
         /// xdg-activation), handed to the app it starts so that comes to the front. Never logged.
         #[serde(default)]
         #[ts(optional, as = "Option<String>")]
+        #[serde(skip_serializing)]
         activation: Option<crate::redact::Secret>,
     },
     /// Opens a folder: `path` (relative to `worktree`, one of this repo's worktrees; absent for
@@ -295,6 +305,7 @@ pub enum Request {
         /// The activation token, as `OpenIn`'s.
         #[serde(default)]
         #[ts(optional, as = "Option<String>")]
+        #[serde(skip_serializing)]
         activation: Option<crate::redact::Secret>,
     },
     /// App settings, the active profile and the profile list: `StatePayload`.
@@ -958,6 +969,7 @@ pub enum Request {
     /// Returns where it went (`TokenStorage`), or `null`.
     SetProxyPassword {
         #[ts(type = "string | null")]
+        #[serde(skip_serializing)]
         password: Option<crate::redact::Secret>,
     },
     // --- integrate ---
@@ -1343,6 +1355,7 @@ pub enum Request {
         host: String,
         kind: crate::forge::ForgeKind,
         #[ts(type = "string")]
+        #[serde(skip_serializing)]
         token: crate::redact::Secret,
         /// The account to replace (`ForgeAccount.id`); `None` adds or matches by user.
         #[serde(default)]
@@ -1801,6 +1814,7 @@ impl Request {
             | Request::CommitMessage { .. }
             | Request::CommitDetails { .. }
             | Request::Remotes { .. }
+            | Request::ForgeFacts { .. }
             | Request::FileList { .. }
             | Request::DiffContents { .. }
             | Request::HexDump { .. }

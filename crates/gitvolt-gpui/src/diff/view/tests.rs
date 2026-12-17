@@ -631,6 +631,7 @@ fn a_raw_side_reaches_its_view_as_the_bytes_blob_bytes_read() {
         v: serde_json::json!({"pdf": true, "new": {"binary": true, "raw": true, "size": 4}}),
         old: None,
         new: Some(Arc::new(b"%PDF".to_vec())),
+        held: None,
     };
     match contents("a.pdf", false, &c, false, false, false, &svg, |_, _| {}) {
         Read::Binary(crate::diff::view::state::Binary::Pdf { old: None, new: Some((bytes, 4)), .. }) => {

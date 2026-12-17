@@ -924,7 +924,8 @@ impl GitVolt {
                     let f = f.clone();
                     weak.update(cx, |v, cx| v.open_folder(f, None, cx)).ok();
                 },
-            ),
+            )
+            .disabled_if(tab.and_then(|t| self.not_here(t.id))),
             self.open_in_editor(tab, "sidebar.openEditor", "the worktree's directory", folder, this),
         ];
         let manage = {
@@ -1211,7 +1212,7 @@ impl GitVolt {
                             weak2.update(cx, |v, cx| v.open_folder(f, None, cx)).ok();
                         },
                     )
-                    .disabled_if(tab.unopened.is_some().then_some("Still loading")),
+                    .disabled_if(tab.unopened.is_some().then_some("Still loading").or(self.not_here(tab.id))),
                     match tab.unopened {
                         Some(_) => MenuRow::action("tab.openEditor", "Open in editor", "code", "", |_, _| {})
                             .disabled("Still loading"),

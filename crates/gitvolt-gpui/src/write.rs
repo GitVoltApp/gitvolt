@@ -875,6 +875,11 @@ pub(crate) mod testing {
             git(&self.path, args)
         }
 
+        /// The fixture's core, as the views ask it (`backend::Backends`).
+        pub(crate) fn backends(&self) -> Arc<crate::backend::Backends> {
+            Arc::new(crate::backend::Backends::new(self.api.clone()))
+        }
+
         pub(crate) fn write(&self, file: &str, text: &str) {
             let at = self.path.join(file);
             if let Some(dir) = at.parent() {

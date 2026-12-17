@@ -28,7 +28,10 @@ pub(super) fn pane(
     cx.update(crate::ui::init);
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
     let handle = runtime.handle().clone();
-    let api = Arc::new(Api::new(GitCli::new(Arc::new(CommandLog::new(10))), None));
+    let api = Arc::new(crate::backend::Backends::new(Arc::new(gitvolt_core::api::Api::new(
+        GitCli::new(Arc::new(CommandLog::new(10))),
+        None,
+    ))));
     let window = cx
         .update(|cx| {
             cx.open_window(WindowOptions::default(), move |_, cx| {

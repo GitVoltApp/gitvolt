@@ -113,7 +113,8 @@ impl GitVolt {
             self.tabs.sort_by_key(|t| want.iter().position(|x| *x == t.state_id));
             self.active = self.tabs.iter().position(|t| Some(&t.state_id) == active_id.as_ref()).unwrap_or(self.active);
         }
-        let tabs: Vec<Value> = self.tabs.iter().map(|t| {
+        // A remote repository's tab opens through its connection, which a start doesn't make (yet).
+        let tabs: Vec<Value> = self.tabs.iter().filter(|t| t.remote.is_none()).map(|t| {
             if let Some(path) = &t.unopened {
                 json!({ "id": t.state_id, "kind": "repo", "path": path, "alias": t.alias, "worktree": t.worktree })
             } else if t.is_open_tab() {
@@ -1279,7 +1280,7 @@ const RESTORE_WATCHES: usize = 2;
 const RESTORE_GRAPH_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A saved tab's repository, opened; its watch is set up apart (`watch_one`): the graph waits for it anyway.
-async fn open_one(api: &gitvolt_core::api::Api, path: String) -> Result<Opened, String> {
+async fn open_one(api: &crate::backend::Backends, path: String) -> Result<Opened, String> {
     let v = api.dispatch(gitvolt_core::api::Request::OpenRepo { path }).await.map_err(|e| e.to_string())?;
     let id = v["id"].as_u64().unwrap_or(0) as u32;
     Ok(Opened {
@@ -1291,7 +1292,7 @@ async fn open_one(api: &gitvolt_core::api::Api, path: String) -> Result<Opened, 
 }
 
 /// Watches `repo`; one that can't be is read unwatched, its status read with each graph.
-async fn watch_one(api: &gitvolt_core::api::Api, repo: u32) {
+async fn watch_one(api: &crate::backend::Backends, repo: u32) {
     if let Err(e) = api.dispatch(gitvolt_core::api::Request::WatchRepo { repo }).await {
         eprintln!("Couldn't watch repository {repo}: {}", e.message);
     }

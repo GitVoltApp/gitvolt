@@ -668,7 +668,10 @@ mod tests {
         use gitvolt_core::log::CommandLog;
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let handle = runtime.handle().clone();
-        let api = Arc::new(Api::new(GitCli::new(Arc::new(CommandLog::new(10))), None));
+        let api = Arc::new(crate::backend::Backends::new(Arc::new(Api::new(
+            GitCli::new(Arc::new(CommandLog::new(10))),
+            None,
+        ))));
         let para =
             |i: usize, word: &str| format!("Paragraph {i} of the orchard's {word} notes, on pruning and grafting.\n\n");
         let old: String = (0..300).map(|i| para(i, "spring")).collect();

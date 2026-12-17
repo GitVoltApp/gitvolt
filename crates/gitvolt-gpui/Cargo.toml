@@ -15,6 +15,8 @@ path = "src/main.rs"
 gitvolt-core.workspace = true
 gitvolt-forge.workspace = true
 gitvolt-graph.workspace = true
+# A tab on a remote agent's repository (`src/backend.rs`): the agent's pipe and the app's client of it.
+gitvolt-remote = { path = "../gitvolt-remote" }
 regex = "1"
 # zed-industries/gpui's main plus GitVolt's patches (layout at 1/64 device px; colour emoji; a line's baseline; an idle
 # X11 window; tests' assets and scene; activation tokens), from the `gitvolt/main` branch of the GitVoltApp/gpui fork:

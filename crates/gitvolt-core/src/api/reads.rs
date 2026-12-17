@@ -46,6 +46,16 @@ pub enum GraphAnswer {
     Delta(Box<gitvolt_graph::GraphDelta>),
 }
 
+/// A `graph` read's JSON reply with `since` (a remote agent's), typed.
+impl From<gitvolt_graph::GraphReply> for GraphAnswer {
+    fn from(reply: gitvolt_graph::GraphReply) -> Self {
+        match reply {
+            gitvolt_graph::GraphReply::Full(f) => GraphAnswer::Full { version: f.version, graph: Arc::new(f.graph) },
+            gitvolt_graph::GraphReply::Delta(d) => GraphAnswer::Delta(Box::new(d)),
+        }
+    }
+}
+
 /// The common ancestor of `a` and `b`, each a full hex object id or a full ref name (`refs/...`,
 /// resolved and peeled to its commit; no rev-parse expressions); `None` when the repository lacks one of them (an MR's
 /// commits not fetched yet) or they share no history.

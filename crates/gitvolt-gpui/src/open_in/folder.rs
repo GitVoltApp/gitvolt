@@ -83,6 +83,9 @@ impl GitVolt {
     /// Opens `folder` in `opener` (the file manager when none); an editor is remembered as the
     /// default, as a file's is. A failure shows as a toast.
     pub(crate) fn open_folder(&mut self, folder: FolderTarget, opener: Option<Opener>, cx: &mut Context<Self>) {
+        if let Some(why) = self.not_here(folder.repo) {
+            return self.show_toast(why, cx);
+        }
         if let Some(o) = opener.as_ref().filter(|o| o.kind == "editor") {
             self.last_opener = Some(o.id.clone());
             self.prefs["openIn"] = serde_json::json!(o.id);
@@ -99,6 +102,9 @@ impl GitVolt {
     pub(crate) fn open_repo_in_editor(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let folder = FolderTarget { repo: tab.id, worktree: tab.worktree.clone(), path: None };
+        if let Some(why) = self.not_here(tab.id) {
+            return self.show_toast(why, cx);
+        }
         let Some(list) = tab.open_in.openers.clone() else {
             let why = match &tab.open_in.error {
                 Some(e) => format!("Couldn't list editors: {e}"),

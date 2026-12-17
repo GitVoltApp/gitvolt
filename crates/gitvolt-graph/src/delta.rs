@@ -5,12 +5,12 @@
 //! `new` whatever changed between them.
 
 use crate::payload::{GraphPayload, RowPayload};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use ts_rs::TS;
 
 /// A `graph` read's reply when the UI names the version it holds (`since`).
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export)]
 pub enum GraphReply {
@@ -20,7 +20,7 @@ pub enum GraphReply {
     Delta(GraphDelta),
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct GraphFull {
@@ -28,7 +28,7 @@ pub struct GraphFull {
     pub graph: GraphPayload,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct GraphDelta {
@@ -47,7 +47,7 @@ pub struct GraphDelta {
 }
 
 /// `remove` old rows from old row `at` on, and `insert` these in their place.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct RowSplice {
@@ -56,7 +56,7 @@ pub struct RowSplice {
     pub insert: Vec<RowPayload>,
 }
 
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct RowPatch {

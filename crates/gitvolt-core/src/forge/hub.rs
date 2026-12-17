@@ -1005,12 +1005,11 @@ impl ForgeHub {
     pub async fn create_context(
         &self,
         store: &Arc<SettingsStore>,
-        cli: &crate::git::GitCli,
-        root: &std::path::Path,
+        repo: &dyn crate::api::RepoFacts,
         remotes: &[RemotePayload],
         ask: CreateAsk<'_>,
     ) -> Result<crate::forge::create::CreateContext, GbError> {
-        use crate::forge::create::{CreateContext, first_commit, local_templates};
+        use crate::forge::create::CreateContext;
         let source = remotes
             .iter()
             .find(|r| r.name == ask.source_remote)
@@ -1049,10 +1048,10 @@ impl ForgeHub {
                 tracing::debug!("templates from {}: {}", project.host, e.message);
                 let mut revs = bases.clone();
                 revs.push("HEAD".into());
-                (local_templates(cli, root, project.kind, &revs).await?, true)
+                (repo.local_templates(project.kind, revs).await?, true)
             }
         };
-        let first_commit = first_commit(cli, root, ask.branch, &bases).await?;
+        let first_commit = repo.first_commit(ask.branch, &bases).await?;
         Ok(CreateContext { project, source_project, settings, templates, templates_local, first_commit })
     }
 

@@ -139,6 +139,8 @@ fn read_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
         json!({"method": "commitMessage", "params": {"repo": id, "id": head}}),
         json!({"method": "commitDetails", "params": {"repo": id, "id": head}}),
         json!({"method": "remotes", "params": {"repo": id}}),
+        json!({"method": "forgeFacts", "params": {"repo": id, "ask": {"fact": "badgeRefs", "refs": ["refs/heads/main"]}}}),
+        json!({"method": "forgeFacts", "params": {"repo": id, "ask": {"fact": "filesHere", "base": "HEAD~1", "head": "HEAD"}}}),
         json!({"method": "fileList", "params": {"repo": id, "spec": {"kind": "wip", "worktree": wt, "staged": false}}}),
         json!({"method": "fileList", "params": {"repo": id, "spec": {"kind": "wip", "worktree": wt, "staged": true}}}),
         json!({"method": "diffContents", "params": {"repo": id, "path": "file_1.txt", "old": {"kind": "absent"}, "new": {"kind": "worktree", "worktree": wt}, "force": false}}),

@@ -150,11 +150,28 @@ fn message(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoElement + us
                     .child("Load anyway"),
             )
         }
+        Some(Notice::Held(size)) => base.child("Large file on another machine — load it?").child(
+            div()
+                .id("load-held")
+                .px(px(10.))
+                .py(px(3.))
+                .rounded(px(4.))
+                .bg(theme::blue())
+                .text_color(theme::text_on_accent())
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| this.load_held(cx)))
+                .child(held_label(*size)),
+        ),
         Some(Notice::Deleted) => base.child(format!("{} was deleted in this commit", diff.file.path)),
         Some(Notice::Lfs(_)) => base,
         Some(Notice::Loading) if diff.slow.1 => base.child("Loading…"),
         _ => base,
     }
+}
+
+/// A held preview's button: "Load (2.3 MB)".
+pub(crate) fn held_label(size: u64) -> String {
+    format!("Load ({})", format_bytes(Some(size)))
 }
 
 pub(crate) fn header(diff: &DiffState, cx: &mut Context<GitVolt>) -> impl IntoElement + use<> {

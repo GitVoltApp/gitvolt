@@ -164,6 +164,62 @@ impl GitVolt {
         .detach();
     }
 
+    /// A tab on `path` on another machine, through the remote agent `connect` starts there (the bootstrap; the built
+    /// agent in tests), `label` naming that machine: the connection already open to it, else a new one. The tab
+    /// opens after the active one and shows; a failure is a toast. Not a recent, and not saved for the next start: the
+    /// connection form that would reopen it is the remote plan's next step (docs/decisions/remote-agent.md).
+    #[cfg_attr(
+        not(all(test, unix)),
+        allow(dead_code, reason = "the connection form calls it: remote-agent.md's plan, step 3")
+    )]
+    pub(crate) fn open_remote_tab(
+        &mut self,
+        label: String,
+        connect: crate::backend::Connector,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        let api = self.api.clone();
+        let asked = path.clone();
+        let opened = self.rt.spawn(async move {
+            let conn = api.connect(&label, connect).await?;
+            let v = api.open_remote(&conn, path).await?;
+            let repo = v["id"].as_u64().unwrap_or(0) as u32;
+            api.show_worktree(repo, v["worktree"].as_str().unwrap_or_default());
+            let watch = api.clone();
+            tokio::spawn(async move {
+                if let Err(e) = watch.dispatch(Request::WatchRepo { repo }).await {
+                    eprintln!("Couldn't watch remote repository {repo}: {}", e.message);
+                }
+            });
+            Ok::<_, gitvolt_core::error::GbError>(crate::tabs::Opened {
+                id: repo,
+                name: v["name"].as_str().unwrap_or_default().to_string(),
+                worktree: v["worktree"].as_str().unwrap_or_default().to_string(),
+                path: v["path"].as_str().unwrap_or_default().to_string(),
+            })
+        });
+        // A test waits for the connection here, as `reload_with` waits for its read.
+        #[cfg(test)]
+        let opened = std::future::ready(self.rt.block_on(opened));
+        cx.spawn(async move |this, cx| {
+            let result = opened.await;
+            this.update(cx, |this, cx| match result {
+                Ok(Ok(opened)) => {
+                    let at = if this.tabs.is_empty() { 0 } else { (this.active + 1).min(this.tabs.len()) };
+                    this.add_opened_tab(opened, None, None, at, cx);
+                    this.active = at;
+                    this.save_tabs(cx);
+                    cx.notify();
+                }
+                Ok(Err(e)) => this.open_failed(None, &asked, e.message, cx),
+                Err(e) => this.open_failed(None, &asked, e.to_string(), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// A tab on what the core opened, at `at`; its state id, given or new.
     pub(crate) fn add_opened_tab(
         &mut self,
@@ -192,6 +248,7 @@ impl GitVolt {
         tab.repo_name = o.name.into();
         tab.worktree = o.worktree.clone();
         tab.repo_path = o.path;
+        tab.remote = self.api.remote_label(o.id).map(Into::into);
         tab.relabel();
         if let Some(s) = state_id {
             tab.state_id = s;
@@ -722,7 +779,7 @@ impl GitVolt {
             if self.tabs_on(core_repo(tab.id)).is_empty() {
                 self.sidebars.remove(&core_repo(tab.id));
             }
-            if remember {
+            if remember && tab.remote.is_none() {
                 self.closed_tabs.push(crate::tabs::ClosedTab {
                     path: tab.worktree.clone(),
                     alias: tab.alias.clone(),

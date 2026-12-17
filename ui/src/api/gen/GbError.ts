@@ -2,6 +2,9 @@
 import type { ErrorDetail } from "./ErrorDetail";
 import type { GbErrorKind } from "./GbErrorKind";
 
+/**
+ * `Deserialize` too: the remote agent's errors come back over its pipe as JSON.
+ */
 export type GbError = { kind: GbErrorKind, message: string, commandId: number | null, stderr: string | null, 
 /**
  * Kind-specific data; absent for most errors.

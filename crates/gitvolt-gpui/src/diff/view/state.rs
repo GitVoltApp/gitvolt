@@ -28,6 +28,8 @@ pub(crate) enum Notice {
     },
     /// File History: the row's commit deleted the file.
     Deleted,
+    /// A remote repository's preview (an image, a PDF, a video) past Settings' limit: its size, until "Load".
+    Held(u64),
     /// An LFS file that isn't downloaded: its sides.
     Lfs(Vec<crate::lfs::LfsSide>),
 }
@@ -201,6 +203,8 @@ pub(crate) struct DiffState {
     pub(crate) slow: (bool, bool),
     /// Stored with Git LFS: its lines are its pointer's to git, so it has no blame.
     pub(crate) lfs: bool,
+    /// "Load" was clicked on a remote repository's preview past the limit (`Notice::Held`): its reads take it whole.
+    pub(crate) load_held: bool,
     /// A Ctrl+wheel's travel toward the next step of the code size.
     pub(crate) zoom_travel: f32,
     /// An LFS file's Show pointer, and its Download running.
@@ -332,6 +336,7 @@ impl DiffState {
             history_under: None,
             file,
             lfs: false,
+            load_held: false,
             zoom_travel: 0.,
             lfs_pointer: false,
             lfs_busy: false,

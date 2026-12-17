@@ -2,12 +2,12 @@
 //! secrets removed and `$HOME` shown as `~`.
 
 use crate::redact::redact;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
 use ts_rs::TS;
 
-#[derive(Debug, Deserialize, TS)]
+#[derive(Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct UiDiagnostics {

@@ -1,10 +1,11 @@
 //! The + Add search (`create/SearchPicker.tsx`, `pickerCache.ts`, PeopleCard's popover): a box and its matches, debounced; only the newest query's
 //! answer shows. ↑ ↓ move, Enter or a press picks; Esc closes the list, a second Esc the panel. A floating panel with no shade, its own entity: it's built where the app can't be read.
 
+use crate::backend::Backends;
 use crate::theme;
 use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::modal;
-use gitvolt_core::api::{Api, Request};
+use gitvolt_core::api::Request;
 use gitvolt_core::forge::types::{ForgeLabel, ForgeUser};
 use gpui::prelude::*;
 use gpui::*;
@@ -88,7 +89,12 @@ impl Source {
         }
     }
 
-    async fn fetch(&self, api: Arc<Api>, rt: tokio::runtime::Handle, q: String) -> Result<Vec<SearchOption>, String> {
+    async fn fetch(
+        &self,
+        api: Arc<Backends>,
+        rt: tokio::runtime::Handle,
+        q: String,
+    ) -> Result<Vec<SearchOption>, String> {
         match self {
             Source::People { repo, remote } => {
                 let users = super::ask::<Vec<ForgeUser>>(
@@ -130,7 +136,12 @@ impl Source {
     }
 
     /// The answer for `q`, cached by its query; labels ask for the whole list first.
-    async fn load(&self, api: Arc<Api>, rt: tokio::runtime::Handle, q: String) -> Result<Vec<SearchOption>, String> {
+    async fn load(
+        &self,
+        api: Arc<Backends>,
+        rt: tokio::runtime::Handle,
+        q: String,
+    ) -> Result<Vec<SearchOption>, String> {
         if let Source::Labels { limit, .. } = self {
             let all = self.fetch(api.clone(), rt.clone(), String::new()).await?;
             let whole = all.len() < *limit;
@@ -155,7 +166,7 @@ type OnPick = Rc<dyn Fn(&SearchOption, &mut App)>;
 struct SearchPop {
     input: Entity<TextInput>,
     source: Source,
-    api: Arc<Api>,
+    api: Arc<Backends>,
     rt: tokio::runtime::Handle,
     options: Option<Vec<SearchOption>>,
     error: Option<String>,
@@ -347,7 +358,7 @@ pub(super) fn open(
     compact: bool,
     source: Source,
     taken: Vec<String>,
-    api: Arc<Api>,
+    api: Arc<Backends>,
     rt: tokio::runtime::Handle,
     on_pick: OnPick,
     window: &mut Window,

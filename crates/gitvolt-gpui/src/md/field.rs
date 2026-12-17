@@ -5,9 +5,9 @@
 use super::boxes::Params;
 use super::complete::*;
 use super::view::{Content, MdOptions, MdView};
+use crate::backend::Backends;
 use crate::theme;
 use crate::ui::input::{EmojiPick, InputEvent, TextInput};
-use gitvolt_core::api::Api;
 use gpui::prelude::*;
 use gpui::*;
 use std::cell::RefCell;
@@ -110,7 +110,7 @@ impl EventEmitter<FieldEvent> for MarkdownField {}
 impl MarkdownField {
     pub(crate) fn new(
         mut opts: FieldOptions,
-        api: Arc<Api>,
+        api: Arc<Backends>,
         rt: tokio::runtime::Handle,
         retired: Rc<RefCell<Vec<Arc<RenderImage>>>>,
         cx: &mut Context<Self>,

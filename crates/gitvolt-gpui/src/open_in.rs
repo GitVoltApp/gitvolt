@@ -212,7 +212,15 @@ pub(crate) fn with_activation(mut request: Request, token: Option<Secret>) -> Re
     request
 }
 
+/// What needs a remote repository's files on this machine (an editor, the file manager, the default app) says instead.
+pub(crate) const NOT_HERE: &str = "This repository is on another machine: its files can't be opened here";
+
 impl GitVolt {
+    /// Why tab `tab` can't open its files with this machine's programs: it's on another machine (`Tab::remote`).
+    pub(crate) fn not_here(&self, tab: u32) -> Option<&'static str> {
+        self.tabs.iter().find(|t| t.id == tab).and_then(|t| t.remote.as_ref()).map(|_| NOT_HERE)
+    }
+
     /// Dispatches an open (`OpenIn`, `OpenFolder`) with the click's activation token, asked for
     /// now; a failure shows as a toast.
     pub(crate) fn dispatch_open(&self, request: Request, cx: &mut Context<Self>) {
@@ -354,6 +362,13 @@ impl GitVolt {
 
     /// Asks the core for the openers: when a tab opens, and again as its menu opens.
     pub(crate) fn list_openers(&mut self, repo: u32, cx: &mut Context<Self>) {
+        // A remote repository's tab lists none: its menus say why instead.
+        if let Some(why) = self.not_here(repo)
+            && let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo)
+        {
+            (tab.open_in.openers, tab.open_in.error) = (None, Some(why.into()));
+            return;
+        }
         if cfg!(test) {
             return;
         }
@@ -393,6 +408,9 @@ impl GitVolt {
     /// doesn't draw; "Play in the system player" on a video, which it can't play.
     pub(crate) fn open_side_in_default_app(&mut self, old: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
+        if let Some(why) = self.not_here(tab.id) {
+            return self.show_toast(why, cx);
+        }
         let Some(file) = tab.diff.as_ref().map(|d| d.file.clone()) else { return };
         let Some(opener) = tab.open_in.openers.as_deref().and_then(|l| browser_opener(l)).cloned() else {
             return self.show_toast("There's no app to open it with", cx);
@@ -457,8 +475,9 @@ impl GitVolt {
 
     /// `open_file_with`, the cursor on `line` (1-based).
     fn open_file_at(&mut self, opener: Opener, file: FileChange, at: Option<u32>, cx: &mut Context<Self>) {
-        if self.tabs.get(self.active).is_none() {
-            return;
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        if let Some(why) = self.not_here(tab.id) {
+            return self.show_toast(why, cx);
         }
         if opener.kind != "defaultApp" {
             self.last_opener = Some(opener.id.clone());
@@ -573,6 +592,7 @@ impl GitVolt {
 /// (`openInSubmenuRows`).
 pub(crate) fn openers_status(id: &str, error: Option<&str>) -> crate::ui::menu::MenuRow {
     let (row, label, glyph, why) = match error {
+        Some(NOT_HERE) => ("openers.remote", "Not on this machine".to_string(), "circle-alert", NOT_HERE.to_string()),
         Some(e) => (
             "openers.error",
             "Couldn't list editors".to_string(),

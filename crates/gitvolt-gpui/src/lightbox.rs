@@ -3,11 +3,12 @@
 //! closes. Dark in every theme, like a photo viewer.
 
 use crate::app::{ClearSelection, SelectNext, SelectPrevious};
+use crate::backend::Backends;
 use crate::diff::image::{View, ZOOM_STEPS, centered, clamp_view, fit_scale, next_step_index, wheel_step, zoom_around};
 use crate::theme;
 use crate::ui::Ui;
 use crate::ui::tooltip::tip;
-use gitvolt_core::api::{Api, Request};
+use gitvolt_core::api::Request;
 use gpui::prelude::*;
 use gpui::*;
 use std::sync::Arc;
@@ -21,7 +22,7 @@ pub(crate) struct Item {
     pub(crate) w: f32,
     pub(crate) h: f32,
     pub(crate) browser_url: Option<String>,
-    pub(crate) api: Arc<Api>,
+    pub(crate) api: Arc<Backends>,
     pub(crate) rt: tokio::runtime::Handle,
 }
 
@@ -387,7 +388,10 @@ mod tests {
     #[gpui::test]
     fn the_open_hand_ends_where_the_pointer_leaves_the_picture(cx: &mut TestAppContext) {
         let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 1);
-        let api = Arc::new(Api::new(GitCli::new(Arc::new(CommandLog::new(10))), None));
+        let api = Arc::new(crate::backend::Backends::new(Arc::new(gitvolt_core::api::Api::new(
+            GitCli::new(Arc::new(CommandLog::new(10))),
+            None,
+        ))));
         let (w, h) = (3000, 200);
         let image = Arc::new(crate::bordered::from_rgba(&::image::RgbaImage::new(w, h)));
         let item = Item { image, w: w as f32, h: h as f32, browser_url: None, api, rt: rt.handle().clone() };
