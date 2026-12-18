@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const rt = vi.hoisted(() => ({ openPathInTab: vi.fn(async () => undefined) }));
@@ -77,6 +77,17 @@ describe('OpenRepoScreen', () => {
     const open = screen.getByRole('button', { name: 'Open remote repository…' });
     expect(open).toBeDisabled();
     expect(open).toHaveAccessibleDescription(/^Desktop app only/);
+  });
+
+  it('the remote box explains the feature as the desktop app does before it\'s on', () => {
+    render(<OpenRepoScreen tab={tab} />);
+    const box = screen.getByRole('region', { name: 'Remote' });
+    expect(box).toHaveTextContent('Open a repository on another machine over SSH, or inside a Docker or Podman container, from this app.');
+    const how = within(box).getAllByRole('listitem').map((li) => li.textContent);
+    expect(how).toHaveLength(3);
+    expect(how[0]).toMatch(/^GitVolt downloads a small helper program, gitvolt-agent \(about 4 MB for each of Linux x86_64 and ARM64\)/);
+    expect(how[1]).toContain('no port is opened');
+    expect(how[2]).toContain('Forge accounts and tokens stay on this computer');
   });
 
   it('recent: pinned first, then newest; the filter narrows it', () => {

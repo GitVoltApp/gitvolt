@@ -268,9 +268,16 @@ export function OpenRepoScreen({ tab }: { tab: TabState }) {
       <h2 id="open-clone">Clone</h2>
       <CloneForm tabId={tab.id} autoFocus={focusClone} />
     </section>
-    {/* The desktop app's remote form (SSH, Docker, Podman): a browser can't start ssh or docker. */}
+    {/* The desktop app's remote form (SSH, Docker, Podman): a browser can't start ssh or docker. Its explanation, as the
+        desktop app shows it before remote repositories are on, shortened, so the site's demo says what they are. */}
     <section className="open-section open-box" aria-labelledby="open-remote">
       <h2 id="open-remote">Remote</h2>
+      <p className="open-remote-what">Open a repository on another machine over SSH, or inside a Docker or Podman container, from this app.</p>
+      <ul className="open-remote-how">
+        <li>GitVolt downloads a small helper program, gitvolt-agent (about 4 MB for each of Linux x86_64 and ARM64), from GitVolt's GitHub release for this version, and keeps it only if it matches the checksums built into the app.</li>
+        <li>When you connect, it's copied to the machine's temporary folder and runs there as your user, over your SSH connection (or docker exec, podman exec): no port is opened. It's removed when you disconnect, unless you keep it.</li>
+        <li>Your repository's files and git commands stay on that machine. Forge accounts and tokens stay on this computer, and are used for a remote repository only after you allow it.</li>
+      </ul>
       <p className="open-hint" id="open-remote-note">Desktop app only: the GitVolt app opens repositories over SSH and in Docker or Podman containers.</p>
       <div className="open-actions"><button type="button" className="open-btn" disabled aria-describedby="open-remote-note"><Server size={14} /> Open remote repository…</button></div>
     </section>

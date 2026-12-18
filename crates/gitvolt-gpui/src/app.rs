@@ -131,6 +131,8 @@ pub(crate) struct GitVolt {
     /// What `system-ui` is here: an unset UI font.
     pub(crate) base_font: SharedString,
     pub(crate) settings_ui: crate::settings::SettingsUi,
+    /// Remote repositories' "Download and enable", while it runs and how it ended (Open's Remote box, Settings).
+    pub(crate) remote_optin: crate::open::remote::optin::OptIn,
     /// What the web UI keeps in localStorage: density, the file list's preferences, the zoom.
     pub(crate) prefs: serde_json::Value,
     pub(crate) settings_openers: Option<Rc<Vec<crate::open_in::Opener>>>,
@@ -354,6 +356,7 @@ impl GitVolt {
             mr_drag: None,
             base_font: font.clone(),
             settings_ui: Default::default(),
+            remote_optin: Default::default(),
             prefs: serde_json::json!({ "density": "standard", "advanceAfterStage": true }),
             settings_openers: None,
             update_state: serde_json::Value::Null,

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 mod actions;
+pub(crate) mod optin;
 pub(super) mod view;
 
 #[cfg(test)]
@@ -20,7 +21,7 @@ mod container;
 #[cfg(test)]
 mod live;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// The connections the profile keeps.
 const MAX_CONNECTIONS: usize = 20;

@@ -34,6 +34,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   prune: true,
   commitLimit: 2000,
   remotePreviewKb: 500,
+  remoteRepositories: false,
   dateFormat: 'ymd12h',
   relativeDates: false,
   dateColumnTime: 'commit',

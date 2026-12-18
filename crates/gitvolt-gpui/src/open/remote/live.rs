@@ -207,6 +207,7 @@ pub(super) fn run(cx: &mut TestAppContext, target: &Target) {
     let (id, api) = window
         .update(&mut cx, |v, _, cx| {
             v.profile = json!({ "id": "p", "recent": [] });
+            v.settings = json!({ "remoteRepositories": true });
             v.api.set_agent_source(source.clone());
             let (options, source, local) = (options.clone(), source.clone(), v.api.local().clone());
             v.api.set_connector_factory(Arc::new(

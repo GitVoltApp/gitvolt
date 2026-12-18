@@ -87,7 +87,13 @@ commitLimit: number,
  * many KB wait for a click ("Load (2.3 MB)") rather than coming over the connection by themselves. The native
  * app's alone: the web UI opens no remote repository.
  */
-remotePreviewKb: number, dateFormat: DateFormat, 
+remotePreviewKb: number, 
+/**
+ * "Remote repositories": off by default. Turned on by "Download and enable" (Open repository's Remote box,
+ * Settings › Remote repositories), once GitVolt's agents are downloaded; until then nothing about remotes is
+ * downloaded, and the Remote box explains the feature instead of its form. The native app's alone.
+ */
+remoteRepositories: boolean, dateFormat: DateFormat, 
 /**
  * Show dates as "5 minutes ago"; the exact format shows on hover.
  */

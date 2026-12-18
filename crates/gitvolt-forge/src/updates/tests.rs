@@ -264,6 +264,8 @@ async fn the_remote_agent_downloads_from_the_release_and_is_checked_against_its_
     let cache = dir.path().join("remote-agent");
     let web = format!("{}/web", s.base);
     let d = AgentDownloads::new(Arc::new(releases_at(&s)), &web, "2.1.0", Some(&pins), cache.clone());
+    // Remote repositories on: the agent may download.
+    d.set_enabled(true);
 
     let got = d.get(AgentArch::X86_64, AgentFormat::Xz).await.unwrap();
     assert_eq!(std::fs::read(&got.path).unwrap(), agent);
@@ -281,6 +283,7 @@ async fn the_remote_agent_downloads_from_the_release_and_is_checked_against_its_
     let s2 = TestServer::start(|_, _| Canned { status: 200, headers: vec![], body: b"another build".to_vec() });
     let web2 = format!("{}/web", s2.base);
     let d2 = AgentDownloads::new(Arc::new(releases_at(&s2)), &web2, "2.1.0", Some(&pins), dir.path().join("other"));
+    d2.set_enabled(true);
     let e = d2.get(AgentArch::X86_64, AgentFormat::Gzip).await.unwrap_err();
     assert!(e.message.contains("doesn't have the SHA-256 this GitVolt carries"), "{}", e.message);
     let left: Vec<_> = std::fs::read_dir(dir.path().join("other").join("2.1.0")).unwrap().collect();

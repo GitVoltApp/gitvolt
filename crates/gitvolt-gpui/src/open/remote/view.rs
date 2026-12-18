@@ -54,8 +54,12 @@ fn suggested(all: &[String], typed: &str) -> Vec<String> {
     all.iter().filter(|h| h.to_lowercase().contains(&q) && **h != typed.trim()).take(MAX_SUGGESTIONS).cloned().collect()
 }
 
-/// The Remote section of Open tab `id`.
+/// The Remote section of Open tab `id`: its form, or while remote repositories are off, what they are and the button
+/// that turns them on.
 pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
+    if !this.remote_enabled() {
+        return super::optin::explanation(this, id, cx);
+    }
     let profile = this.profile.clone();
     let weak = cx.weak_entity();
     let Some(f) = this.remote_form_mut(id) else { return div().into_any_element() };

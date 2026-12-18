@@ -159,8 +159,9 @@ checksums. After that, GitVolt updates itself (see [Updates](#updates)).
   initialised, and its diff names each commit. Update, sync URLs, add, remove or open one in a
   tab.
 - **Remote repositories,** over SSH or in a Docker or Podman container: the window here, git, hooks
-  and the files there, through your system's `ssh`. GitVolt sends its agent to a temporary folder
-  on that machine, and a dropped connection reconnects by itself.
+  and the files there, through your system's `ssh`. Off until you turn it on, which downloads
+  GitVolt's agent; it goes to a temporary folder on that machine, and a dropped connection
+  reconnects by itself.
 - **Profiles.** Each has its own tabs, forge accounts and an optional extra git config file.
 - **Themes,** many built in, dark and light, with per-lane graph colours, density presets and
   app zoom. A light and a dark theme can follow the system's light or dark mode.

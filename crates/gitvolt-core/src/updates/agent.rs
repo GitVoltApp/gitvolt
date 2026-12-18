@@ -12,6 +12,9 @@
 //! - **The cache.** `<dir>/<version>/`, one file per asset, checked again before each use. A new
 //!   version (an update) gets its own folder: `refresh` fetches what the previous version had
 //!   fetched and removes the old folders.
+//! - **Opt-in.** Nothing is downloaded until the user turns remote repositories on (`set_enabled`,
+//!   from the app's `remoteRepositories` setting): "Download and enable" fetches both
+//!   architectures' agents (`fetch`), and only then does a connection or an update download one.
 //!
 //! Core speaks no HTTP: the `UpdateSource` (gitvolt-forge's `GitHubReleases`) downloads, with the
 //! Network settings' proxy and trust, and only from the release download URLs.
@@ -22,7 +25,7 @@ use crate::error::{GbError, GbErrorKind};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// This build's pins: the release's agent assets' `SHA256SUMS` lines. `None` in a build from source.
 pub const PINNED: Option<&str> = option_env!("GITVOLT_AGENT_SHA256SUMS");
@@ -112,7 +115,11 @@ pub struct AgentFile {
     pub sha256: String,
 }
 
-/// This version's agents, downloaded when a remote first needs one and kept.
+/// How far `fetch` has got: the architecture it's downloading, and the bytes received so far.
+pub type FetchProgress = Arc<dyn Fn(AgentArch, u64) + Send + Sync>;
+
+/// This version's agents, downloaded when the user turns remote repositories on, or when a remote
+/// first needs one in a format not fetched then, and kept.
 pub struct AgentDownloads {
     source: Arc<dyn UpdateSource>,
     web: String,
@@ -122,6 +129,8 @@ pub struct AgentDownloads {
     dir: PathBuf,
     /// One download at a time: two connections at once share it.
     busy: tokio::sync::Mutex<()>,
+    /// Remote repositories are on: only then may `get` and `refresh` ask the network.
+    enabled: AtomicBool,
 }
 
 impl AgentDownloads {
@@ -136,6 +145,51 @@ impl AgentDownloads {
             pins: pinned.map(parse_sums).unwrap_or_default(),
             dir,
             busy: tokio::sync::Mutex::new(()),
+            enabled: AtomicBool::new(false),
+        }
+    }
+
+    /// Remote repositories turned on or off: off, nothing is downloaded but by `fetch`.
+    pub fn set_enabled(&self, on: bool) {
+        self.enabled.store(on, Ordering::Relaxed);
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// Whether this build carries the agents' SHA-256s: a release does, a build from source doesn't.
+    pub fn has_pins(&self) -> bool {
+        !self.pins.is_empty()
+    }
+
+    /// Where this version's agents are kept.
+    pub fn version_dir(&self) -> PathBuf {
+        self.dir.join(&self.version)
+    }
+
+    /// The agents kept for this version: each file's name and size, as Settings lists them (not checked again).
+    pub fn downloaded(&self) -> Vec<(String, u64)> {
+        let mut out: Vec<(String, u64)> = std::fs::read_dir(self.version_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let meta = e.metadata().ok().filter(|m| m.is_file())?;
+                (!name.ends_with(".part")).then_some((name, meta.len()))
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Removes every kept agent, this version's and any other's. A download running finishes first.
+    pub async fn remove_all(&self) -> std::io::Result<()> {
+        let _one = self.busy.lock().await;
+        match std::fs::remove_dir_all(&self.dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
         }
     }
 
@@ -177,13 +231,36 @@ impl AgentDownloads {
         checked(&self.version_dir().join(name), arch, format, pin).is_some()
     }
 
-    fn version_dir(&self) -> PathBuf {
-        self.dir.join(&self.version)
+    /// The agent for `arch` in `format`: the cached file if it still has its pinned digest, else
+    /// downloaded, checked and cached, while remote repositories are on.
+    pub async fn get(&self, arch: AgentArch, format: AgentFormat) -> Result<AgentFile, GbError> {
+        self.obtain(arch, format, false, Arc::new(|_| {})).await
     }
 
-    /// The agent for `arch` in `format`: the cached file if it still has its pinned digest, else
-    /// downloaded, checked and cached.
-    pub async fn get(&self, arch: AgentArch, format: AgentFormat) -> Result<AgentFile, GbError> {
+    /// "Download and enable": both architectures' `.xz` agents, downloaded now (whether or not remote
+    /// repositories are on yet), checked and cached. A remote without `xz` gets its `.gz` one when it
+    /// first connects.
+    pub async fn fetch(&self, progress: FetchProgress) -> Result<Vec<AgentFile>, GbError> {
+        if self.pins.is_empty() {
+            return Err(no_download());
+        }
+        let mut got = Vec::new();
+        for arch in AgentArch::ALL {
+            let progress = progress.clone();
+            progress(arch, 0);
+            got.push(self.obtain(arch, AgentFormat::Xz, true, Arc::new(move |n| progress(arch, n))).await?);
+        }
+        Ok(got)
+    }
+
+    /// `asked`: the user asked for this download, so it runs even while remote repositories are off.
+    async fn obtain(
+        &self,
+        arch: AgentArch,
+        format: AgentFormat,
+        asked: bool,
+        progress: DownloadProgress,
+    ) -> Result<AgentFile, GbError> {
         let (Some(name), Some(pin)) = (asset_name(&self.version, arch, format), self.pinned(arch, format)) else {
             return Err(no_download());
         };
@@ -194,12 +271,18 @@ impl AgentDownloads {
         if let Some(file) = checked(&path, arch, format, &pin) {
             return Ok(file);
         }
+        if !asked && !self.enabled() {
+            return Err(GbError::new(
+                GbErrorKind::InvalidInput,
+                "Remote repositories are off, so GitVolt downloads no agent: turn them on in Settings › Remote \
+                 repositories",
+            ));
+        }
         let _ = std::fs::remove_file(&path);
         prepare(&dir).map_err(|e| {
             GbError::new(GbErrorKind::Io, format!("Couldn't prepare {} for the remote agent: {e}", dir.display()))
         })?;
         let part = dir.join(format!("{name}.part"));
-        let progress: DownloadProgress = Arc::new(|_| {});
         let got = self.source.download(&self.url(&name), &part, progress, Arc::new(AtomicBool::new(false))).await;
         if let Err(e) = got {
             let _ = std::fs::remove_file(&part);
@@ -227,7 +310,8 @@ impl AgentDownloads {
 
     /// After an update: this version's agents for what the previous versions had fetched, then
     /// the previous versions' folders removed. The app calls it at startup; it asks nothing of
-    /// the network unless an older folder exists. A build without pins only removes them.
+    /// the network unless an older folder exists. A build without pins, or with remote
+    /// repositories off, only removes them.
     pub async fn refresh(&self) -> Result<Vec<AgentFile>, GbError> {
         let mut wanted = Vec::new();
         let mut old = Vec::new();
@@ -251,7 +335,7 @@ impl AgentDownloads {
             old.push(entry.path());
         }
         let mut got = Vec::new();
-        if !self.pins.is_empty() {
+        if !self.pins.is_empty() && self.enabled() {
             for (arch, format) in wanted {
                 got.push(self.get(arch, format).await?);
             }
@@ -353,8 +437,11 @@ mod tests {
         Arc::new(f)
     }
 
+    /// With remote repositories on.
     fn downloads(files: &Arc<Files>, version: &str, pinned: Option<&str>, dir: &Path) -> AgentDownloads {
-        AgentDownloads::new(files.clone(), "https://github.example/", version, pinned, dir.to_path_buf())
+        let d = AgentDownloads::new(files.clone(), "https://github.example/", version, pinned, dir.to_path_buf());
+        d.set_enabled(true);
+        d
     }
 
     /// The pins a build carries are read safely: a short, garbled or partial line is no pin, and never a panic.
@@ -438,5 +525,50 @@ mod tests {
         let asked = files.asked.lock().unwrap().len();
         assert!(after.refresh().await.unwrap().is_empty());
         assert_eq!(files.asked.lock().unwrap().len(), asked);
+    }
+
+    /// Off (the default), nothing is downloaded by itself: not by a connection, not after an update. A kept agent is
+    /// still used, and "Download and enable" (`fetch`) downloads both architectures' with its progress.
+    #[tokio::test]
+    async fn off_nothing_downloads_but_download_and_enable() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = served("2.1.0");
+        let both = format!("{}{}  gitvolt-agent-2.1.0-linux-aarch64.xz\n", pins("2.1.0"), sha(GZ));
+        let base = "https://github.example/GitVoltApp/gitvolt/releases/download/v2.1.0";
+        files.files.lock().unwrap().insert(format!("{base}/gitvolt-agent-2.1.0-linux-aarch64.xz"), GZ.to_vec());
+        let d = AgentDownloads::new(files.clone(), "https://github.example/", "2.1.0", Some(&both), dir.path().into());
+        assert!(!d.enabled() && d.has_pins());
+        let e = d.get(AgentArch::X86_64, AgentFormat::Xz).await.unwrap_err();
+        assert!(e.message.contains("Remote repositories are off"), "{}", e.message);
+        std::fs::create_dir_all(dir.path().join("2.0.9")).unwrap();
+        std::fs::write(dir.path().join("2.0.9").join("gitvolt-agent-2.0.9-linux-x86_64.xz"), XZ).unwrap();
+        assert!(d.refresh().await.unwrap().is_empty());
+        assert!(!dir.path().join("2.0.9").exists(), "an older version's agents still go");
+        assert!(files.asked.lock().unwrap().is_empty(), "nothing asked");
+        assert!(d.downloaded().is_empty());
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s = seen.clone();
+        let got = d.fetch(Arc::new(move |arch, _| s.lock().unwrap().push(arch))).await.unwrap();
+        assert_eq!(got.iter().map(|f| f.arch).collect::<Vec<_>>(), AgentArch::ALL);
+        assert!(seen.lock().unwrap().contains(&AgentArch::Aarch64));
+        assert_eq!(
+            d.downloaded(),
+            [
+                ("gitvolt-agent-2.1.0-linux-aarch64.xz".to_string(), GZ.len() as u64),
+                ("gitvolt-agent-2.1.0-linux-x86_64.xz".to_string(), XZ.len() as u64)
+            ]
+        );
+        // Kept, it's used while off; another format isn't downloaded.
+        assert!(d.get(AgentArch::X86_64, AgentFormat::Xz).await.is_ok());
+        assert!(d.get(AgentArch::X86_64, AgentFormat::Gzip).await.is_err());
+        assert_eq!(files.asked.lock().unwrap().len(), 2);
+
+        d.remove_all().await.unwrap();
+        assert!(!dir.path().exists() && d.downloaded().is_empty());
+        d.remove_all().await.unwrap();
+        let dev = AgentDownloads::new(files.clone(), "https://github.example/", "2.1.0", None, dir.path().into());
+        assert!(!dev.has_pins());
+        assert!(dev.fetch(Arc::new(|_, _| {})).await.unwrap_err().message.contains("GITVOLT_AGENT_BINARY"));
     }
 }

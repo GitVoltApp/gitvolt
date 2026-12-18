@@ -172,6 +172,7 @@ fn fixed(text: &'static str) -> fn(&GitVolt) -> String {
         "accounts" => |_| "Forge accounts for merge requests, pull requests, forks and avatars.".into(),
         "hosts" => |_| "Which forge a self-hosted host runs.".into(),
         "network" => |_| super::network::PAGE_SUMMARY.into(),
+        "remote" => |_| super::remote::PAGE_SUMMARY.into(),
         _ => |_| String::new(),
     }
 }
@@ -235,6 +236,14 @@ pub(crate) fn pages() -> &'static [Page] {
                 scope: Scope::App,
                 icon: "refresh-cw",
                 summary: fixed("fetch"),
+                body: None,
+            },
+            Page {
+                id: "remote",
+                label: "Remote repositories",
+                scope: Scope::App,
+                icon: "server",
+                summary: fixed("remote"),
                 body: None,
             },
             Page {
@@ -1059,6 +1068,7 @@ fn build_defs() -> Vec<Def> {
         ),
     ];
     out.extend(super::network::defs());
+    out.extend(super::remote::defs());
     out.extend(crate::presets::settings_page::defs());
     out.extend(crate::filecolours::settings_page::defs());
     out

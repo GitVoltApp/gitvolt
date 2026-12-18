@@ -241,7 +241,8 @@ container's, or the user named for it), opens no port and makes no connection of
   letters, digits and `._-+` (`@` in a user): nothing a shell or ssh's own `%` tokens would read in a
   config's `ProxyCommand` (CVE-2023-51385).
 - **The agent** is the one this build carries the SHA-256 of (PRIVACY.md, "Remote agent"), never
-  run on your computer. On the remote it goes into a folder only that user can read, which the
+  run on your computer, and downloaded only once you've turned remote repositories on ("Download and
+  enable", which says first what the feature does). On the remote it goes into a folder only that user can read, which the
   bootstrap creates or checks (a directory, not a link, owned by the user, mode 0700) and refuses
   otherwise, never repairing it; the agent checks it again. `~/.cache/gitvolt-agent/` is used only
   once you've said so, when the temp folder can't run programs.

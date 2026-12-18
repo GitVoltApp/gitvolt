@@ -865,8 +865,10 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
 - **A repository on another machine** (docs/decisions/remote-agent.md): the Open screen's Remote section opens one
   over SSH or in a Docker or Podman container, served by GitVolt's agent there (`open/remote.rs`, `backend.rs`), with
   its connections' reconnect, Close connection and Recent connections; Settings › Diffs and editors has its preview
-  limit ("Largest preview loaded by itself", `remotePreviewKb`). The web UI can't start ssh or docker: it runs over
-  the harness or the demo, so its Remote section shows "Open remote repository…" disabled with "Desktop app only…",
+  limit ("Largest preview loaded by itself", `remotePreviewKb`), and Settings › Remote repositories the opt-in's
+  switch and the agents kept, which the web UI has no page for. The web UI can't start ssh or docker: it runs over
+  the harness or the demo, so its Remote section shows the desktop's opt-in explanation, shortened (what it is and
+  three of its five points, the same words), then "Open remote repository…" disabled with "Desktop app only…",
   its `file.openRemote` opens the Open screen, and the setting's default is in its state only to keep the two
   settings types one. Both draw the section as the same box, captioned Remote, between Clone and Your repos; only
   the desktop's holds the form, its agent's options folded under "Agent options" and Recent connections below a rule.

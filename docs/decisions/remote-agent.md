@@ -43,6 +43,16 @@ These are the maintainer's decisions; the rest of this file works them out.
   against a SHA-256 the app itself carries for its own version. It's then updated along with the
   app's own updates. Installers stay as they are. This is a new remote resource for PRIVACY.md; the
   core makes the request, as it does the update check.
+- **Opt-in: explained, downloaded on enable** (December 2026). Remote repositories are off by default
+  (`AppSettings::remote_repositories`). Until they're on, the Open screen's Remote box says what they
+  are and what they imply (a helper program downloaded from the release and checked, copied to the
+  machine's temp folder and run there as the user over their own connection, no port opened, removed
+  on disconnect unless kept; the repository's files and git stay there, forge accounts and tokens
+  here; no Open in editor in a remote tab; the host key known first), with one button, "Download and
+  enable": both architectures' `.xz` agents downloaded and checked, then the setting on. Settings ›
+  Remote repositories has the switch (on downloads first, the same way), the agents kept, and
+  "Remove downloaded agents" (armed in place; it turns the feature off). Off, no agent is downloaded
+  at all: not by a connection, not by `refresh` after an update (`AgentDownloads::set_enabled`).
 - **Nothing permanent on the remote.** The app streams the agent over the connection into a
   per-user temp folder, keyed by version: the user chooses `/tmp/gitvolt-<uid>/` (mode 0700, kept
   across logouts until a reboot) or `$XDG_RUNTIME_DIR` (in memory, cleared at logout),
@@ -490,7 +500,19 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   logouts, until the remote restarts") or `$XDG_RUNTIME_DIR` ("in memory, cleared when you log out"); and
   "Keep the agent there after disconnecting". Every control is a Tab stop; Enter in a field connects.
   "Open remote repository…" (`file.openRemote`, in Ctrl+P, the menu's File group and the tab bar's menu)
-  opens an Open tab with the keyboard in the host.
+  opens an Open tab with the keyboard in the host, or while remote repositories are off, on "Download
+  and enable".
+- **The opt-in** (`open/remote/optin.rs`, `settings/remote.rs`): off, `remote_section` draws the
+  explanation instead of the form, and `start_remote` connects nothing (a saved connection's row
+  included; Recent connections stay saved). "Download and enable" runs `AgentDownloads::fetch`
+  (both architectures' `.xz`, whether or not the feature is on yet), its progress in the button's
+  row with Cancel in the button's place, so nothing moves; a failure says why in the box (offline or
+  a TLS or proxy failure points at Settings › Network; a build from source says it has no agents and
+  names `GITVOLT_AGENT_BINARY`), and the feature stays off. A local build (`GITVOLT_AGENT_BINARY`, in
+  a build from source) needs no download: the button just turns it on. The setting is told to the
+  downloads on each change (`settings_changed`, `sync_remote_enabled`) and at startup; off, `get`
+  refuses what isn't kept already and `refresh` only removes older versions' folders. A remote
+  without `xz` still gets its `.gz` agent when it first connects, with the feature on.
 - **Connect** runs `Backends::connector(spec, progress, failed)`: the bootstrap's `command`, askpass's
   environment added for ssh (`Api::connect_prompts`: an interactive op of its own, registered only while
   the agent starts, so ssh's passphrase and password prompts come to the credential prompt), then
@@ -530,10 +552,13 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   connection.
 - **Tabs:** a server icon before a remote tab's name; its tooltip and the title say `host:path` and
   `host:name`. Remote tabs still aren't saved for the next start: Recent connections reopens them.
-- **The web UI** can't start ssh or docker: its Open screen's Remote section shows "Open remote
-  repository…" disabled with "Desktop app only…", and its `file.openRemote` opens the Open screen.
+- **The web UI** can't start ssh or docker: its Open screen's Remote section shows the opt-in's
+  explanation, shortened (what it is, and three of its five points, in the same words; a test keeps
+  them so), then "Open remote repository…" disabled with "Desktop app only…", and its
+  `file.openRemote` opens the Open screen.
 - **At startup** (`main.rs`'s `agent_source`): `AgentDownloads` over `GitHubReleases::github()` in
-  `<data>/remote-agent`, made once (`Backends::set_agent_source`) and `refresh()`ed in the background; in a
+  `<data>/remote-agent`, made once (`Backends::set_agent_source`, and `set_agents` for the opt-in and
+  Settings), told whether remote repositories are on, and `refresh()`ed in the background; in a
   build without pins (from source), `LocalAgent::from_env()` when `GITVOLT_AGENT_BINARY` is set. A release
   ignores the variable, saying so on stderr: it sends only an agent whose SHA-256 it carries.
 - **Paths from a remote tab** (`Backends::open_beside`, `peek_beside`): a worktree's tab (Open in a new tab,
@@ -692,6 +717,13 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   for Reconnect, Close connection closing the tabs and the connection, and Forget; a worktree's and a
   submodule's tab from a remote tab opening on its machine; the forge question answered for the machine,
   once; the `file.openRemote` command. `backend::tests::agent` builds the agent with a connector that's an `Fn` now.
+  The opt-in, against a fake release (`open::remote::tests::Release`): off by default, the explanation and no
+  form, a saved connection connecting nothing; Download and enable downloading both agents, then the setting on
+  and the form; a failed download's words (Settings › Network for an offline one) leaving it off; a build from
+  source naming `GITVOLT_AGENT_BINARY`; the command's keyboard on Download and enable; the web UI's copy of the
+  words; `settings::remote`'s Remove downloaded agents arming, then deleting them and turning it off. Core's
+  `updates::agent::tests`: off, nothing downloads (a connection's `get`, `refresh` after an update), `fetch`
+  downloads both with progress, `remove_all`.
 - `open::remote::live` (ignored by default): the form's real path to a real machine, from Linux, macOS or
   Windows as the client: ssh with the test's own key, `known_hosts` and no config or agent (a test connector
   puts its options before the bootstrap's), the agent from `GITVOLT_AGENT_BINARY`. A host key ssh doesn't know

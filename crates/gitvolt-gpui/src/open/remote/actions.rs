@@ -49,6 +49,10 @@ impl GitVolt {
     }
 
     fn start_remote(&mut self, id: u32, browse: bool, cx: &mut Context<Self>) {
+        // Off, the box explains the feature instead: connecting needs it on (a saved connection's row too).
+        if !self.remote_enabled() {
+            return;
+        }
         let Some(f) = self.remote_form_mut(id) else { return };
         let fields = f.fields(cx);
         if f.busy.is_some() || !fields.has_target() || (!browse && !fields.ready()) {

@@ -20,7 +20,12 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   doesn't trust the machine's agent: what it sends is bounded, its credential prompts show only for an operation you
   started there and say which machine asks, and the forge is asked about a remote repository's project only once you
   agree to it on that machine ("Use your GitLab account for group/project on build-01?"). A worktree or submodule
-  opened from a remote tab opens on that machine. The web demo says it's the desktop app's.
+  opened from a remote tab opens on that machine. It's opt-in: until it's on, the Remote box says what it is and what
+  it implies (a helper program from GitVolt's release, checked, run on that machine as you over your connection, no
+  port opened; your files and git stay there, forge tokens here), with "Download and enable", which downloads both
+  architectures' agents, with progress and Cancel, before turning it on; nothing is downloaded before, nor after an
+  update while it's off. Settings › Remote repositories has the switch, the agents kept (version, size, folder) and
+  Remove downloaded agents. The web demo explains it the same way and says it's the desktop app's.
 - **A light and a dark theme that follow the system,** in both apps: Settings › Theme's "Follow the system's light or
   dark mode" shows the light theme while the system is in light mode and the dark theme while it's in dark mode,
   switching as soon as the system does. Turning it on keeps the theme on screen, as the light or the dark one by its

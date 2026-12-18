@@ -364,30 +364,38 @@ fn with_updates(api: Api, scripted: bool) -> Api {
 
 /// The agent the remote form sends to a machine (docs/decisions/remote-agent.md): this version's from its GitHub release,
 /// checked against the SHA-256s this build carries and kept. Made once; an older version's kept agents are replaced by
-/// this one's in the background (the network is asked only when there are some). A build from source carries no
-/// SHA-256s and downloads nothing: there, and only there, `GITVOLT_AGENT_BINARY` names a local build to send instead.
-fn agent_source(runtime: &tokio::runtime::Runtime) -> Arc<dyn gitvolt_remote::bootstrap::AgentSource> {
+/// this one's in the background (the network is asked only when there are some, and only with remote repositories on:
+/// `enabled`, the `remoteRepositories` setting). A build from source carries no SHA-256s and downloads nothing: there,
+/// and only there, `GITVOLT_AGENT_BINARY` names a local build to send instead.
+fn agent_source(
+    runtime: &tokio::runtime::Runtime,
+    enabled: bool,
+) -> (Arc<dyn gitvolt_remote::bootstrap::AgentSource>, backend::Agents) {
     use gitvolt_core::updates::agent::{AgentDownloads, GITHUB_WEB, PINNED};
+    let dir = gitvolt_core::paths::data_base().join(APP_DIR).join("remote-agent");
+    let releases = Arc::new(gitvolt_forge::updates::GitHubReleases::github());
+    let downloads = Arc::new(AgentDownloads::new(releases, GITHUB_WEB, APP_VERSION, PINNED, dir));
+    downloads.set_enabled(enabled);
     match gitvolt_remote::bootstrap::LocalAgent::from_env() {
         Some(_) if PINNED.is_some() => {
             eprintln!(
                 "GITVOLT_AGENT_BINARY is ignored: this build sends only the release's agent it carries the SHA-256 of"
             )
         }
-        Some(Ok(local)) => return Arc::new(local),
+        Some(Ok(local)) => {
+            let path = std::env::var_os(gitvolt_remote::bootstrap::LOCAL_AGENT_VAR).map(std::path::PathBuf::from);
+            return (Arc::new(local), backend::Agents { downloads, local: path });
+        }
         Some(Err(e)) => eprintln!("GITVOLT_AGENT_BINARY: {}; the release's agent is used", e.message),
         None => {}
     }
-    let dir = gitvolt_core::paths::data_base().join(APP_DIR).join("remote-agent");
-    let releases = Arc::new(gitvolt_forge::updates::GitHubReleases::github());
-    let downloads = Arc::new(AgentDownloads::new(releases, GITHUB_WEB, APP_VERSION, PINNED, dir));
     let refresh = downloads.clone();
     runtime.spawn(async move {
         if let Err(e) = refresh.refresh().await {
             eprintln!("Couldn't refresh the remote agent: {}", e.message);
         }
     });
-    downloads
+    (downloads.clone(), backend::Agents { downloads, local: None })
 }
 
 type Forwarded = std::sync::mpsc::Receiver<Option<String>>;
@@ -480,7 +488,8 @@ fn main() {
         }
         Err(e) => eprintln!("Askpass is unavailable: {e}; credential prompts will fail"),
     }
-    let agent_source = agent_source(&runtime);
+    let (agent_source, agents) = agent_source(&runtime, saved.settings.remote_repositories);
+    let mut agents = Some(agents);
     let exit_api = api.clone();
     bench::mark("before_platform");
     // 1.x's drafts and view preferences, from its Chromium profile, before the zoom, layout and drafts are read; once.
@@ -567,6 +576,9 @@ fn main() {
                 let view = cx.new(|cx| {
                     let v = GitVolt::new(api.clone(), handle.clone(), font.clone(), cx);
                     v.api.set_agent_source(agent_source.clone());
+                    if let Some(agents) = agents.take() {
+                        v.api.set_agents(agents);
+                    }
                     v
                 });
                 view.update(cx, |v, cx| {

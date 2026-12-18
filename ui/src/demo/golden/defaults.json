@@ -75,6 +75,7 @@
     "readingLineWidth": 0,
     "relativeDates": false,
     "remotePreviewKb": 500,
+    "remoteRepositories": false,
     "smoothScrolling": false,
     "syncButton": "fetchAll",
     "systemTitleBar": false,

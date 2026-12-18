@@ -148,10 +148,16 @@ impl GitVolt {
         }
     }
 
-    /// `file.openRemote`: a new Open tab with the keyboard in its remote form's SSH host.
+    /// `file.openRemote`: a new Open tab with the keyboard in its remote form's SSH host, or while remote repositories
+    /// are off, on the Remote box's "Download and enable".
     pub(crate) fn open_remote_form_tab(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
         let id = self.open_blank_tab_or_at(at, cx);
-        if let Some(handle) = self.open_tab(id).map(|s| s.remote.host.read(cx).focus.clone()) {
+        let on = self.remote_enabled();
+        let handle = self.open_tab_mut(id).map(|s| match on {
+            true => s.remote.host.read(cx).focus.clone(),
+            false => s.remote.stop("enable", cx),
+        });
+        if let Some(handle) = handle {
             self.focus_next_frame = Some(handle);
         }
     }

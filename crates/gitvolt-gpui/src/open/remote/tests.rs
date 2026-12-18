@@ -1,6 +1,7 @@
 use super::*;
 use crate::backend::{ConnState, ConnectSpec, Connector, ConnectorFactory, REMOTE_REPOS};
 use gitvolt_core::error::GbError;
+use gitvolt_core::updates::agent::{AgentArch, AgentDownloads};
 use gitvolt_remote::bootstrap::{AgentFolder, Progress};
 use gitvolt_remote::frame::{Inbox, Kind, put_frame, read_frame};
 use gitvolt_remote::{AgentClient, Hello, PROTOCOL, RemoteFacts};
@@ -77,7 +78,6 @@ fn the_fields_are_checked_for_their_transport() {
 
 #[test]
 fn the_steps_and_failures_say_what_to_do() {
-    use gitvolt_core::updates::agent::AgentArch;
     assert_eq!(step_text(&BootStep::Connecting), "Connecting…");
     assert!(step_text(&BootStep::Downloading { arch: AgentArch::X86_64 }).contains("for x86_64 machines"));
     assert!(step_text(&BootStep::Uploading { arch: AgentArch::Aarch64, size: 4_000_000 }).contains("(3.8 MB,"));
@@ -236,7 +236,7 @@ async fn serve(stream: DuplexStream, drop_now: Arc<tokio::sync::Notify>) {
     }
 }
 
-/// A window with an Open tab, its profile loaded, the backends starting `machine`'s agents.
+/// A window with an Open tab, its profile loaded, remote repositories on, the backends starting `machine`'s agents.
 fn open_tab(
     cx: &mut TestAppContext,
     machine: &Machine,
@@ -245,6 +245,7 @@ fn open_tab(
     let id = window
         .update(&mut cx, |v, _, cx| {
             v.profile = json!({ "id": "p", "recent": [] });
+            v.settings = json!({ "remoteRepositories": true });
             v.api.set_connector_factory(machine.factory());
             v.open_blank_tab(cx)
         })
@@ -771,4 +772,217 @@ fn the_agent_options_fold_under_their_line(cx: &mut TestAppContext) {
     assert_eq!(line, after, "the line stays put");
     let keep = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("remote-keep")).unwrap();
     assert!(keep.top() > after.bottom());
+}
+
+/// A folder of a test's own, removed after it.
+pub(crate) struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    pub(crate) fn new(name: &str) -> Scratch {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("gitvolt-optin-{name}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// GitVolt's GitHub release, faked: the agents' bytes by URL, or every download failing with `fail`.
+#[derive(Default)]
+pub(crate) struct Release {
+    files: HashMap<String, Vec<u8>>,
+    fail: Option<gitvolt_core::error::GbErrorKind>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl gitvolt_core::updates::UpdateSource for Release {
+    fn releases(&self) -> gitvolt_core::forge::ForgeFuture<'_, Vec<gitvolt_core::updates::release::GhRelease>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn fetch<'a>(&'a self, _: &'a str) -> gitvolt_core::forge::ForgeFuture<'a, Vec<u8>> {
+        Box::pin(async { Err(GbError::other("not in this fake")) })
+    }
+    fn download<'a>(
+        &'a self,
+        url: &'a str,
+        dest: &'a std::path::Path,
+        progress: gitvolt_core::updates::DownloadProgress,
+        _: Arc<std::sync::atomic::AtomicBool>,
+    ) -> gitvolt_core::forge::ForgeFuture<'a, u64> {
+        self.asked.lock().unwrap().push(url.to_string());
+        let (body, fail) = (self.files.get(url).cloned(), self.fail);
+        Box::pin(async move {
+            if let Some(kind) = fail {
+                return Err(GbError::new(kind, "Couldn't connect to github.com"));
+            }
+            let body = body.ok_or_else(|| GbError::new(gitvolt_core::error::GbErrorKind::NotFound, "Not found"))?;
+            std::fs::write(dest, &body).map_err(|e| GbError::other(e.to_string()))?;
+            progress(body.len() as u64);
+            Ok(body.len() as u64)
+        })
+    }
+}
+
+const VERSION: &str = "2.1.0";
+
+/// The release of [`VERSION`] with both architectures' agents, and the pins a build of it carries.
+fn release(scratch: &Scratch) -> (Release, String) {
+    let mut r = Release::default();
+    let mut pins = String::new();
+    for arch in ["x86_64", "aarch64"] {
+        let name = format!("gitvolt-agent-{VERSION}-linux-{arch}.xz");
+        let body = format!("a fictional agent for {arch}").into_bytes();
+        let file = scratch.path().join(&name);
+        std::fs::write(&file, &body).unwrap();
+        pins += &format!("{}  {name}\n", gitvolt_core::updates::release::sha256_file(&file).unwrap());
+        std::fs::remove_file(&file).unwrap();
+        r.files.insert(format!("https://github.example/GitVoltApp/gitvolt/releases/download/v{VERSION}/{name}"), body);
+    }
+    (r, pins)
+}
+
+/// A window with an Open tab and remote repositories off; its agents come from `release` with `pins`.
+fn off_tab(
+    cx: &mut TestAppContext,
+    release: Release,
+    pins: Option<&str>,
+    cache: &std::path::Path,
+) -> (WindowHandle<GitVolt>, VisualTestContext, tokio::runtime::Runtime, u32, Arc<AgentDownloads>) {
+    let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 0);
+    let downloads =
+        Arc::new(AgentDownloads::new(Arc::new(release), "https://github.example", VERSION, pins, cache.to_path_buf()));
+    let d = downloads.clone();
+    let id = window
+        .update(&mut cx, |v, _, cx| {
+            v.profile = json!({ "id": "p", "recent": [] });
+            v.settings = json!({ "remoteRepositories": false });
+            v.api.set_agents(crate::backend::Agents { downloads: d, local: None });
+            v.api.set_connector_factory(Machine::default().factory());
+            v.sync_remote_enabled();
+            v.open_blank_tab(cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    (window, cx, rt, id, downloads)
+}
+
+/// Drawn in the last frame.
+fn drawn(cx: &mut VisualTestContext, key: &str) -> bool {
+    cx.update(|_, cx| crate::ui::Ui::get(cx).drawn(key))
+}
+
+#[test]
+fn the_download_says_how_far_it_is_and_why_it_failed() {
+    use gitvolt_core::error::GbErrorKind;
+    assert_eq!(optin::fetch_text(AgentArch::X86_64, 0), "Downloading the x86_64 agent…");
+    assert_eq!(optin::fetch_text(AgentArch::Aarch64, 2_000_000), "Downloading the ARM64 agent (1.9 MB)…");
+    let offline = GbError::new(GbErrorKind::Network, "Couldn't download GitVolt's remote agent: no route to host.");
+    assert_eq!(
+        optin::fetch_error_text(&offline),
+        "Couldn't download GitVolt's remote agent: no route to host. Check that this computer is online, and the proxy \
+         and certificates in Settings › Network."
+    );
+}
+
+/// Off by default: the Remote box says what remote repositories are and offers Download and enable, with no form; a
+/// saved connection doesn't connect.
+#[gpui::test]
+fn off_the_box_explains_the_feature_and_has_no_form(cx: &mut TestAppContext) {
+    let scratch = Scratch::new("off");
+    let (window, mut cx, _rt, id, downloads) = off_tab(cx, Release::default(), None, scratch.path());
+    assert!(drawn(&mut cx, "remote-enable"));
+    for key in ["remote-host", "remote-path", "remote-connect", "remote-agent-options"] {
+        assert!(!drawn(&mut cx, key), "{key} isn't drawn while it's off");
+    }
+    assert!(!downloads.enabled());
+    let saved = fields(RemoteTransport::Ssh, "devbox", "/srv/shop").saved("/srv/shop", 1);
+    window.update(&mut cx, |v, _, cx| v.open_saved_connection(id, saved, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(window.read_with(&cx, |v, _| v.api.keys().len()).unwrap(), 0, "nothing connected");
+}
+
+/// Download and enable: its progress takes the button's row, both agents are downloaded and checked, then the setting
+/// is on and the form shows.
+#[gpui::test]
+fn download_and_enable_downloads_both_agents_then_shows_the_form(cx: &mut TestAppContext) {
+    let scratch = Scratch::new("enable");
+    let (release, pins) = release(&scratch);
+    let cache = scratch.path().join("remote-agent");
+    let (window, mut cx, _rt, _id, downloads) = off_tab(cx, release, Some(&pins), &cache);
+    window.update(&mut cx, |v, _, cx| v.enable_remote(cx)).unwrap();
+    let busy = window.read_with(&cx, |v, _| v.remote_optin.busy.clone()).unwrap();
+    assert_eq!(busy.as_deref(), Some("Downloading the x86_64 agent…"));
+    cx.run_until_parked();
+    let (on, busy, error) = window
+        .read_with(&cx, |v, _| (v.remote_enabled(), v.remote_optin.busy.clone(), v.remote_optin.error.clone()))
+        .unwrap();
+    assert_eq!((on, busy, error), (true, None, None));
+    assert!(downloads.enabled(), "connections may download now");
+    assert_eq!(downloads.downloaded().len(), 2, "x86_64's and ARM64's");
+    assert!(drawn(&mut cx, "remote-host") && drawn(&mut cx, "remote-connect"));
+    assert!(!drawn(&mut cx, "remote-enable"));
+}
+
+/// A failed download says why, in the box, and remote repositories stay off.
+#[gpui::test]
+fn a_failed_download_says_why_and_leaves_it_off(cx: &mut TestAppContext) {
+    let scratch = Scratch::new("failed");
+    let (mut release, pins) = release(&scratch);
+    release.fail = Some(gitvolt_core::error::GbErrorKind::Network);
+    let (window, mut cx, _rt, _id, downloads) = off_tab(cx, release, Some(&pins), &scratch.path().join("cache"));
+    window.update(&mut cx, |v, _, cx| v.enable_remote(cx)).unwrap();
+    cx.run_until_parked();
+    let (on, error) = window.read_with(&cx, |v, _| (v.remote_enabled(), v.remote_optin.error.clone())).unwrap();
+    let error = error.expect("a failure");
+    assert!(!on && !downloads.enabled());
+    assert!(error.starts_with("Couldn't download GitVolt's remote agent: Couldn't connect to github.com"), "{error}");
+    assert!(error.ends_with("Settings › Network."), "{error}");
+    assert!(drawn(&mut cx, "remote-enable") && !drawn(&mut cx, "remote-host"));
+}
+
+#[gpui::test]
+fn a_build_from_source_says_it_has_no_agents_to_download(cx: &mut TestAppContext) {
+    let scratch = Scratch::new("source");
+    let (window, mut cx, _rt, _id, _) = off_tab(cx, Release::default(), None, scratch.path());
+    window.update(&mut cx, |v, _, cx| v.enable_remote(cx)).unwrap();
+    cx.run_until_parked();
+    let error = window.read_with(&cx, |v, _| v.remote_optin.error.clone()).unwrap();
+    assert_eq!(error.as_deref(), Some(optin::FROM_SOURCE));
+}
+
+/// "Open remote repository…" opens the Remote box either way: off, with the keyboard on Download and enable.
+#[gpui::test]
+fn the_command_opens_the_remote_box_while_it_is_off(cx: &mut TestAppContext) {
+    let scratch = Scratch::new("command");
+    let (window, mut cx, _rt, _, _) = off_tab(cx, Release::default(), None, scratch.path());
+    window.update(&mut cx, |v, window, cx| assert!(crate::commands::invoke("file.openRemote", v, window, cx))).unwrap();
+    cx.run_until_parked();
+    let focused = window
+        .update(&mut cx, |v, window, _| {
+            let s = v.tabs[v.active].open_screen.as_ref().unwrap();
+            s.remote.focus["remote:enable"].is_focused(window)
+        })
+        .unwrap();
+    assert!(focused, "the keyboard is on Download and enable");
+    assert!(drawn(&mut cx, "remote-enable"));
+}
+
+/// The web UI's Remote box (the site's demo) explains the feature with the same words, shortened.
+#[test]
+fn the_web_uis_remote_box_says_the_same() {
+    let web = include_str!("../../../../../ui/src/open/OpenRepoScreen.tsx");
+    for line in [optin::WHAT, optin::HOW[0], optin::HOW[1], optin::HOW[2]] {
+        assert!(web.contains(line), "the web UI lacks: {line}");
+    }
 }

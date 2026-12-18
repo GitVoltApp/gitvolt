@@ -7,6 +7,7 @@ pub(crate) mod fonts;
 pub(crate) mod frame;
 mod network;
 pub(crate) mod pages;
+mod remote;
 pub(crate) mod search;
 pub(crate) mod themes;
 
@@ -481,6 +482,7 @@ impl GitVolt {
     pub(crate) fn settings_changed(&mut self, cx: &mut Context<Self>) {
         self.sync_theme(cx);
         self.sync_effects(cx);
+        self.sync_remote_enabled();
     }
 
     /// The theme the settings name for the system's mode now (or Settings › Theme's mode tab's, while it's open), resolved

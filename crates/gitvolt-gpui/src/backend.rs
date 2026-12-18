@@ -129,6 +129,9 @@ pub(crate) struct Backends {
     changes: broadcast::Sender<()>,
     /// Where the agent comes from: the release's download, or `GITVOLT_AGENT_BINARY`'s build. Made once at startup.
     agent_source: OnceLock<Arc<dyn AgentSource>>,
+    /// This version's release agents and whether a local build stands in for them: what the remote opt-in downloads,
+    /// and Settings lists and removes.
+    agents: OnceLock<Agents>,
     /// A test's connectors in the bootstrap's place.
     factory: OnceLock<ConnectorFactory>,
     /// A machine being connected to, by its key: a second connect to it waits, and shares the connection.
@@ -143,6 +146,14 @@ struct Remotes {
     repos: HashMap<u32, Arc<Connection>>,
     next_repo: u32,
     next_conn: u32,
+}
+
+/// The agents the remote form can send, as the opt-in and Settings see them.
+pub(crate) struct Agents {
+    /// This version's, from its GitHub release: downloaded on "Download and enable", kept, removed from Settings.
+    pub(crate) downloads: Arc<gitvolt_core::updates::agent::AgentDownloads>,
+    /// `GITVOLT_AGENT_BINARY`'s build, sent instead (a build from source only): nothing to download.
+    pub(crate) local: Option<std::path::PathBuf>,
 }
 
 /// One agent, and what the app knows of it.
@@ -212,6 +223,7 @@ impl Backends {
             events: broadcast::channel(256).0,
             changes: broadcast::channel(64).0,
             agent_source: OnceLock::new(),
+            agents: OnceLock::new(),
             factory: OnceLock::new(),
             connecting: Mutex::default(),
         }
@@ -220,6 +232,15 @@ impl Backends {
     /// The agent the remote form sends: set once, at startup.
     pub(crate) fn set_agent_source(&self, source: Arc<dyn AgentSource>) {
         let _ = self.agent_source.set(source);
+    }
+
+    /// The release's agents (and `GITVOLT_AGENT_BINARY`'s build, in a build from source): set once, at startup.
+    pub(crate) fn set_agents(&self, agents: Agents) {
+        let _ = self.agents.set(agents);
+    }
+
+    pub(crate) fn agents(&self) -> Option<&Agents> {
+        self.agents.get()
     }
 
     /// A test's connectors in the bootstrap's place.
