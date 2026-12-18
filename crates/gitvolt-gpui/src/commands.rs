@@ -493,6 +493,10 @@ fn all_on(mac: bool) -> Vec<Command> {
             let (Some(sha), start) = (tab.head_sha(), tab.head_branch().map(|b| format!("refs/heads/{b}"))) else { return };
             v.create_branch_at(sha, start, window, cx);
         }),
+        Command::new("branch.deleteSelected", "Delete selected branches", Repository, "trash-2", "Delete the branches selected in the sidebar: a dialog lists each first", &[]).when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.side.picks.values().any(|p| !p.is_empty()))).hidden().run(|v, _, cx| {
+            let picked = v.side_picked(cx);
+            v.open_bulk_delete(picked, cx);
+        }),
         Command::new("stash.push", "Stash", Repository, "archive", "Stash every change, named from the WIP message", &["Mod+Alt+S"]).yields().when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.graph.as_ref().is_some_and(|g| g.rows.iter().any(|r| r.worktree.as_deref() == Some(t.worktree.as_str()))))).run(|v, _, cx| {
             let ctx = v.tabs[v.active].write_target();
             v.stash_push(ctx, cx);

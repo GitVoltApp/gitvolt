@@ -4,6 +4,7 @@ import { isEditableTarget, markEditorKey } from '../ui/keys';
 import { centerViewOf, centerViewOnTop } from './centerView';
 import type { RepoViewStore } from './store';
 import { registerKeyHints } from '../shortcuts/hints';
+import { clearPicks } from '../sidebar/picks';
 
 /** Whether `e` (an Esc) belongs to something before the app: an editor overlay (Monaco's find
  * widget, its context menu, a hover, …) that the key was pressed in or for. */
@@ -86,6 +87,11 @@ export function useAppEscape(store: RepoViewStore, root?: RefObject<HTMLElement 
       const target = e.target instanceof Element ? e.target : null;
       if (ownsEscape(target)) return;
       const s = store.getState();
+      // The sidebar's branch selection goes first: it's on screen, and Esc is how it's cleared.
+      if (tabId !== undefined && clearPicks(tabId)) {
+        e.preventDefault();
+        return 'handled';
+      }
       if (s.diff || within(target, '[data-focus-zone="files"]')) s.closeDiff();
       else if (s.selection.kind === 'compare' || s.selection.kind === 'compareWorktree' || s.selection.kind === 'multi') {
         s.exitCompare();

@@ -80,6 +80,11 @@ impl GitVolt {
     /// A key while the sidebar has the keyboard. Whether it took it.
     pub(crate) fn sidebar_key(&mut self, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let menu_key = crate::menus::is_menu_key(k);
+        if let Some(kind) = self.tabs.get(self.active).and_then(|t| t.side.keys)
+            && self.pick_key(k, kind, cx)
+        {
+            return true;
+        }
         if k.modifiers.modified() && !menu_key {
             return false;
         }
@@ -94,10 +99,7 @@ impl GitVolt {
             // The active row's menu, below that row.
             let Some(row) = panel.rows.get(cursor) else { return true };
             let weak = cx.weak_entity();
-            let rows = match row {
-                FlatRow::Item { item, .. } => self.side_item_menu(item, &weak),
-                FlatRow::Folder { key, remote, .. } => self.side_folder_menu(kind, key, remote.as_deref(), &weak),
-            };
+            let rows = self.side_row_menu(kind, cursor, row, &weak, cx);
             let (bounds, top) = (list.bounds(), list.bounds().top() + list.offset().y);
             let y = (top + px(ROW_H) * cursor as f32).clamp(bounds.top(), bounds.bottom() - px(ROW_H));
             let at = Bounds::new(point(bounds.left(), y), size(bounds.size.width, px(ROW_H)));

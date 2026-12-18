@@ -7,6 +7,7 @@ import { mainWt } from '../engine/write/seam';
 import { stashList } from '../engine/write/stash';
 import { checkedOutElsewhere, displayWorktree, elsewhere } from '../engine/write/checkedOut';
 import { branchHandlers } from './branches';
+import { undoHandlers } from './undo';
 
 const NO = { head: null, refs: {} };
 
@@ -182,6 +183,41 @@ describe('checkedOut', () => {
   it('names a worktree beside the main one relatively, and builds the refusal', () => {
     expect([displayWorktree('/demo/shop', '/demo/shop-x'), displayWorktree('/demo/shop', '/elsewhere/x'), displayWorktree('/demo/shop', '/demo/.extra/shop/wt-a'), displayWorktree('/demo/shop', '/demo/shop')]).toEqual(['../shop-x', '/elsewhere/x', '../wt-a', '/demo/shop']);
     expect(checkedOutElsewhere('f', '../x')).toMatchObject({ kind: 'InvalidInput', message: 'f is checked out in ../x.', detail: { kind: 'checkedOutElsewhere', branch: 'f', worktree: '../x' } });
+  });
+});
+
+// bulk.rs's tests, as the demo has them (no remote to push to here: the local legs).
+describe('branchDeletePlan and deleteBranches', () => {
+  it('plans each branch, deletes the merged ones and skips the rest, and one undo restores them', async () => {
+    const { t, base, next, ctx, demo } = await repo();
+    casRefs(demo, [{ name: 'refs/heads/main', old: next, new: base }]);
+    setHead(mainWt(t.repo), { branch: 'main' });
+    await t.branch('old/a', base);
+    await t.branch('old/b', next);
+    await t.branch('master', base);
+    await t.branch('wip/c', base);
+    await addWorktree(t, 'c', 'wip/c');
+    appendConfig(t, '[branch "old/a"]\n\tremote = .\n\tmerge = refs/heads/main\n');
+    const plan = await branchHandlers.branchDeletePlan({ repo: 1, worktree: t.dir, locals: ['main', 'old/a', 'old/b', 'wip/c', 'master', 'gone/x'], remotes: [] }, ctx);
+    expect(plan.locals.map((l) => [l.branch, l.check])).toEqual([
+      ['main', { status: 'skipped', why: 'checked out' }],
+      ['old/a', { status: 'ok' }],
+      ['old/b', { status: 'unmerged', into: 'main', commits: 1 }],
+      ['wip/c', { status: 'skipped', why: 'checked out in ../wt-c' }],
+      ['master', { status: 'skipped', why: 'default branch' }],
+      ['gone/x', { status: 'skipped', why: 'not found' }],
+    ]);
+    const locals = [{ branch: 'old/a', oid: base }, { branch: 'old/b', oid: next }, { branch: 'main', oid: base }];
+    const r = await branchHandlers.deleteBranches({ repo: 1, worktree: t.dir, locals, remotes: [], unmerged: false }, ctx);
+    expect(r.outcome.results.map((x) => [x.branch, x.status, x.message])).toEqual([
+      ['old/a', 'deleted', null],
+      ['old/b', 'skipped', 'not merged: 1 commit not in main'],
+      ['main', 'skipped', 'checked out'],
+    ]);
+    expect(r.journal.undo?.label).toBe('delete 3 branches');
+    expect([demo.resolveRef(demo.refMap(), 'refs/heads/old/a'), branchConfig(demo, 'old/a').size]).toEqual([null, 0]);
+    await undoHandlers.undo({ repo: 1, worktree: t.dir, entry: ctx.writes.journal(t.dir).undoTop()!.id }, ctx);
+    expect([await t.rev('old/a'), branchConfig(demo, 'old/a').size]).toEqual([base, 2]);
   });
 });
 

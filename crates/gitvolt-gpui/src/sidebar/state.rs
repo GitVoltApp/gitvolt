@@ -26,6 +26,10 @@ pub(crate) struct SideState {
     pub(crate) generation: u64,
     /// Each panel's folders the preset hides, for a relist and the picks it was read with (`hidden_folders`).
     pub(crate) hidden_memo: RefCell<HashMap<SectionKind, HiddenRead>>,
+    /// The branch panels' multi-selection, by row key (a branch's or a folder's), in the order picked (`picks.rs`).
+    pub(crate) picks: HashMap<SectionKind, Vec<String>>,
+    /// Where a Shift+click's or Shift+arrow's range starts: the row last clicked or toggled, per panel.
+    pub(super) anchor: HashMap<SectionKind, String>,
 }
 
 /// `SideState::hidden_memo`'s: the relist and picks it was read for, and the folder keys.
@@ -62,6 +66,8 @@ impl SideState {
             keys: None,
             generation: 0,
             hidden_memo: RefCell::default(),
+            picks: HashMap::new(),
+            anchor: HashMap::new(),
         }
     }
 

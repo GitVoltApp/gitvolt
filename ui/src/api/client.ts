@@ -27,6 +27,8 @@ import type { DiscardScope } from './gen/DiscardScope';
 import type { WorktreeBranch } from './gen/WorktreeBranch';
 import type { UpstreamTarget } from './gen/UpstreamTarget';
 import type { RemoteBranchRef } from './gen/RemoteBranchRef';
+import type { RemoteBranchName } from './gen/RemoteBranchName';
+import type { LocalBranchRef } from './gen/LocalBranchRef';
 import type { Resolution } from './gen/Resolution';
 import { asBytes, createTransport, deliver, type EventHandler, type Transport } from './transport';
 import type { Method, ParamsArgs, ReplyOf } from './methods';
@@ -328,6 +330,8 @@ export const api = {
   /** `Delete | Local | Remote | Both |`. */
   deleteBranch: (repo: number, worktree: string, d: { branch: string; local: boolean; remote: RemoteBranchRef | null; force: boolean; expect: Expect }) =>
     call('deleteBranch', { repo, worktree, ...d }),
+  branchDeletePlan: (repo: number, worktree: string, locals: string[], remotes: RemoteBranchName[]) => call('branchDeletePlan', { repo, worktree, locals, remotes }),
+  deleteBranches: (repo: number, worktree: string, d: { locals: LocalBranchRef[]; remotes: RemoteBranchRef[]; unmerged: boolean }) => call('deleteBranches', { repo, worktree, ...d }),
   /** Stash: `message` is the WIP draft, '' for the branch-based name. `paths`: those files and
    * folders only (a WIP file's or folder's Stash), named from them; `part`: their staged or
    * unstaged changes only (the list the Stash was started from). `into`: the latest stash's oid

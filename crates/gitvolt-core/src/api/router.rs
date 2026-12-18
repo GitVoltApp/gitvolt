@@ -41,6 +41,7 @@ use crate::submodules::SubmoduleInfo;
 use crate::tree::PathKind;
 use crate::updates::{InstallOutcome, UpdateState};
 use crate::write::branch_delete::DeleteOutcome;
+use crate::write::branch_delete::bulk::{BulkDeleteOutcome, BulkDeletePlan};
 use crate::write::checkout::CheckoutOutcome;
 use crate::write::commit::{CommitIdentity, CommitOutcome};
 use crate::write::conflict::{ConflictFilePayload, SubmoduleBehind};
@@ -469,6 +470,8 @@ routes! { self, req;
     WorktreeRemove { repo, worktree, path, force } -> WriteResult<WorktreeRemoveOutcome> => self.worktree_remove(repo, worktree, path, force).await,
     SuggestWorktreePath { repo, branch } -> String => self.suggest_worktree_path(repo, branch).await,
     DeleteBranch { repo, worktree, branch, local, remote, force, expect } -> WriteResult<DeleteOutcome> => crate::write::run_write(self, repo, &worktree, expect, crate::write::branch_delete::DeleteBranch::new(branch, local, remote, force)).await,
+    BranchDeletePlan { repo, worktree, locals, remotes } -> BulkDeletePlan => crate::write::branch_delete::bulk::plan(self, repo, &worktree, locals, remotes).await,
+    DeleteBranches { repo, worktree, locals, remotes, unmerged } -> WriteResult<BulkDeleteOutcome> => crate::write::run_write(self, repo, &worktree, Default::default(), crate::write::branch_delete::bulk::DeleteBranches::new(locals, remotes, unmerged)).await,
     // --- integrate ---
     Integrate { repo, worktree, kind, target, update_refs, ff_only, expect, confirm } -> WriteResult<IntegrateOutcome> => crate::write::integrate::integrate(self, repo, &worktree, kind, target, update_refs, ff_only, expect, confirm).await,
     RebaseControl { repo, worktree, action, message } -> WriteResult<IntegrateOutcome> => crate::write::rebase::control(self, repo, &worktree, action, message).await,

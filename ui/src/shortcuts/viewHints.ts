@@ -37,6 +37,10 @@ registerKeyHints([
   h('sb.open', 'Sidebar', 'Activate the row', ['Enter', 'Space'], 'sidebar/SidebarPanel.tsx', '(when the sidebar has focus)'),
   h('sb.expand', 'Sidebar', 'Expand / collapse a group', ['Right', 'Left'], 'sidebar/SidebarPanel.tsx', '(when the sidebar has focus)'),
   h('sb.hide', 'Sidebar', 'Hide or show the branch or folder in the graph', ['H'], 'sidebar/SidebarPanel.tsx', '(when the sidebar has focus)'),
+  h('sb.pick', 'Sidebar', 'Select or unselect the branch or folder', ['Mod+Click', 'Mod+Space'], 'sidebar/SidebarPanel.tsx', '(in a branch panel)'),
+  h('sb.range', 'Sidebar', 'Select the branches and folders in between', ['Shift+Click', 'Shift+Up', 'Shift+Down'], 'sidebar/SidebarPanel.tsx', '(in a branch panel)'),
+  h('sb.delete', 'Sidebar', 'Delete the selected branches…', ['Delete', 'Backspace'], 'sidebar/SidebarPanel.tsx', '(with branches selected)'),
+  h('sb.unpick', 'Sidebar', 'Clear the branch selection', ['Esc'], 'repo/escape.ts', '(with branches selected)'),
   h('sb.filter', 'Sidebar', 'Clear the filter / move into the list', ['Esc', 'Down'], 'sidebar/Sidebar.tsx', '(when in the sidebar filter)'),
   h('sb.resize', 'Sidebar', 'Reset the width', ['Enter'], 'sidebar/Sidebar.tsx', '(when the resize handle has focus)'),
   // Find (find/FindBox.tsx)

@@ -1,16 +1,20 @@
 // Branches and tags (write/branch.rs, write/branch_delete.rs, integrate.rs's FastForwardIntent,
 // write/tags.rs): refs moved by CAS, `branch.<name>.*` edited as git edits it, journaled as the core
 // journals them. The remote legs of a delete are a push (engine/remote/sync.ts).
+import type { BulkDeleteOutcome } from '../../api/gen/BulkDeleteOutcome';
+import type { BulkDeleteResult } from '../../api/gen/BulkDeleteResult';
+import type { DeleteCheck } from '../../api/gen/DeleteCheck';
 import type { DeleteOutcome } from '../../api/gen/DeleteOutcome';
+import type { LocalBranchRef } from '../../api/gen/LocalBranchRef';
 import type { IntegrateOutcome } from '../../api/gen/IntegrateOutcome';
 import type { RemoteBranchRef } from '../../api/gen/RemoteBranchRef';
 import { branchNameError } from '../../branches/branchName';
 import type { HandlerTable } from '../transport';
 import { asGbError } from '../engine/errors';
 import { relation, revParse } from '../engine/read/revs';
-import { fail } from '../engine/read/seam';
+import { demoOf, fail, readRepoOf, type ReadRepo } from '../engine/read/seam';
 import { readRaw } from '../engine/read/trees';
-import { listWorktrees } from '../engine/read/worktrees';
+import { listWorktrees, worktreeOf } from '../engine/read/worktrees';
 import { deleteRemoteBranch, deleteRemoteTag } from '../engine/remote/sync';
 import { remoteFor } from '../engine/remotes';
 import type { DemoRepo } from '../engine/repo';
@@ -256,6 +260,123 @@ function deleteBranch(branch: string, local: boolean, remote: RemoteBranchRef | 
   };
 }
 
+// --- bulk delete (branch_delete/bulk.rs) ---
+/** The trunk names, never deleted in bulk, with or without a remote that says so. */
+const TRUNKS = ['main', 'master', 'trunk'];
+
+/** What `refs/remotes/<remote>/HEAD` names. */
+function remoteDefault(demo: DemoRepo, remote: string): string | null {
+  try {
+    const text = String(demo.fs.readFileSync(`${demo.gitdir}/refs/remotes/${remote}/HEAD`, 'utf8')).trim();
+    const prefix = `ref: refs/remotes/${remote}/`;
+    return text.startsWith(prefix) ? text.slice(prefix.length) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A trunk name, or what a remote's HEAD names (`remote`'s, else any remote's). */
+async function isDefault(demo: DemoRepo, remote: string | null, branch: string): Promise<boolean> {
+  if (TRUNKS.includes(branch)) return true;
+  const names = remote !== null ? [remote] : (await demo.remotes()).map((r) => r.name);
+  return names.some((r) => remoteDefault(demo, r) === branch);
+}
+
+const skipped = (why: string): DeleteCheck => ({ status: 'skipped', why });
+
+/** Each local branch's check (bulk.rs `check_locals`): merged into its upstream, unless that goes too, else into HEAD. */
+async function checkLocals(repo: ReadRepo, demo: DemoRepo, here: string, head: { branch: string | null; oid: string | null }, names: string[], gone: Set<string>): Promise<{ branch: string; oid: string | null; check: DeleteCheck }[]> {
+  const all = await listWorktrees(repo);
+  const main = all.find((m) => m.isMain)?.path ?? repo.dir;
+  const out = [];
+  for (const name of names) {
+    const full = heads(name);
+    const tip = readRef(demo, full);
+    const w = all.find((x) => x.branch === full);
+    let check: DeleteCheck;
+    if (tip === null) check = skipped('not found');
+    else if (w) check = skipped(w.path === here ? 'checked out' : `checked out in ${displayWorktree(main, w.path)}`);
+    else if (await isDefault(demo, null, name)) check = skipped('default branch');
+    else {
+      const up = await upstreamOf(demo, name);
+      const into = up !== null && !gone.has(up) ? up : null;
+      const intoOid = into !== null ? readRef(demo, into) : head.oid;
+      const commits = intoOid === null ? 0 : (await relation(repo, tip, intoOid))[0];
+      check = commits === 0 ? { status: 'ok' } : { status: 'unmerged', into: into !== null ? shortRef(into) : head.branch ?? head.oid?.slice(0, 7) ?? 'HEAD', commits };
+    }
+    out.push({ branch: name, oid: tip, check });
+  }
+  return out;
+}
+
+const branchesWord = (n: number) => `${n} ${n === 1 ? 'branch' : 'branches'}`;
+const remoteWord = (n: number) => `${n} remote ${n === 1 ? 'branch' : 'branches'}`;
+
+/** Several branches at once (bulk.rs `DeleteBranches`): the remote ones first (a Barrier), then each local one's CAS; one entry. */
+function deleteBranches(locals: LocalBranchRef[], remotes: RemoteBranchRef[], unmerged: boolean): WriteIntent<BulkDeleteOutcome> {
+  const left = new Map<string, string>();
+  return {
+    kind: locals.length ? 'branch' : 'push',
+    label: () => (remotes.length === 0 ? `delete ${branchesWord(locals.length)}` : locals.length === 0 ? `delete ${remoteWord(remotes.length)}` : `delete ${branchesWord(locals.length)} and ${remoteWord(remotes.length)}`),
+    undo: () => (locals.length ? 'moveRefs' : 'barrier'),
+    refs: () => locals.map((l) => heads(l.branch)),
+    plan: async (pre) => {
+      if (locals.length === 0 && remotes.length === 0) fail('InvalidInput', 'Nothing to delete');
+      const gone = new Set(remotes.map((r) => `refs/remotes/${r.remote}/${r.branch}`));
+      const head = pre.before.head;
+      for (const c of await checkLocals(pre.wt.repo, pre.wt.demo, pre.wt.root, { branch: head.branch, oid: head.oid }, locals.map((l) => l.branch), gone)) {
+        if (c.check.status === 'skipped') left.set(c.branch, c.check.why);
+        else if (c.check.status === 'unmerged' && !unmerged) left.set(c.branch, `not merged: ${c.check.commits} ${c.check.commits === 1 ? 'commit' : 'commits'} not in ${c.check.into}`);
+      }
+      return {};
+    },
+    run: async (cx) => {
+      const demo = cx.wt.demo;
+      const results: BulkDeleteResult[] = [];
+      let pushed = 0;
+      for (const r of remotes) {
+        if (await isDefault(demo, r.remote, r.branch)) {
+          results.push({ branch: r.branch, remote: r.remote, status: 'skipped', message: 'default branch' });
+          continue;
+        }
+        try {
+          await cx.network(() => deleteRemoteBranch(cx.ctx, demo, r.remote, r.branch, { lease: r.lease, op: opHandle(cx.ctx, cx.op) }));
+          pushed += 1;
+          results.push({ branch: r.branch, remote: r.remote, status: 'deleted', message: null });
+        } catch (e) {
+          results.push({ branch: r.branch, remote: r.remote, status: 'failed', message: asGbError(e).message });
+        }
+        cx.touch('refs');
+      }
+      if (pushed > 0 && locals.length > 0) {
+        cx.barrierBelow(`delete ${remoteWord(pushed)}`, 'push');
+        cx.setNote(`${remoteWord(pushed)} ${pushed === 1 ? 'stays' : 'stay'} deleted`);
+      }
+      for (const l of locals) {
+        const why = left.get(l.branch);
+        if (why !== undefined) {
+          results.push({ branch: l.branch, remote: null, status: 'skipped', message: why });
+          continue;
+        }
+        try {
+          const before = branchConfig(demo, l.branch);
+          cx.cas([{ name: heads(l.branch), old: l.oid, new: null }]);
+          cx.touch('refs');
+          if (before.size > 0) {
+            removeBranchSection(demo, l.branch);
+            cx.recordConfig(configChanges(before, new Map()));
+            cx.command('config', '--local', '--remove-section', `branch.${l.branch}`);
+          }
+          results.push({ branch: l.branch, remote: null, status: 'deleted', message: null });
+        } catch (e) {
+          results.push({ branch: l.branch, remote: null, status: 'failed', message: asGbError(e).message });
+        }
+      }
+      return { results };
+    },
+  };
+}
+
 function fastForward(branch: string, to: string): WriteIntent<IntegrateOutcome> {
   const name = heads(branch);
   return {
@@ -343,12 +464,29 @@ function deleteTag(name: string, local: boolean, remote: string | null): WriteIn
   };
 }
 
-export const branchHandlers: Pick<HandlerTable, 'createBranch' | 'renameBranch' | 'setUpstream' | 'deleteBranch' | 'fastForward' | 'createTag' | 'deleteTag'> = {
+export const branchHandlers: Pick<HandlerTable, 'createBranch' | 'renameBranch' | 'setUpstream' | 'deleteBranch' | 'branchDeletePlan' | 'deleteBranches' | 'fastForward' | 'createTag' | 'deleteTag'> = {
   createBranch: async ({ repo, worktree, name, start, startRef, checkout, expect, confirmAutostash }, ctx) =>
     runWrite(ctx, repo, worktree, expect, createBranch(name, start, startRef ?? null, checkout, confirmAutostash ?? false)),
   renameBranch: async ({ repo, worktree, from, to, expect }, ctx) => runWrite(ctx, repo, worktree, expect, renameBranch(from, to)),
   setUpstream: async ({ repo, worktree, branch, upstream }, ctx) => runWrite(ctx, repo, worktree, { head: null, refs: {} }, setUpstream(branch, upstream)),
   deleteBranch: async ({ repo, worktree, branch, local, remote, force, expect }, ctx) => runWrite(ctx, repo, worktree, expect, deleteBranch(branch, local, remote, force)),
+  // bulk.rs `plan`: nothing changes.
+  branchDeletePlan: async ({ repo: id, worktree, locals, remotes }, ctx) => {
+    const repo = readRepoOf(ctx, id);
+    const demo = demoOf(repo);
+    const here = await worktreeOf(repo, worktree);
+    const head = { branch: here.branch?.startsWith('refs/heads/') ? here.branch.slice('refs/heads/'.length) : null, oid: here.head };
+    const gone = new Set(remotes.map((r) => `refs/remotes/${r.remote}/${r.branch}`));
+    const planned = await checkLocals(repo, demo, here.path, head, locals, gone);
+    const out = [];
+    for (const r of remotes) {
+      const lease = readRef(demo, `refs/remotes/${r.remote}/${r.branch}`);
+      const check: DeleteCheck = lease === null ? skipped('not found') : (await isDefault(demo, r.remote, r.branch)) ? skipped('default branch') : { status: 'ok' };
+      out.push({ remote: r.remote, branch: r.branch, lease, check });
+    }
+    return { locals: planned, remotes: out };
+  },
+  deleteBranches: async ({ repo, worktree, locals, remotes, unmerged }, ctx) => runWrite(ctx, repo, worktree, { head: null, refs: {} }, deleteBranches(locals, remotes, unmerged ?? false)),
   fastForward: async ({ repo, worktree, branch, to, expect }, ctx) => runWrite(ctx, repo, worktree, expect, fastForward(branch, to)),
   createTag: async ({ repo, worktree, name, target, message }, ctx) => runWrite(ctx, repo, worktree, { head: null, refs: {} }, createTag(name, target, message ?? null)),
   deleteTag: async ({ repo, worktree, name, local, remote }, ctx) => runWrite(ctx, repo, worktree, { head: null, refs: {} }, deleteTag(name, local, remote ?? null)),

@@ -7,6 +7,13 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Added
 
+- **Delete branches in bulk** (#45), in both apps: Ctrl+click (Cmd on macOS) a branch or a folder in the sidebar's
+  branch panels to select it, Shift+click or Shift+Up/Down for a range, Ctrl/Cmd+Space from the keyboard; Esc or a plain
+  click clears it. A folder stands for every branch under it. Right-click the selection or a folder for "Delete N
+  branches…", or press Delete; "Delete selected branches" is in Ctrl+P. A dialog lists every branch it will delete,
+  locally and on each remote, and the ones it leaves out and why (checked out, in another worktree, a default branch);
+  unmerged branches and the remote ones stay out unless their box is ticked, and the red button names what it does.
+  Local deletes are one undo; a branch that fails doesn't stop the rest, and a toast says which failed and why.
 - **Work over SSH and in Docker/Podman containers** (#41, experimental), in the desktop app: Open repository's Remote
   form (and "Open remote repository…" in Ctrl+P, the menu and the tab bar's) opens a repository on another machine
   through your system's `ssh` (a host from `~/.ssh/config` or `user@host:port`), or in a running Docker or Podman

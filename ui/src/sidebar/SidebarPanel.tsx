@@ -4,7 +4,7 @@ import { usePendingAny } from '../pending/store';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, Boxes, Check, ChevronDown, ChevronRight, Clock, Eye, EyeOff, Folder, FolderOpen, GitBranch, House, ListTree, Tag, TreePine } from 'lucide-react';
 import { stashLabel } from './stashLabel';
-import { memo, useCallback, useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { goToCommit } from '../app/graphNav';
 import { useAppState } from '../app/state';
 import { useRuntime } from '../app/runtime';
@@ -32,8 +32,11 @@ import { ForgeStaleIcon } from '../forge/ForgeStale';
 import { RefreshButton } from '../forge/RefreshButton';
 import { RemoteLookupWarning, RemoteMainChip } from './RemoteForgeMarks';
 import { useForge, useTabForgeField } from '../forge/mrStore';
+import { bulkRow, openBulkDelete, writeCtxOf } from '../branches/bulkDelete';
+import { folderPicked, hasPicks, pickClick, pickExtend, pickToggle, pickedOf, picksIn, plainPick, shownPicked, useSidebarPicks } from './picks';
 import { altClickBranch, altClickFolder, altClickTag, cannotHide, toggleBranch, toggleFolder, toggleTag } from '../presets/altClick';
 
+const NO_PICKS: string[] = [];
 const toggle = (list: string[], key: string) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]);
 
 export function ItemIcon({ item, tabId }: { item: SideItem; tabId: string }) {
@@ -110,6 +113,9 @@ export const SidebarPanel = memo(function SidebarPanel({ panel, height, tabId, r
   const pinnedRefs = useRuntime((s) => s.tabs[tabId]?.graph?.pinnedRefs);
   const headBranch = useRuntime((s) => s.tabs[tabId]?.graph?.head.branch?.replace(/^refs\/heads\//, '') ?? null);
   const [cursor, setCursor] = useState(0);
+  // The branch panels' multi-selection (picks.ts): its rows, and those under a picked folder, show selected.
+  const picks = useSidebarPicks((s) => s.byTab[tabId]?.picks[section.id]) ?? NO_PICKS;
+  const picked = useMemo(() => shownPicked(rows, picks), [rows, picks]);
   // An MR/PR section's selection is the open view's MR/PR (null in the other sections).
   const openMr = useForge((s) => (section.kind === 'mrs' ? s.byTab[tabId]?.openMr ?? null : null));
   const [hover, setHover] = useState<{ item: SideItem; top: number; left: number } | null>(null);
@@ -166,11 +172,15 @@ export const SidebarPanel = memo(function SidebarPanel({ panel, height, tabId, r
   };
   /** The row's context menu: a branch, tag, stash, worktree or MR/PR item, a remote's
    * folder, or a branch folder. */
-  const menuOf = (row: FlatRow | undefined) => {
+  const menuOf = (row: FlatRow | undefined, i: number) => {
     if (!row) return null;
+    // On a picked row: the selection's menu. A branch folder's has its bulk delete after its own rows.
+    if (picked.has(i)) return () => [bulkRow(tabId, pickedOf(tabId), 'Delete the selected branches: a dialog lists each first')];
     if (row.type === 'item') return sidebarItemMenu(store, row.item, tabId);
-    if (row.branchFolder) return sidebarFolderMenu(store, row.branchFolder, !!row.hidden, tags);
-    return row.remote && section.kind === 'remote' ? sidebarRemoteMenu(store, row.remote) : null;
+    const own = row.branchFolder ? sidebarFolderMenu(store, row.branchFolder, !!row.hidden, tags) : row.remote && section.kind === 'remote' ? sidebarRemoteMenu(store, row.remote) : null;
+    if (!picksIn(section.kind)) return own;
+    const bulk = bulkRow(tabId, folderPicked(tabId, section, row.key), 'Delete every branch in this folder: a dialog lists each first');
+    return () => [...(own?.() ?? []), { kind: 'separator' as const }, bulk];
   };
   /** What the row's eye (and H) does: hide or show its branch, tag or folder; null when it can't
    * be hidden (the trunk, the tab's checked-out branch) or is none of those. */
@@ -189,8 +199,8 @@ export const SidebarPanel = memo(function SidebarPanel({ panel, height, tabId, r
   // A right-click never moves the active row: the row it was on gets the temporary
   // `data-context` outline while its menu is open instead.
   const [contextKey, openContextFor] = useContextTarget<string>();
-  const onRowMenu = (e: MenuEventLike, row: FlatRow) => {
-    const build = menuOf(row);
+  const onRowMenu = (e: MenuEventLike, row: FlatRow, i: number) => {
+    const build = menuOf(row, i);
     if (build) openContextFor(row.key, () => openContextMenu(e, build));
     else e.preventDefault();
   };
@@ -198,14 +208,33 @@ export const SidebarPanel = memo(function SidebarPanel({ panel, height, tabId, r
     const row = rows[cursor];
     // The menu key and Shift+F10: the active row's menu, below that row.
     if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      const build = menuOf(row);
+      const build = menuOf(row, cursor);
       if (!build) return;
       const at = (body?.querySelector('[data-active="true"]') ?? body)?.getBoundingClientRect();
       openContextMenu({ preventDefault: () => e.preventDefault(), stopPropagation: () => e.stopPropagation(), clientX: at?.left ?? 0, clientY: at?.bottom ?? 0, timeStamp: performance.now() }, build);
       return;
     }
     const page = Math.max(1, Math.floor((body?.clientHeight ?? 240) / ROW_H) - 1);
+    const mod = e.ctrlKey || e.metaKey;
+    const plain = !mod && !e.altKey && !e.shiftKey;
     const handled = (() => {
+      // The selection's keys: Delete or Backspace opens its bulk delete, Ctrl/Cmd+Space toggles the row,
+      // Shift+Up/Down take the range.
+      if ((e.key === 'Delete' || e.key === 'Backspace') && plain && hasPicks(tabId)) {
+        const ctx = writeCtxOf(tabId);
+        if (ctx) void openBulkDelete(ctx, pickedOf(tabId));
+        return true;
+      }
+      if (picksIn(section.kind) && e.key === ' ' && mod && !e.shiftKey && !e.altKey) {
+        pickToggle(tabId, section.id, rows, cursor);
+        return true;
+      }
+      if (picksIn(section.kind) && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.shiftKey && !mod && !e.altKey) {
+        const to = Math.max(0, Math.min(rows.length - 1, cursor + (e.key === 'ArrowDown' ? 1 : -1)));
+        pickExtend(tabId, section.id, rows, cursor, to);
+        moveTo(to);
+        return true;
+      }
       switch (e.key) {
         case 'ArrowDown': moveTo(cursor + 1); return true;
         case 'ArrowUp': moveTo(cursor - 1); return true;
@@ -285,10 +314,17 @@ export const SidebarPanel = memo(function SidebarPanel({ panel, height, tabId, r
                 return (
                   <div
                     key={row.key} role="treeitem" aria-level={row.depth} aria-expanded={!row.collapsed} data-active={active} data-context={row.key === contextKey || undefined}
+                    aria-selected={picked.has(vi.index) || undefined}
                     className={`sb-row sb-folder${row.hidden ? ' is-hidden' : ''}`} aria-description={row.hidden ? 'hidden' : undefined} style={style}
-                    // Alt+click hides or shows every branch or tag under a folder (presets/altClick.ts).
-                    onClick={(e) => { if (row.branchFolder && altClickFolder(tabId, row.branchFolder, !!row.hidden, e, tags)) return; setCursor(vi.index); activate(row); }}
-                    onContextMenu={(e) => onRowMenu(e, row)}
+                    // Alt+click hides or shows every branch or tag under a folder (presets/altClick.ts);
+                    // Ctrl/Cmd or Shift picks it (picks.ts).
+                    onClick={(e) => {
+                      if (pickClick(tabId, section.id, rows, vi.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })) { setCursor(vi.index); return; }
+                      if (row.branchFolder && altClickFolder(tabId, row.branchFolder, !!row.hidden, e, tags)) return;
+                      plainPick(tabId, section.id, row.key);
+                      setCursor(vi.index); activate(row);
+                    }}
+                    onContextMenu={(e) => onRowMenu(e, row, vi.index)}
                   >
                     {row.remote
                       ? <RemoteIcon kind={row.hostKind ?? 'generic'} host={row.host} remote={row.remote} size={13} tabId={tabId} />
@@ -310,7 +346,7 @@ export const SidebarPanel = memo(function SidebarPanel({ panel, height, tabId, r
                   aria-label={it.kind === 'stash' ? `stash@{${it.stash.index}}: ${it.name}` : it.name}
                   aria-description={it.presetState === 'hidden' ? 'hidden' : undefined}
                   data-active={active}
-                  aria-selected={section.kind === 'mrs' ? it.kind === 'mr' && it.mr.number === openMr : undefined}
+                  aria-selected={section.kind === 'mrs' ? it.kind === 'mr' && it.mr.number === openMr : picked.has(vi.index) || undefined}
                   data-context={row.key === contextKey || undefined}
                   data-kind={it.kind}
                   data-sub={it.kind === 'submodule' ? it.submodule.status : undefined}
@@ -320,11 +356,13 @@ export const SidebarPanel = memo(function SidebarPanel({ panel, height, tabId, r
                     // Alt+click hides or shows a branch or tag (presets/altClick.ts); it doesn't select.
                     if ((it.kind === 'local' || it.kind === 'remote') && altClickBranch(tabId, it.kind === 'local' ? { local: it.branch.fullName, remotes: [] } : { local: null, remotes: [{ fullName: it.branch.fullName, remote: it.remote }] }, e)) return;
                     if (it.kind === 'tag' && altClickTag(tabId, it.name, e)) return;
+                    if (pickClick(tabId, section.id, rows, vi.index, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey })) { setCursor(vi.index); return; }
+                    plainPick(tabId, section.id, row.key);
                     setCursor(vi.index); if (it.kind === 'mr') (e.currentTarget.closest('.sb-list') as HTMLElement | null)?.focus({ preventScroll: true }); jump(it); }}
                   onDoubleClick={() => { sidebarDoubleClick({ tabId, store }, it); }}
                   onPointerEnter={(e) => onItemEnter(it, e.currentTarget)}
                   onPointerLeave={() => setHover(null)}
-                  onContextMenu={(e) => { setHover(null); onRowMenu(e, row); }}
+                  onContextMenu={(e) => { setHover(null); onRowMenu(e, row, vi.index); }}
                 >
                   {it.kind === 'local' || it.kind === 'remote' || it.kind === 'tag'
                     ? <HideSlot icon={<ItemIcon item={it} tabId={tabId} />} hidden={it.presetState === 'hidden'} name={row.item.kind === 'remote' ? `${row.item.remote}/${it.name}` : it.name} toggle={hideToggleOf(row)} />

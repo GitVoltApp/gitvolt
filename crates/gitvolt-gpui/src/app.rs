@@ -1046,6 +1046,7 @@ impl Render for GitVolt {
                     || this.flyout_escape(window, cx)
                     || this.close_open_in(cx)
                     || this.close_reveal(cx)
+                    || this.clear_side_picks(cx)
                 {
                 } else if this.tabs.get(this.active).is_some_and(|t| t.history.is_some()) {
                     this.close_history(cx);

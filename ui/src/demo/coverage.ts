@@ -124,6 +124,8 @@ export const COVERAGE = {
   worktreeRemove: 'real',
   suggestWorktreePath: 'real',
   deleteBranch: 'real',
+  branchDeletePlan: 'real',
+  deleteBranches: 'real',
   integrate: 'real',
   rebaseControl: 'real',
   pickControl: 'real',

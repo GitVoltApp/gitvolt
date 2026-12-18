@@ -346,6 +346,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                             tab: tab.id,
                             hidden_folders: &hidden_folders,
                         };
+                        let picked = tab.side.picks.get(&kind).map(|p| super::picks::shown(list, p)).unwrap_or_default();
                         range
                             .map(|i| {
                                 // The eye only where hiding does something: not on the trunk or the checked-out branch.
@@ -355,6 +356,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                                     i,
                                     kind,
                                     keys_here && cursor == i,
+                                    picked.contains(&i),
                                     eye,
                                     sidebar_right,
                                     &weak,
@@ -498,6 +500,7 @@ fn side_row(
     i: usize,
     kind: SectionKind,
     on_key: bool,
+    picked: bool,
     eye: bool,
     sidebar_right: f32,
     this: &WeakEntity<GitVolt>,
@@ -529,7 +532,11 @@ fn side_row(
             outline(base)
                 .pl(px(row_indent(*depth)))
                 .hover(|d| d.bg(theme::hover_row()))
+                .when(picked, |d| d.bg(theme::selected_row()).text_color(theme::text_selected()))
                 .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                    if this.pick_click(kind, i, e.modifiers().into(), cx) {
+                        return;
+                    }
                     // `altClickFolder`: Alt hides or shows what's under it, and doesn't fold it.
                     if e.modifiers().alt && !is_remote {
                         let prefix = folder_prefix(kind, &toggle_key);
@@ -537,6 +544,7 @@ fn side_row(
                         this.pick_view_folder(prefix, kind == SectionKind::Tags, hidden, cx);
                         return;
                     }
+                    this.plain_pick(kind, &toggle_key);
                     if let Some(tab) = this.tabs.get_mut(this.active) {
                         tab.side.cursor.insert(kind, i);
                         tab.side.keys = Some(kind);
@@ -547,7 +555,14 @@ fn side_row(
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                        let rows = this.side_folder_menu(kind, &menu_key, remote.as_deref(), &weak);
+                        let row = FlatRow::Folder {
+                            key: menu_key.clone(),
+                            name: String::new(),
+                            depth: 0,
+                            collapsed: false,
+                            remote: remote.clone(),
+                        };
+                        let rows = this.side_row_menu(kind, i, &row, &weak, cx);
                         menu::open_context_for(menu_key.clone(), rows, e.position, window, cx);
                     }),
                 )
@@ -590,7 +605,7 @@ fn side_row(
                 ItemKind::Local { is_head: true, .. } | ItemKind::Worktree { is_current: true, .. }
             );
             let target = item.target.clone();
-            let (weak, menu_item, menu_key) = (this.clone(), item.clone(), key.clone());
+            let (weak, menu_item, menu_key, click_key) = (this.clone(), item.clone(), key.clone(), key.clone());
             let hover_item = item.clone();
             let dbl_item = item.clone();
             let alt_item = item.clone();
@@ -736,7 +751,7 @@ fn side_row(
                 crate::forge::section::row_trailing(&item.kind, tab_id, marks.main_remote.2, marks.by_ref, cx);
             let body = outline(base)
                 .pl(px(row_indent(*depth)))
-                .when(selected_mr, |d| d.bg(theme::selected_row()).text_color(theme::text_selected()))
+                .when(selected_mr || picked, |d| d.bg(theme::selected_row()).text_color(theme::text_selected()))
                 .when(head, |d| {
                     d.bg(theme::checked_out_row()).text_color(theme::text_selected()).font_weight(FontWeight::SEMIBOLD)
                 })
@@ -753,6 +768,10 @@ fn side_row(
                         this.toggle_side_item(&alt_item, cx);
                         return;
                     }
+                    if this.pick_click(kind, i, e.modifiers().into(), cx) {
+                        return;
+                    }
+                    this.plain_pick(kind, &click_key);
                     if let Some(tab) = this.tabs.get_mut(this.active) {
                         tab.side.cursor.insert(kind, i);
                         tab.side.keys = Some(kind);
@@ -783,7 +802,13 @@ fn side_row(
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                         crate::ui::tooltip::hide(cx);
-                        let rows = this.side_item_menu(&menu_item, &weak);
+                        let row = FlatRow::Item {
+                            key: menu_key.clone(),
+                            item: menu_item.clone(),
+                            depth: 0,
+                            label: String::new(),
+                        };
+                        let rows = this.side_row_menu(kind, i, &row, &weak, cx);
                         menu::open_context_for(menu_key.clone(), rows, e.position, window, cx);
                     }),
                 )

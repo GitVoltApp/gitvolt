@@ -6,6 +6,7 @@ use crate::app::{GitVolt, Tab};
 use crate::model::GraphView;
 
 mod branches;
+pub(crate) mod bulk_delete;
 mod checkout;
 mod drag;
 mod integrate;

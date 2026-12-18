@@ -1300,6 +1300,42 @@
         "context": "(when the sidebar has focus)"
       },
       {
+        "id": "sb.pick",
+        "label": "Select or unselect the branch or folder",
+        "keys": [
+          "Ctrl+Click",
+          "Ctrl+Space"
+        ],
+        "context": "(in a branch panel)"
+      },
+      {
+        "id": "sb.range",
+        "label": "Select the branches and folders in between",
+        "keys": [
+          "Shift+Click",
+          "Shift+Up",
+          "Shift+Down"
+        ],
+        "context": "(in a branch panel)"
+      },
+      {
+        "id": "sb.delete",
+        "label": "Delete the selected branches…",
+        "keys": [
+          "Delete",
+          "Backspace"
+        ],
+        "context": "(with branches selected)"
+      },
+      {
+        "id": "sb.unpick",
+        "label": "Clear the branch selection",
+        "keys": [
+          "Esc"
+        ],
+        "context": "(with branches selected)"
+      },
+      {
         "id": "sb.filter",
         "label": "Clear the filter / move into the list",
         "keys": [

@@ -1,0 +1,16 @@
+.modal.bulk-delete { width: 480px; }
+.bulk-counts { margin: -8px 0 0; color: var(--text-secondary); }
+/* A long list scrolls; the counts above and the boxes and buttons below stay in view. */
+.bulk-list { max-height: 260px; overflow-y: auto; padding: 4px 8px; background: var(--app-bg0); border: 1px solid var(--section-border); border-radius: 4px; }
+.bulk-head { padding: 6px 0 2px; font-size: 11px; font-weight: 600; color: var(--text-secondary); }
+.bulk-line { display: flex; align-items: center; gap: 6px; height: 20px; color: var(--text-selected); }
+.bulk-line > svg { flex: none; }
+.bulk-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bulk-unmerged { flex: none; font-size: 12px; color: var(--orange); }
+.bulk-kept, .bulk-why { flex: none; font-size: 12px; color: var(--text-secondary); }
+.bulk-line.is-kept, .bulk-line.is-skipped { color: var(--text-disabled); }
+.bulk-options { display: flex; flex-direction: column; gap: 6px; }
+.bulk-options .modal-check { margin-top: 0; }
+.bulk-note { margin: 0; font-size: 12px; color: var(--text-secondary); }
+.modal-actions button.bulk-go { color: var(--text-on-accent); background: var(--red); border-color: var(--red); }
+.modal-actions button.bulk-go:disabled { color: var(--text-disabled); background: var(--control-bg); border-color: var(--section-border); cursor: default; }

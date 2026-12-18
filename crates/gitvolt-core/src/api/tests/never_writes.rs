@@ -218,6 +218,7 @@ fn read_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
         json!({"method": "dismissBanner", "params": {"repo": id, "worktree": wt, "entry": 999}}),
         json!({"method": "headOnUpstream", "params": {"repo": id, "worktree": wt}}),
         json!({"method": "suggestWorktreePath", "params": {"repo": id, "branch": "feature/x"}}),
+        json!({"method": "branchDeletePlan", "params": {"repo": id, "worktree": wt, "locals": ["feature/login", "main"], "remotes": [{"remote": "origin", "branch": "main"}]}}),
         // --- integrate ---
         // `hotfix` is ahead of main, so the conflict prediction runs (in its quarantine).
         json!({"method": "integratePreview", "params": {"repo": id, "worktree": wt, "kind": "merge", "target": "hotfix"}}),
@@ -264,6 +265,7 @@ const WRITE_METHODS: &[&str] = &[
     "worktreeAdd",
     "worktreeRemove",
     "deleteBranch",
+    "deleteBranches",
     "stagePatch",
     "createBranch",
     "renameBranch",
@@ -362,6 +364,8 @@ fn write_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
         json!({"method": "editHeadMessage", "params": {"repo": id, "worktree": wt, "message": ""}}),
         // Refused (no such branch) before writing.
         json!({"method": "deleteBranch", "params": {"repo": id, "worktree": wt, "branch": "x", "local": true, "remote": null}}),
+        // Refused (nothing to delete) before writing.
+        json!({"method": "deleteBranches", "params": {"repo": id, "worktree": wt, "locals": [], "remotes": []}}),
         // --- integrate ---
         json!({"method": "integrate", "params": {"repo": id, "worktree": wt, "kind": "rebase", "target": "main"}}),
         json!({"method": "rebaseControl", "params": {"repo": id, "worktree": wt, "action": "abort"}}),

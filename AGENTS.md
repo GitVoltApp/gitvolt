@@ -68,6 +68,8 @@ substantial:
 - **Destructive or irreversible actions arm in place:** the first click arms the control (its
   label says what the second click does, in red if destructive), the second click runs it, and
   clicking elsewhere or Esc cancels. No timers, and no modal dialogs.
+- **A bulk destructive action (several branches at once) confirms in a modal that lists everything it will do,**
+  the one exception to arming in place: its red button names the exact action, and the keyboard starts on Cancel.
 - **Popovers are for real choices only,** or for actions started from the keyboard.
 - **No layout shift:** loading and armed states reserve or overlay their own space.
 - **Every action is reachable by keyboard.** New shortcuts go in the shortcuts registry, so the

@@ -165,11 +165,11 @@ impl GitVolt {
     /// Rename…: a display name for the tab; the repository is unchanged.
     /// Shift+↓/↑: the graph's selection grows; with a file open, the next or previous change (`changeKeys.ts`). A field
     /// keeps them, extending its own selection.
-    pub(super) fn shift_arrow(&mut self, down: bool, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn shift_arrow(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         if crate::ui::input::is_typing(window) {
             return cx.propagate();
         }
-        if self.extend(down, cx) {
+        if self.sidebar_takes(if down { "shift-down" } else { "shift-up" }, window, cx) || self.extend(down, cx) {
             return;
         }
         // In the text, as in Monaco, they select (`changeKeys.ts` leaves them to it).

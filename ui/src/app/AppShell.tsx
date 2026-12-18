@@ -1,3 +1,4 @@
+import { BulkDeleteDialog } from '../branches/BulkDeleteDialog';
 import { Activity, useEffect } from 'react';
 import { TitleBar } from '../chrome/TitleBar';
 import { GitTooOldScreen } from '../errors/GitTooOldScreen';
@@ -99,6 +100,7 @@ export function AppShell({ error = null }: { error?: string | null }) {
       <ArmLayer />
       <ConfirmDialog />
       <PromptDialog />
+      <BulkDeleteDialog />
       <ChoiceDialog />
     </div>
   );

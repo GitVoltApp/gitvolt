@@ -389,7 +389,7 @@ describe('Sidebar item menus', () => {
     expect(rowsOpen()).toContain('Copy branch name');
     expect(rowsOpen()).toContain('Show in graph');
     fireEvent.contextMenu(within(panel('Remote')).getAllByRole('treeitem')[0]);
-    expect(rowsOpen()).toEqual(['Copy remote name', 'Copy URL']);
+    expect(rowsOpen()).toEqual(['Copy remote name', 'Copy URL', '---', 'Delete 1 branch…']);
     fireEvent.contextMenu(within(panel('Tags')).getByRole('treeitem', { name: 'v1' }));
     expect(rowsOpen()).toContain('Copy tag name');
     fireEvent.contextMenu(within(panel('Stashes')).getByRole('treeitem', { name: /WIP on main/ }));
@@ -421,7 +421,7 @@ describe('Sidebar item menus', () => {
     useAppState.getState().updateRepo('/r', (r) => ({ ...r, sidebarSort: { tags: 'tree' } })); // Tags start newest first, flat: as a tree to show folders.
     render(<RepoViewContext value={store}><RepoContext value={ctx}><Sidebar /></RepoContext></RepoViewContext>);
     fireEvent.contextMenu(within(panel('Local')).getByRole('treeitem', { name: 'feature' }));
-    expect(rowsOpen()).toEqual(['Hide folder']);
+    expect(rowsOpen()).toEqual(['Hide folder', '---', 'Delete 1 branch…']);
     act(() => useMenu.getState().close());
     fireEvent.contextMenu(within(panel('Tags')).getByRole('treeitem', { name: 'rel' }));
     expect(rowsOpen()).toEqual(['Hide folder']);

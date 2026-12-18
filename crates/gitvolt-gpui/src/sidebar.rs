@@ -4,12 +4,14 @@
 
 mod actions;
 mod model;
+mod picks;
 mod state;
 mod view;
 
 pub(crate) use model::{
     ItemKind, Section, SectionKind, SideItem, section_key, sections_of, stash_label, with_active_sidebar,
 };
+pub(crate) use picks::Picked;
 pub(crate) use state::{Edge, LastPush, PushCache, SideDrag, SideState, push_key};
 pub(crate) use view::{narrow_strip, sidebar, tilde, upstream_warning};
 

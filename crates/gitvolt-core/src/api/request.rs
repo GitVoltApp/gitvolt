@@ -885,6 +885,23 @@ pub enum Request {
         #[serde(default)]
         expect: crate::write::types::Expect,
     },
+    /// A bulk delete's dialog: each branch deletable, unmerged or skipped with why: `BulkDeletePlan`.
+    BranchDeletePlan {
+        repo: u32,
+        worktree: String,
+        locals: Vec<String>,
+        remotes: Vec<crate::write::branch_delete::bulk::RemoteBranchName>,
+    },
+    /// Delete several branches at once (the sidebar's selection or folder): `WriteResult<BulkDeleteOutcome>`.
+    /// `unmerged`: the dialog's "Also delete N unmerged branches".
+    DeleteBranches {
+        repo: u32,
+        worktree: String,
+        locals: Vec<crate::write::branch_delete::bulk::LocalBranchRef>,
+        remotes: Vec<crate::write::branch_delete::RemoteBranchRef>,
+        #[serde(default)]
+        unmerged: bool,
+    },
     // --- integrate ---
     /// Merge `target` into HEAD's branch, or rebase HEAD's branch onto it:
     /// `WriteResult<IntegrateOutcome>`. `updateRefs`: the stacked-branches checkbox (absent: git's
@@ -1778,6 +1795,8 @@ impl Request {
             Request::WorktreeAdd { .. } | Request::WorktreeRemove { .. } => true,
             Request::SuggestWorktreePath { .. } => false,
             Request::DeleteBranch { .. } => true,
+            Request::DeleteBranches { .. } => true,
+            Request::BranchDeletePlan { .. } => false,
             // --- integrate ---
             Request::Integrate { .. } | Request::RebaseControl { .. } | Request::PickControl { .. } => true,
             Request::CherryPick { .. } | Request::Revert { .. } => true,

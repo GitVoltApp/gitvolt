@@ -18,6 +18,7 @@ import { buildPanels, sectionKey, sectionsOf } from './model';
 import { NarrowStrip } from './NarrowStrip';
 import { PanelDivider } from './PanelDivider';
 import { registerSidebarFilter } from './sidebarNav';
+import { setPickSource } from './picks';
 import { SidebarPanel } from './SidebarPanel';
 import './sidebar.css';
 import { displayChord } from '../ui/platformKeys';
@@ -88,6 +89,8 @@ export function Sidebar() {
   // The box shows each key at once; the panels follow when the main thread is free (thousands of branches).
   const shownFilter = useDeferredValue(filter);
   const panels = useMemo(() => buildPanels(sections, { filter: shownFilter, sort: rs.sidebarSort, collapsed }), [sections, shownFilter, rs.sidebarSort, collapsed]);
+  // What a picked folder's branches are read from (picks.ts).
+  useEffect(() => setPickSource(tabId, sections, shownFilter), [tabId, sections, shownFilter]);
   const specs = useMemo(() => panels.map((p) => ({ id: p.section.id, collapsed: p.collapsed, weight: weights[p.section.id] })), [panels, weights]);
   const heights = useMemo(() => layoutPanels(avail, specs), [avail, specs]);
   const targets = useMemo(() => dividerTargets(specs), [specs]);
