@@ -696,7 +696,7 @@ Known, in the area that's there:
   popover (asking first, as a preview does, holds the row and arms it, as there). A linked worktree's tab moves to the main
   one rather than a twin closing. Undo's menu opens once its entries are read. Finish's and Start's radio buttons and Set up's fields are the app's, drawn alike.
 - **Selecting rows:** the compare's sides and the multi list take their tooltips on the summary only, as there, without the web's keyboard path into them. The menu key opens the row's menu at its left under the row. Esc in the sidebar gives the keyboard back to the graph, the sidebar's stand-in for the web's focus leaving it (where Esc has no handler of its own).
-- **Open screen:** the window's title says the Open tab rather than the last repository's. Below 900 px wide the three columns don't stack. A group of "grouped" lists scrolls with its column rather than by even shares of the height.
+- **Open screen:** the window's title says the Open tab rather than the last repository's. Its boxes take three columns from 1200 px wide and two below (Recent over Your repos, beside the rest), as the web's; the web's one column under 760 px has no counterpart, the window being 900 wide at least. A group of "grouped" lists scrolls with its column rather than by even shares of the height.
   Tab reaches the fields, Recent's rows, Open directory and Clone, not the pin and remove buttons or Your repos' rows. The directory picker doesn't start where the web's does: the portal is asked for no start (GPUI's `PathPromptOptions` has no field for one).
 - **Presets:** The ghost stub's hover zone on the graph isn't there: the "⋮ N hidden" text opens the list on a press, or Enter on the row; so the list needs a press, not a hover. The reveal panel has no
   Up and Down inside it, and no keyboard of its own: the menu key and Shift+F10 open its selected row's menu from the graph's; a ⋮ row's dotted lane opens it after the same rest as the row, not at once; a fold's panel opens on a press, not a hover. It doesn't curve the merge's row into its lane. The preset button's two parts aren't Tab stops (Choose branch preset… and its shortcut open the list), so ▾ has no Enter, Space or ↓.
@@ -868,7 +868,8 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
   limit ("Largest preview loaded by itself", `remotePreviewKb`). The web UI can't start ssh or docker: it runs over
   the harness or the demo, so its Remote section shows "Open remote repository…" disabled with "Desktop app only…",
   its `file.openRemote` opens the Open screen, and the setting's default is in its state only to keep the two
-  settings types one.
+  settings types one. Both draw the section as the same box, captioned Remote, between Clone and Your repos; only
+  the desktop's holds the form, its agent's options folded under "Agent options" and Recent connections below a rule.
 
 ## Dependency
 

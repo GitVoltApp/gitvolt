@@ -11,6 +11,7 @@ import { relativeTime } from '../format/relative';
 import { HoverTooltip } from '../ui/HoverTooltip';
 import { ClearableInput } from '../ui/ClearableInput';
 import { CloneForm } from './CloneForm';
+import { useOpenColumns } from './columns';
 import { folderLabels, folderOf } from './folderLabels';
 import { useOpenUi } from './openUi';
 import './open.css';
@@ -134,7 +135,7 @@ function YourRepos({ folders, onOpen }: { folders: string[]; onOpen(path: string
   const scanning = repos === null || shown === null;
   // A "Clone from forge" entry would sit next to the + (needs forge tokens).
   return (
-    <section className="open-section open-yours" aria-labelledby="open-yours">
+    <section className="open-section open-box open-yours" aria-labelledby="open-yours">
       <h2 id="open-yours">Your repos
         <HoverTooltip content="Scan the directories again"><button type="button" className="open-icon-btn" aria-label="Refresh" onClick={() => load(true)}><RefreshCw size={13} /></button></HoverTooltip>
         <HoverTooltip content="Add a directory to scan"><button type="button" className="open-icon-btn" aria-label="Add directory" onClick={() => void add()}><Plus size={14} /></button></HoverTooltip>
@@ -207,6 +208,74 @@ export function OpenRepoScreen({ tab }: { tab: TabState }) {
     }
   };
 
+  const recentBox = (
+    <section className="open-section open-box" aria-labelledby="open-recent">
+      <h2 id="open-recent">Recent</h2>
+      <ClearableInput className="open-filter" placeholder="Filter recent repositories" aria-label="Filter recent repositories" value={filter} onChange={(e) => setFilter(e.target.value)} onClear={() => setFilter('')} spellCheck={false} />
+      <div className="open-scroll">
+      {shown.length === 0 ? <p className="dim">{recent.length === 0 ? 'Repositories you open appear here.' : 'No recent repository matches.'}</p> : (
+        <ul className="open-list">
+          {shown.map((r) => (
+            <li key={r.path} className="open-recent-item">
+              <HoverTooltip content={r.path}>
+                <button type="button" className="open-row" onClick={() => void open(r.path)}>
+                  <span className="open-name">{r.name}</span>
+                  <span className="dim open-path">{tilde(r.path)}</span>
+                </button>
+              </HoverTooltip>
+              <HoverTooltip content={r.pinned ? 'Unpin' : 'Pin to the top'}>
+                <button type="button" className="open-icon-btn" aria-label={`${r.pinned ? 'Unpin' : 'Pin'} ${r.name}`} aria-pressed={r.pinned} onClick={() => update((p) => togglePinRecent(p, r.path))}>
+                  {r.pinned ? <PinOff size={13} /> : <Pin size={13} />}
+                </button>
+              </HoverTooltip>
+              <HoverTooltip content="Remove from recent (the repository is untouched)">
+                <button type="button" className="open-icon-btn" aria-label={`Remove ${r.name} from recent`} onClick={() => update((p) => removeRecent(p, r.path))}><X size={13} /></button>
+              </HoverTooltip>
+            </li>
+          ))}
+        </ul>
+      )}
+      </div>
+    </section>
+  );
+  const yoursBox = <YourRepos folders={folders} onOpen={(p) => void open(p)} />;
+  // Its boxes in three columns, or in two (Recent over Your repos) under `THREE_COLUMNS_FROM`: either way Tab goes down a
+  // column, then the next. Crossing that width mounts Your repos again (its list comes from the scan's cache).
+  const columns = useOpenColumns();
+  const middle = (
+    <div className="open-col open-middle">
+    <section className="open-section open-box" aria-labelledby="open-folder">
+      <h2 id="open-folder">Open</h2>
+      <p className="open-hint">Any directory inside a repository opens that repository; a linked worktree opens as its own tab.</p>
+      <div className="open-actions">
+      <button
+        type="button"
+        className="open-btn primary"
+        onClick={async () => {
+          try {
+            const picked = await api.pickFolder(reposFolder);
+            if (picked) await open(picked);
+          } catch (e) {
+            setError(errorMessage(e));
+          }
+        }}
+      >
+        <FolderOpen size={14} /> Open directory…
+      </button>
+      </div>
+    </section>
+    <section className="open-section open-box" aria-labelledby="open-clone">
+      <h2 id="open-clone">Clone</h2>
+      <CloneForm tabId={tab.id} autoFocus={focusClone} />
+    </section>
+    {/* The desktop app's remote form (SSH, Docker, Podman): a browser can't start ssh or docker. */}
+    <section className="open-section open-box" aria-labelledby="open-remote">
+      <h2 id="open-remote">Remote</h2>
+      <p className="open-hint" id="open-remote-note">Desktop app only: the GitVolt app opens repositories over SSH and in Docker or Podman containers.</p>
+      <div className="open-actions"><button type="button" className="open-btn" disabled aria-describedby="open-remote-note"><Server size={14} /> Open remote repository…</button></div>
+    </section>
+    </div>
+  );
   return (
     <div className="open-screen">
       {!reposFolder && <ReposFolderBanner />}
@@ -216,66 +285,19 @@ export function OpenRepoScreen({ tab }: { tab: TabState }) {
           {failedRecent && <button type="button" className="open-btn" onClick={() => { update((p) => removeRecent(p, failedRecent)); setError(null); setFailedRecent(null); }}>Remove from recent</button>}
         </p>
       )}
-      <div className="open-grid">
-        <section className="open-section" aria-labelledby="open-recent">
-          <h2 id="open-recent">Recent</h2>
-          <ClearableInput className="open-filter" placeholder="Filter recent repositories" aria-label="Filter recent repositories" value={filter} onChange={(e) => setFilter(e.target.value)} onClear={() => setFilter('')} spellCheck={false} />
-          <div className="open-scroll">
-          {shown.length === 0 ? <p className="dim">{recent.length === 0 ? 'Repositories you open appear here.' : 'No recent repository matches.'}</p> : (
-            <ul className="open-list">
-              {shown.map((r) => (
-                <li key={r.path} className="open-recent-item">
-                  <HoverTooltip content={r.path}>
-                    <button type="button" className="open-row" onClick={() => void open(r.path)}>
-                      <span className="open-name">{r.name}</span>
-                      <span className="dim open-path">{tilde(r.path)}</span>
-                    </button>
-                  </HoverTooltip>
-                  <HoverTooltip content={r.pinned ? 'Unpin' : 'Pin to the top'}>
-                    <button type="button" className="open-icon-btn" aria-label={`${r.pinned ? 'Unpin' : 'Pin'} ${r.name}`} aria-pressed={r.pinned} onClick={() => update((p) => togglePinRecent(p, r.path))}>
-                      {r.pinned ? <PinOff size={13} /> : <Pin size={13} />}
-                    </button>
-                  </HoverTooltip>
-                  <HoverTooltip content="Remove from recent (the repository is untouched)">
-                    <button type="button" className="open-icon-btn" aria-label={`Remove ${r.name} from recent`} onClick={() => update((p) => removeRecent(p, r.path))}><X size={13} /></button>
-                  </HoverTooltip>
-                </li>
-              ))}
-            </ul>
-          )}
-          </div>
-        </section>
-        <div className="open-col">
-        <section className="open-section" aria-labelledby="open-folder">
-          <h2 id="open-folder">Open</h2>
-          <button
-            type="button"
-            className="open-btn primary"
-            onClick={async () => {
-              try {
-                const picked = await api.pickFolder(reposFolder);
-                if (picked) await open(picked);
-              } catch (e) {
-                setError(errorMessage(e));
-              }
-            }}
-          >
-            <FolderOpen size={14} /> Open directory…
-          </button>
-          <p className="dim">Any directory inside a repository opens that repository; a linked worktree opens as its own tab.</p>
-        </section>
-        <section className="open-section" aria-labelledby="open-clone">
-          <h2 id="open-clone">Clone</h2>
-          <CloneForm tabId={tab.id} autoFocus={focusClone} />
-        </section>
-        {/* The desktop app's remote form (SSH, Docker, Podman): a browser can't start ssh or docker. */}
-        <section className="open-section" aria-labelledby="open-remote">
-          <h2 id="open-remote">Remote</h2>
-          <button type="button" className="open-btn" disabled aria-describedby="open-remote-note"><Server size={14} /> Open remote repository…</button>
-          <p className="dim" id="open-remote-note">Desktop app only: the GitVolt app opens repositories over SSH and in Docker or Podman containers.</p>
-        </section>
-        </div>
-        <YourRepos folders={folders} onOpen={(p) => void open(p)} />
+      <div className={`open-grid open-cols-${columns}`}>
+        {columns === 3 ? (
+          <>
+            <div className="open-col">{recentBox}</div>
+            {middle}
+            <div className="open-col">{yoursBox}</div>
+          </>
+        ) : (
+          <>
+            <div className="open-col">{recentBox}{yoursBox}</div>
+            {middle}
+          </>
+        )}
       </div>
     </div>
   );

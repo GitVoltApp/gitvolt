@@ -32,6 +32,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Changed
 
+- **Open repository's sections are boxes,** in both apps: Recent, Open, Clone, Remote and Your repos each sit in a
+  card like the MR view's, captioned the same way, with each box's main button (Open directory…, Clone, Connect) at
+  its bottom right. Under 1200 px wide, Recent sits over Your repos beside the rest, rather than three narrow columns.
+  The desktop app's Remote form folds its agent's folder and keep option under "Agent options", which says what
+  they're set to, and lists Recent connections under the form in the same box.
 - **A tab started from the tab bar's empty space opens at the far right**, as a browser's new tab does: its menu's
   Open, Clone and Open remote repository, the double click and the Open button. Ctrl+O, the menu and Ctrl+P still open
   next to the active tab.

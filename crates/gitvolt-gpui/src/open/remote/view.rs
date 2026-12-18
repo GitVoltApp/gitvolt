@@ -2,7 +2,9 @@
 //! path with its folder browser, the agent's options, the start's steps and failures, and the connections the profile
 //! remembers.
 
-use super::super::view::{dim, error_text, field, heading, icon_btn, open_btn, stop_of};
+use super::super::view::{
+    actions_row, dim, error_text, field, heading, hint, icon_btn, open_btn, section_box, stop_of,
+};
 use super::{FolderPick, MAX_SUGGESTIONS, RemoteForm, connections_shown};
 use crate::app::{GitVolt, icon};
 use crate::details::{segment, segmented};
@@ -30,7 +32,7 @@ fn chip(id: SharedString, text: String, focus: &FocusHandle, form: u32, cx: &mut
             .px(px(6.))
             .py(px(1.))
             .rounded(px(3.))
-            .bg(theme::panel_bg1())
+            .bg(theme::control_bg())
             .text_size(px(11.))
             .text_color(theme::text_secondary())
             .cursor_pointer()
@@ -126,7 +128,7 @@ pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &
             .flex_none()
             .child(crate::ui::anchor("remote-container", field("Container", &f.container, window, cx)))
             .children(suggestions)
-            .children(note.map(|n| small(n).mb(px(10.))))
+            .children(note.map(|n| hint(n).mb(px(10.))))
             .child(crate::ui::anchor("remote-user", field("User (optional)", &f.user, window, cx))),
     };
 
@@ -206,6 +208,16 @@ pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &
     };
     let keep_focus = f.stop("keep", cx);
     let keep = f.keep;
+    let agent_open = f.agent_open;
+    let agent_focus = f.stop("agent-options", cx);
+    let shown_folder = match f.fallback.as_deref() {
+        Some("cache") => "~/.cache/gitvolt-agent",
+        Some(p) => p,
+        None if fields.folder == FolderPick::Runtime => "$XDG_RUNTIME_DIR",
+        None => "/tmp/gitvolt-<uid>",
+    };
+    let summary =
+        format!("{shown_folder}, {}", if keep { "kept after disconnecting" } else { "removed after disconnecting" });
     let toggle = move |this: &mut GitVolt, cx: &mut Context<GitVolt>| {
         if let Some(f) = this.remote_form_mut(id) {
             f.keep = !f.keep;
@@ -214,41 +226,85 @@ pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &
     };
     let w = weak.clone();
     let keep_row = stop_of(
-        crate::ui::controls::check_row(
-            "remote-keep",
-            keep,
-            "Keep the agent there after disconnecting (the next connection starts faster)",
-            {
-                let w = weak.clone();
-                move |_, _, cx| {
-                    w.update(cx, |this, cx| toggle(this, cx)).ok();
-                }
-            },
-        )
-        .rounded(px(3.)),
+        // `check_row`'s parts, its words in a box of their own so they wrap in a narrow column.
+        div()
+            .id("remote-keep")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .min_w_0()
+            .cursor_pointer()
+            .rounded(px(3.))
+            .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
+            .child(crate::ui::controls::check_box(keep, 13.).flex_none().mt_0())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child("Keep the agent there after disconnecting (the next connection starts faster)"),
+            ),
         &keep_focus,
         move |_, cx| {
             w.update(cx, |this, cx| toggle(this, cx)).ok();
         },
     );
-    let options = div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap(px(6.))
-        .mb(px(8.))
-        .child(
+    let flip = move |this: &mut GitVolt, cx: &mut Context<GitVolt>| {
+        if let Some(f) = this.remote_form_mut(id) {
+            f.agent_open = !f.agent_open;
+            cx.notify();
+        }
+    };
+    let w = weak.clone();
+    // Folded, it says what it's set to; unfolded, the box grows by the options and nothing above them moves.
+    let disclosure = crate::ui::anchor(
+        "remote-agent-options",
+        stop_of(
             div()
+                .id("remote-agent-options")
                 .flex()
-                .flex_wrap()
+                .flex_none()
                 .items_center()
-                .gap(px(8.))
-                .text_color(theme::text_secondary())
-                .child("Agent folder")
-                .child(segmented(folders)),
-        )
-        .child(small(folder_note))
-        .child(keep_row);
+                .gap(px(6.))
+                .min_w_0()
+                .px(px(4.))
+                .py(px(3.))
+                .ml(px(-4.))
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover(|d| d.bg(theme::hover_row()))
+                .on_click(cx.listener(move |this, _, _, cx| flip(this, cx)))
+                .child(icon(if agent_open { "chevron-down" } else { "chevron-right" }, 12., theme::text_secondary()))
+                .child(div().flex_none().text_color(theme::text_secondary()).child("Agent options"))
+                .when(!agent_open, |d| {
+                    d.child(div().min_w_0().truncate().text_size(px(12.)).text_color(dim()).child(summary))
+                }),
+            &agent_focus,
+            move |_, cx| {
+                w.update(cx, |this, cx| flip(this, cx)).ok();
+            },
+        ),
+    );
+    let options = agent_open.then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(6.))
+            .pl(px(18.))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(theme::text_secondary())
+                    .child("Agent folder")
+                    .child(crate::ui::anchor("remote-folders", segmented(folders))),
+            )
+            .child(hint(folder_note))
+            .child(crate::ui::anchor("remote-keep", keep_row))
+    });
+    let agent = div().flex().flex_col().flex_none().gap(px(6.)).mb(px(10.)).child(disclosure).children(options);
 
     // The start's steps, its failure, the `noexec` question.
     let progress = busy.map(|step| {
@@ -314,7 +370,7 @@ pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &
                 .items_center()
                 .gap(px(8.))
                 .px(px(8.))
-                .py(px(5.))
+                .py(px(3.))
                 .rounded(px(4.))
                 .cursor_pointer()
                 .hover(|d| d.bg(theme::hover_row()))
@@ -332,45 +388,52 @@ pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &
             },
         );
         rows.push(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .child(tip(format!("Connect to {text}"), row).into_any_element())
-                .child(tip(
-                    "Forget this connection (its settings here; nothing on the remote changes)",
-                    icon_btn(("remote-forget", i), "x", 13.).on_click(
-                        cx.listener(move |this, _, _, cx| this.forget_remote_connection(drop_entry.clone(), cx)),
-                    ),
-                ))
-                .into_any_element(),
+            crate::ui::anchor(
+                format!("remote-saved:{i}"),
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .child(tip(format!("Connect to {text}"), row).into_any_element())
+                    .child(tip(
+                        "Forget this connection (its settings here; nothing on the remote changes)",
+                        icon_btn(("remote-forget", i), "x", 13.).on_click(
+                            cx.listener(move |this, _, _, cx| this.forget_remote_connection(drop_entry.clone(), cx)),
+                        ),
+                    )),
+            )
+            .into_any_element(),
         );
     }
+    // Under the form, past a rule: the box's second part.
     let recent = (!rows.is_empty()).then(|| {
         div()
             .flex()
             .flex_col()
             .flex_none()
-            .mt(px(14.))
-            .child(div().mb(px(4.)).text_color(theme::text_secondary()).child("Recent connections"))
+            .mt(px(12.))
+            .mx(px(-12.))
+            .px(px(12.))
+            .pt(px(8.))
+            .border_t_1()
+            .border_color(theme::section_border())
+            .child(div().mb(px(2.)).text_color(theme::text_secondary()).child("Recent connections"))
             .children(rows)
     });
 
-    div()
-        .flex()
-        .flex_col()
+    section_box("open-box-remote")
         .flex_none()
         .child(heading("Remote"))
         .child(div().flex().flex_none().mb(px(10.)).child(segmented(kinds)))
         .child(target)
         .child(path_row)
         .children(browser)
-        .child(options)
+        .child(agent)
         .children(progress)
         .children(ask)
         .children(problem.map(error_text))
         .children(error.map(error_text))
-        .child(div().flex().flex_none().justify_end().child(connect))
+        .child(actions_row(connect))
         .children(recent)
         .into_any_element()
 }
@@ -537,7 +600,7 @@ fn no_exec_ask(f: &mut RemoteForm, folder: String, id: u32, window: &Window, cx:
         .gap(px(6.))
         .my(px(6.))
         .child(error_text(format!("The remote's {folder} doesn't allow running programs.")).my_0())
-        .child(small(
+        .child(hint(
             "GitVolt can keep its agent in ~/.cache/gitvolt-agent instead (in your home folder there, until you remove it), \
              or in a folder you name:",
         ))

@@ -46,6 +46,32 @@ describe('OpenRepoScreen', () => {
     expect(useAppState.getState().profile.recent).toEqual([]);
   });
 
+  it('each section is a box with its caption; three columns wide, else Recent over Your repos beside the rest, Tab going down a column', () => {
+    const boxes = () => [...document.querySelectorAll('.open-col')].map((col) => [...col.querySelectorAll('.open-box h2')].map((h) => h.firstChild?.textContent));
+    const atWidth = (wide: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({ matches: wide, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    try {
+      atWidth(true);
+      render(<OpenRepoScreen tab={tab} />);
+      expect(boxes()).toEqual([['Recent'], ['Open', 'Clone', 'Remote'], ['Your repos']]);
+      cleanup();
+      atWidth(false);
+      render(<OpenRepoScreen tab={tab} />);
+      expect(boxes()).toEqual([['Recent', 'Your repos'], ['Open', 'Clone', 'Remote']]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('each box\'s primary action sits at its bottom right, after its fields and hint', () => {
+    render(<OpenRepoScreen tab={tab} />);
+    for (const name of [/Open directory/, /^Clone$/, /Open remote repository/]) {
+      const button = screen.getByRole('button', { name });
+      const row = button.closest('.open-actions')!;
+      expect(row).not.toBeNull();
+      expect(row.closest('.open-box')!.lastElementChild === row || row.parentElement!.lastElementChild === row).toBe(true);
+    }
+  });
+
   it('the remote form is the desktop app\'s: here it says so, and its button is off', () => {
     render(<OpenRepoScreen tab={tab} />);
     const open = screen.getByRole('button', { name: 'Open remote repository…' });

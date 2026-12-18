@@ -70,6 +70,8 @@ pub(crate) struct RemoteForm {
     pub(crate) named: Entity<TextInput>,
     pub(crate) folder: FolderPick,
     pub(crate) keep: bool,
+    /// The agent's options unfolded: folded, the form says what they're set to.
+    pub(crate) agent_open: bool,
     /// The fallback folder the user agreed to for this machine (`cache` or a path), after a `noexec` temp folder.
     pub(crate) fallback: Option<String>,
     /// Connecting: the step's words.
@@ -127,6 +129,7 @@ impl RemoteForm {
             named,
             folder: FolderPick::Tmp,
             keep: true,
+            agent_open: false,
             fallback: None,
             busy: None,
             task: None,

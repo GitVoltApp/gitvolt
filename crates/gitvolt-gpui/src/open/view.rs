@@ -39,13 +39,14 @@ pub(super) fn open_btn(id: impl Into<ElementId>, primary: bool, enabled: bool) -
                 .border_color(theme::mix(theme::blue(), 0.5, theme::app_bg()))
                 .text_color(theme::mix(theme::text_on_accent(), 0.5, theme::app_bg()))
         })
+        // On a section's box (`panel_bg1`): the MR view's buttons' ground, a shade over what's under it.
         .when(!primary, |d| {
-            d.bg(theme::panel_bg1()).border_color(theme::section_border()).text_color(theme::text_selected())
+            d.bg(theme::control_bg()).border_color(theme::section_border()).text_color(theme::text_selected())
         })
         .when(!enabled && !primary, |d| d.opacity(0.5))
         .when(enabled, |d| {
             d.cursor_pointer()
-                .when(!primary, |d| d.hover(|d| d.bg(theme::hover_row())))
+                .when(!primary, |d| d.hover(|d| d.bg(theme::control_hover_bg())))
                 .when(primary, |d| d.hover(|d| d.bg(theme::mix(theme::blue(), 0.9, white()))))
         })
 }
@@ -66,16 +67,57 @@ pub(super) fn icon_btn(id: impl Into<ElementId>, glyph: &'static str, size: f32)
         )
 }
 
+/// A section's caption, as the MR view's cards' (`fact_k`): small, uppercase, secondary; its buttons follow it.
 pub(super) fn heading(text: &'static str) -> Div {
+    div().flex().flex_none().items_center().gap(px(6.)).min_h(px(22.)).mb(px(6.)).child(
+        div()
+            .flex_none()
+            .line_height(px(22.))
+            .font_features(crate::glyphs::spacing(0.04))
+            .text_size(px(11.))
+            .text_color(theme::text_secondary())
+            .child(text.to_uppercase()),
+    )
+}
+
+/// A section's box, as the MR view's cards (`.mr-fact`): its border, corners and ground, a little more room inside.
+pub(super) fn section_box(id: &'static str) -> Stateful<Div> {
     div()
+        .id(id)
         .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(8.))
-        .mb(px(8.))
-        .font_weight(FontWeight::BOLD)
-        .text_color(theme::text_selected())
-        .child(text)
+        .flex_col()
+        .min_w_0()
+        .pt(px(6.))
+        .pb(px(12.))
+        .px(px(12.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(theme::section_border())
+        .bg(theme::panel_bg1())
+}
+
+/// A hint under a field or a button, as Settings' (`.setting-hint`).
+pub(super) fn hint(text: impl Into<SharedString>) -> Div {
+    div().text_size(px(12.)).text_color(theme::text_secondary()).child(text.into())
+}
+
+/// A box's primary action, at its bottom right, as each of the middle column's boxes has it.
+pub(super) fn actions_row(child: impl IntoElement) -> Div {
+    div().flex().flex_none().justify_end().mt(px(2.)).child(child)
+}
+
+/// How many columns the screen's boxes take at a width: three (Recent, Open/Clone/Remote, Your repos), or two (Recent
+/// over Your repos, beside the rest), the web's `useOpenColumns`. The window's narrowest (900) still takes two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Columns {
+    Three,
+    Two,
+}
+
+pub(crate) const THREE_COLUMNS_FROM: f32 = 1200.;
+
+pub(crate) fn columns_at(width: f32) -> Columns {
+    if width >= THREE_COLUMNS_FROM { Columns::Three } else { Columns::Two }
 }
 
 fn filter_box(id: &'static str, input: &Entity<TextInput>, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
@@ -135,6 +177,9 @@ pub(super) fn stop_of(
         }
     })
 }
+
+/// The room between the screen's boxes, and between its columns.
+const GAP: f32 = 16.;
 
 /// The screen, the whole of its tab's page.
 pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
@@ -271,17 +316,15 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
     }
     let Some(screen) = this.open_tab_mut(id) else { return div().into_any_element() };
     let recent_empty = shown.is_empty().then(|| {
-        div().my(px(13.)).text_color(dim()).child(if recent_all == 0 {
+        div().mt(px(8.)).text_color(dim()).child(if recent_all == 0 {
             "Repositories you open appear here."
         } else {
             "No recent repository matches."
         })
     });
-    let recent = div()
-        .flex()
-        .flex_col()
+    // Its column's height (half of it in two columns, over Your repos), and only its list scrolls.
+    let recent = section_box("open-box-recent")
         .flex_1()
-        .min_w_0()
         .min_h_0()
         .child(heading("Recent"))
         .child(filter_box("open-recent-filter", &filter_el, window, cx))
@@ -412,22 +455,21 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
         .min_h_0()
         .overflow_y_scroll()
         .restrict_scroll_to_axis()
-        .gap(px(20.))
-        .child(
-            div()
-                .flex()
-                .flex_col()
+        .gap(px(GAP))
+        .child(crate::ui::anchor(
+            "open-box-open",
+            section_box("open-box-open")
                 .flex_none()
                 .child(heading("Open"))
-                .child(div().flex().flex_col().child(open_dir))
-                .child(div().my(px(13.)).text_color(dim()).child(
-                    "Any directory inside a repository opens that repository; a linked worktree opens as its own tab.",
-                )),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
+                .child(
+                    hint("Any directory inside a repository opens that repository; a linked worktree opens as its own tab.")
+                        .mb(px(10.)),
+                )
+                .child(actions_row(open_dir)),
+        ))
+        .child(crate::ui::anchor(
+            "open-box-clone",
+            section_box("open-box-clone")
                 .flex_none()
                 .child(heading("Clone"))
                 .child(crate::ui::anchor("open-url", field("Repository URL", &url_field, window, cx)))
@@ -435,9 +477,9 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
                 .children(progress)
                 .children(problem.filter(|_| !busy).map(error_text))
                 .children(clone_error.map(error_text))
-                .child(div().flex().flex_none().justify_end().child(clone_btn)),
-        )
-        .child(remote);
+                .child(actions_row(clone_btn)),
+        ))
+        .child(crate::ui::anchor("open-box-remote", remote));
 
     // Your repos.
     let Some(screen) = this.open_tab_mut(id) else { return div().into_any_element() };
@@ -496,7 +538,7 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
                     .truncate()
                     .px(px(5.))
                     .rounded(px(3.))
-                    .bg(theme::panel_bg1())
+                    .bg(theme::control_bg())
                     .text_size(px(11.))
                     .text_color(dim())
                     .child(f)
@@ -534,7 +576,7 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
             .pl(px(8.))
             .pr(px(2.))
             .rounded(px(4.))
-            .bg(theme::panel_bg1())
+            .bg(theme::control_bg())
             .child(
                 div()
                     .flex_1()
@@ -613,7 +655,7 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
     )));
     let body: AnyElement = if folders.is_empty() {
         div()
-            .my(px(13.))
+            .mt(px(8.))
             .text_color(dim())
             .child("Add a directory with + and its repositories are listed here.")
             .into_any_element()
@@ -644,15 +686,15 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
         }
         groups.into_any_element()
     } else if scanning {
-        div().my(px(13.)).text_color(dim()).child("Scanning…").into_any_element()
+        div().mt(px(8.)).text_color(dim()).child("Scanning…").into_any_element()
     } else if total == 0 {
         if scan_error.is_some() {
             div().into_any_element()
         } else {
-            div().my(px(13.)).text_color(dim()).child("No repositories found two levels deep.").into_any_element()
+            div().mt(px(8.)).text_color(dim()).child("No repositories found two levels deep.").into_any_element()
         }
     } else if list.as_ref().is_some_and(Vec::is_empty) {
-        div().my(px(13.)).text_color(dim()).child("No repository matches.").into_any_element()
+        div().mt(px(8.)).text_color(dim()).child("No repository matches.").into_any_element()
     } else {
         let rows: Vec<AnyElement> = list.as_ref().map_or(Vec::new(), |l| {
             l.iter().enumerate().map(|(i, r)| row(r, true, format!("open-repo:{i}"), cx)).collect()
@@ -660,11 +702,8 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
         div().flex().flex_col().mt(px(8.)).children(rows).into_any_element()
     };
     let chips: Vec<AnyElement> = if grouped { Vec::new() } else { folders.iter().map(|f| chip(f, cx)).collect() };
-    let yours = div()
-        .flex()
-        .flex_col()
+    let yours = section_box("open-box-yours")
         .flex_1()
-        .min_w_0()
         .min_h_0()
         .child(head)
         .when(!folders.is_empty(), |d| {
@@ -677,6 +716,22 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
         .child(
             div().id("open-yours-list").flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().child(body),
         );
+    let (recent, yours) = (crate::ui::anchor("open-box-recent", recent), crate::ui::anchor("open-box-yours", yours));
+    let column = || div().flex().flex_col().flex_1().min_w_0().min_h_0().gap(px(GAP));
+    // Tab goes box by box as they read: down a column, then the next one.
+    let columns = match columns_at(window.viewport_size().width.as_f32()) {
+        Columns::Three => div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .gap(px(GAP))
+            .child(column().child(recent))
+            .child(middle)
+            .child(column().child(yours)),
+        Columns::Two => {
+            div().flex().flex_1().min_h_0().gap(px(GAP)).child(column().child(recent).child(yours)).child(middle)
+        }
+    };
 
     div()
         .id("open-screen")
@@ -702,7 +757,7 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
                 .mx_auto()
                 .children(banner)
                 .children(error)
-                .child(div().flex().flex_1().min_h_0().gap(px(20.)).child(recent).child(middle).child(yours)),
+                .child(columns),
         )
         .into_any_element()
 }

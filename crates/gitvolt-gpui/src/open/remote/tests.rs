@@ -517,3 +517,110 @@ fn the_command_opens_the_form_with_the_keyboard_in_it(cx: &mut TestAppContext) {
         .unwrap();
     assert_eq!((tabs, open, focus), (before + 1, true, true));
 }
+
+/// Each section is drawn in its box, the boxes in the window, at the widths a window takes at 100 % and 125 % (1024,
+/// 1280, 1600 and 2000 px): three columns from 1200, else Recent over Your repos beside the rest. The Remote box with
+/// everything in it: suggestions, its agent's options unfolded, two recent connections.
+#[gpui::test]
+fn each_section_is_drawn_inside_its_box_at_every_width(cx: &mut TestAppContext) {
+    use crate::open::view::{Columns, columns_at};
+    let machine = Machine::default();
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    let mut profile = json!({ "id": "p", "recent": [
+        { "path": "/home/ada/repos/harbor", "name": "harbor", "openedAt": 2 },
+        { "path": "/home/ada/repos/a-repository-with-a-rather-long-name", "name": "a-repository-with-a-rather-long-name", "openedAt": 1 },
+    ], "reposFolder": "/home/ada/repos", "reposFolders": ["/home/ada/repos"] });
+    remember_connection(&mut profile, fields(RemoteTransport::Ssh, "devbox", "/srv/shop").saved("/srv/shop", 1));
+    remember_connection(
+        &mut profile,
+        fields(RemoteTransport::Docker, "dev-env", "/work/harbor").saved("/work/harbor", 2),
+    );
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.profile = profile;
+            let f = v.remote_form_mut(id).unwrap();
+            f.hosts = ssh_config_hosts(SSH_CONFIG);
+            f.agent_open = true;
+            cx.notify();
+        })
+        .unwrap();
+    type_in(&window, &mut cx, id, |f| &f.path, "/home/ada/repos/harbor");
+    let boxes: [(&str, &[&str]); 5] = [
+        ("open-box-recent", &["open-recent:harbor", "open-recent:a-repository-with-a-rather-long-name"]),
+        ("open-box-open", &["open-directory"]),
+        ("open-box-clone", &["open-url", "open-dest", "open-clone"]),
+        (
+            "open-box-remote",
+            &[
+                "remote-host",
+                "remote-path",
+                "remote-browse",
+                "remote-agent-options",
+                "remote-folders",
+                "remote-keep",
+                "remote-connect",
+                "remote-saved:0",
+                "remote-saved:1",
+            ],
+        ),
+        ("open-box-yours", &["open-add-folder"]),
+    ];
+    for width in [1024. / 1.25, 1024., 1280. / 1.25, 1280., 1600. / 1.25, 1600., 2000. / 1.25, 2000.] {
+        cx.simulate_resize(size(px(width), px(800.)));
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext, key: &str| {
+            cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(key)).unwrap_or_else(|| panic!("{key} at {width}"))
+        };
+        for (b, inside) in boxes {
+            let outer = at(&mut cx, b);
+            assert!(outer.left() >= px(0.) && outer.right() <= px(width), "{b} is in the window at {width}: {outer:?}");
+            for key in inside {
+                let r = at(&mut cx, key);
+                assert!(
+                    r.left() >= outer.left() + px(1.)
+                        && r.right() <= outer.right() - px(1.)
+                        && r.top() >= outer.top()
+                        && r.bottom() <= outer.bottom(),
+                    "{key} is inside {b} at {width}: {r:?} in {outer:?}"
+                );
+            }
+        }
+        let (recent, open, yours) =
+            (at(&mut cx, "open-box-recent"), at(&mut cx, "open-box-open"), at(&mut cx, "open-box-yours"));
+        match columns_at(width) {
+            Columns::Three => {
+                assert!(recent.right() < open.left() && open.right() < yours.left(), "three columns at {width}");
+            }
+            Columns::Two => {
+                assert!(
+                    recent.left() == yours.left() && recent.bottom() < yours.top(),
+                    "Recent over Your repos at {width}"
+                );
+                assert!(recent.right() < open.left(), "beside the rest at {width}");
+            }
+        }
+    }
+    assert_eq!(columns_at(1199.), Columns::Two);
+    assert_eq!(columns_at(1200.), Columns::Three);
+}
+
+/// The agent's options start folded, saying what they're set to; Enter on the line unfolds them below it, where only
+/// the box grows.
+#[gpui::test]
+fn the_agent_options_fold_under_their_line(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    let drawn = |cx: &mut VisualTestContext, key: &str| cx.update(|_, cx| crate::ui::Ui::get(cx).drawn(key));
+    assert!(drawn(&mut cx, "remote-agent-options") && !drawn(&mut cx, "remote-keep"));
+    let line = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("remote-agent-options")).unwrap();
+    let focus = form(&window, &mut cx, id, |f| f.focus["remote:agent-options"].clone());
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(form(&window, &mut cx, id, |f| f.agent_open));
+    assert!(drawn(&mut cx, "remote-keep") && drawn(&mut cx, "remote-folders"));
+    let after = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("remote-agent-options")).unwrap();
+    assert_eq!(line, after, "the line stays put");
+    let keep = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("remote-keep")).unwrap();
+    assert!(keep.top() > after.bottom());
+}

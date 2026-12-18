@@ -1,14 +1,25 @@
 .open-screen { height: 100%; display: flex; flex-direction: column; overflow: hidden; padding: 20px 28px; box-sizing: border-box; user-select: none; }
 .open-banner { box-sizing: border-box; width: 100%; max-width: 1440px; margin-left: auto; margin-right: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; padding: 10px 14px; border-radius: 6px; background: var(--panel-bg1); border: 1px solid var(--section-border); }
-.open-grid { flex: 1; min-height: 0; width: 100%; max-width: 1440px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: stretch; }
-.open-col { display: flex; flex-direction: column; gap: 20px; min-height: 0; overflow: auto; }
+/* Three columns, or two (columns.ts): a side column's boxes share its height, only their lists scroll; the middle
+   column's boxes keep their height and the column scrolls. */
+.open-grid { flex: 1; min-height: 0; width: 100%; max-width: 1440px; margin: 0 auto; display: flex; gap: 16px; }
+.open-col { flex: 1 1 0; display: flex; flex-direction: column; gap: 16px; min-width: 0; min-height: 0; }
+.open-middle { overflow: auto; }
 .open-section { display: flex; flex-direction: column; min-height: 0; }
+/* A section's box, as the MR view's cards (.mr-fact), a little more room inside. */
+.open-box { flex: 1 1 0; box-sizing: border-box; min-width: 0; padding: 6px 12px 12px; border: 1px solid var(--section-border); border-radius: 6px; background: var(--panel-bg1); }
+.open-middle .open-box { flex: none; }
 .open-scroll { flex: 1; min-height: 0; overflow: auto; }
+.open-hint { margin: 0 0 10px; font-size: 12px; color: var(--text-secondary); }
+.open-scroll > .dim { margin: 8px 0 0; }
 .open-folders { list-style: none; margin: 0 0 4px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.open-folder-chip { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 2px 0 8px; border-radius: 4px; background: var(--panel-bg1); }
+.open-folder-chip { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 2px 0 8px; border-radius: 4px; background: var(--control-bg); }
 .open-folder-chip .open-folder-path { flex: 1; min-width: 0; }
-@media (max-width: 900px) { .open-screen { overflow: auto; } .open-grid { display: block; } .open-section, .open-col { margin-bottom: 20px; } .open-scroll { overflow: visible; } }
-.open-section h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 13px; color: var(--text-selected); }
+/* Narrower than the desktop app's window gets: one column, the screen scrolling. */
+@media (max-width: 759px) { .open-screen { overflow: auto; } .open-grid { display: block; } .open-col { overflow: visible; } .open-col, .open-box { margin-bottom: 16px; } .open-scroll { overflow: visible; } }
+/* Its caption, as the cards' (.mr-fact-k); its buttons follow it. */
+.open-section h2 { display: flex; align-items: center; gap: 6px; min-height: 22px; margin: 0 0 6px; font-size: 11px; font-weight: normal; line-height: 22px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); }
+.open-section h2 .open-icon-btn { text-transform: none; letter-spacing: normal; }
 .open-folder-path { font-weight: normal; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .open-filter, .clone-form input { width: 100%; box-sizing: border-box; font: inherit; padding: 5px 8px; color: var(--text-selected); background: var(--app-bg0); border: 1px solid var(--section-border); border-radius: 4px; user-select: text; cursor: text; }
 .open-yours .clearable { margin-bottom: 6px; }
@@ -22,7 +33,7 @@
 .open-path, .open-when, .open-branch, .open-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .open-when { margin-left: auto; flex: none; }
 .open-wt-icon { margin-right: 5px; vertical-align: -1px; color: var(--text-secondary); }
-.open-from { flex: 0 1 auto; min-width: 2em; padding: 0 5px; border-radius: 3px; background: var(--panel-bg1); }
+.open-from { flex: 0 1 auto; min-width: 2em; padding: 0 5px; border-radius: 3px; background: var(--control-bg); }
 .open-icon-btn { all: unset; display: inline-flex; padding: 4px; border-radius: 3px; color: var(--text-secondary); cursor: pointer; }
 /* The first of the heading's right-hand controls. */
 .open-push { margin-left: auto; }
@@ -41,9 +52,11 @@
 .open-error { color: var(--stats-deleted-bright); margin: 6px 0; user-select: text; }
 .clone-progress { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
 .clone-progress progress { flex: 1; }
-.open-actions { display: flex; justify-content: flex-end; }
-.open-btn { font: inherit; display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 4px; border: 1px solid var(--section-border); background: var(--panel-bg1); color: var(--text-selected); cursor: pointer; }
-.open-btn:hover:not(:disabled) { background: var(--hover-row); }
+/* A box's primary action, at its bottom right. */
+.open-actions { display: flex; justify-content: flex-end; margin-top: 2px; }
+/* On a box: the MR view's buttons' ground, a shade over what's under it. */
+.open-btn { font: inherit; display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 4px; border: 1px solid var(--section-border); background: var(--control-bg); color: var(--text-selected); cursor: pointer; }
+.open-btn:hover:not(:disabled) { background: var(--control-hover-bg); }
 .open-btn:disabled { opacity: 0.5; cursor: default; }
 .open-btn.primary { background: var(--blue); border-color: var(--blue); color: var(--text-on-accent); }
 .open-btn.primary:hover:not(:disabled) { background: var(--blue); filter: brightness(1.1); }
