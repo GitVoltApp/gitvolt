@@ -240,15 +240,16 @@ impl Picks {
 }
 
 /// The binary git runs as askpass by default: the harness binary. That's this process when it
-/// is one (`gitvolt-harness serve`); from a test binary (`target/<profile>/deps/<test>-<hash>`),
-/// the `gitvolt-harness` that cargo built next to it, one folder up.
+/// is one (`gitvolt-harness serve`); from a test binary, the `gitvolt-harness` cargo built in the
+/// profile folder above it: one folder up from `target/<profile>/deps/<test>-<hash>`, or four from
+/// cargo 1.100's build-dir layout, `target/<profile>/build/<package>/<hash>/out/<test>-<hash>`.
 fn harness_exe() -> PathBuf {
     let me = std::env::current_exe().expect("current exe");
     let name = format!("gitvolt-harness{}", std::env::consts::EXE_SUFFIX);
     if me.file_name().is_some_and(|n| *n == *name) {
         return me;
     }
-    me.ancestors().skip(1).take(2).map(|d| d.join(&name)).find(|p| p.is_file()).unwrap_or(me)
+    me.ancestors().skip(1).take(5).map(|d| d.join(&name)).find(|p| p.is_file()).unwrap_or(me)
 }
 
 /// The real providers, pointed at the fake forge; no other host is reachable.
