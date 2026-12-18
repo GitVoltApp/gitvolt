@@ -15,3 +15,8 @@ fail-fast = false
 
 [profile.ci.junit]
 path = "junit.xml"
+
+# The remote form against a real machine (crates/gitvolt-gpui/src/open/remote/live.rs): ssh, uploads and reconnects.
+[[profile.default.overrides]]
+filter = 'test(/open::remote::(live|container)::/)'
+slow-timeout = { period = "120s", terminate-after = 5 }

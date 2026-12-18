@@ -237,44 +237,14 @@ impl Backends {
         }
     }
 
-    /// The bootstrap through the system's `ssh` (or `docker exec`, `podman exec`), the agent from `agent_source`. ssh's
-    /// prompts (a key's passphrase, a password) come to the app's credential prompt through askpass, as git's do.
     fn boot_connector(&self, spec: ConnectSpec, progress: Progress, failed: BootFailure) -> Connector {
-        let (source, local) = (self.agent_source.get().cloned(), self.local.clone());
-        // The same each time it reconnects: an agent of this connection still running there is stopped by the next.
-        let session = session_id();
-        Arc::new(move |settings, calls, asked| {
-            let (spec, source, local, progress, failed, session) =
-                (spec.clone(), source.clone(), local.clone(), progress.clone(), failed.clone(), session.clone());
-            Box::pin(async move {
-                let Some(source) = source else {
-                    return Err(GbError::new(GbErrorKind::NotFound, "This build of GitVolt has no remote agent"));
-                };
-                let fail = |e: BootError| {
-                    *failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
-                    GbError::from(e)
-                };
-                let mut cmd =
-                    gitvolt_remote::bootstrap::command_for(&spec.transport, &spec.options, &*source, Some(&session))
-                        .map_err(fail)?;
-                // Held until the agent answers: a prompt after that has no op to come to. A start no one asked for
-                // (a reconnect by itself) refuses one.
-                let prompts =
-                    matches!(spec.transport, Transport::Ssh { .. }).then(|| local.connect_prompts(asked)).flatten();
-                if let Some((_, env)) = &prompts {
-                    cmd.envs(env.iter().map(|(k, v)| (k, v)));
-                }
-                let started =
-                    gitvolt_remote::bootstrap::start_command_with(cmd, &*source, settings, calls, progress).await;
-                let denied = prompts.as_ref().is_some_and(|(op, _)| op.auth_denied());
-                drop(prompts);
-                match started {
-                    Err(_) if denied && !asked => Err(GbError::new(GbErrorKind::AuthFailed, NEEDS_CREDENTIAL)),
-                    Err(e) => Err(fail(e)),
-                    Ok(remote) => Ok((remote.client, Some(remote.child))),
-                }
-            })
-        })
+        boot_connector(self.agent_source.get().cloned(), self.local.clone(), spec, progress, failed)
+    }
+
+    /// The core here: a test's askpass.
+    #[cfg(test)]
+    pub(crate) fn local(&self) -> &Arc<Api> {
+        &self.local
     }
 
     fn remotes(&self) -> std::sync::RwLockReadGuard<'_, Remotes> {
@@ -652,6 +622,50 @@ impl Backends {
             }
         }
     }
+}
+
+/// The bootstrap through the system's `ssh` (or `docker exec`, `podman exec`), the agent from `source`. ssh's prompts (a
+/// key's passphrase, a password) come to the app's credential prompt through askpass, as git's do.
+pub(crate) fn boot_connector(
+    source: Option<Arc<dyn AgentSource>>,
+    local: Arc<Api>,
+    spec: ConnectSpec,
+    progress: Progress,
+    failed: BootFailure,
+) -> Connector {
+    // The same each time it reconnects: an agent of this connection still running there is stopped by the next.
+    let session = session_id();
+    Arc::new(move |settings, calls, asked| {
+        let (spec, source, local, progress, failed, session) =
+            (spec.clone(), source.clone(), local.clone(), progress.clone(), failed.clone(), session.clone());
+        Box::pin(async move {
+            let Some(source) = source else {
+                return Err(GbError::new(GbErrorKind::NotFound, "This build of GitVolt has no remote agent"));
+            };
+            let fail = |e: BootError| {
+                *failed.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
+                GbError::from(e)
+            };
+            let mut cmd =
+                gitvolt_remote::bootstrap::command_for(&spec.transport, &spec.options, &*source, Some(&session))
+                    .map_err(fail)?;
+            // Held until the agent answers: a prompt after that has no op to come to. A start no one asked for
+            // (a reconnect by itself) refuses one.
+            let prompts =
+                matches!(spec.transport, Transport::Ssh { .. }).then(|| local.connect_prompts(asked)).flatten();
+            if let Some((_, env)) = &prompts {
+                cmd.envs(env.iter().map(|(k, v)| (k, v)));
+            }
+            let started = gitvolt_remote::bootstrap::start_command_with(cmd, &*source, settings, calls, progress).await;
+            let denied = prompts.as_ref().is_some_and(|(op, _)| op.auth_denied());
+            drop(prompts);
+            match started {
+                Err(_) if denied && !asked => Err(GbError::new(GbErrorKind::AuthFailed, NEEDS_CREDENTIAL)),
+                Err(e) => Err(fail(e)),
+                Ok(remote) => Ok((remote.client, Some(remote.child))),
+            }
+        })
+    })
 }
 
 fn agent_settings(local: &Api) -> AgentSettings {

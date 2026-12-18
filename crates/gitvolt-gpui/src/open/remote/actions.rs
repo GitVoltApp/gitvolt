@@ -369,6 +369,7 @@ impl GitVolt {
         let ps = self.rt.spawn(async move {
             let mut cmd = tokio::process::Command::new(program);
             cmd.args(["ps", "--format", "{{.Names}}"]).stdin(std::process::Stdio::null()).kill_on_drop(true);
+            gitvolt_core::platform::process::no_window(cmd.as_std_mut());
             match tokio::time::timeout(PS_WAIT, cmd.output()).await {
                 Ok(Ok(out)) if out.status.success() => Ok(container_names(&String::from_utf8_lossy(&out.stdout))),
                 Ok(Ok(out)) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),

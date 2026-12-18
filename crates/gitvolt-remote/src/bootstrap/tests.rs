@@ -81,6 +81,24 @@ fn the_commands_run_the_script_through_ssh_docker_and_podman() {
     assert!(Transport::podman("dev env", None).is_err());
 }
 
+/// From the app, which has no console, ssh.exe or docker.exe would each get a console window of its own, open for as
+/// long as the connection: the command starts them without one. PowerShell says whether it has a console; the script
+/// `sh -c` would run comes after its `#`.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_commands_start_without_a_console_window() {
+    const HAS_CONSOLE: &str = "Add-Type -Namespace GitVoltTest -Name Console -MemberDefinition \
+        '[DllImport(\"kernel32.dll\")] public static extern System.IntPtr GetConsoleWindow();'; \
+        [GitVoltTest.Console]::GetConsoleWindow() -ne [System.IntPtr]::Zero #";
+    let args = ["-NoProfile", "-NonInteractive", "-Command", HAS_CONSOLE].map(String::from).to_vec();
+    let t = Transport::Command { program: "powershell".into(), args: args.clone() };
+    let said = |out: std::process::Output| String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let with = t.command("echo hi").stdin(Stdio::null()).output().await.unwrap();
+    assert_eq!(said(with), "False", "started without a console");
+    let plain = Command::new("powershell").args(&args).stdin(Stdio::null()).output().await.unwrap();
+    assert_eq!(said(plain), "True", "a console program started as it is gets one");
+}
+
 const KEY: &str = "0123456789abcdef";
 
 #[test]
@@ -90,7 +108,8 @@ fn the_script_is_one_line_any_login_shell_passes_on() {
     let s = script_for(None, &[], &BootOptions::default(), Some("ab12cd")).unwrap();
     assert!(s.contains("SID=\"ab12cd\";"), "{s}");
     assert!(matches!(script_for(None, &[], &BootOptions::default(), Some("ab\"; id")), Err(BootError::Invalid { .. })));
-    for c in ['\n', '\'', '\\', '!', '#'] {
+    // `\r` too: a Windows checkout's CRLF (core.autocrlf) never reaches the remote's sh.
+    for c in ['\n', '\r', '\'', '\\', '!', '#'] {
         assert!(!s.contains(c), "{c:?} in the script");
     }
     let named = BootOptions { folder: AgentFolder::Named("/srv/agents/ada/".into()), keep: false };

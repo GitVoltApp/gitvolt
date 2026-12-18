@@ -15,8 +15,10 @@ use std::collections::HashMap;
 mod actions;
 pub(super) mod view;
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod container;
+#[cfg(test)]
+mod live;
 #[cfg(test)]
 mod tests;
 

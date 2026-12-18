@@ -39,6 +39,12 @@ pub fn own_session(cmd: &mut Command) {
     imp::own_session(cmd);
 }
 
+/// Starts a console program (`ssh`, `docker`) without a console window. Windows: the app has no console, so Windows
+/// would open one for the child, in front, for as long as it runs (`CREATE_NO_WINDOW`). Unix: nothing to do.
+pub fn no_window(cmd: &mut Command) {
+    imp::no_window(cmd);
+}
+
 /// The absolute program to start `cmd` with, when std would otherwise fork to find it (see the
 /// module docs); `None` when std starts it as it is. `env_cleared`: whether `cmd`'s environment
 /// was cleared (`Command` can't tell). Resolves as `execvp` would in the child: `PATH` (`cmd`'s
@@ -120,6 +126,8 @@ mod imp {
             cmd.pre_exec(|| nix::unistd::setsid().map(drop).map_err(std::io::Error::from));
         }
     }
+
+    pub fn no_window(_cmd: &mut Command) {}
 
     /// Opens the app's controlling terminal (without making it one), checked at each start: the
     /// app has none when that fails with `ENXIO`.
@@ -243,6 +251,10 @@ mod imp {
     }
 
     pub fn own_session(cmd: &mut Command) {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    pub fn no_window(cmd: &mut Command) {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 

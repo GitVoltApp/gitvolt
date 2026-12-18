@@ -692,11 +692,20 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   for Reconnect, Close connection closing the tabs and the connection, and Forget; a worktree's and a
   submodule's tab from a remote tab opening on its machine; the forge question answered for the machine,
   once; the `file.openRemote` command. `backend::tests::agent` builds the agent with a connector that's an `Fn` now.
-- `open::remote::container` (`just test-remote-containers`, Docker, ignored by default): the form's real
-  path into the same sshd container as `gitvolt-agent`'s, with `/tmp` mounted `noexec`: an `ssh` first on
-  the PATH adds the test's key. A host key ssh doesn't know fails with "connect once in a terminal"; the
-  `noexec` question's cache folder opens the repository, whose commit the tab shows; Close connection
-  removes the agent that wasn't kept; then `docker exec -u ada` through the same form.
+- `open::remote::live` (ignored by default): the form's real path to a real machine, from Linux, macOS or
+  Windows as the client: ssh with the test's own key, `known_hosts` and no config or agent (a test connector
+  puts its options before the bootstrap's), the agent from `GITVOLT_AGENT_BINARY`. A host key ssh doesn't know
+  fails with "connect once in a terminal"; known, the agent is uploaded and the repository opens in the Open
+  tab's place with its commit; a change's diff comes as the remote has it (LF), and is staged and committed
+  there; the agent killed, then the sshd serving the connection, each reconnecting to the same tab; Close
+  connection removes the agent that wasn't kept; a key's passphrase comes through askpass as a secret prompt of
+  an interactive op, and the answer connects; then `docker exec` when there's a container. Its machine is
+  `open::remote::container`'s (`just test-remote-containers`, Docker): the sshd container above with `/tmp`
+  mounted `noexec`, so the form's cache folder is asked for and used; or one the environment names
+  (`GITVOLT_REMOTE_TEST_HOST`, `_HOST_KEY`, `_KEY`, optionally `_CONTAINER` and `_ASKPASS`), which is how it
+  ran on Windows 11 with OpenSSH for Windows 9.5 (2026-12-18). On Windows it must run outside an OpenSSH
+  server's session: `ssh.exe` started inside one never completes a read or write on a pipe (a terminal's own
+  `ssh … cat` hangs there too), and the win-check slots are such a session, so the run went through WMI.
 - The bootstrap's own: the steps told in order (the download only when the source hasn't the agent, the
   upload only when the remote hasn't it), a host key ssh refuses as `HostKey`, and the ssh command's
   `StrictHostKeyChecking=yes` after the caller's options. The core: `listFolders` on a fictional home (a

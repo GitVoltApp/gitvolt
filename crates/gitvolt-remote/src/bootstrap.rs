@@ -135,10 +135,10 @@ impl Transport {
         }
     }
 
-    /// The command that runs `script` (from [`script`]) there, its stdin and stdout the pipe.
-    /// The caller adds what the environment needs (askpass for ssh's prompts).
+    /// The command that runs `script` (from [`script`]) there, its stdin and stdout the pipe, without a console
+    /// window of its own (Windows). The caller adds what the environment needs (askpass for ssh's prompts).
     pub fn command(&self, script: &str) -> Command {
-        match self {
+        let mut cmd = match self {
             Transport::Ssh { destination, port, options } => {
                 let mut c = Command::new("ssh");
                 // No terminal: the connection is a byte pipe. A link that died says so in a minute.
@@ -169,7 +169,9 @@ impl Transport {
                 c.args(args).args(["sh", "-c", script]);
                 c
             }
-        }
+        };
+        gitvolt_core::platform::process::no_window(cmd.as_std_mut());
+        cmd
     }
 }
 

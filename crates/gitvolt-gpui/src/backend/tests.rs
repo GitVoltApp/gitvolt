@@ -11,6 +11,36 @@ use tokio::io::{AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
 #[cfg(unix)]
 pub(crate) mod agent;
 
+/// A binary of the workspace's, built for this test build's profile: only a package's own tests get its binaries built
+/// for them (`CARGO_BIN_EXE_*`), so it's built here, once per test process (a no-op when it's up to date).
+pub(crate) fn built(package: &'static str) -> std::path::PathBuf {
+    static BUILT: Mutex<Vec<(&str, std::path::PathBuf)>> = Mutex::new(Vec::new());
+    let mut built = BUILT.lock().unwrap();
+    if let Some((_, path)) = built.iter().find(|(p, _)| *p == package) {
+        return path.clone();
+    }
+    let exe = std::env::current_exe().expect("the test binary");
+    // Under `target/<profile>/`, how deep depending on cargo's layout (`deps/`, or 1.100's
+    // `build/<package>/<hash>/out/`): the profile's folder is the one with cargo's lock in it.
+    let profile_dir = exe.ancestors().find(|a| a.join(".cargo-lock").exists()).expect("target/<profile>").to_path_buf();
+    let target = profile_dir.parent().expect("target").to_path_buf();
+    let profile = match profile_dir.file_name().and_then(|n| n.to_str()) {
+        Some("debug") | None => "dev".to_string(),
+        Some(p) => p.to_string(),
+    };
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let status = std::process::Command::new(cargo)
+        .args(["build", "-q", "-p", package, "--profile", &profile, "--target-dir"])
+        .arg(&target)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .status()
+        .expect("cargo runs");
+    assert!(status.success(), "cargo build -p {package}");
+    let path = profile_dir.join(format!("{package}{}", std::env::consts::EXE_SUFFIX));
+    built.push((package, path.clone()));
+    path
+}
+
 fn local() -> Arc<Api> {
     Arc::new(Api::new(GitCli::new(Arc::new(CommandLog::new(10))), None))
 }

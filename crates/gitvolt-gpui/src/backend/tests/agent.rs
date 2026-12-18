@@ -9,33 +9,9 @@ use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// The agent, built for this test build's profile: only the agent's own tests get it built for them
-/// (`CARGO_BIN_EXE_*`), so it's built here, once per test process (a no-op when it's up to date).
+/// The agent, built for this test build's profile (`super::built`).
 pub(crate) fn agent_binary() -> PathBuf {
-    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    BUILT
-        .get_or_init(|| {
-            let exe = std::env::current_exe().expect("the test binary");
-            // Under `target/<profile>/`, how deep depending on cargo's layout (`deps/`, or 1.100's
-            // `build/<package>/<hash>/out/`): the profile's folder is the one with cargo's lock in it.
-            let profile_dir =
-                exe.ancestors().find(|a| a.join(".cargo-lock").exists()).expect("target/<profile>").to_path_buf();
-            let target = profile_dir.parent().expect("target").to_path_buf();
-            let profile = match profile_dir.file_name().and_then(|n| n.to_str()) {
-                Some("debug") | None => "dev".to_string(),
-                Some(p) => p.to_string(),
-            };
-            let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-            let status = std::process::Command::new(cargo)
-                .args(["build", "-q", "-p", "gitvolt-agent", "--profile", &profile, "--target-dir"])
-                .arg(&target)
-                .current_dir(env!("CARGO_MANIFEST_DIR"))
-                .status()
-                .expect("cargo runs");
-            assert!(status.success(), "cargo build -p gitvolt-agent");
-            profile_dir.join("gitvolt-agent")
-        })
-        .clone()
+    super::built("gitvolt-agent")
 }
 
 /// The agent's command, its folder private as the bootstrap makes it, git without the user's config.
