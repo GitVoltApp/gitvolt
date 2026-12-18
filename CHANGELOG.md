@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-18
+
 ### Added
 
 - **Bulk branch delete** (#45): Ctrl/Cmd+click or Shift+click branches and folders in the sidebar, then right-click or
