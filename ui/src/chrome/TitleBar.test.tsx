@@ -8,6 +8,8 @@ vi.mock('../api/client', () => ({
 }));
 vi.mock('../app/actions', async (orig) => ({ ...(await orig<typeof import('../app/actions')>()), runAction: vi.fn(() => true) }));
 vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
+// The bar's Open repository button opens its tab at the strip's end (`openFromStrip`), not through `file.openRepo`.
+vi.mock('../app/coreActions', async (orig) => ({ ...(await orig<typeof import('../app/coreActions')>()), openFromStrip: vi.fn() }));
 
 const { TitleBar, fallbackWindowMenu } = await import('./TitleBar');
 const { useWindowChrome } = await import('./windowChrome');
@@ -15,6 +17,7 @@ const { useMenu, pressedAnchor } = await import('../menu/menuStore');
 const { useAppState, EMPTY_PROFILE } = await import('../app/state');
 const { TabBar } = await import('../tabs/TabBar');
 const { runAction } = await import('../app/actions');
+const { openFromStrip } = await import('../app/coreActions');
 
 const linux = (layout: string, more: Partial<WindowChromeInfo> = {}): WindowChromeInfo => ({ frame: 'custom', platform: 'linux', layout, doubleClick: 'toggle-maximize', middleClick: 'lower', rightClick: 'menu', ...more });
 const calls = () => window.__gbWindowCalls ?? [];
@@ -324,7 +327,7 @@ describe('the tab bar under the title bar', () => {
     // The keyboard's click always runs, even after a move.
     pressMove(btn('Open repository'));
     fireEvent.click(btn('Open repository'), { detail: 0 });
-    expect(runAction).toHaveBeenCalledWith('file.openRepo');
+    expect(openFromStrip).toHaveBeenCalled();
   });
 
   it('a second click on the bell closes its menu', () => {
@@ -339,10 +342,12 @@ describe('the tab bar under the title bar', () => {
 
   it('with the system title bar the buttons move nothing', () => {
     vi.mocked(runAction).mockClear();
+    vi.mocked(openFromStrip).mockClear();
     render(<TabBar />);
     for (const name of ['Open repository', 'Settings']) pressMove(btn(name));
     expect(calls()).toEqual([]);
-    expect(runAction).toHaveBeenCalledTimes(2);
+    expect(openFromStrip).toHaveBeenCalledTimes(1);
+    expect(runAction).toHaveBeenCalledWith('file.settings');
   });
 });
 
