@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// The pipe's version. Bumped by any change one end of another version would misread: a frame
 /// kind, a hello field, a control or a call. The agent's folder is keyed by its version, so an
 /// agent from another app version is never run; this catches one started some other way.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// The agent's first message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

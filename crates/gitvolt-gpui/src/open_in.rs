@@ -350,8 +350,8 @@ pub(crate) struct OpenIn {
 impl GitVolt {
     /// `configuredOpenerId`, else the last used: the repository's own editor over the profile's.
     pub(crate) fn default_opener_id(&self) -> Option<String> {
-        let path = self.tabs.get(self.active).map(|t| t.repo_path.as_str());
-        let repo = path.map(|p| &self.profile["repos"][p]["editor"]).filter(|c| !c.is_null());
+        let path = self.tabs.get(self.active).map(|t| t.settings_key());
+        let repo = path.map(|p| &self.profile["repos"][p.as_str()]["editor"]).filter(|c| !c.is_null());
         let choice = repo.unwrap_or(&self.profile["editor"]);
         match choice["kind"].as_str() {
             Some("custom") => Some("custom".to_string()),

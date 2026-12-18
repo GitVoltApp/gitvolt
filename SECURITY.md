@@ -252,15 +252,21 @@ container's, or the user named for it), opens no port and makes no connection of
   so the app takes from it only what it asked for, and bounded:
   - what it reads is capped by what it is (a reply to a request waiting, up to the core's own cap on
     a file read whole for `blobBytes`; an event, a call or an error at 256 KB), compressed or not;
-    replies no request waits for are dropped unread; messages begun are capped in number and bytes;
-    its stderr lines are cut at 4 KB and redacted before the log;
+    one past its cap is dropped, and the request waiting for it fails saying so, while the
+    connection goes on (the agent cuts a long error, a hook's megabyte of output, to fit first);
+    replies no request waits for are dropped unread; messages begun are capped in number and bytes,
+    a few previews load at once; its stderr lines are cut at 4 KB and redacted before the log;
   - its events count only for the repositories opened through it and the ops the app saw start
-    there, with ids in its own range: a **credential prompt** shows only for an op of its that's
-    running, and says which machine asks ("build-01 asks:"), so it can't pass for one of the app's
-    own;
-  - its one call into the app, "Use SSH instead"'s `forgeSshUrl`, is answered only while an op you
-    started there runs, one at a time and a few per op: it can't make the forge answer for any
-    project it names;
+    there, with ids in its own range. A **credential prompt** shows only for an op the agent says
+    runs for one of your requests the app sent it (a fetch you asked for, a push, a pull, a commit
+    whose hook asks), while that request still waits for its reply, a few ops per request; and it
+    says which machine asks ("build-01 asks:"), so it can't pass for one of the app's own. Within
+    that the agent is believed: while your push runs there it can ask for a password as the push's
+    own git would, and the prompt says it's that machine asking; it can't prompt when you haven't
+    asked it for anything, or for GitVolt's own background fetch;
+  - its one call into the app, "Use SSH instead"'s `forgeSshUrl`, is answered under the same
+    condition, one at a time and three per request of yours: it can't make the forge answer for
+    any project it names, whenever it likes;
   - **the forge**: a remote repository's remotes are its word, so before GitVolt asks a forge about
     one with your account, the MR section asks "Use your GitLab account for group/project on
     build-01?", once per machine (its transport, user, host and port) and project, kept in the
@@ -275,7 +281,8 @@ container's, or the user named for it), opens no port and makes no connection of
   a connection starts the agent it holds a shared lock on the agent's subfolder (where the remote
   has `flock`) and leaves a mark, so an agent that ends without being kept never removes the folder
   from under it; an agent killed before removing itself is removed at the next start. A new
-  agent of the same connection (the link dropped without the remote noticing) stops the old one.
+  agent of the same connection (the link dropped without the remote noticing, or the app was
+  restarted meanwhile) stops the old one, only if that one's command line names the same connection.
 - **`GITVOLT_AGENT_BINARY`** (a local build sent instead of the release's agent) is honoured only by
   a build without the release's SHA-256s, a build from source; a release ignores it. The release
   workflow checks that each app binary carries its agents' SHA-256s.

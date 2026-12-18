@@ -5,7 +5,7 @@
 //! [`COMPRESS_OVER`] is zstd-compressed whole, before it's cut, when that makes it smaller; each of
 //! its frames has [`COMPRESSED`] set.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -162,12 +162,35 @@ pub struct Inbox {
     held: usize,
     max_partial: usize,
     max_held: usize,
+    /// Messages dropped part way ([`Inbox::push_or_drop`]): their next frames are skipped as they come.
+    skipping: HashSet<(Kind, u32)>,
 }
 
 impl Default for Inbox {
     fn default() -> Self {
-        Inbox { partial: HashMap::new(), held: 0, max_partial: usize::MAX, max_held: usize::MAX }
+        Inbox {
+            partial: HashMap::new(),
+            held: 0,
+            max_partial: usize::MAX,
+            max_held: usize::MAX,
+            skipping: HashSet::new(),
+        }
     }
+}
+
+/// What a frame did ([`Inbox::push_or_drop`]).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Pushed {
+    /// Part of a message still coming, or of one dropped.
+    Partial,
+    Whole(Message),
+    /// A message past its limit, or past what the messages begun may hold together: dropped, its frames still to come
+    /// skipped. `why` says which.
+    Dropped {
+        kind: Kind,
+        id: u32,
+        why: String,
+    },
 }
 
 impl Inbox {
@@ -183,11 +206,34 @@ impl Inbox {
 
     /// [`Inbox::push`], refusing a message over `limit` bytes, reassembled or decompressed.
     pub fn push_within(&mut self, frame: Frame, limit: usize) -> io::Result<Option<Message>> {
+        match self.push_or_drop(frame, limit)? {
+            Pushed::Partial => Ok(None),
+            Pushed::Whole(m) => Ok(Some(m)),
+            Pushed::Dropped { why, .. } => Err(bad(why)),
+        }
+    }
+
+    /// [`Inbox::push_within`], dropping a message over `limit` (or one that would take the messages begun past what
+    /// they may hold) rather than failing: the reader says so to whoever waits for it, and goes on. More messages begun
+    /// at once than allowed still fail, as a malformed stream does.
+    pub fn push_or_drop(&mut self, frame: Frame, limit: usize) -> io::Result<Pushed> {
         let kind = Kind::from_byte(frame.kind).ok_or_else(|| bad(format!("unknown frame kind {}", frame.kind)))?;
         let limit = limit.min(MAX_MESSAGE);
         let compressed = frame.kind & COMPRESSED != 0;
         let more = frame.kind & MORE != 0;
         let key = (kind, frame.id);
+        if self.skipping.contains(&key) {
+            if !more {
+                self.skipping.remove(&key);
+            }
+            return Ok(Pushed::Partial);
+        }
+        let dropped = |inbox: &mut Inbox, why: String| {
+            if more {
+                inbox.skipping.insert(key);
+            }
+            Ok(Pushed::Dropped { kind, id: frame.id, why })
+        };
         let payload = match self.partial.remove(&key) {
             None if !more => frame.payload,
             so_far => {
@@ -196,24 +242,29 @@ impl Inbox {
                 self.held -= whole.len();
                 whole.extend_from_slice(&frame.payload);
                 if whole.len() > limit {
-                    return Err(bad(format!("a {kind:?} message over {limit} bytes")));
+                    return dropped(self, format!("a {kind:?} message over {limit} bytes"));
                 }
                 if more {
-                    if !begun && self.partial.len() >= self.max_partial {
+                    if !begun && self.partial.len() + self.skipping.len() >= self.max_partial {
                         return Err(bad(format!("more than {} messages begun at once", self.max_partial)));
                     }
-                    self.held += whole.len();
-                    if self.held > self.max_held {
-                        return Err(bad(format!("messages begun holding over {} bytes", self.max_held)));
+                    if self.held + whole.len() > self.max_held {
+                        return dropped(self, format!("messages begun holding over {} bytes", self.max_held));
                     }
+                    self.held += whole.len();
                     self.partial.insert(key, whole);
-                    return Ok(None);
+                    return Ok(Pushed::Partial);
                 }
                 whole
             }
         };
-        let payload = if compressed { decompress(&payload, limit)? } else { payload };
-        Ok(Some(Message { kind, id: frame.id, payload }))
+        if compressed {
+            return Ok(match decompress(&payload, limit) {
+                Ok(payload) => Pushed::Whole(Message { kind, id: frame.id, payload }),
+                Err(e) => Pushed::Dropped { kind, id: frame.id, why: e.to_string() },
+            });
+        }
+        Ok(Pushed::Whole(Message { kind, id: frame.id, payload }))
     }
 
     /// Forgets a message begun: its frames go nowhere (a reply no request waits for).
@@ -221,6 +272,7 @@ impl Inbox {
         if let Some(gone) = self.partial.remove(&(kind, id)) {
             self.held -= gone.len();
         }
+        self.skipping.remove(&(kind, id));
     }
 
     /// Messages begun and not finished.
@@ -396,6 +448,38 @@ mod tests {
         assert!(inbox.push(part(1)).unwrap_err().to_string().contains("holding over"));
         let small = Frame { kind: Kind::Event as u8 | MORE, id: 0, payload: vec![0; CHUNK] };
         assert!(Inbox::default().push_within(small.clone(), 100).is_err(), "over its own limit");
+    }
+
+    /// `push_or_drop`: a message past its limit, or one that would take the messages begun past their bytes, is
+    /// dropped once, its next frames skipped, its bytes given back; the next message of the same id comes whole.
+    #[test]
+    fn a_message_too_big_is_dropped_and_its_frames_skipped() {
+        let part = |kind: Kind, id, more| Frame {
+            kind: kind as u8 | if more { MORE } else { 0 },
+            id,
+            payload: vec![b' '; CHUNK],
+        };
+        let mut inbox = Inbox::bounded(4, 3 * CHUNK);
+        assert_eq!(inbox.push_or_drop(part(Kind::Error, 5, true), CHUNK).unwrap(), Pushed::Partial);
+        let Pushed::Dropped { kind, id, .. } = inbox.push_or_drop(part(Kind::Error, 5, true), CHUNK).unwrap() else {
+            panic!("dropped")
+        };
+        assert_eq!((kind, id, inbox.pending()), (Kind::Error, 5, 0));
+        assert_eq!(inbox.push_or_drop(part(Kind::Error, 5, true), CHUNK).unwrap(), Pushed::Partial, "skipped");
+        assert_eq!(inbox.push_or_drop(part(Kind::Error, 5, false), CHUNK).unwrap(), Pushed::Partial, "its last");
+        let next = Frame { kind: Kind::Error as u8, id: 5, payload: b"{}".to_vec() };
+        assert!(matches!(inbox.push_or_drop(next, CHUNK).unwrap(), Pushed::Whole(m) if m.payload == b"{}"));
+
+        for id in [1, 2] {
+            assert_eq!(inbox.push_or_drop(part(Kind::Bytes, id, true), usize::MAX).unwrap(), Pushed::Partial);
+        }
+        assert_eq!(inbox.push_or_drop(part(Kind::Bytes, 1, true), usize::MAX).unwrap(), Pushed::Partial);
+        let held = inbox.push_or_drop(part(Kind::Bytes, 2, true), usize::MAX).unwrap();
+        assert!(matches!(held, Pushed::Dropped { id: 2, ref why, .. } if why.contains("holding over")), "{held:?}");
+        let last = Frame { kind: Kind::Bytes as u8, id: 1, payload: b"end".to_vec() };
+        assert!(
+            matches!(inbox.push_or_drop(last, usize::MAX).unwrap(), Pushed::Whole(m) if m.payload.len() == 2 * CHUNK + 3)
+        );
     }
 
     #[test]

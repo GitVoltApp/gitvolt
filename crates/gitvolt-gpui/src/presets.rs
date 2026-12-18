@@ -357,7 +357,7 @@ impl Reveal {
 
 impl Tab {
     pub(crate) fn repo_settings<'a>(&self, profile: &'a Value) -> &'a Value {
-        &profile["repos"][self.repo_path.as_str()]
+        &profile["repos"][self.settings_key().as_str()]
     }
 }
 

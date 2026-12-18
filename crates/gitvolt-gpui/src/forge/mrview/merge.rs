@@ -480,7 +480,7 @@ impl GitVolt {
         let target = mr.target_branch.clone();
         let head = mr.head_sha.clone();
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
-        let path = t.repo_path.clone();
+        let path = t.settings_key();
         if settled {
             self.update_repo(&path, move |x| x["branchUpdate"] = json!(update_name(how)), cx);
         }
@@ -584,7 +584,7 @@ pub(crate) fn merge_box(
     let t = this.tabs.iter().find(|t| t.id == tab)?;
     let settings = t.forge.remote.as_ref().and_then(|x| t.forge.settings.get(x)).cloned();
     let settings_error = t.forge.settings_error.clone();
-    let saved_update = this.profile["repos"][t.repo_path.as_str()]["branchUpdate"].as_str().and_then(update_of);
+    let saved_update = this.profile["repos"][t.settings_key().as_str()]["branchUpdate"].as_str().and_then(update_of);
     let ui = t.mr_views.get(&number)?;
     let fresh = t.forge.fresh_at.get(&number).copied();
     let (busy, update_busy, update_error, error_at, chosen_method, squash, del) = (

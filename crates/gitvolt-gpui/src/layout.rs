@@ -142,17 +142,17 @@ impl GitVolt {
         p["sidebarPanels"] = json!(panels);
         p["rightPanelWidth"] = json!(self.details_w.round() as u32);
         for tab in self.tabs.iter().filter(|t| !t.is_open_tab()) {
-            let c = &tab.column_prefs;
+            let (c, key) = (&tab.column_prefs, tab.settings_key());
             let hidden: Vec<&str> =
                 HIDEABLE.iter().filter(|(x, _)| tab.hidden_columns.contains(x)).map(|(x, _)| col_key(*x)).collect();
             if !p["repos"].is_object() {
                 p["repos"] = json!({});
             }
-            if !p["repos"][&tab.repo_path].is_object() {
-                p["repos"][&tab.repo_path] = crate::presets::no_repo();
+            if !p["repos"][&key].is_object() {
+                p["repos"][&key] = crate::presets::no_repo();
             }
-            p["repos"][&tab.repo_path]["columns"] = json!({ "labels": c.labels as u32, "graph": c.graph.map(|g| g as u32), "author": c.author as u32, "date": c.date as u32, "sha": c.sha as u32, "message": c.message.map(|m| m as u32) });
-            p["repos"][&tab.repo_path]["hiddenColumns"] = json!(hidden);
+            p["repos"][&key]["columns"] = json!({ "labels": c.labels as u32, "graph": c.graph.map(|g| g as u32), "author": c.author as u32, "date": c.date as u32, "sha": c.sha as u32, "message": c.message.map(|m| m as u32) });
+            p["repos"][&key]["hiddenColumns"] = json!(hidden);
         }
         if p != self.profile {
             self.profile = p;
@@ -170,7 +170,7 @@ impl GitVolt {
 
     /// A repository's columns, as they were left.
     pub(crate) fn restore_columns(&self, tab: &mut Tab) {
-        let saved = &self.profile["repos"][&tab.repo_path];
+        let saved = &self.profile["repos"][&tab.settings_key()];
         if saved["columns"].is_object() {
             let v = &saved["columns"];
             let d = ColumnPrefs::default();

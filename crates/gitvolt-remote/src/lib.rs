@@ -16,5 +16,5 @@ pub mod frame;
 pub mod outbox;
 pub mod proto;
 
-pub use client::{AgentClient, CallHandler, refuse_calls};
+pub use client::{AgentClient, AgentEvent, CallHandler, refuse_calls};
 pub use proto::{AgentSettings, Call, Control, Hello, PROTOCOL, RemoteFacts, Welcome};

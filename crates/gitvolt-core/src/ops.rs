@@ -20,6 +20,9 @@ pub struct OpEntry {
     pub repo: Option<u32>,
     /// User-started operations may prompt; GitVolt-started ones (background fetch) never do.
     pub interactive: bool,
+    /// The request it runs for, as its caller numbered it (`for_request`): a remote agent's op names the app's request
+    /// that started it, so the app takes its prompts only for ops of requests it sent.
+    pub request: Option<u32>,
     pub cancel: CancellationToken,
     /// Each `cancelOp` press, also once the op is cancelled: a write's autostash step, which a
     /// Cancel of the op itself doesn't stop, takes a press during it as Stop.
@@ -99,6 +102,15 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+tokio::task_local! {
+    static REQUEST: u32;
+}
+
+/// Runs `f` as the request `id`: the ops it begins say so (`OpEntry::request`).
+pub async fn for_request<F: std::future::Future>(id: u32, f: F) -> F::Output {
+    REQUEST.scope(id, f).await
+}
+
 pub struct OpRegistry {
     next: AtomicU64,
     ops: Mutex<HashMap<OpId, Arc<OpEntry>>>,
@@ -124,6 +136,7 @@ impl OpRegistry {
             kind,
             repo,
             interactive,
+            request: REQUEST.try_with(|r| *r).ok(),
             cancel: CancellationToken::new(),
             stop_requested: tokio::sync::Notify::new(),
             auth_denied: AtomicBool::new(false),
@@ -192,6 +205,7 @@ mod tests {
         assert_ne!(a.id, b.id);
         assert!(a.id >= 1);
         assert!(!a.interactive && b.interactive);
+        assert_eq!(a.request, None, "begun outside a request");
         assert!(reg.cancel(b.id));
         assert!(b.cancel.is_cancelled());
         assert!(!a.auth_denied());
@@ -215,6 +229,13 @@ mod tests {
         drop(op);
         assert!(token.is_cancelled());
         assert!(entry.cancel.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn an_op_begun_for_a_request_names_it() {
+        let reg = Arc::new(OpRegistry::default());
+        let op = for_request(7, async { reg.begin(OpKind::Fetch, Some(1), true) }).await;
+        assert_eq!(op.request, Some(7));
     }
 
     #[test]

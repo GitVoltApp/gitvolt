@@ -1,8 +1,10 @@
 //! The app's end of the pipe: requests out with their ids, replies matched back to them in
 //! whatever order they come, the agent's events onto a broadcast channel, and the agent's calls
-//! answered by the app's handler.
+//! answered by the app's handler. What the agent sends is bounded: a message past its kind's limit
+//! is dropped (the request waiting for it gets an error saying so), and only a malformed stream ends
+//! the pipe.
 
-use crate::frame::{Inbox, Kind, read_frame};
+use crate::frame::{Inbox, Kind, Pushed, read_frame};
 use crate::outbox::Outbox;
 use crate::proto::{AgentSettings, Call, Control, Hello, PROTOCOL, Welcome};
 use futures_util::future::BoxFuture;
@@ -29,13 +31,20 @@ pub const CRASH_PREFIX: &str = "gitvolt-agent: internal error: ";
 pub const STDERR_LINE: usize = 4096;
 /// The app doesn't trust the agent, so what it reads is bounded by what it is. A `blobBytes` reply is the biggest a
 /// request gets (the core's own cap on a file it reads whole), a JSON reply next (the graph); an event, a call or an
-/// error is small, and an agent's event can't hold more than `EVENTS` of them in memory together.
+/// error is small (the agent cuts a long one's text to fit), and an agent's event can't hold more than `EVENTS` of
+/// them in memory together. One past its limit is dropped, not the pipe.
 pub const MAX_BYTES_REPLY: usize = gitvolt_core::diff::MAX_FORCED_BYTES as usize + 1024;
 pub const MAX_JSON_REPLY: usize = 128 << 20;
 pub const MAX_SMALL: usize = 256 << 10;
 /// Messages begun and not finished, and their bytes together: only replies to requests waiting get that far.
 const MAX_PARTIAL: usize = 64;
+#[cfg(not(test))]
 const MAX_HELD: usize = 256 << 20;
+#[cfg(test)]
+const MAX_HELD: usize = 4 << 20;
+/// The requests whose reply may be bytes (`call`: a preview's `blobBytes`, up to [`MAX_BYTES_REPLY`]) waiting at once;
+/// the next waits its turn, so what they send together stays well within [`MAX_HELD`].
+const BYTES_AT_ONCE: usize = 3;
 /// The agent's events waiting for the app to read them.
 const EVENTS: usize = 256;
 
@@ -57,14 +66,25 @@ pub struct AgentClient {
 
 type Waiting = HashMap<u32, oneshot::Sender<Result<Reply, GbError>>>;
 
+/// One of the agent's events. `request`, for an `opStarted`: the id of the app's request the agent says the op runs
+/// for (`dispatch_noting` tells the caller its request's), else 0. It's the agent's word: the caller takes it only for
+/// a request of its own still waiting.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgentEvent {
+    pub event: AppEvent,
+    pub request: u32,
+}
+
 struct Inner {
     outbox: Arc<Outbox>,
     hello: Hello,
     next_id: AtomicU32,
     /// The requests waiting for their replies; `Err` once the pipe ended, with why.
     waiting: Mutex<Result<Waiting, GbError>>,
-    events: broadcast::Sender<AppEvent>,
+    events: broadcast::Sender<AgentEvent>,
     gone: watch::Sender<Option<GbError>>,
+    /// The turns of the requests whose reply may be bytes ([`BYTES_AT_ONCE`]).
+    bytes: tokio::sync::Semaphore,
 }
 
 /// The agent's stderr: its log lines, and the message a crash leaves.
@@ -229,6 +249,7 @@ impl AgentClient {
             waiting: Mutex::new(Ok(HashMap::new())),
             events: broadcast::channel(EVENTS).0,
             gone,
+            bytes: tokio::sync::Semaphore::new(BYTES_AT_ONCE),
         });
         let inbox = Inbox::bounded(MAX_PARTIAL, MAX_HELD);
         tokio::spawn(read_loop(inner.clone(), reader, inbox, calls, stderr));
@@ -239,8 +260,29 @@ impl AgentClient {
         &self.inner.hello
     }
 
-    /// A request's reply. `request` serializes as a `Request` does: `{"method": …, "params": …}`.
+    /// A request's reply, which may be bytes (`blobBytes`): a few such requests wait at once ([`BYTES_AT_ONCE`]), the
+    /// next its turn. `request` serializes as a `Request` does: `{"method": …, "params": …}`.
     pub async fn call<T: Serialize + ?Sized>(&self, request: &T) -> Result<Reply, GbError> {
+        let _turn = self.inner.bytes.acquire().await;
+        self.request(request, |_| {}).await
+    }
+
+    /// A JSON request's reply (`call`'s, refusing a bytes reply), as `Api::dispatch`.
+    pub async fn dispatch<T: Serialize + ?Sized>(&self, request: &T) -> Result<serde_json::Value, GbError> {
+        json_reply(self.request(request, |_| {}).await?)
+    }
+
+    /// [`AgentClient::dispatch`], telling `sent` the request's id before it goes: what an `opStarted` of an op it
+    /// started names ([`AgentEvent::request`]).
+    pub async fn dispatch_noting<T: Serialize + ?Sized>(
+        &self,
+        request: &T,
+        sent: impl FnOnce(u32),
+    ) -> Result<serde_json::Value, GbError> {
+        json_reply(self.request(request, sent).await?)
+    }
+
+    async fn request<T: Serialize + ?Sized>(&self, request: &T, sent: impl FnOnce(u32)) -> Result<Reply, GbError> {
         let payload = to_vec(request)?;
         let (tx, rx) = oneshot::channel();
         let id = {
@@ -255,16 +297,9 @@ impl AgentClient {
             waiting.insert(id, tx);
             id
         };
+        sent(id);
         self.inner.outbox.send(Kind::Request, id, payload);
         rx.await.unwrap_or_else(|_| Err(disconnected(None)))
-    }
-
-    /// A JSON request's reply (`call`'s, refusing a bytes reply), as `Api::dispatch`.
-    pub async fn dispatch<T: Serialize + ?Sized>(&self, request: &T) -> Result<serde_json::Value, GbError> {
-        match self.call(request).await? {
-            Reply::Json(v) => Ok(v),
-            Reply::Bytes(_) => Err(GbError::new(GbErrorKind::InvalidInput, "this request's reply is bytes, not JSON")),
-        }
     }
 
     pub fn control(&self, control: &Control) -> Result<(), GbError> {
@@ -278,7 +313,7 @@ impl AgentClient {
     }
 
     /// The agent's events, as the core's own bus gives them.
-    pub fn subscribe(&self) -> broadcast::Receiver<AppEvent> {
+    pub fn subscribe(&self) -> broadcast::Receiver<AgentEvent> {
         self.inner.events.subscribe()
     }
 
@@ -361,9 +396,21 @@ async fn read_loop<R: AsyncRead + Unpin>(
             Kind::Json => MAX_JSON_REPLY,
             _ => MAX_SMALL,
         };
-        let msg = match inbox.push_within(frame, limit) {
-            Ok(Some(msg)) => msg,
-            Ok(None) => continue,
+        let msg = match inbox.push_or_drop(frame, limit) {
+            Ok(Pushed::Whole(msg)) => msg,
+            Ok(Pushed::Partial) => continue,
+            // Too big: whoever waits for it hears so, and the pipe goes on.
+            Ok(Pushed::Dropped { kind, id, why }) => {
+                tracing::warn!("dropped the remote agent's {kind:?} {id}: {why}");
+                let too_big = || GbError::other(format!("The remote agent's answer was too large to read ({why})"));
+                match kind {
+                    Kind::Error if id == 0 => break too_big(),
+                    Kind::Json | Kind::Bytes | Kind::Error => inner.answer(id, Err(too_big())),
+                    Kind::Call => inner.outbox.send(Kind::CallError, id, to_vec(&too_big()).unwrap_or_default()),
+                    _ => {}
+                }
+                continue;
+            }
             Err(e) => break disconnected(Some(e.to_string())),
         };
         match msg.kind {
@@ -378,8 +425,9 @@ async fn read_loop<R: AsyncRead + Unpin>(
             Kind::Error if msg.id == 0 => break decode_error(&msg.payload),
             Kind::Error => inner.answer(msg.id, Err(decode_error(&msg.payload))),
             Kind::Event => match serde_json::from_slice::<AppEvent>(&msg.payload) {
-                Ok(ev) => {
-                    let _ = inner.events.send(ev);
+                Ok(event) => {
+                    let request = if matches!(event, AppEvent::OpStarted { .. }) { msg.id } else { 0 };
+                    let _ = inner.events.send(AgentEvent { event, request });
                 }
                 Err(e) => tracing::warn!("an event from the remote agent isn't readable: {e}"),
             },
@@ -430,6 +478,13 @@ async fn with_stderr(mut e: GbError, stderr: Option<&KeptStderr>) -> GbError {
         e.stderr = Some(lines.iter().cloned().collect::<Vec<_>>().join("\n"));
     }
     e
+}
+
+fn json_reply(reply: Reply) -> Result<serde_json::Value, GbError> {
+    match reply {
+        Reply::Json(v) => Ok(v),
+        Reply::Bytes(_) => Err(GbError::new(GbErrorKind::InvalidInput, "this request's reply is bytes, not JSON")),
+    }
 }
 
 fn decode_error(payload: &[u8]) -> GbError {
@@ -517,15 +572,86 @@ mod tests {
         );
     }
 
-    /// An event that unpacks past what an event can be (a zstd bomb: 8 MB of it in one small frame) ends the pipe
-    /// rather than being unpacked.
+    /// An event that unpacks past what an event can be (a zstd bomb: 8 MB of it in one small frame) is dropped rather
+    /// than unpacked, and so is one sent in chunks past it; the pipe goes on, and the next event comes.
     #[tokio::test]
-    async fn an_event_bomb_ends_the_pipe() {
+    async fn an_event_too_big_is_dropped_and_the_pipe_goes_on() {
         let (client, _agent_r, mut agent_w, _) = connected().await;
+        let mut events = client.subscribe();
         let bomb = zstd::bulk::compress(&vec![b'a'; 8 << 20], 3).unwrap();
         send_frame(&mut agent_w, Kind::Event as u8 | crate::frame::COMPRESSED, 0, &bomb).await;
-        let why = tokio::time::timeout(Duration::from_secs(5), client.disconnected()).await.expect("it ended");
-        assert!(why.message.contains("once unpacked"), "{}", why.message);
+        for _ in 0..(MAX_SMALL / CHUNK + 2) {
+            send_frame(&mut agent_w, Kind::Event as u8 | crate::frame::MORE, 0, &vec![b' '; CHUNK]).await;
+        }
+        send_frame(&mut agent_w, Kind::Event as u8, 0, b" ").await;
+        send_frame(&mut agent_w, Kind::Event as u8, 0, br#"{"type": "refsUpdated", "repo": 3}"#).await;
+        let next = tokio::time::timeout(Duration::from_secs(5), events.recv()).await.expect("it came").unwrap();
+        assert_eq!(next, AgentEvent { event: AppEvent::RefsUpdated { repo: 3 }, request: 0 });
+        assert!(tokio::time::timeout(Duration::from_millis(100), client.disconnected()).await.is_err(), "connected");
+    }
+
+    /// An error too big to read (an agent that didn't cut a hook's megabyte of stderr) fails its request, saying so;
+    /// the pipe goes on, and the next request is answered.
+    #[tokio::test]
+    async fn an_error_too_big_fails_its_request_not_the_pipe() {
+        let (client, mut agent_r, mut agent_w, mut inbox) = connected().await;
+        let pending = tokio::spawn({
+            let client = client.clone();
+            async move { client.dispatch(&serde_json::json!({"method": "commandLog"})).await }
+        });
+        let req = inbox.push(read_frame(&mut agent_r).await.unwrap().unwrap()).unwrap().unwrap();
+        for _ in 0..16 {
+            send_frame(&mut agent_w, Kind::Error as u8 | crate::frame::MORE, req.id, &vec![b' '; CHUNK]).await;
+        }
+        send_frame(&mut agent_w, Kind::Error as u8, req.id, b"{}").await;
+        let err = pending.await.unwrap().unwrap_err();
+        assert!(err.message.contains("too large to read"), "{}", err.message);
+        let next = tokio::spawn({
+            let client = client.clone();
+            async move { client.dispatch(&serde_json::json!({"method": "commandLog"})).await }
+        });
+        let req = inbox.push(read_frame(&mut agent_r).await.unwrap().unwrap()).unwrap().unwrap();
+        send_frame(&mut agent_w, Kind::Json as u8, req.id, b"[3]").await;
+        assert_eq!(next.await.unwrap().unwrap(), serde_json::json!([3]));
+    }
+
+    /// Requests whose reply may be bytes take turns, a few at once; replies arriving together past what the client
+    /// holds fail the one that went over, not the pipe: the others complete.
+    #[tokio::test]
+    async fn bytes_replies_take_turns_and_too_much_at_once_fails_one_not_the_pipe() {
+        let (client, mut agent_r, mut agent_w, mut inbox) = connected().await;
+        let calls: Vec<_> = (0..=BYTES_AT_ONCE)
+            .map(|n| {
+                let client = client.clone();
+                tokio::spawn(async move { client.call(&serde_json::json!({"method": "blobBytes", "n": n})).await })
+            })
+            .collect();
+        let mut ids = Vec::new();
+        for _ in 0..BYTES_AT_ONCE {
+            ids.push(inbox.push(read_frame(&mut agent_r).await.unwrap().unwrap()).unwrap().unwrap().id);
+        }
+        let more = tokio::time::timeout(Duration::from_millis(100), read_frame(&mut agent_r)).await;
+        assert!(more.is_err(), "the last waits its turn");
+        let chunk = vec![b'x'; CHUNK];
+        let half = MAX_HELD / CHUNK / 2 + 1;
+        for _ in 0..half {
+            send_frame(&mut agent_w, Kind::Bytes as u8 | crate::frame::MORE, ids[0], &chunk).await;
+        }
+        for _ in 0..half {
+            send_frame(&mut agent_w, Kind::Bytes as u8 | crate::frame::MORE, ids[1], &chunk).await;
+        }
+        send_frame(&mut agent_w, Kind::Bytes as u8, ids[1], b"").await;
+        send_frame(&mut agent_w, Kind::Bytes as u8, ids[0], b"end").await;
+        send_frame(&mut agent_w, Kind::Bytes as u8, ids[2], b"small").await;
+        let mut done = Vec::new();
+        for c in calls.into_iter().take(BYTES_AT_ONCE) {
+            done.push(tokio::time::timeout(Duration::from_secs(5), c).await.expect("answered").unwrap());
+        }
+        assert!(matches!(&done[0], Ok(Reply::Bytes(b)) if b.len() == half * CHUNK + 3));
+        assert!(done[1].as_ref().is_err_and(|e| e.message.contains("too large")), "{:?}", done[1].as_ref().err());
+        assert!(matches!(&done[2], Ok(Reply::Bytes(b)) if b == b"small"));
+        let last = inbox.push(read_frame(&mut agent_r).await.unwrap().unwrap()).unwrap().unwrap();
+        assert_eq!(last.kind, Kind::Request, "its turn came");
     }
 
     /// Messages begun and never finished, each with an id of its own: past a few dozen, the pipe ends.

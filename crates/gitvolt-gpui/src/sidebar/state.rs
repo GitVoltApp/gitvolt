@@ -139,7 +139,7 @@ impl GitVolt {
     /// The profile's sidebar state, into every tab on that repository.
     pub(crate) fn sync_side_prefs(&mut self, cx: &App) {
         for tab in self.tabs.iter_mut().filter(|t| !t.repo_path.is_empty()) {
-            if tab.side.adopt_prefs(&self.profile["repos"][tab.repo_path.as_str()]) {
+            if tab.side.adopt_prefs(&self.profile["repos"][tab.settings_key().as_str()]) {
                 tab.side.relist(cx);
             }
         }
@@ -150,7 +150,7 @@ impl GitVolt {
         let Some(tab) = self.tabs.get(self.active).filter(|t| !t.repo_path.is_empty()) else { return };
         let collapsed = tab.side.collapsed.clone();
         let sorts: Vec<(SectionKind, bool)> = sorted.iter().map(|k| (*k, tab.side.recent.contains(k))).collect();
-        let path = tab.repo_path.clone();
+        let path = tab.settings_key();
         self.update_repo(&path, move |rs| write_side_prefs(rs, &collapsed, &sorts), cx);
     }
 }

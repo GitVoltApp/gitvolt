@@ -334,7 +334,7 @@ impl GitVolt {
     fn mr_set_filter(&mut self, tab: u32, v: MrFilter, name: &'static str, cx: &mut Context<Self>) {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
         t.forge.filter = v;
-        let path = t.repo_path.clone();
+        let path = t.settings_key();
         self.update_repo(&path, move |r| r["mrFilter"] = serde_json::json!(name), cx);
         self.forge_refresh_list(tab, cx);
         self.forge_list_changed(tab, cx);

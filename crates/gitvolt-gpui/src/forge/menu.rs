@@ -404,7 +404,7 @@ impl GitVolt {
     }
 
     fn forge_toggle_main_remote(&mut self, remote: String, cx: &mut Context<Self>) {
-        let Some(path) = self.tabs.get(self.active).map(|t| t.repo_path.clone()) else { return };
+        let Some(path) = self.tabs.get(self.active).map(|t| t.settings_key()) else { return };
         self.update_repo(
             &path,
             |r| {

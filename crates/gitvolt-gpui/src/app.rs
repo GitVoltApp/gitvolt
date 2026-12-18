@@ -28,7 +28,7 @@ use bars::resizable_edges;
 pub(crate) use bars::{hamburger, icon, repo_menu};
 use bars::{resize_cover, resize_handles, status_bar, tab_bar, text_drag_listener, toolbar};
 pub(crate) use lifecycle::same_file;
-pub(crate) use tab::{HeadWatch, OpenAs, Tab, worktree_label};
+pub(crate) use tab::{HeadWatch, OpenAs, Tab, move_repo_settings, worktree_label};
 
 actions!(
     gitvolt,

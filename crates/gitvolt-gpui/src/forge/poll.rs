@@ -310,7 +310,7 @@ impl GitVolt {
     /// The section's filter, kept per repository.
     fn forge_read_filter(&mut self, tab: u32) {
         let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
-        let saved = self.profile["repos"][t.repo_path.as_str()]["mrFilter"].as_str().map(str::to_string);
+        let saved = self.profile["repos"][t.settings_key().as_str()]["mrFilter"].as_str().map(str::to_string);
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == tab) else { return };
         if !t.forge.filter_read {
             t.forge.filter_read = true;

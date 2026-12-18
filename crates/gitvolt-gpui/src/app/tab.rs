@@ -77,7 +77,7 @@ pub(crate) struct Tab {
     pub(crate) state_id: String,
     /// The worktree this tab shows, as the core's answer to opening it names it.
     pub(crate) worktree: String,
-    /// The repository's main path: what the profile's settings for it go by.
+    /// The repository's main path (on its machine, for a remote one).
     pub(crate) repo_path: String,
     /// On a remote agent's machine: its name (`backend::Connection::label`). What needs the repository's files on this
     /// machine (an editor, the file manager) says it can't, and the tab isn't saved for the next start.
@@ -243,7 +243,31 @@ pub(crate) struct Stale {
     pub(crate) journal: bool,
 }
 
+/// Moves a repository's settings in the profile (`Profile::repos`) from the key `from` to `to`, unless `to` has some.
+pub(crate) fn move_repo_settings(profile: &mut serde_json::Value, from: &str, to: &str) -> bool {
+    let Some(repos) = profile["repos"].as_object_mut() else { return false };
+    if repos.contains_key(to) {
+        return false;
+    }
+    match repos.remove(from) {
+        Some(v) => {
+            repos.insert(to.to_string(), v);
+            true
+        }
+        None => false,
+    }
+}
+
 impl Tab {
+    /// What the profile's settings for its repository go by (`Profile::repos`): its path, or for a remote one its
+    /// connection's key and its path there (`backend::profile_key`), never a path of this machine's.
+    pub(crate) fn settings_key(&self) -> String {
+        match &self.conn {
+            Some(conn) => crate::backend::profile_key(conn, &self.repo_path),
+            None => self.repo_path.clone(),
+        }
+    }
+
     /// The strip's label, the web's `tabLabel`: the alias, else the worktree's folder or the repository's name.
     pub(crate) fn relabel(&mut self) {
         if let Some(a) = &self.alias {

@@ -381,7 +381,7 @@ impl GitVolt {
     pub(crate) fn remove_remote(&mut self, name: String, origin: Origin, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(self.active) else { return };
         let ctx = tab.write_target();
-        let repo_path = tab.repo_path.clone();
+        let repo_path = tab.settings_key();
         let main = self.profile["repos"][repo_path.as_str()]["forgeTargetRemote"] == name.as_str();
         let body = remove_remote_text(&name, &tab.sidebar, main);
         let mut req = ArmRequest::danger(

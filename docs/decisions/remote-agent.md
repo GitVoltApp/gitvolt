@@ -378,7 +378,7 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
 | `Request` | app → agent | the app's | a `Request` as JSON |
 | `Json`, `Bytes`, `Error` | agent → app | the request's | its reply, `blobBytes`' bytes as they are, or its `GbError` |
 | `Control` | app → agent | 0 | `{control: "showWorktree" \| "settings", params}`, no reply |
-| `Event` | agent → app | 0 | an `AppEvent` |
+| `Event` | agent → app | 0; an `opStarted`'s, the request its op runs for (0: none) | an `AppEvent` |
 | `Call` | agent → app | the agent's | `{call: "forgeSshUrl", params: {url}}` |
 | `CallJson`, `CallError` | app → agent | the call's | its answer, or a `GbError` |
 
@@ -390,14 +390,24 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   (`client.rs`): a `Bytes` reply to a request waiting up to the core's cap on a file read whole
   (`MAX_FORCED_BYTES`, 64 MB), a `Json` reply 128 MB, anything else (an event, a call, an error, the
   hello) 256 KB, zstd's output stopped at the same bound; a reply no request waits for is dropped,
-  frame by frame, before it's put together; at most 64 messages begun at once, 256 MB together; the
+  frame by frame, before it's put together; at most 64 messages begun at once, 256 MB together. A
+  message past its bound, or past what the messages begun may hold, is dropped and its frames still
+  to come skipped (`Inbox::push_or_drop`): the request waiting for it fails ("The remote agent's
+  answer was too large to read"), a call is answered with an error, an event is gone, and the pipe
+  goes on; only a malformed stream (a bad frame, too many messages begun) ends it. Requests whose
+  reply may be bytes (`call`: a preview's `blobBytes`) wait three at once, the next its turn. The
   agent's stderr lines are cut at 4 KB and redacted before the log; 256 events wait for the app at
   most.
 - **Events.** The agent subscribes to the core's bus once and sends each event as it comes. An
   `opProgress` replaces the same op's progress still queued (the newer one goes at the end, so it
-  never overtakes what came before it): when the pipe falls behind, only the latest goes.
+  never overtakes what came before it): when the pipe falls behind, only the latest goes. An
+  `opStarted`'s frame has the id of the app's request the op runs for: the agent runs each request
+  under `ops::for_request(id)`, a task-local the core's `OpRegistry::begin` reads into
+  `OpEntry::request`. An error or an event past 256 KB is cut to fit before it goes (an error's
+  stderr to its head and tail, its message and an op's message or output line to their head, with
+  "… (N more bytes)"), so a hook's megabyte of output arrives as the real error.
 - **Hello.** The agent speaks first; the app answers with the welcome, and nothing else is read
-  before it. A welcome of another protocol (`PROTOCOL`, 1) is answered with an `Error` of id 0
+  before it. A welcome of another protocol (`PROTOCOL`, 2) is answered with an `Error` of id 0
   saying both versions, then the agent closes the pipe and exits 2 with the same line on stderr.
   The client refuses a hello of another protocol the same way.
 - **Controls** are applied in the order they come, before the next message is read: a request sent
@@ -406,14 +416,19 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
 - **The reverse call.** The agent starts askpass on its own socket in its folder, with itself as
   `GIT_ASKPASS`; an HTTPS prompt's "Use SSH instead" asks the app `forgeSshUrl` (two seconds at
   most, as locally), and a `null` or an error falls back to the URL derived from the HTTPS one. The
-  app answers only while an op the user started there runs (the call comes just before the prompt it's
-  for, so it can't wait for the prompt itself), one call at a time, three for each op the user starts:
-  an agent can't make the forge answer for whatever project it names, whenever it likes.
+  app answers only while an op of one of the user's requests runs there (below, "Ids"; the call comes
+  just before the prompt it's for, so it can't wait for the prompt itself), one call at a time, three
+  for each request: an agent can't make the forge answer for whatever project it names, whenever it
+  likes.
 - **A second agent of the same connection.** A link that drops without the remote noticing (sshd keeps
   the session until its TCP keepalive gives up, hours) leaves the agent running, its stdin open. The app
-  names each connection (`--session <hex>`, the same across its reconnects); the new agent finds the
-  old one's pid in `<folder>/session-<hex>.pid` and, if that's this user's `gitvolt-agent`, sends it
-  SIGTERM, which ends it as a closed stdin does (`serve_until`). The ssh command's
+  names each connection (`--session <hex>`, the same across its reconnects and the app's restarts: kept
+  by connection key in the data folder's `remote-sessions.json`); the new agent finds the old one's pid
+  in `<folder>/session-<hex>.pid` and, if that's this user's `gitvolt-agent` and its command line says
+  `--session <hex>` (a pid since reused is someone else's), sends it SIGTERM, which ends it as a closed
+  stdin does (`serve_until`). The bootstrap's lock fd (`--boot-lock`) is closed once the agent holds its
+  own lock, read through the fd rather than `/proc`; one that isn't that lock is marked close-on-exec,
+  so git and the login shell never inherit it. The ssh command's
   `ServerAliveInterval=15`, `ServerAliveCountMax=4` notice a dead link on the app's side within a
   minute.
 - **Shutdown.** When stdin closes, the agent cancels every running op (no one can answer its
@@ -449,10 +464,16 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   (`remote_events`, merged with the core's in `GitVolt::listen`) with their repository, op and prompt ids
   rewritten; one about a repository the app didn't open through it is dropped, and the app's own
   (`openRequested`, `updateChanged`) never come from an agent. An op's events count once the app saw
-  its `opStarted` there (`Seen`, 256 ops at most), until its `opFinished`; an `authWaiting` for no op
-  running is dropped, so an agent can't pop a prompt of its own; the prompt the app shows says which
-  machine asks ("build-01 asks:", `Backends::prompt_host`). A reply naming an op (a push's, a pull's,
-  the queue's) is rewritten too.
+  its `opStarted` there (`Seen`, 256 ops at most; when full, or when the app's events fell behind, the
+  ops of no request still waiting are let go, as their end may have been missed), until its
+  `opFinished`. A credential prompt shows only for an op of one of the user's requests: a write or a
+  fetch the user asked for (`users`; not the background fetch) is sent with `dispatch_noting`, its id
+  noted in `Seen::asked` until its reply comes (`Asking`); an `opStarted` naming it counts as its op,
+  four at most; an `authWaiting` for any other op, or once the request is answered, is dropped, so an
+  agent can't pop a prompt of its own, though it can for the user's push as the push's git would. The
+  agent's `interactive` flag is only shown. The prompt the app shows says which machine asks
+  ("build-01 asks:", `Backends::prompt_host`). A reply naming an op (a push's, a pull's, the queue's)
+  is rewritten too.
 - **Connections.** `Backends::connect(key, label, connect)` runs the `Connector` (the bootstrap's `start`,
   or `spawn_connector(cmd)`'s `AgentClient::spawn`), or takes the connection already open to `key`: a
   machine's tabs share its agent, and two connects at once to it share one start. The key is
@@ -465,7 +486,11 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   lines of those the forge sent no diff for, a stack's prefills, the local templates and a branch's first
   commit (`FactsAsk`). Here `LocalFacts` answers from the handle, as the handlers did; the agent serves
   `forgeFacts` (not a desktop request) from the same code; and the app plugs an `AgentFacts` in for each
-  remote repository (`Api::set_repo_facts`), whose profile settings are kept under `host:path`. The
+  remote repository (`Api::set_repo_facts`). Its profile settings (`Profile::repos`) go by its
+  connection's key and its path there (`backend::profile_key`, `ssh://ada@build-01/srv/shop`), the forge's
+  and the tab's (`Tab::settings_key`) alike; ones kept under `host:path` move there when its tab opens.
+  A last tab's close forgets the repository only if no tab opened it since (`remote_opens`); else it's
+  watched again. The
   remotes aren't cached yet: each forge request asks for them.
 - **The forge asks first.** A remote repository's remotes are its agent's word: one naming a private
   project on a host the user has an account on would have the forge look it up with the token, and send
@@ -650,18 +675,22 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
 - `gitvolt-remote`'s unit tests: frames, compression, chunks and their reassembly interleaved,
   refused lengths and kinds; the outbox's round robin, coalescing, waiting and a gone reader; the
   client refusing another protocol, and failing what's in flight when the pipe closes. A hostile
-  agent: replies to no request dropped unread, an event that's a zstd bomb and a flood of messages
-  begun each ending the pipe, a long stderr line cut and redacted; a message's bound, compressed or not.
+  agent: replies to no request dropped unread, an event that's a zstd bomb or too big in chunks dropped
+  with the pipe going on, an error too big failing its request only, bytes replies taking turns and too
+  much at once failing one, a flood of messages begun ending the pipe, a long stderr line cut and
+  redacted; a message's bound, compressed or not, and a dropped message's frames skipped.
 - `gitvolt-agent`'s folder tests: a folder that isn't private refused, its own subfolder found,
   stale agents removed and running or recent ones kept; `--remove-on-exit` leaving a folder a
   bootstrap starts from (its mark, or its lock); an unkept agent that was killed removed at the next
-  start; a session's note, never signalling a program that isn't an agent.
+  start; a session's note, never signalling a program that isn't an agent, or another session's
+  agent; the boot lock closed, or another fd made close-on-exec, without `/proc`.
 - `crates/gitvolt-agent/tests/pipe.rs`: the built agent as a child process over its stdio, on the
   core's fictional fixtures. Opening a repository, the graph whole then as a delta after a commit
   made through the agent, the WIP list, a diff, staging, the commit and its undo; the watcher's
   `repoChanged` after a file change; an HTTPS prompt (a local always-401 server) whose
-  "Use SSH instead" calls back into the app, the fetch waiting on it while a later request is
-  answered first; an 8 MB `blobBytes` in 128 chunks with a small reply among its first; settings
+  "Use SSH instead" calls back into the app, the fetch's `opStarted` naming its request, the fetch
+  waiting on it while a later request is answered first; a pre-commit hook's megabyte of output on
+  one line coming cut, head and tail, as the error, the op's output and its end, the connection going on; an 8 MB `blobBytes` in 128 chunks with a small reply among its first; settings
   sent again reaching the core (`--prune`, then `--no-prune`); a desktop request refused by name;
   another protocol refused with exit 2; stdin closed, exit 0. They live in the agent's package, not
   the harness's: only a package's own tests get its binary built for them (`CARGO_BIN_EXE_*`), and
@@ -695,9 +724,13 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   (a local HTTP server: a match, a mismatch, a 404).
 - The app (`backend::tests`): over a fake agent on a pipe, a remote repository's requests going to it in
   its ids and the rest staying, ops out and back, events in the app's ids; a hostile agent's prompts
-  for no op (and after it finished), op ids past its bits, and op events before their start, dropped,
-  a real prompt naming its machine; `forgeSshUrl` refused unsolicited, for a background op, past three
-  and for a URL that isn't https; two connects at once sharing a start, an SSH host and a container of
+  for an op it made up (even "interactive"), one naming no request, a background fetch's or a read's,
+  past a request's four ops, and once the request is answered, dropped, op ids past its bits dropped,
+  a real prompt naming its machine; ops whose end never came let go for the user's next one;
+  `forgeSshUrl` refused unsolicited, for the agent's own or a background op, past three per request
+  (an op ending and another starting doesn't refill them) and for a URL that isn't https, without
+  holding the next call; a close racing an open of the same repository keeping it; a connection's
+  session the same after a restart; a remote repository's settings key, and the old ones moved; two connects at once sharing a start, an SSH host and a container of
   the same name two connections; a reconnect reopening only what tabs show, one gone leaving the other;
   `unwatchAll` answered past a stalled agent; and, on Unix, the built agent
   as a child (`backend::tests::agent`, which builds it for its own profile): a remote tab opening a

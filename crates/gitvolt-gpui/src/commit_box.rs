@@ -653,7 +653,7 @@ fn fork_trunk_notice(
             .cursor_pointer()
             .hover(|d| d.underline())
     };
-    let path = tab.repo_path.clone();
+    let path = tab.settings_key();
     Some(
         div()
             .flex()

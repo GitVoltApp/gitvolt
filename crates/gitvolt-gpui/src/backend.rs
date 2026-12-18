@@ -10,9 +10,12 @@
 //! failed tries it waits for "Reconnect" (`ConnState`); a try by itself never asks for a password, so one that needs it
 //! waits for Reconnect too.
 //!
-//! The app doesn't trust an agent: what it sends is bounded (`gitvolt_remote::client`), its events are taken only about
-//! what the app opened through it and for the ops it saw start there (a credential prompt is one of those ops', and
-//! says the machine), and its one call into the app (`forgeSshUrl`) is answered only while the user's op runs there.
+//! The app doesn't trust an agent: what it sends is bounded (`gitvolt_remote::client`), and its events are taken only
+//! about what the app opened through it and the ops it saw start there. A credential prompt shows only for an op the
+//! agent said runs for one of the user's requests the app sent it (a fetch, a push, a write…) that's still waiting for
+//! its reply, a few ops per request, and says the machine; its one call into the app (`forgeSshUrl`) is answered only
+//! while such an op runs, a few per request. Within that the agent is believed: it can prompt for the user's push as
+//! the push's own git would, and no more.
 
 use crate::reads::{Core, GraphAsk};
 use futures::future::BoxFuture;
@@ -20,7 +23,7 @@ use gitvolt_core::api::{Api, FactsAsk, GraphAnswer, Reply, RepoFacts, Request};
 use gitvolt_core::error::{GbError, GbErrorKind};
 use gitvolt_core::events::{AppEvent, ChangeKind};
 use gitvolt_remote::bootstrap::{AgentSource, BootError, BootOptions, Progress, Transport};
-use gitvolt_remote::{AgentClient, AgentSettings, Call, CallHandler, Control};
+use gitvolt_remote::{AgentClient, AgentEvent, AgentSettings, Call, CallHandler, Control};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,13 +38,16 @@ pub(crate) const REMOTE_REPOS: u32 = 1 << 19;
 /// connection's number from this bit up. An agent's own id past it is refused.
 const OP_BITS: u32 = 40;
 const OP_MASK: u64 = (1 << OP_BITS) - 1;
-/// The ops of an agent's the app follows at once; past it, a new one's events are dropped.
+/// The ops of an agent's the app follows at once; past it, the ones of no request still waiting are let go (an
+/// `opFinished` missed), then a new one's events are dropped.
 const MAX_OPS: usize = 256;
 /// Its credential prompts waiting at once (git asks one at a time per op); past it, a new one is dropped.
 const MAX_PROMPTS: usize = 16;
-/// The `forgeSshUrl` calls an agent may make for each op the user starts there (a username's and a password's
+/// The ops an agent may say run for one of the user's requests (a write runs one; an autostash's, a second).
+const OPS_PER_REQUEST: u32 = 4;
+/// The `forgeSshUrl` calls an agent may make for each of the user's requests (a username's and a password's
 /// prompts, each asking once).
-const SSH_URLS_PER_OP: u32 = 3;
+const SSH_URLS_PER_REQUEST: u32 = 3;
 /// How long a request every backend gets (`unwatchAll`, `releaseAll`) waits for an agent.
 #[cfg(not(test))]
 const ALL_WAIT: Duration = Duration::from_secs(3);
@@ -146,6 +152,8 @@ struct Remotes {
     repos: HashMap<u32, Arc<Connection>>,
     next_repo: u32,
     next_conn: u32,
+    /// `open_remote`'s answers so far (`Reopen::opens`).
+    opens: u64,
 }
 
 /// The agents the remote form can send, as the opt-in and Settings see them.
@@ -179,17 +187,70 @@ pub(crate) struct Connection {
     seen: Arc<Mutex<Seen>>,
 }
 
-/// What the app saw of an agent: the ops it started (a credential prompt is only for one of those), and the
-/// `forgeSshUrl` calls it may still answer.
+/// What the app saw of an agent: the user's requests waiting for its replies, the ops it started (a credential prompt
+/// is only for one of a request's), and the `forgeSshUrl` calls it may still answer.
 #[derive(Default)]
 pub(crate) struct Seen {
-    /// The agent's ops running, by its id: whether the user started them.
-    running: HashMap<u64, bool>,
-    /// Its credential prompts waiting, by its id.
-    prompts: std::collections::HashSet<u64>,
-    /// The calls left since the user last started an op there, and whether one is being answered.
-    ssh_urls: u32,
+    /// The user's requests sent to the agent and waiting for their replies (`Connection::dispatch_as`), by the
+    /// client's id: the ops the agent said run for each, and the calls left for them.
+    asked: HashMap<u32, Asked>,
+    /// The agent's ops running, by its id: the user's request it runs for, while that one waits.
+    running: HashMap<u64, Option<u32>>,
+    /// Its credential prompts waiting, by its id: their op's.
+    prompts: HashMap<u64, u64>,
+    /// A `forgeSshUrl` call is being answered.
     asking: bool,
+    /// Counts the agents a reconnect replaced: a request of the last one's ending doesn't touch the next one's.
+    generation: u64,
+}
+
+#[derive(Default)]
+struct Asked {
+    ops: u32,
+    ssh_urls: u32,
+}
+
+impl Seen {
+    /// A new agent: nothing of the last one's runs.
+    fn reset(&mut self) {
+        let generation = self.generation + 1;
+        *self = Seen { generation, ..Seen::default() };
+    }
+
+    /// Lets go of the ops of no request still waiting, and their prompts: an `opFinished` or an `authResolved` the
+    /// app missed (its events fell behind) would hold their places until the next reconnect.
+    fn expire(&mut self) {
+        self.running.retain(|_, r| r.is_some());
+        let running = &self.running;
+        self.prompts.retain(|_, op| running.contains_key(op));
+    }
+
+    /// The user's request `op` runs for, while it waits.
+    fn users(&self, op: u64) -> Option<u32> {
+        self.running.get(&op).copied().flatten().filter(|r| self.asked.contains_key(r))
+    }
+}
+
+/// One of the user's requests waiting for the agent's reply: its place in `Seen::asked`, until it's answered (or its
+/// caller gave up).
+struct Asking {
+    seen: Arc<Mutex<Seen>>,
+    id: u32,
+    generation: u64,
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if seen.generation != self.generation {
+            return;
+        }
+        seen.asked.remove(&self.id);
+        // Its ops' prompts are refused from now on; their events still come, to their end.
+        for r in seen.running.values_mut().filter(|r| **r == Some(self.id)) {
+            *r = None;
+        }
+    }
 }
 
 /// A connection's repositories: the agent's ids and the app's, and what reopens them after a reconnect.
@@ -206,6 +267,8 @@ struct Reopen {
     path: String,
     shown: Option<String>,
     watched: bool,
+    /// `Remotes::opens` when it was last opened: a close that saw an older one doesn't forget it.
+    opens: u64,
 }
 
 /// A tab's backend: the core here, or an agent and the repository's id in the app.
@@ -322,17 +385,32 @@ impl Backends {
         }
     }
 
+    /// How many times the remote repository `repo` was opened (`open_remote`): what its last tab's close notes, for
+    /// `forget_remote`. `None` for one here.
+    pub(crate) fn remote_opens(&self, repo: u32) -> Option<u64> {
+        let conn = self.remotes().repos.get(&repo).cloned()?;
+        conn.ids().opened.get(&repo).map(|r| r.opens)
+    }
+
     /// No tab shows the remote repository `repo` any more (its watcher let go): a reconnect doesn't open it again, and
-    /// the forge here stops reading it. Nothing for one here.
-    pub(crate) fn forget_remote(&self, repo: u32) {
-        let Some(conn) = self.remotes_mut().repos.remove(&repo) else { return };
+    /// the forge here stops reading it. Unless it was opened again since its last tab closed (`opens`, from
+    /// `remote_opens` then): a tab opening it meanwhile keeps it, `false`. Nothing for one here.
+    pub(crate) fn forget_remote(&self, repo: u32, opens: Option<u64>) -> bool {
+        // Under the lock `open_remote` takes: an open lands wholly before or after.
+        let mut remotes = self.remotes_mut();
+        let Some(conn) = remotes.repos.get(&repo).cloned() else { return true };
         let mut ids = conn.ids();
+        if ids.opened.get(&repo).map(|r| r.opens) != opens {
+            return false;
+        }
+        remotes.repos.remove(&repo);
         ids.opened.remove(&repo);
         if let Some(agent) = ids.to_agent.remove(&repo) {
             ids.to_app.remove(&agent);
         }
-        drop(ids);
+        drop((ids, remotes));
         self.local.set_repo_facts(repo, None);
+        true
     }
 
     /// Ends the connection `key` names: the agent cancels what runs, lets go of its watchers and exits, removing
@@ -386,7 +464,7 @@ impl Backends {
                 }
                 answer
             }
-            Routed::Remote(conn, json) => conn.dispatch(&json).await,
+            Routed::Remote(conn, json, user) => conn.dispatch_as(&json, user).await,
             // Here first, then every agent at once, each given a moment: a stalled link holds up nothing.
             Routed::All(req) => {
                 let json = serde_json::to_value(&req).map_err(json_err)?;
@@ -411,7 +489,7 @@ impl Backends {
     pub(crate) async fn call(&self, req: Request) -> Result<Reply, GbError> {
         match self.route(req)? {
             Routed::Local(req) | Routed::All(req) => self.local.call(req).await,
-            Routed::Remote(conn, json) => match conn.client().call(&json).await? {
+            Routed::Remote(conn, json, _) => match conn.client().call(&json).await? {
                 Reply::Json(mut v) => {
                     conn.ops_in_reply(&mut v);
                     Ok(Reply::Json(v))
@@ -459,7 +537,7 @@ impl Backends {
                 return Ok(match remotes.conns.get(&conn) {
                     Some(c) if conn != 0 => {
                         *id &= OP_MASK;
-                        Routed::Remote(c.clone(), serde_json::to_value(&req).map_err(json_err)?)
+                        Routed::Remote(c.clone(), serde_json::to_value(&req).map_err(json_err)?, false)
                     }
                     _ => Routed::Local(req),
                 });
@@ -467,6 +545,7 @@ impl Backends {
             _ => {}
         }
         let mut json = serde_json::to_value(&req).map_err(json_err)?;
+        let user = users(&req);
         let repo = json["params"]["repo"].as_u64().and_then(|r| u32::try_from(r).ok());
         match repo.and_then(|r| Some((r, remotes.repos.get(&r)?))) {
             Some((app, conn)) => {
@@ -481,7 +560,7 @@ impl Backends {
                     None => conn.agent_id(app),
                 };
                 json["params"]["repo"] = id.ok_or_else(|| conn.gone())?.into();
-                Ok(Routed::Remote(conn.clone(), json))
+                Ok(Routed::Remote(conn.clone(), json, user))
             }
             None => Ok(Routed::Local(req)),
         }
@@ -561,12 +640,20 @@ impl Backends {
         let mut v = conn.client().dispatch(&Request::OpenRepo { path }).await?;
         let id =
             v["id"].as_u64().and_then(|i| u32::try_from(i).ok()).ok_or_else(|| GbError::other("openRepo: no id"))?;
-        // Under the lock: two tabs opening the same repository at once get the same id.
+        // Under the lock: two tabs opening the same repository at once get the same id, and a last tab's close
+        // (`forget_remote`) lands wholly before or after.
         let (app, new) = {
             let mut remotes = self.remotes_mut();
+            remotes.opens += 1;
+            let opens = remotes.opens;
             let mut ids = conn.ids();
-            match ids.to_app.get(&id) {
-                Some(app) => (*app, false),
+            match ids.to_app.get(&id).copied() {
+                Some(app) => {
+                    if let Some(r) = ids.opened.get_mut(&app) {
+                        r.opens = opens;
+                    }
+                    (app, false)
+                }
                 None => {
                     let app = REMOTE_REPOS + remotes.next_repo;
                     remotes.next_repo += 1;
@@ -574,13 +661,13 @@ impl Backends {
                     ids.to_app.insert(id, app);
                     ids.to_agent.insert(app, id);
                     let path = v["path"].as_str().unwrap_or_default().to_string();
-                    ids.opened.insert(app, Reopen { path, ..Default::default() });
+                    ids.opened.insert(app, Reopen { path, opens, ..Default::default() });
                     (app, true)
                 }
             }
         };
         if new {
-            let key = format!("{}:{}", conn.label, v["path"].as_str().unwrap_or_default());
+            let key = profile_key(&conn.key, v["path"].as_str().unwrap_or_default());
             self.local.set_repo_facts(app, Some(Arc::new(AgentFacts { conn: conn.clone(), app, key })));
         }
         v["id"] = app.into();
@@ -654,8 +741,9 @@ pub(crate) fn boot_connector(
     progress: Progress,
     failed: BootFailure,
 ) -> Connector {
-    // The same each time it reconnects: an agent of this connection still running there is stopped by the next.
-    let session = session_id();
+    // The same each time it reconnects, and after the app restarts: an agent of this connection still running there is
+    // stopped by the next.
+    let session = session_for(&local, &spec.transport.key());
     Arc::new(move |settings, calls, asked| {
         let (spec, source, local, progress, failed, session) =
             (spec.clone(), source.clone(), local.clone(), progress.clone(), failed.clone(), session.clone());
@@ -695,8 +783,9 @@ fn agent_settings(local: &Api) -> AgentSettings {
 }
 
 /// What an agent asks the app: an HTTPS prompt's "Use SSH instead" asks the forge here for the project's SSH URL. It
-/// asks just before the prompt it's for, so only while an op the user started there runs, one call at a time, a few
-/// for each op: an agent can't make the forge answer for whatever project it names whenever it likes.
+/// asks just before the prompt it's for, so only while an op of one of the user's requests runs (`Seen::users`), one
+/// call at a time, a few for each request: an agent can't make the forge answer for whatever project it names whenever
+/// it likes.
 fn calls(local: &Arc<Api>, seen: Arc<Mutex<Seen>>) -> CallHandler {
     let local = local.clone();
     Arc::new(move |call| {
@@ -704,20 +793,34 @@ fn calls(local: &Arc<Api>, seen: Arc<Mutex<Seen>>) -> CallHandler {
         Box::pin(async move {
             match call {
                 Call::ForgeSshUrl { url } => {
-                    let allowed = {
-                        let mut s = seen.lock().unwrap_or_else(|e| e.into_inner());
-                        let ok = !s.asking && s.ssh_urls > 0 && s.running.values().any(|user| *user);
-                        if ok {
-                            s.asking = true;
-                            s.ssh_urls -= 1;
-                        }
-                        ok
-                    };
-                    if !allowed || !url.starts_with("https://") {
-                        return Err(GbError::new(
+                    let refused = || {
+                        GbError::new(
                             GbErrorKind::InvalidInput,
                             "No credential prompt of an operation you started there is waiting",
-                        ));
+                        )
+                    };
+                    // Before taking one of the request's few: a refused URL mustn't hold the turn.
+                    if !url.starts_with("https://") {
+                        return Err(refused());
+                    }
+                    let allowed = {
+                        let mut s = seen.lock().unwrap_or_else(|e| e.into_inner());
+                        let request = (!s.asking)
+                            .then(|| {
+                                s.running
+                                    .keys()
+                                    .filter_map(|op| s.users(*op))
+                                    .find(|r| s.asked.get(r).is_some_and(|a| a.ssh_urls > 0))
+                            })
+                            .flatten();
+                        if let Some(asked) = request.and_then(|r| s.asked.get_mut(&r)) {
+                            asked.ssh_urls -= 1;
+                            s.asking = true;
+                        }
+                        request.is_some()
+                    };
+                    if !allowed {
+                        return Err(refused());
                     }
                     let answer = local.forge_ssh_url(&url).await;
                     seen.lock().unwrap_or_else(|e| e.into_inner()).asking = false;
@@ -728,7 +831,40 @@ fn calls(local: &Arc<Api>, seen: Arc<Mutex<Seen>>) -> CallHandler {
     })
 }
 
-/// A connection's own name for the agents it starts, the same across its reconnects (`--session`).
+/// The sessions kept, by connection key, in the app's data folder.
+const SESSIONS: &str = "remote-sessions.json";
+const MAX_SESSIONS: usize = 64;
+
+/// A connection's own name for the agents it starts (`--session`), by its key: the same across its reconnects and the
+/// app's restarts (kept in the data folder's `remote-sessions.json`), so an agent of it still running there, which a
+/// link dropping without the remote noticing leaves, is stopped by the next one.
+pub(crate) fn session_for(local: &Api, key: &str) -> String {
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let file = local.data_dir().join(SESSIONS);
+    let mut all: std::collections::BTreeMap<String, String> =
+        std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let fine = |s: &String| !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    if let Some(s) = all.get(key).filter(|s| fine(s)) {
+        return s.clone();
+    }
+    let session = session_id();
+    if all.len() >= MAX_SESSIONS {
+        all.clear();
+    }
+    all.insert(key.to_string(), session.clone());
+    let written = std::fs::create_dir_all(local.data_dir()).and_then(|()| {
+        let next = file.with_extension("json.next");
+        std::fs::write(&next, serde_json::to_vec(&all).unwrap_or_default())?;
+        std::fs::rename(&next, &file)
+    });
+    if let Err(e) = written {
+        eprintln!("Couldn't keep the remote session for {key}: {e}");
+    }
+    session
+}
+
+/// A new session's name.
 fn session_id() -> String {
     use std::hash::{BuildHasher, Hasher};
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -816,10 +952,22 @@ async fn supervise(
 
 enum Routed {
     Local(Request),
-    /// To this agent, as JSON with its ids.
-    Remote(Arc<Connection>, Value),
+    /// To this agent, as JSON with its ids; whether it's one of the user's requests (`users`).
+    Remote(Arc<Connection>, Value, bool),
     /// To every backend; the answer is the core's here.
     All(Request),
+}
+
+/// Whether `req` is one of the user's that may start an op whose credential prompts show: a write (a push, a pull, a
+/// commit's hook…) or a fetch the user asked for, not GitVolt's own background one.
+fn users(req: &Request) -> bool {
+    req.is_write() && !matches!(req, Request::Fetch { background: true, .. })
+}
+
+/// Where the profile keeps a remote repository's settings (`Profile::repos`): its connection's key and its path there,
+/// `ssh://ada@build-01/srv/shop`, never a path of this machine's.
+pub(crate) fn profile_key(conn: &str, path: &str) -> String {
+    format!("{conn}/{}", path.trim_start_matches('/'))
 }
 
 fn json_err(e: serde_json::Error) -> GbError {
@@ -877,7 +1025,11 @@ impl Connection {
                             let _ = events.send(e);
                         }
                     }
-                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    // An op's end may be among the events missed.
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let Some(conn) = pump.upgrade() else { return };
+                        conn.seen().expire();
+                    }
                     Err(broadcast::error::RecvError::Closed) => return,
                 }
             }
@@ -909,7 +1061,7 @@ impl Connection {
             ids.to_agent = fresh.iter().map(|(a, i, _)| (*a, *i)).collect();
         }
         // The ops the last agent ran ended with it.
-        *self.seen() = Seen::default();
+        self.seen().reset();
         *self.client.write().unwrap_or_else(|e| e.into_inner()) = client.clone();
         *self.child.lock().unwrap_or_else(|e| e.into_inner()) = child;
         self.pump(events.clone());
@@ -932,8 +1084,24 @@ impl Connection {
         Ok(())
     }
 
-    async fn dispatch(&self, json: &Value) -> Result<Value, GbError> {
-        let mut v = self.client().dispatch(json).await?;
+    /// A request to the agent; `user`: one of the user's (`users`), whose ops' prompts show while it waits.
+    async fn dispatch_as(&self, json: &Value, user: bool) -> Result<Value, GbError> {
+        let client = self.client();
+        let mut v = match user {
+            false => client.dispatch(json).await?,
+            true => {
+                let mut asking = None;
+                let reply = client
+                    .dispatch_noting(json, |id| {
+                        let mut seen = self.seen();
+                        seen.asked.insert(id, Asked { ops: 0, ssh_urls: SSH_URLS_PER_REQUEST });
+                        asking = Some(Asking { seen: self.seen.clone(), id, generation: seen.generation });
+                    })
+                    .await;
+                drop(asking);
+                reply?
+            }
+        };
         self.ops_in_reply(&mut v);
         Ok(v)
     }
@@ -960,9 +1128,9 @@ impl Connection {
     }
 
     /// An event of this agent's, in the app's ids; `None` for a repository no tab opened through the app, an op the
-    /// app didn't see start there (or past `MAX_OPS` of them), an id past its bits, or a credential prompt for none
-    /// of the ops running.
-    fn event_in(&self, mut e: AppEvent) -> Option<AppEvent> {
+    /// app didn't see start there (or past `MAX_OPS` of them), an id past its bits, or a credential prompt for no op of
+    /// the user's requests waiting (`Seen::users`).
+    fn event_in(&self, AgentEvent { event: mut e, request }: AgentEvent) -> Option<AppEvent> {
         let ids = self.ids();
         let mut seen = self.seen();
         let to_app = &ids.to_app;
@@ -989,17 +1157,23 @@ impl Connection {
                     item.op = self.op_in(item.op)?;
                 }
             }
-            AppEvent::OpStarted { op, repo: r, interactive, .. } => {
+            AppEvent::OpStarted { op, repo: r, .. } => {
                 some_repo(r)?;
                 let theirs = *op;
                 *op = self.op_in(theirs)?;
                 if !seen.running.contains_key(&theirs) && seen.running.len() >= MAX_OPS {
-                    return None;
+                    seen.expire();
+                    if seen.running.len() >= MAX_OPS {
+                        return None;
+                    }
                 }
-                seen.running.insert(theirs, *interactive);
-                if *interactive {
-                    seen.ssh_urls = SSH_URLS_PER_OP;
-                }
+                // The agent's word for which request it runs for, taken only for one of the user's still waiting, a
+                // few ops each.
+                let user = seen.asked.get_mut(&request).filter(|a| a.ops < OPS_PER_REQUEST).map(|a| {
+                    a.ops += 1;
+                    request
+                });
+                seen.running.insert(theirs, user);
             }
             AppEvent::OpFinished { op, repo: r, .. } => {
                 some_repo(r)?;
@@ -1013,18 +1187,18 @@ impl Connection {
                 seen.running.contains_key(op).then_some(())?;
                 *op = self.op_in(*op)?;
             }
-            // Only for an op of the agent's the app saw start, and still running: a prompt the agent makes up
-            // otherwise never shows. The prompt then says which machine asks.
+            // Only for an op of one of the user's requests, while it waits: a prompt the agent makes up otherwise never
+            // shows. The prompt then says which machine asks.
             AppEvent::AuthWaiting { prompt, op, repo: r, .. } => {
                 some_repo(r)?;
-                seen.running.contains_key(op).then_some(())?;
-                let theirs = *prompt;
+                seen.users(*op)?;
+                let (theirs, their_op) = (*prompt, *op);
                 *prompt = self.op_in(theirs)?;
-                *op = self.op_in(*op)?;
-                if !seen.prompts.contains(&theirs) && seen.prompts.len() >= MAX_PROMPTS {
+                *op = self.op_in(their_op)?;
+                if !seen.prompts.contains_key(&theirs) && seen.prompts.len() >= MAX_PROMPTS {
                     return None;
                 }
-                seen.prompts.insert(theirs);
+                seen.prompts.insert(theirs, their_op);
             }
             AppEvent::AuthResolved { prompt } => {
                 seen.prompts.remove(prompt);
@@ -1060,7 +1234,7 @@ impl Core for Backend {
                 if json["params"].get("repo").is_some() {
                     json["params"]["repo"] = conn.agent_id(*app).ok_or_else(|| conn.gone())?.into();
                 }
-                conn.dispatch(&json).await
+                conn.dispatch_as(&json, users(&req)).await
             }),
         }
     }
@@ -1096,7 +1270,7 @@ struct AgentFacts {
     conn: Arc<Connection>,
     /// The app's id: the agent's may change when it reconnects.
     app: u32,
-    /// `host:path`, where the profile keeps its settings.
+    /// Where the profile keeps its settings (`profile_key`).
     key: String,
 }
 

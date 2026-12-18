@@ -484,7 +484,7 @@ impl GitVolt {
             "update" => {
                 let t = self.tabs.get(self.active);
                 let saved = t
-                    .and_then(|t| self.profile["repos"][t.repo_path.as_str()]["branchUpdate"].as_str())
+                    .and_then(|t| self.profile["repos"][t.settings_key().as_str()]["branchUpdate"].as_str())
                     .map(str::to_string);
                 let methods = t
                     .and_then(|t| t.forge.remote.as_ref().and_then(|x| t.forge.settings.get(x)))

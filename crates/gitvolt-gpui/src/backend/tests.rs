@@ -7,6 +7,7 @@ use serde_json::json;
 use std::prelude::v1::test;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
+use tokio::sync::broadcast;
 
 #[cfg(unix)]
 pub(crate) mod agent;
@@ -208,89 +209,231 @@ async fn an_agents_events_come_in_the_apps_ids() {
     assert_eq!(events.recv().await.unwrap(), AppEvent::RefsUpdated { repo: REMOTE_REPOS });
 }
 
-/// What a hostile agent sends about ops and prompts: a credential prompt for no op the app saw start there never shows
-/// (it would look like one of the app's own); for one running, it does, and says the machine. Op and prompt ids past
-/// the agent's bits (which would be another connection's) are dropped, and an op's events count only once it started.
+/// The app's request in flight on a fake agent: its task, and the id and JSON the agent got.
+async fn asked(
+    backends: &Arc<Backends>,
+    agent: &mut Fake,
+    req: Request,
+) -> (tokio::task::JoinHandle<Result<Value, GbError>>, u32, Value) {
+    let task = tokio::spawn({
+        let b = backends.clone();
+        async move { b.dispatch(req).await }
+    });
+    let (id, v) = agent.request().await;
+    (task, id, v)
+}
+
+fn fetch(background: bool) -> Request {
+    Request::Fetch { repo: REMOTE_REPOS, background, remote: None, mr_head: None }
+}
+
+fn op_started(op: u64) -> Value {
+    json!({"type": "opStarted", "op": op, "kind": "fetch", "repo": 3, "label": "shop", "interactive": true})
+}
+
+fn auth_waiting(prompt: u64, op: u64) -> Value {
+    json!({"type": "authWaiting", "prompt": prompt, "op": op, "repo": 3, "text": "Password for 'https://git.example.test': ", "secret": true, "ssh": null})
+}
+
+/// The app's events up to the next `refsUpdated` (the test's mark that what it sent before has been through).
+async fn until_mark(agent: &mut Fake, events: &mut broadcast::Receiver<AppEvent>) -> Vec<AppEvent> {
+    agent.send(Kind::Event, 0, json!({"type": "refsUpdated", "repo": 3})).await;
+    let mut got = Vec::new();
+    loop {
+        match events.recv().await {
+            Ok(AppEvent::RefsUpdated { .. }) => return got,
+            Ok(e) => got.push(e),
+            Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
+fn prompts(events: &[AppEvent]) -> Vec<(u64, u64)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            AppEvent::AuthWaiting { prompt, op, .. } => Some((*prompt, *op)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What a hostile agent sends about ops and prompts: an op it says started, even "interactive", or says runs for a
+/// request the app never sent, a background fetch's or a read's, is shown but its credential prompts never are (they'd
+/// look like the app's own). Only an op of one of the user's requests still waiting gets its prompt, which says the
+/// machine; a few ops per request; and once the request is answered, its op's prompts are refused again. Op and
+/// prompt ids past the agent's bits (which would be another connection's) are dropped.
 #[tokio::test]
-async fn an_agents_prompts_and_ops_are_taken_only_for_ops_it_started() {
+async fn a_prompt_shows_only_for_an_op_of_the_users_request_while_it_waits() {
     let backends = Arc::new(Backends::new(local()));
     let (other, _second) = Fake::connect(&backends, "build-02").await;
     let (conn, mut agent) = Fake::connect(&backends, "devbox").await;
     assert_eq!((other.number, conn.number), (1, 2));
     let mut events = backends.remote_events();
     agent.open_shop(&backends, &conn).await;
-    let waiting = |prompt: u64, op: u64| json!({"type": "authWaiting", "prompt": prompt, "op": op, "repo": 3, "text": "Password for 'https://git.example.test': ", "secret": true, "ssh": null});
-    // Unsolicited: no op started.
-    agent.send(Kind::Event, 0, waiting(1, 9)).await;
-    agent
-        .send(Kind::Event, 0, json!({"type": "opProgress", "op": 9, "phase": "Receiving objects", "percent": 10}))
-        .await;
+    // Made up: no request named, or one the app never sent.
+    agent.send(Kind::Event, 0, op_started(9)).await;
+    agent.send(Kind::Event, 0, auth_waiting(1, 9)).await;
+    agent.send(Kind::Event, 77, op_started(10)).await;
+    agent.send(Kind::Event, 0, auth_waiting(2, 10)).await;
+    // GitVolt's own background fetch, and a read, sent and waiting: not the user's.
+    let (_bg, bg, req) = asked(&backends, &mut agent, fetch(true)).await;
+    assert_eq!(req["params"]["background"], true);
+    agent.send(Kind::Event, bg, op_started(11)).await;
+    agent.send(Kind::Event, 0, auth_waiting(3, 11)).await;
+    let (_read, read, _) = asked(&backends, &mut agent, Request::Sidebar { repo: REMOTE_REPOS }).await;
+    agent.send(Kind::Event, read, op_started(12)).await;
+    agent.send(Kind::Event, 0, auth_waiting(4, 12)).await;
     // Another connection's ids, forged: connection 1's op 5.
     let forged = (1u64 << OP_BITS) | 5;
-    agent.send(Kind::Event, 0, json!({"type": "opStarted", "op": forged, "kind": "fetch", "repo": 3, "label": "shop", "interactive": true})).await;
-    agent.send(Kind::Event, 0, waiting(forged, forged)).await;
-    // Then the real thing: the user's fetch, and its prompt.
-    agent
-        .send(
-            Kind::Event,
-            0,
-            json!({"type": "opStarted", "op": 7, "kind": "fetch", "repo": 3, "label": "shop", "interactive": true}),
-        )
-        .await;
-    agent.send(Kind::Event, 0, waiting(2, 7)).await;
-    let started = events.recv().await.unwrap();
-    assert!(matches!(started, AppEvent::OpStarted { op, .. } if op == (2 << OP_BITS) | 7), "{started:?}");
-    let AppEvent::AuthWaiting { prompt, op, .. } = events.recv().await.unwrap() else { panic!("the prompt") };
-    assert_eq!((prompt, op), ((2 << OP_BITS) | 2, (2 << OP_BITS) | 7), "nothing before it came through");
-    assert_eq!(backends.prompt_host(prompt).as_deref(), Some("devbox"), "the prompt says the machine");
+    agent.send(Kind::Event, 0, op_started(forged)).await;
+    agent.send(Kind::Event, 0, auth_waiting(forged, forged)).await;
+    let before = until_mark(&mut agent, &mut events).await;
+    assert_eq!(prompts(&before), [], "{before:?}");
+    assert_eq!(before.len(), 4, "the made-up ops show, not the forged one: {before:?}");
+
+    // The user's fetch, and its prompt.
+    let (user_fetch, user, _) = asked(&backends, &mut agent, fetch(false)).await;
+    agent.send(Kind::Event, user, op_started(7)).await;
+    agent.send(Kind::Event, 0, auth_waiting(5, 7)).await;
+    // Its few ops: the rest of them get no prompt.
+    for op in 20..20 + u64::from(OPS_PER_REQUEST) {
+        agent.send(Kind::Event, user, op_started(op)).await;
+        agent.send(Kind::Event, 0, auth_waiting(op + 100, op)).await;
+    }
+    let during = prompts(&until_mark(&mut agent, &mut events).await);
+    let ours = |id: u64| (2 << OP_BITS) | id;
+    let expected: Vec<(u64, u64)> = [(5, 7), (120, 20), (121, 21), (122, 22)].map(|(p, o)| (ours(p), ours(o))).into();
+    assert_eq!(during, expected, "the op, and three more of the request's");
+    assert_eq!(backends.prompt_host(ours(5)).as_deref(), Some("devbox"), "the prompt says the machine");
     assert_eq!(crate::feedback::auth::asks("devbox"), "devbox asks:");
     assert_eq!(backends.prompt_host(5), None, "one of this machine's own");
-    // Once the op finished, its prompts are refused again.
+
+    // Answered: its op's prompts are refused, though the agent never said it finished; its end still comes.
+    agent.send(Kind::Json, user, json!({"outcome": "fetched"})).await;
+    user_fetch.await.unwrap().unwrap();
+    agent.send(Kind::Event, 0, auth_waiting(6, 7)).await;
     agent.send(Kind::Event, 0, json!({"type": "opFinished", "op": 7, "kind": "fetch", "repo": 3, "outcome": "ok", "message": null, "command": null})).await;
-    agent.send(Kind::Event, 0, waiting(3, 7)).await;
-    agent.send(Kind::Event, 0, json!({"type": "refsUpdated", "repo": 3})).await;
-    let finished = events.recv().await.unwrap();
-    assert!(matches!(finished, AppEvent::OpFinished { .. }), "{finished:?}");
-    assert_eq!(
-        events.recv().await.unwrap(),
-        AppEvent::RefsUpdated { repo: REMOTE_REPOS },
-        "the late prompt was dropped"
-    );
+    let after = until_mark(&mut agent, &mut events).await;
+    assert_eq!(prompts(&after), [], "{after:?}");
+    assert!(matches!(after[..], [AppEvent::OpFinished { op, .. }] if op == ours(7)), "{after:?}");
 }
 
-/// The agent's `forgeSshUrl` call: refused unless an op the user started there runs, one at a time, a few per op.
+/// An agent that never says its ops finished (or whose ends the app missed) fills the ops the app follows: the ones
+/// of no request still waiting are let go, and the user's next op still gets its prompt.
 #[tokio::test]
-async fn the_agents_ssh_url_call_is_answered_only_while_the_users_op_runs() {
+async fn ops_whose_end_never_came_dont_crowd_out_the_users_next_one() {
+    let backends = Arc::new(Backends::new(local()));
+    let (conn, mut agent) = Fake::connect(&backends, "devbox").await;
+    let mut events = backends.remote_events();
+    agent.open_shop(&backends, &conn).await;
+    // A few at a time, so neither the client's events nor the app's fall behind.
+    for batch in (1000..1000 + MAX_OPS as u64).collect::<Vec<_>>().chunks(32) {
+        for op in batch {
+            agent.send(Kind::Event, 0, op_started(*op)).await;
+        }
+        until_mark(&mut agent, &mut events).await;
+    }
+    assert_eq!(conn.seen().running.len(), MAX_OPS, "full");
+    let (_fetch, user, _) = asked(&backends, &mut agent, fetch(false)).await;
+    agent.send(Kind::Event, user, op_started(7)).await;
+    agent.send(Kind::Event, 0, auth_waiting(1, 7)).await;
+    let got = until_mark(&mut agent, &mut events).await;
+    assert_eq!(prompts(&got), [((1 << OP_BITS) | 1, (1 << OP_BITS) | 7)], "{got:?}");
+
+    let mut seen = Seen::default();
+    seen.running.insert(1, None);
+    seen.running.insert(2, Some(4));
+    seen.prompts.insert(9, 1);
+    seen.prompts.insert(8, 2);
+    seen.expire();
+    assert_eq!((seen.running.len(), seen.prompts.keys().collect::<Vec<_>>()), (1, vec![&8]));
+}
+
+/// The agent's `forgeSshUrl` call: answered only while an op of one of the user's requests runs, one at a time, a few
+/// per request however many ops the agent says it ran for it, and never once it's answered.
+#[tokio::test]
+async fn the_agents_ssh_url_call_is_answered_only_while_the_users_request_waits() {
     let backends = Arc::new(Backends::new(local()));
     let (conn, mut agent) = Fake::connect(&backends, "devbox").await;
     agent.open_shop(&backends, &conn).await;
     let mut events = backends.remote_events();
     let url = "https://git.example.test/group/private.git";
     assert_eq!(agent.call(1, url).await.0, Kind::CallError, "unsolicited");
-    // A background op isn't the user's.
-    agent
-        .send(
-            Kind::Event,
-            0,
-            json!({"type": "opStarted", "op": 4, "kind": "fetch", "repo": 3, "label": "shop", "interactive": false}),
-        )
-        .await;
-    events.recv().await.unwrap();
-    assert_eq!(agent.call(2, url).await.0, Kind::CallError, "a background fetch");
-    agent
-        .send(
-            Kind::Event,
-            0,
-            json!({"type": "opStarted", "op": 5, "kind": "fetch", "repo": 3, "label": "shop", "interactive": true}),
-        )
-        .await;
-    events.recv().await.unwrap();
-    for id in 3..3 + SSH_URLS_PER_OP {
+    // Its own "interactive" op, and a background fetch's: not the user's.
+    agent.send(Kind::Event, 0, op_started(3)).await;
+    let (_bg, bg, _) = asked(&backends, &mut agent, fetch(true)).await;
+    agent.send(Kind::Event, bg, op_started(4)).await;
+    until_mark(&mut agent, &mut events).await;
+    assert_eq!(agent.call(2, url).await.0, Kind::CallError, "the agent's own op, and a background fetch");
+
+    let (user_fetch, user, _) = asked(&backends, &mut agent, fetch(false)).await;
+    agent.send(Kind::Event, user, op_started(5)).await;
+    until_mark(&mut agent, &mut events).await;
+    for id in 3..3 + SSH_URLS_PER_REQUEST {
         let (kind, answer) = agent.call(id, url).await;
         assert_eq!((kind, answer), (Kind::CallJson, Value::Null), "no account here knows it");
     }
-    assert_eq!(agent.call(9, url).await.0, Kind::CallError, "past the op's few");
-    assert_eq!(agent.call(10, "git@git.example.test:group/private.git").await.0, Kind::CallError);
+    assert_eq!(agent.call(9, url).await.0, Kind::CallError, "past the request's few");
+    // The old way round the few: the op ends, another starts for the same request.
+    agent.send(Kind::Event, 0, json!({"type": "opFinished", "op": 5, "kind": "fetch", "repo": 3, "outcome": "ok", "message": null, "command": null})).await;
+    agent.send(Kind::Event, user, op_started(6)).await;
+    until_mark(&mut agent, &mut events).await;
+    assert_eq!(agent.call(10, url).await.0, Kind::CallError, "still the request's few");
+    agent.send(Kind::Json, user, json!({"outcome": "fetched"})).await;
+    user_fetch.await.unwrap().unwrap();
+
+    // A new request of the user's: its own few, and an SSH URL refused whatever.
+    let (_again, user, _) = asked(&backends, &mut agent, fetch(false)).await;
+    agent.send(Kind::Event, user, op_started(8)).await;
+    until_mark(&mut agent, &mut events).await;
+    assert_eq!(agent.call(11, "git@git.example.test:group/private.git").await.0, Kind::CallError);
+    assert_eq!(agent.call(12, url).await.0, Kind::CallJson);
+}
+
+/// A repository's last tab closing while another tab opens it again: the open keeps it (it isn't forgotten under the
+/// new tab); with no open since, it's forgotten.
+#[tokio::test]
+async fn a_close_racing_an_open_of_the_same_repository_keeps_it() {
+    let backends = Arc::new(Backends::new(local()));
+    let (conn, mut agent) = Fake::connect(&backends, "devbox").await;
+    agent.open_shop(&backends, &conn).await;
+    let closed = backends.remote_opens(REMOTE_REPOS);
+    assert!(closed.is_some());
+    agent.open_shop(&backends, &conn).await;
+    assert!(!backends.forget_remote(REMOTE_REPOS, closed), "opened again since");
+    assert_eq!(conn.agent_id(REMOTE_REPOS), Some(3), "still open");
+    let now = backends.remote_opens(REMOTE_REPOS);
+    assert!(backends.forget_remote(REMOTE_REPOS, now));
+    assert_eq!((conn.agent_id(REMOTE_REPOS), backends.remote_label(REMOTE_REPOS)), (None, None));
+    assert!(backends.forget_remote(1, None), "one of this machine's: nothing to keep");
+}
+
+/// A connection's session is the same after the app restarts (the data folder keeps it, by connection key), so the
+/// agent it left running is stopped by the next; another connection has its own.
+#[test]
+fn a_connections_session_outlives_the_app() {
+    let data = std::env::temp_dir().join(format!("gitvolt-sessions-{}", std::process::id()));
+    let api = || Api::new(GitCli::new(Arc::new(CommandLog::new(10))), None).with_data_dir(data.clone());
+    let first = session_for(&api(), "ssh://ada@build-01");
+    assert!(first.len() == 16 && first.bytes().all(|b| b.is_ascii_hexdigit()), "{first}");
+    assert_eq!(session_for(&api(), "ssh://ada@build-01"), first, "after a restart");
+    assert_ne!(session_for(&api(), "docker://web"), first);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// A remote repository's settings go by its connection and its path there, never a path of this machine's; those
+/// kept under `host:path` move.
+#[test]
+fn a_remote_repositorys_settings_go_by_its_connection() {
+    assert_eq!(profile_key("ssh://ada@build-01:2222", "/srv/shop"), "ssh://ada@build-01:2222/srv/shop");
+    let mut profile = json!({"repos": {"build-01:/srv/shop": {"mrFilter": "mine"}, "/srv/shop": {"mrFilter": "all"}}});
+    let key = profile_key("ssh://ada@build-01", "/srv/shop");
+    assert!(crate::app::move_repo_settings(&mut profile, "build-01:/srv/shop", &key));
+    assert_eq!(profile["repos"][&key]["mrFilter"], "mine");
+    assert_eq!(profile["repos"]["/srv/shop"]["mrFilter"], "all", "this machine's own stays");
+    assert!(!crate::app::move_repo_settings(&mut profile, "/srv/shop", &key), "never over one there");
 }
 
 /// Two connects at once to the same machine share one start; another transport to a machine of the same name is a
@@ -367,7 +510,8 @@ async fn a_reconnect_reopens_only_what_tabs_show_each_on_its_own() {
         open.await.unwrap().unwrap();
     }
     // The docs tab closed: forgotten.
-    backends.forget_remote(REMOTE_REPOS + 1);
+    let opens = backends.remote_opens(REMOTE_REPOS + 1);
+    assert!(backends.forget_remote(REMOTE_REPOS + 1, opens));
     assert!(backends.remote_label(REMOTE_REPOS + 1).is_none());
 
     let (agent2, app) = tokio::io::duplex(1 << 20);

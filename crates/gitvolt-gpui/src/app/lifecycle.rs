@@ -261,6 +261,18 @@ impl GitVolt {
         tab.remote = self.api.remote_label(o.id).map(Into::into);
         tab.conn = self.api.remote_key(o.id).map(Into::into);
         tab.relabel();
+        // A remote repository's settings went by `host:path` before: they move to its key.
+        if let Some(label) = tab.remote.clone() {
+            let (from, to) = (format!("{label}:{}", tab.repo_path), tab.settings_key());
+            if self.profile["repos"][&from].is_object() && !self.profile["repos"][&to].is_object() {
+                self.update_profile(
+                    move |p| {
+                        super::move_repo_settings(p, &from, &to);
+                    },
+                    cx,
+                );
+            }
+        }
         if let Some(s) = state_id {
             tab.state_id = s;
         }
@@ -467,7 +479,7 @@ impl GitVolt {
                         tab.graph = Some(Rc::new(graph.0));
                         crate::bench::mark("graph_read");
                         tab.side.sections = sections.0;
-                        tab.side.adopt_prefs(&this.profile["repos"][tab.repo_path.as_str()]);
+                        tab.side.adopt_prefs(&this.profile["repos"][tab.settings_key().as_str()]);
                         tab.sync_mr_section(cx);
                         tab.side.relist(cx);
                         tab.error = None;
@@ -802,14 +814,18 @@ impl GitVolt {
                     self.closed_tabs.remove(0);
                 }
             }
-            // The last tab on it stops watching; a remote one isn't opened again when its connection reconnects.
+            // The last tab on it stops watching; a remote one isn't opened again when its connection reconnects. Unless a
+            // tab opened it again meanwhile: it's kept, and watched again (that tab's watch may have gone first).
             if !self.tabs.iter().any(|t| core_repo(t.id) == core_repo(tab.id) && !t.is_open_tab()) {
                 crate::forge::forget_picker_answers(core_repo(tab.id));
                 let api = self.api.clone();
+                let repo = core_repo(tab.id);
+                let opens = api.remote_opens(repo);
                 self.rt.spawn(async move {
-                    let repo = crate::app::core_repo(tab.id);
                     let unwatched = api.dispatch(Request::UnwatchRepo { repo }).await;
-                    api.forget_remote(repo);
+                    if !api.forget_remote(repo, opens) {
+                        return api.dispatch(Request::WatchRepo { repo }).await;
+                    }
                     unwatched
                 });
             }

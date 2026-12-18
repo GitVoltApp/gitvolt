@@ -8,7 +8,7 @@ use gitvolt_core::error::{ErrorDetail, GbErrorKind};
 use gitvolt_core::events::AppEvent;
 use gitvolt_core::testing::{TestRepo, fixtures, isolated_git_env};
 use gitvolt_remote::frame::{Inbox, Kind, Message, put_frame, read_frame};
-use gitvolt_remote::{AgentClient, AgentSettings, Call, CallHandler, Hello, PROTOCOL, Welcome};
+use gitvolt_remote::{AgentClient, AgentEvent, AgentSettings, Call, CallHandler, Hello, PROTOCOL, Welcome};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Stdio;
@@ -60,7 +60,7 @@ async fn open(client: &AgentClient, r: &TestRepo) -> (u32, String) {
 }
 
 /// The first event `pick` takes.
-async fn event<T>(rx: &mut broadcast::Receiver<AppEvent>, mut pick: impl FnMut(AppEvent) -> Option<T>) -> T {
+async fn event<T>(rx: &mut broadcast::Receiver<AgentEvent>, mut pick: impl FnMut(AgentEvent) -> Option<T>) -> T {
     tokio::time::timeout(WAIT, async {
         loop {
             if let Some(t) = pick(rx.recv().await.unwrap()) {
@@ -126,7 +126,7 @@ async fn the_watcher_sees_a_file_change() {
     let mut events = a.client.subscribe();
     a.client.dispatch(&json!({"method": "watchRepo", "params": {"repo": repo}})).await.unwrap();
     r.write("notes.txt", "a new file\n");
-    event(&mut events, |e| matches!(e, AppEvent::RepoChanged { repo: r, .. } if r == repo).then_some(())).await;
+    event(&mut events, |e| matches!(e.event, AppEvent::RepoChanged { repo: r, .. } if r == repo).then_some(())).await;
 }
 
 /// A tiny HTTPS server whose every answer is 401: git asks for credentials, through askpass.
@@ -169,8 +169,9 @@ fn https_401() -> u16 {
 }
 
 /// Askpass on the remote, and its call back into the app: an HTTPS prompt's "Use SSH instead"
-/// asks the app for the forge's SSH URL. The fetch waits on its prompt meanwhile, and a request
-/// sent after it is answered first.
+/// asks the app for the forge's SSH URL. The fetch's op names the fetch's request (what the app
+/// takes its prompt for); it waits on its prompt meanwhile, and a request sent after it is
+/// answered first.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_prompt_calls_back_into_the_app_and_later_requests_answer_first() {
     let port = https_401();
@@ -191,15 +192,22 @@ async fn a_prompt_calls_back_into_the_app_and_later_requests_answer_first() {
     let a = start(calls).await;
     let (repo, _) = open(&a.client, &r).await;
     let mut events = a.client.subscribe();
+    let (sent_tx, sent) = tokio::sync::oneshot::channel();
     let fetch = tokio::spawn({
         let client = a.client.clone();
         async move {
+            let fetch = json!({"method": "fetch", "params": {"repo": repo, "background": false, "remote": "origin"}});
             client
-                .call(&json!({"method": "fetch", "params": {"repo": repo, "background": false, "remote": "origin"}}))
+                .dispatch_noting(&fetch, |id| {
+                    let _ = sent_tx.send(id);
+                })
                 .await
         }
     });
-    let (prompt, offer) = event(&mut events, |e| match e {
+    let request = sent.await.unwrap();
+    let started = event(&mut events, |e| matches!(e.event, AppEvent::OpStarted { .. }).then_some(e.request)).await;
+    assert_eq!(started, request, "the op names the fetch's request");
+    let (prompt, offer) = event(&mut events, |e| match e.event {
         AppEvent::AuthWaiting { prompt, ssh, .. } => Some((prompt, ssh)),
         _ => None,
     })
@@ -217,6 +225,42 @@ async fn a_prompt_calls_back_into_the_app_and_later_requests_answer_first() {
     assert_eq!(err.kind, GbErrorKind::Cancelled, "{err:?}");
     let Some(ErrorDetail::UseSsh { remotes }) = err.detail else { panic!("{err:?}") };
     assert_eq!(remotes[0].url, ssh);
+}
+
+/// A hook's megabyte of output, on one line: its error comes cut to what the app reads of one, its head kept
+/// (and its stderr's tail), as do its op's output and end; the connection goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hooks_megabyte_of_output_comes_cut_and_the_connection_goes_on() {
+    let r = TestRepo::new();
+    r.commit("Initial commit");
+    r.hook(
+        "pre-commit",
+        "#!/bin/sh\nhead -c 1048576 /dev/zero | tr '\\0' x >&2\necho >&2\necho 'lint failed' >&2\nexit 1\n",
+    );
+    let a = start(gitvolt_remote::refuse_calls()).await;
+    let (repo, worktree) = open(&a.client, &r).await;
+    r.write("notes.txt", "a new file\n");
+    let stage = json!({"repo": repo, "worktree": worktree, "paths": ["notes.txt"]});
+    a.client.dispatch(&json!({"method": "stage", "params": stage})).await.unwrap();
+    let mut events = a.client.subscribe();
+    let commit = json!({"repo": repo, "worktree": worktree, "summary": "Main change"});
+    let err = a.client.dispatch(&json!({"method": "commit", "params": commit})).await.unwrap_err();
+    assert_eq!(err.kind, GbErrorKind::HookFailed, "{}", err.message);
+    assert!(err.message.starts_with("xxxx") && err.message.contains("more bytes)"), "{}", &err.message[..80]);
+    let small = gitvolt_remote::client::MAX_SMALL;
+    assert!(err.message.len() < small, "{}", err.message.len());
+    if let Some(stderr) = &err.stderr {
+        assert!(stderr.len() < small, "{}", stderr.len());
+    }
+    let output = event(&mut events, |e| match e.event {
+        AppEvent::OpOutput { line, .. } => Some(line),
+        _ => None,
+    })
+    .await;
+    assert!(output.len() < small, "{}", output.len());
+    event(&mut events, |e| matches!(e.event, AppEvent::OpFinished { .. }).then_some(())).await;
+    let info = a.client.dispatch(&json!({"method": "repoInfo", "params": {"repo": repo}})).await;
+    assert!(info.is_ok(), "still connected: {info:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

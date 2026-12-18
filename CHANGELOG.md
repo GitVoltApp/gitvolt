@@ -17,8 +17,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   ssh doesn't know yet (a jump host's too) says to connect once in a terminal. A remote tab shows `host:path`,
   reconnects by itself when the connection drops, keeping its state (a reconnect that needs a password waits for
   Reconnect rather than asking unattended), and Close connection ends it; Recent connections reopens one. The app
-  doesn't trust the machine's agent: what it sends is bounded, its credential prompts show only for an operation you
-  started there and say which machine asks, and the forge is asked about a remote repository's project only once you
+  doesn't trust the machine's agent: what it sends is bounded (a hook's long error comes cut rather than ending the
+  connection), its credential prompts show only for an operation you started there while it runs and say which
+  machine asks, and the forge is asked about a remote repository's project only once you
   agree to it on that machine ("Use your GitLab account for group/project on build-01?"). A worktree or submodule
   opened from a remote tab opens on that machine. It's opt-in: until it's on, the Remote box says what it is and what
   it implies (a helper program from GitVolt's release, checked, run on that machine as you over your connection, no

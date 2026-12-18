@@ -5,8 +5,10 @@
 //! [`serve`] says hello, reads the app's welcome, then runs each request as its own task, so
 //! replies go out in the order they finish; controls are applied in the order they come, before the
 //! next message is read. The core's events go out as they happen, an op's progress coalesced when
-//! the pipe falls behind. When the app hangs up, the agent cancels its operations (no one can answer
-//! their prompts), lets go of its watchers and returns.
+//! the pipe falls behind; an `opStarted` carries the id of the app's request the op runs for, as the
+//! app takes credential prompts only for ops of the requests it sent. An error or an event past what
+//! the app reads of one is cut to fit first, not lost. When the app hangs up, the agent cancels its
+//! operations (no one can answer their prompts), lets go of its watchers and returns.
 
 pub mod folder;
 
@@ -24,6 +26,12 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{broadcast, oneshot};
 use tokio_util::task::TaskTracker;
+
+/// What an error or an event may take on the pipe: the app drops one past `MAX_SMALL` (a hook's megabyte of stderr
+/// would have lost the real error), so a long one's text is cut to fit, with room for the rest of it.
+const SMALL: usize = gitvolt_remote::client::MAX_SMALL - 4096;
+/// A long text's share before cutting it smaller still: an error's stderr, an op's message or output line.
+const TEXT: usize = 64 << 10;
 
 /// Once the app hung up: how long the requests still running get to end (their ops cancelled),
 /// and the replies still queued to go out.
@@ -110,7 +118,7 @@ where
             })
         }));
     }
-    let events = tokio::spawn(forward_events(api.subscribe(), outbox.clone()));
+    let events = tokio::spawn(forward_events(api.clone(), api.subscribe(), outbox.clone()));
     let tasks = TaskTracker::new();
     let mut stop = std::pin::pin!(stop);
     let end = loop {
@@ -186,28 +194,36 @@ async fn read_welcome<R: AsyncRead + Unpin>(reader: &mut R, inbox: &mut Inbox) -
     }
 }
 
-/// One request: its reply, or its error, with its id.
+/// One request: its reply, or its error, with its id. The ops it begins name it (`ops::for_request`).
 async fn answer(api: Arc<Api>, outbox: Arc<Outbox>, id: u32, payload: Vec<u8>) {
     let answer = match serde_json::from_slice::<Request>(&payload) {
-        Ok(req) => api.call(req).await,
+        Ok(req) => gitvolt_core::ops::for_request(id, api.call(req)).await,
         Err(e) => Err(GbError::new(GbErrorKind::InvalidInput, format!("not a request this agent knows: {e}"))),
     };
     match answer {
         Ok(Reply::Json(v)) => outbox.send(Kind::Json, id, json(&v)),
         Ok(Reply::Bytes(b)) => outbox.send(Kind::Bytes, id, b),
-        Err(e) => outbox.send(Kind::Error, id, json(&e)),
+        Err(e) => outbox.send(Kind::Error, id, error_json(&e)),
     }
 }
 
-/// The core's events, each a frame; an op's progress replaces its last one still queued.
-async fn forward_events(mut events: broadcast::Receiver<AppEvent>, outbox: Arc<Outbox>) {
+/// The core's events, each a frame; an op's progress replaces its last one still queued. An `opStarted`'s frame has
+/// the id of the app's request it runs for (0: none, a background one's).
+async fn forward_events(api: Arc<Api>, mut events: broadcast::Receiver<AppEvent>, outbox: Arc<Outbox>) {
     use broadcast::error::RecvError;
     loop {
         match events.recv().await {
             Ok(ev) => {
-                let payload = json(&ev);
+                let Some(payload) = event_json(&ev) else {
+                    tracing::warn!("an event too large for the app was dropped");
+                    continue;
+                };
                 match ev {
                     AppEvent::OpProgress { op, .. } => outbox.send_latest(Kind::Event, 0, payload, op),
+                    AppEvent::OpStarted { op, .. } => {
+                        let request = api.ops().get(op).and_then(|o| o.request).unwrap_or(0);
+                        outbox.send(Kind::Event, request, payload)
+                    }
                     _ => outbox.send(Kind::Event, 0, payload),
                 }
             }
@@ -215,6 +231,70 @@ async fn forward_events(mut events: broadcast::Receiver<AppEvent>, outbox: Arc<O
             Err(RecvError::Closed) => break,
         }
     }
+}
+
+/// `s`, at most about `max` bytes of it: its head, and with `tail` its tail too, around a note of what was left out.
+pub fn cut(s: &str, max: usize, tail: bool) -> String {
+    if s.len() <= max {
+        return s.to_string();
+    }
+    let head = s.floor_char_boundary(if tail { max / 2 } else { max });
+    let rest = if tail { s.ceil_char_boundary(s.len() - max / 2) } else { s.len() };
+    let left_out = rest - head;
+    match tail {
+        true => format!("{}\n… ({left_out} more bytes) …\n{}", &s[..head], &s[rest..]),
+        false => format!("{}… ({left_out} more bytes)", &s[..head]),
+    }
+}
+
+/// An error as the app reads it, within [`SMALL`]: its stderr cut to its head and tail, its message to its head.
+pub fn error_json(e: &GbError) -> Vec<u8> {
+    let out = json(e);
+    if out.len() <= SMALL {
+        return out;
+    }
+    let mut max = TEXT;
+    loop {
+        let mut e = e.clone();
+        e.message = cut(&e.message, max / 4, false);
+        e.stderr = e.stderr.as_deref().map(|s| cut(s, max, true));
+        if max < 1024 {
+            e.detail = None;
+        }
+        let out = json(&e);
+        if out.len() <= SMALL || max < 1024 {
+            return out;
+        }
+        max /= 4;
+    }
+}
+
+/// An event as the app reads it, within [`SMALL`]: an op's message, output line or prompt cut to fit; `None` for one
+/// that can't be.
+pub fn event_json(ev: &AppEvent) -> Option<Vec<u8>> {
+    let out = json(ev);
+    if out.len() <= SMALL {
+        return Some(out);
+    }
+    let mut max = TEXT;
+    while max >= 256 {
+        let mut ev = ev.clone();
+        match &mut ev {
+            AppEvent::OpFinished { message, command, .. } => {
+                *message = message.as_deref().map(|m| cut(m, max, true));
+                *command = command.as_deref().map(|c| cut(c, max / 4, false));
+            }
+            AppEvent::OpOutput { line, .. } => *line = cut(line, max, false),
+            AppEvent::AuthWaiting { text, .. } => *text = cut(text, max / 4, false),
+            _ => return None,
+        }
+        let out = json(&ev);
+        if out.len() <= SMALL {
+            return Some(out);
+        }
+        max /= 4;
+    }
+    None
 }
 
 /// The app's settings into the core: its store (in memory) and the account emails.

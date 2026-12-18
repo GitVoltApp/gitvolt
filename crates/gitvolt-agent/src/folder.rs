@@ -93,27 +93,34 @@ impl Folder {
     }
 
     /// Lets go of the lock the bootstrap took on this agent's subfolder (`--boot-lock <fd>`), now that the agent holds
-    /// its own: kept, it would stop the agent removing its subfolder when it ends. Only if `fd` is that lock.
+    /// its own: kept, it would stop the agent removing its subfolder when it ends. If `fd` is that lock it's closed;
+    /// any other is at least never inherited by git or the login shell. Read through the fd itself, not `/proc` (a
+    /// container may have none).
     #[cfg(unix)]
     pub fn release_boot_lock(&self, fd: i32) {
-        use std::os::fd::{FromRawFd, OwnedFd};
+        use std::os::fd::{BorrowedFd, FromRawFd, OwnedFd};
         use std::os::unix::fs::MetadataExt;
-        let Some(own) = &self.own else { return };
-        let (Ok(held), Ok(lock)) =
-            (std::fs::metadata(format!("/proc/self/fd/{fd}")), std::fs::metadata(own.join(LOCK)))
-        else {
+        if fd <= 2 {
             return;
-        };
-        if fd > 2 && (held.dev(), held.ino()) == (lock.dev(), lock.ino()) {
-            // SAFETY: `fd` is open (its metadata was read) and is the bootstrap's lock on our `.lock`, which nothing
-            // in this process opened: closing it closes nothing else.
+        }
+        // SAFETY: the bootstrap opened `fd` for this agent and nothing in this process opened it or closes it but this,
+        // so it stays open while borrowed here; one that isn't open fails the calls (EBADF).
+        let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+        let Ok(held) = borrowed.try_clone_to_owned().map(File::from).and_then(|f| f.metadata()) else { return };
+        let lock = self.own.as_ref().and_then(|own| std::fs::metadata(own.join(LOCK)).ok());
+        if lock.is_some_and(|lock| (held.dev(), held.ino()) == (lock.dev(), lock.ino())) {
+            // SAFETY: as above, and it's the bootstrap's lock on our `.lock`: closing it closes nothing else.
             drop(unsafe { OwnedFd::from_raw_fd(fd) });
+        } else {
+            use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+            let _ = fcntl(borrowed, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC));
         }
     }
 
     /// The connection `session` names (the app's, the same each time it reconnects): an agent of it still running
     /// here (the link dropped without the remote noticing, so its stdin never closed) is asked to stop, and this one
-    /// is noted in its place. The pid of the one stopped.
+    /// is noted in its place. The pid of the one stopped: this user's `gitvolt-agent` started with `--session
+    /// <session>`, so a pid the note names that's since another program's, or another session's agent, is left alone.
     #[cfg(unix)]
     pub fn take_session(&self, session: &str) -> Option<i32> {
         use nix::sys::signal::{Signal, kill};
@@ -122,7 +129,7 @@ impl Folder {
         let me = std::process::id() as i32;
         let old = std::fs::read_to_string(&file).ok().and_then(|s| s.trim().parse::<i32>().ok());
         let stopped = old
-            .filter(|p| *p != me && *p > 1 && is_agent(*p))
+            .filter(|p| *p != me && *p > 1 && is_agent(*p) && runs_session(*p, session))
             .filter(|p| kill(Pid::from_raw(*p), Signal::SIGTERM).is_ok());
         let next = file.with_extension(format!("pid.{me}"));
         if std::fs::write(&next, me.to_string()).is_ok() && std::fs::rename(&next, &file).is_err() {
@@ -189,6 +196,14 @@ impl Folder {
 fn is_agent(pid: i32) -> bool {
     std::fs::read_link(format!("/proc/{pid}/exe"))
         .is_ok_and(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("gitvolt-agent")))
+}
+
+/// Whether `pid` was started with `--session <session>`: its command line (this user's process's is readable).
+#[cfg(unix)]
+fn runs_session(pid: i32, session: &str) -> bool {
+    let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else { return false };
+    let args: Vec<&[u8]> = cmdline.split(|b| *b == 0).collect();
+    args.windows(2).any(|w| w[0] == b"--session" && w[1] == session.as_bytes())
 }
 
 /// A bootstrap is starting from `dir`: its mark is there, and recent.
@@ -392,6 +407,61 @@ mod tests {
         std::fs::write(t.path().join("session-ab12.pid"), std::process::id().to_string()).unwrap();
         folder.end_session("ab12");
         assert!(!t.path().join("session-ab12.pid").exists());
+    }
+
+    /// A note naming an agent of another session (its pid reused, or the note stale) never stops it; one of this
+    /// session's is.
+    #[test]
+    fn a_session_stops_only_its_own_agent() {
+        use std::os::unix::process::ExitStatusExt;
+        let t = root();
+        let folder = Folder::open(t.path(), None).unwrap();
+        // An "agent": `sh` under the agent's name, its command line saying its session.
+        let agent = t.path().join("gitvolt-agent");
+        std::fs::copy("/bin/sh", &agent).unwrap();
+        let spawn = |session: &str| {
+            std::process::Command::new(&agent)
+                .args(["-c", "while :; do sleep 1; done", "sh", "--session", session])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+        };
+        let (mut other, mut ours) = (spawn("cd34").unwrap(), spawn("ab12").unwrap());
+        std::fs::write(t.path().join("session-ab12.pid"), other.id().to_string()).unwrap();
+        assert_eq!(folder.take_session("ab12"), None, "another session's agent");
+        assert!(other.try_wait().unwrap().is_none(), "and still runs");
+        std::fs::write(t.path().join("session-ab12.pid"), ours.id().to_string()).unwrap();
+        assert_eq!(folder.take_session("ab12"), Some(ours.id() as i32));
+        assert!(ours.wait().unwrap().signal().is_some(), "stopped");
+        let _ = other.kill();
+        let _ = other.wait();
+    }
+
+    /// The bootstrap's lock fd: closed when it's the lock on this agent's own `.lock`, else kept but no longer
+    /// inherited; neither needs `/proc`.
+    #[test]
+    fn the_boot_lock_is_closed_or_at_least_not_inherited() {
+        use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+        use std::os::fd::{BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
+        // SAFETY: only the test's own fds, open or just closed by it (then EBADF).
+        let flags = |fd: i32| fcntl(unsafe { BorrowedFd::borrow_raw(fd) }, FcntlArg::F_GETFD);
+        let t = root();
+        let own = agent_dir(t.path(), "agent-2.1.0-aaaa");
+        let folder = Folder::open(t.path(), Some(&own)).unwrap();
+        // As the bootstrap's `exec 9>…` leaves it: not closed on exec.
+        let lock = File::options().append(true).open(own.join(LOCK)).unwrap();
+        let fd = nix::unistd::dup(&lock).unwrap().into_raw_fd();
+        assert_eq!(flags(fd).unwrap() & FdFlag::FD_CLOEXEC.bits(), 0);
+        folder.release_boot_lock(fd);
+        assert!(flags(fd).is_err(), "closed");
+
+        let elsewhere = File::create(t.path().join("other.lock")).unwrap();
+        let fd = nix::unistd::dup(&elsewhere).unwrap().into_raw_fd();
+        Folder::open(t.path(), None).unwrap().release_boot_lock(fd);
+        assert_ne!(flags(fd).unwrap() & FdFlag::FD_CLOEXEC.bits(), 0, "kept, not inherited");
+        // SAFETY: the test's own dup, still open.
+        drop(unsafe { OwnedFd::from_raw_fd(fd) });
     }
 
     #[test]

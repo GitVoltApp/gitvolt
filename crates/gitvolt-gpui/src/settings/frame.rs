@@ -159,7 +159,7 @@ pub(crate) fn bound(this: &GitVolt, b: &Binding) -> Value {
         Binding::App(k, _, _) => this.settings[*k].clone(),
         Binding::Profile(k, _) => this.profile[*k].clone(),
         Binding::Repo(k, _, _) => {
-            this.tabs.get(this.active).map_or(Value::Null, |t| this.profile["repos"][&t.repo_path][*k].clone())
+            this.tabs.get(this.active).map_or(Value::Null, |t| this.profile["repos"][&t.settings_key()][*k].clone())
         }
         Binding::Local(k, _) => this.prefs[*k].clone(),
         Binding::Computed { get, .. } => get(this),
@@ -204,7 +204,7 @@ pub(crate) fn set_bound(this: &mut GitVolt, b: &Binding, value: Value, cx: &mut 
         }
         Binding::Repo(k, _, after) => {
             let k = *k;
-            let Some(path) = this.tabs.get(this.active).map(|t| t.repo_path.clone()) else { return };
+            let Some(path) = this.tabs.get(this.active).map(|t| t.settings_key()) else { return };
             this.update_repo(&path, move |r| r[k] = value, cx);
             if let Some(after) = after {
                 after(this, cx);

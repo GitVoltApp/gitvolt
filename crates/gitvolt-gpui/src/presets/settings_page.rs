@@ -155,7 +155,7 @@ impl GitVolt {
     fn repo_doc(&self) -> Value {
         match self.tabs.get(self.active).filter(|t| !t.is_open_tab()) {
             Some(t) => {
-                let r = &self.profile["repos"][&t.repo_path];
+                let r = &self.profile["repos"][&t.settings_key()];
                 if r.is_object() { r.clone() } else { json!({}) }
             }
             None => Value::Null,
@@ -180,7 +180,7 @@ impl GitVolt {
         if settings != self.settings {
             self.set_settings(move |s| *s = settings, cx);
         }
-        if let Some(path) = self.tabs.get(self.active).filter(|t| !t.is_open_tab()).map(|t| t.repo_path.clone())
+        if let Some(path) = self.tabs.get(self.active).filter(|t| !t.is_open_tab()).map(|t| t.settings_key())
             && repo.is_object()
             && repo != self.repo_doc()
         {

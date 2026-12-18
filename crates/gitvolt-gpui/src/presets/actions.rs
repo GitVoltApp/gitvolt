@@ -75,7 +75,7 @@ impl GitVolt {
     /// expansions, else those `drop` ends go (a branch or folder just hidden by hand) (web: `reload`).
     fn reload_repo(&mut self, path: &str, switched: bool, drop: Option<&str>, cx: &mut Context<Self>) {
         let mut ids = Vec::new();
-        for t in self.tabs.iter_mut().filter(|t| t.repo_path == path && !t.is_open_tab()) {
+        for t in self.tabs.iter_mut().filter(|t| t.settings_key() == path && !t.is_open_tab()) {
             if switched {
                 t.expanded.clear();
                 t.reveal = None;
@@ -96,7 +96,7 @@ impl GitVolt {
             return;
         }
         let Some(tab) = self.tabs.get(self.active) else { return };
-        let path = tab.repo_path.clone();
+        let path = tab.settings_key();
         let id = id.to_string();
         self.update_repo(
             &path,
@@ -129,7 +129,7 @@ impl GitVolt {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.tabs.get(self.active) else { return };
-        let path = tab.repo_path.clone();
+        let path = tab.settings_key();
         let (was, settings) = (self.current_id(), self.settings.clone());
         self.update_repo(
             &path,
@@ -164,7 +164,7 @@ impl GitVolt {
         let (branches, tags): (Vec<Ghost>, Vec<Ghost>) = ghosts.into_iter().partition(|g| !g.tag);
         let (was, settings) = (self.current_id(), self.settings.clone());
         let Some(tab) = self.tabs.get(self.active) else { return };
-        let path = tab.repo_path.clone();
+        let path = tab.settings_key();
         self.update_repo(
             &path,
             move |rs| {
@@ -630,7 +630,7 @@ impl GitVolt {
         const OFF: &str = "\u{0}off";
         let Some(tab) = self.tabs.get(self.active) else { return };
         let Some(g) = tab.graph.as_ref() else { return };
-        let (repo, path) = (tab.id, tab.repo_path.clone());
+        let (repo, path) = (tab.id, tab.settings_key());
         let setting = tab.repo_settings(&self.profile)["pin"].clone();
         let kind = setting["kind"].as_str().unwrap_or("auto").to_string();
         let current = if kind == "ref" {

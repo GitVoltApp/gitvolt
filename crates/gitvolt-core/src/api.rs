@@ -345,6 +345,11 @@ impl Api {
         self
     }
 
+    /// The app's data folder (`with_data_dir`; a temp one in tests).
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.data_dir
+    }
+
     pub fn with_data_dir(mut self, dir: PathBuf) -> Self {
         if let Some(hub) = &self.forge {
             hub.set_cache_dir(dir.join("forge-cache"));
