@@ -353,7 +353,7 @@ jobs:
         run: |
           cat agent/*.sha256 > agent/SHA256SUMS
           (cd agent && sha256sum -c SHA256SUMS)
-          [ "$(wc -l < agent/SHA256SUMS)" = 4 ] || { echo "::error::Expected 4 agent assets: $(cat agent/SHA256SUMS)"; exit 1; }
+          [ "$(grep -c . agent/SHA256SUMS)" -eq 4 ] || { echo "::error::Expected 4 agent assets: $(cat agent/SHA256SUMS)"; exit 1; }
           { echo 'GITVOLT_AGENT_SHA256SUMS<<GITVOLT_AGENT_SUMS'; cat agent/SHA256SUMS; echo GITVOLT_AGENT_SUMS; } >> "$GITHUB_ENV"
 
       # `just package` = the license notices (scripts/licenses.sh, failing on a license
@@ -631,7 +631,7 @@ jobs:
         run: |
           cat agent/*.sha256 > agent/SHA256SUMS
           (cd agent && shasum -a 256 -c SHA256SUMS)
-          [ "$(wc -l < agent/SHA256SUMS)" = 4 ] || { echo "::error::Expected 4 agent assets: $(cat agent/SHA256SUMS)"; exit 1; }
+          [ "$(grep -c . agent/SHA256SUMS)" -eq 4 ] || { echo "::error::Expected 4 agent assets: $(cat agent/SHA256SUMS)"; exit 1; }
           { echo 'GITVOLT_AGENT_SHA256SUMS<<GITVOLT_AGENT_SUMS'; cat agent/SHA256SUMS; echo GITVOLT_AGENT_SUMS; } >> "$GITHUB_ENV"
 
       # 1.x's certificate: the same designated requirement, so the forge tokens 1.x keeps in the
