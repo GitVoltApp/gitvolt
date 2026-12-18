@@ -158,7 +158,7 @@ checksums. After that, GitVolt updates itself (see [Updates](#updates)).
 - **Submodules.** The changes say whether a submodule has new commits, modified content or isn't
   initialised, and its diff names each commit. Update, sync URLs, add, remove or open one in a
   tab.
-- **Remote repositories,** over SSH or in a Docker or Podman container: the window here, git, hooks
+- **Remote repositories** (experimental), over SSH or in a Docker or Podman container: the window here, git, hooks
   and the files there, through your system's `ssh`. Off until you turn it on, which downloads
   GitVolt's agent; it goes to a temporary folder on that machine, and a dropped connection
   reconnects by itself.

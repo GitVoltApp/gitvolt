@@ -1,6 +1,9 @@
 [package]
 name = "gitvolt-agent"
-version.workspace = true
+# Its own release line (`agent/v<version>` tags, .github/workflows/agent-release.yml), apart from the app's: the app
+# pins one published version (packaging/agent.json). `just release` leaves it alone. The pipe's compatibility is its
+# own number (`gitvolt_remote::proto::PROTOCOL`).
+version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 license.workspace = true

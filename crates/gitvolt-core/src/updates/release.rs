@@ -51,7 +51,8 @@ impl GhRelease {
 
 /// Every release newer than `current`, newest first, each with its version. Drafts never count; a
 /// pre-release only with `include_pre` or when `current` is one itself (a pre-release build
-/// always sees the next pre-release). A tag that isn't a version is skipped.
+/// always sees the next pre-release). Only a `v<version>` tag is an app release: any other is skipped, the remote
+/// agent's own release line (`agent/v0.1.0`) included.
 pub fn updates_since<'a>(
     releases: &'a [GhRelease],
     current: &Version,
@@ -61,12 +62,17 @@ pub fn updates_since<'a>(
     let mut newer: Vec<_> = releases
         .iter()
         .filter(|r| !r.draft)
-        .filter_map(|r| Some((r, Version::parse(&r.tag_name)?)))
+        .filter_map(|r| Some((r, app_version(&r.tag_name)?)))
         .filter(|(r, v)| pre_ok || !(r.prerelease || v.is_prerelease()))
         .filter(|(_, v)| v > current)
         .collect();
     newer.sort_by(|a, b| b.1.cmp(&a.1));
     newer
+}
+
+/// The app version a release's tag names: `v2.1.0` does; `agent/v0.1.0`, `2.1.0` and `nightly` don't.
+pub fn app_version(tag: &str) -> Option<Version> {
+    tag.strip_prefix('v').filter(|t| t.starts_with(|c: char| c.is_ascii_digit())).and_then(Version::parse)
 }
 
 /// The newest release that's newer than `current`, with its version (the first of `updates_since`).
@@ -231,6 +237,23 @@ mod tests {
     fn tags_that_arent_versions_are_skipped() {
         let list = [release("nightly", false, false), release("v0.3.0", false, false)];
         assert_eq!(pick(&list, "0.2.0", false).as_deref(), Some("v0.3.0"));
+    }
+
+    /// The remote agent's releases (`agent/v…`, pre-releases while it's below 1.0, but not always) are never the app's,
+    /// nor a tag without its `v`.
+    #[test]
+    fn agent_releases_and_tags_without_v_are_skipped() {
+        let list = [
+            release("agent/v9.0.0", false, false),
+            release("agent/v0.1.0", true, false),
+            release("9.1.0", false, false),
+            release("vv9.2.0", false, false),
+            release("v0.3.0", false, false),
+        ];
+        assert_eq!(pick(&list, "0.2.0", true).as_deref(), Some("v0.3.0"));
+        assert_eq!(pick(&list, "0.3.0", true), None);
+        assert_eq!(app_version("v2.1.0-rc.1").map(|v| v.without_build()).as_deref(), Some("2.1.0-rc.1"));
+        assert_eq!(app_version("agent/v0.1.0"), None);
     }
 
     #[test]

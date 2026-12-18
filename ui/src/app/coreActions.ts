@@ -6,6 +6,7 @@ import { useToast } from '../ui/toastStore';
 import { activeRuntime, activeStore, activeTab, registerActions, type Action } from './actions';
 import { useAbout } from './About';
 import { useOpenUi } from '../open/openUi';
+import { OPEN_REMOTE_TOOLTIP } from '../open/remoteExperimental';
 import { useAppState } from './state';
 import { guardTabClose } from '../diff/workingCopy';
 import { activateTab, closeTab, cycleTab, openBlankTab, reopenClosed } from './tabs';
@@ -73,7 +74,7 @@ const off = registerActions([
     },
   },
   {
-    id: 'file.openRemote', label: 'Open remote repository…', group: 'File', icon: Server, tooltip: 'Open a repository over SSH or in a Docker or Podman container',
+    id: 'file.openRemote', label: 'Open remote repository…', group: 'File', icon: Server, tooltip: OPEN_REMOTE_TOOLTIP,
     // The web UI can't start ssh or docker: the Open screen's Remote section says it's the desktop app's.
     run: () => update((p) => openBlankTab(p).profile),
   },

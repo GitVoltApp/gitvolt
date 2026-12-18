@@ -133,6 +133,10 @@ async fn a_download_elsewhere_is_refused_and_leaves_nothing() {
 fn github_downloads_stay_on_https_and_githubs_hosts() {
     let r = GitHubReleases::github();
     assert!(r.allowed("https://github.com/GitVoltApp/gitvolt/releases/download/v0.7.0/GitVolt_0.7.0_amd64.deb"));
+    // The remote agent's own release line: its tag's slash is part of the path.
+    assert!(r.allowed(
+        "https://github.com/GitVoltApp/gitvolt/releases/download/agent/v0.1.0/gitvolt-agent-0.1.0-linux-x86_64.xz"
+    ));
     assert!(r.allowed("https://objects.githubusercontent.com/github-production-release-asset/1/2?X-Amz=1"));
     assert!(r.allowed("https://release-assets.githubusercontent.com/github-production-release-asset/1/2"));
     assert!(!r.allowed("http://github.com/GitVoltApp/gitvolt/releases/download/v0.7.0/x.deb"));
@@ -237,16 +241,18 @@ async fn a_download_on_macos_carries_no_quarantine_flag() {
     assert!(!attrs.contains("com.apple.quarantine"), "{attrs}");
 }
 
-/// The remote agent's download (core's `AgentDownloads`) through the release download URL: kept
-/// when it has the pinned SHA-256, deleted when it hasn't, and a release without it said so.
+/// The remote agent's download (core's `AgentDownloads`) through its own release's download URL (`agent/v2.1.0`, the
+/// slash as GitHub takes it): kept when it has the pinned SHA-256, deleted when it hasn't, and a release without it
+/// said so.
 #[tokio::test]
 async fn the_remote_agent_downloads_from_the_release_and_is_checked_against_its_pin() {
-    use gitvolt_core::updates::agent::{AgentArch, AgentDownloads, AgentFormat};
+    use gitvolt_core::updates::agent::{AgentArch, AgentDownloads, AgentFormat, AgentPins};
     let agent = b"a fictional remote agent, xz'd".to_vec();
     let served = agent.clone();
     let s = TestServer::start(move |_, head| {
-        if head.starts_with("get /web/gitvoltapp/gitvolt/releases/download/v2.1.0/gitvolt-agent-2.1.0-linux-x86_64.xz ")
-        {
+        if head.starts_with(
+            "get /web/gitvoltapp/gitvolt/releases/download/agent/v2.1.0/gitvolt-agent-2.1.0-linux-x86_64.xz ",
+        ) {
             Canned { status: 200, headers: vec![], body: served.clone() }
         } else {
             Canned::json(404, r#"{"message":"Not Found"}"#)
@@ -263,7 +269,8 @@ async fn the_remote_agent_downloads_from_the_release_and_is_checked_against_its_
     );
     let cache = dir.path().join("remote-agent");
     let web = format!("{}/web", s.base);
-    let d = AgentDownloads::new(Arc::new(releases_at(&s)), &web, "2.1.0", Some(&pins), cache.clone());
+    let d =
+        AgentDownloads::new(Arc::new(releases_at(&s)), &web, Some(AgentPins::from_sums("2.1.0", &pins)), cache.clone());
     // Remote repositories on: the agent may download.
     d.set_enabled(true);
 
@@ -276,13 +283,14 @@ async fn the_remote_agent_downloads_from_the_release_and_is_checked_against_its_
     // Served, but not the build the pin names: deleted.
     let e = d.get(AgentArch::Aarch64, AgentFormat::Xz).await.unwrap_err();
     assert_eq!(e.kind, GbErrorKind::NotFound, "{}", e.message);
-    assert!(e.message.contains("release has no remote agent for aarch64"), "{}", e.message);
+    assert!(e.message.contains("agent 2.1.0 has no release asset for aarch64"), "{}", e.message);
     let e = d.get(AgentArch::X86_64, AgentFormat::Gzip).await.unwrap_err();
     assert_eq!(e.kind, GbErrorKind::NotFound, "the .gz isn't served");
 
     let s2 = TestServer::start(|_, _| Canned { status: 200, headers: vec![], body: b"another build".to_vec() });
     let web2 = format!("{}/web", s2.base);
-    let d2 = AgentDownloads::new(Arc::new(releases_at(&s2)), &web2, "2.1.0", Some(&pins), dir.path().join("other"));
+    let pinned = Some(AgentPins::from_sums("2.1.0", &pins));
+    let d2 = AgentDownloads::new(Arc::new(releases_at(&s2)), &web2, pinned, dir.path().join("other"));
     d2.set_enabled(true);
     let e = d2.get(AgentArch::X86_64, AgentFormat::Gzip).await.unwrap_err();
     assert!(e.message.contains("doesn't have the SHA-256 this GitVolt carries"), "{}", e.message);

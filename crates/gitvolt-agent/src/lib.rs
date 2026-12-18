@@ -37,9 +37,9 @@ const TEXT: usize = 64 << 10;
 /// and the replies still queued to go out.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 
-/// The agent's version, as the hello says it.
+/// The agent's version, as the hello and `--version` say it: its own `Cargo.toml`'s, never the app's.
 pub fn version() -> &'static str {
-    option_env!("GITVOLT_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    env!("CARGO_PKG_VERSION")
 }
 
 /// Where the agent writes: an async stream (a test's), or a blocking one on a thread of its own

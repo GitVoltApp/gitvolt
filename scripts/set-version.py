@@ -3,7 +3,8 @@
 
 Sets GitVolt's version everywhere it's recorded, editing only the version lines (no
 reformatting): packaging/app.json (what the packages are named after), the
-workspace's [workspace.package] in Cargo.toml and the workspace members' entries in Cargo.lock,
+workspace's [workspace.package] in Cargo.toml and the entries in Cargo.lock of the members that take it
+(not gitvolt-agent, which has its own version and release line),
 ui/package.json, and ui/package-lock.json's two copies. Each file is parsed again afterwards
 and must differ from the original only in those versions. Errors exit with status 2 before
 any file is written.
@@ -77,9 +78,11 @@ def main(argv):
     for m in want["workspace"]["members"]:
         with open(os.path.join(ROOT, m, "Cargo.toml"), "rb") as f:
             pkg = tomllib.load(f)["package"]
-        if pkg.get("version") != {"workspace": True}:
-            raise Fail(f"{m}/Cargo.toml doesn't take the workspace version")
-        members.append(pkg["name"])
+        # The remote agent has its own release line (agent/v<version>): a member with its own version keeps it.
+        if pkg.get("version") == {"workspace": True}:
+            members.append(pkg["name"])
+        elif not isinstance(pkg.get("version"), str):
+            raise Fail(f"{m}/Cargo.toml has neither the workspace version nor its own")
     lock_path = os.path.join(ROOT, "Cargo.lock")
     text = open(lock_path, encoding="utf-8").read()
     want = tomllib.loads(text)

@@ -7,11 +7,12 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Added
 
-- **Work over SSH and in Docker/Podman containers** (#41), in the desktop app: Open repository's Remote form (and
-  "Open remote repository…" in Ctrl+P, the menu and the tab bar's) opens a repository on another machine through your
-  system's `ssh` (a host from `~/.ssh/config` or `user@host:port`), or in a running Docker or Podman container, with a
-  folder browser for its path. GitVolt downloads its agent for that machine's architecture once per version (checked
-  against the SHA-256 the app carries), sends it to `/tmp/gitvolt-<uid>/` or `$XDG_RUNTIME_DIR`, as you choose, and
+- **Work over SSH and in Docker/Podman containers** (#41, experimental), in the desktop app: Open repository's Remote
+  form (and "Open remote repository…" in Ctrl+P, the menu and the tab bar's) opens a repository on another machine
+  through your system's `ssh` (a host from `~/.ssh/config` or `user@host:port`), or in a running Docker or Podman
+  container, with a folder browser for its path. GitVolt downloads its agent for that machine's architecture once per
+  agent version (the agent has its own release line, `agent/v0.1.0`, and the app pins one version, checked against the
+  SHA-256s it carries), sends it to `/tmp/gitvolt-<uid>/` or `$XDG_RUNTIME_DIR`, as you choose, and
   keeps or removes it when you disconnect; a temp folder that can't run programs asks before using
   `~/.cache/gitvolt-agent/`. ssh's passphrase and password prompts come to GitVolt's credential prompt; a host whose key
   ssh doesn't know yet (a jump host's too) says to connect once in a terminal. A remote tab shows `host:path`,
@@ -26,7 +27,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   port opened; your files and git stay there, forge tokens here), with "Download and enable", which downloads both
   architectures' agents, with progress and Cancel, before turning it on; nothing is downloaded before, nor after an
   update while it's off. Settings › Remote repositories has the switch, the agents kept (version, size, folder) and
-  Remove downloaded agents. The web demo explains it the same way and says it's the desktop app's.
+  Remove downloaded agents. It's marked Experimental (the Remote box's caption and first line, Settings, the command's
+  tooltip) until the agent reaches 1.0. The web demo explains it the same way and says it's the desktop app's.
 - **A light and a dark theme that follow the system,** in both apps: Settings › Theme's "Follow the system's light or
   dark mode" shows the light theme while the system is in light mode and the dark theme while it's in dark mode,
   switching as soon as the system does. Turning it on keeps the theme on screen, as the light or the dark one by its

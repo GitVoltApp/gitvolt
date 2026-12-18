@@ -4,9 +4,11 @@
 # every checkout without persisted credentials, no pull_request_target, no secret but the
 # workflow's own token and, in the jobs that build the .dmg or sign the upgrade check's 9.9.9, the
 # macOS signing certificate's two (nor all of them, through secrets[...] or toJSON(secrets)) and no forced
-# refspec (+HEAD:, +refs/); the site's deploy only from main and its downloads never force-pushed;
-# the release's three app builds waiting for the remote agent's and carrying its SHA-256s; then actionlint (with shellcheck on the run: scripts) over the site's workflows, when it's
-# installed.
+# refspec (+HEAD:, +refs/); the site's deploy only from main and its downloads never force-pushed, nor started by
+# the remote agent's releases; the app's release refusing unpinned agents (packaging/agent.json) in each of its three
+# builds, building no agent and taking only v<version> tags; the agent's own release line (agent-release.yml) on
+# agent/v* tags, its version checked, a pre-release below 1.0 and never the latest; then actionlint (with shellcheck
+# on the run: scripts) over the release and site workflows, when it's installed.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 wf=$(cd "$here/../.github/workflows" && pwd)
@@ -39,15 +41,31 @@ if grep -qE 'pull_request' "$site" "$release"; then fail "the site's workflows r
 grep -q 'gh workflow run site.yml --ref main' "$release" || fail "site-release.yml: doesn't start the deploy on main"
 if grep -qE 'push .*(-f|--force)' "$release"; then fail "site-release.yml: force-pushes"; fi
 
+grep -qF "if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'agent/')" "$release" ||
+  fail "site-release.yml: an agent release would rewrite the site's downloads"
+
 rel=$wf/release.yml
-[ "$(grep -c 'needs: \[plan, agent\]' "$rel")" = 3 ] || fail "release.yml: the Linux, Windows and macOS builds don't all wait for the agent's"
-[ "$(grep -c 'GITVOLT_AGENT_SHA256SUMS<<' "$rel")" = 3 ] || fail "release.yml: not every app build carries the agents' SHA-256s"
-grep -q 'dist/gitvolt-agent-\*.xz dist/gitvolt-agent-\*.gz' "$rel" || fail "release.yml: the agents aren't release assets"
+if grep -qE 'gitvolt-agent|GITVOLT_AGENT_SHA256SUMS|needs: \[plan, agent' "$rel"; then fail "release.yml: builds or ships the agent (agent-release.yml does)"; fi
+[ "$(grep -c '^        run: scripts/check-agent-pins.sh' "$rel")" = 3 ] ||
+  fail "release.yml: the Linux build (before and after) and the macOS one don't all check the agent's pins"
+grep -qF 'packaging/agent.json | ConvertFrom-Json' "$rel" || fail "release.yml: the Windows build doesn't check the agent's pins"
+[ "$(grep -c "GITVOLT_DRY_RUN: \${{ needs.plan.outputs.tag == '' && '1' || '' }}" "$rel")" = 3 ] ||
+  fail "release.yml: placeholder pins must only be let through in a dry run"
+grep -qF 'if (n ~ /^v[0-9]/) print n' "$rel" || fail "release.yml: main's run would take an agent/v* tag for the app's"
+
+agent=$wf/agent-release.yml
+[ -f "$agent" ] || fail "agent-release.yml is missing"
+grep -qF "tags: ['agent/v*']" "$agent" || fail "agent-release.yml: doesn't run on agent/v* tags"
+grep -qF 'crates/gitvolt-agent/Cargo.toml' "$agent" || fail "agent-release.yml: doesn't check the tag against the agent's version"
+grep -qF 'case $v in 0.*) pre=true ;; esac' "$agent" || fail "agent-release.yml: an agent below 1.0 isn't a pre-release"
+[ "$(grep -c -- '--latest=false' "$agent")" = 2 ] || fail "agent-release.yml: an agent release could become the latest release"
+grep -qF 'title="GitVolt remote agent $VERSION"' "$agent" || fail "agent-release.yml: the release isn't named for the agent"
+if grep -qE 'GitVolt_|\.dmg|\.msi|packaging/app.json' "$agent"; then fail "agent-release.yml: touches the app's packages"; fi
 
 if command -v actionlint >/dev/null 2>&1; then
-  actionlint "$site" "$release"
+  actionlint "$site" "$release" "$rel" "$agent"
 else
-  echo "test-workflows: actionlint isn't installed; skipped linting the site's workflows"
+  echo "test-workflows: actionlint isn't installed; skipped linting the release and site workflows"
 fi
 echo "test-workflows: OK"
 rerun=$wf/rerun-failed.yml

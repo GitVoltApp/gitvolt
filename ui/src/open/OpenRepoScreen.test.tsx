@@ -16,6 +16,7 @@ vi.mock('../api/client', () => ({ api, errorMessage: (e: unknown) => String((e a
 import { useRuntime } from '../app/runtime';
 import { EMPTY_PROFILE, useAppState } from '../app/state';
 import { OpenRepoScreen } from './OpenRepoScreen';
+import { OPEN_REMOTE_TOOLTIP, REMOTE_CAPTION, REMOTE_EXPERIMENTAL } from './remoteExperimental';
 
 const tab = { id: 't1', kind: 'open' as const, path: null, alias: null };
 const recent = (name: string, pinned: boolean, openedAt: number) => ({ path: `/r/${name}`, name, pinned, openedAt });
@@ -52,11 +53,11 @@ describe('OpenRepoScreen', () => {
     try {
       atWidth(true);
       render(<OpenRepoScreen tab={tab} />);
-      expect(boxes()).toEqual([['Recent'], ['Open', 'Clone', 'Remote'], ['Your repos']]);
+      expect(boxes()).toEqual([['Recent'], ['Open', 'Clone', 'Remote · Experimental'], ['Your repos']]);
       cleanup();
       atWidth(false);
       render(<OpenRepoScreen tab={tab} />);
-      expect(boxes()).toEqual([['Recent', 'Your repos'], ['Open', 'Clone', 'Remote']]);
+      expect(boxes()).toEqual([['Recent', 'Your repos'], ['Open', 'Clone', 'Remote · Experimental']]);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -81,13 +82,20 @@ describe('OpenRepoScreen', () => {
 
   it('the remote box explains the feature as the desktop app does before it\'s on', () => {
     render(<OpenRepoScreen tab={tab} />);
-    const box = screen.getByRole('region', { name: 'Remote' });
+    const box = screen.getByRole('region', { name: 'Remote · Experimental' });
+    expect(box.querySelector('p')).toHaveTextContent(/^Experimental: remote repositories are new and may change\. Feedback is welcome in GitHub issues\.$/);
     expect(box).toHaveTextContent('Open a repository on another machine over SSH, or inside a Docker or Podman container, from this app.');
     const how = within(box).getAllByRole('listitem').map((li) => li.textContent);
     expect(how).toHaveLength(3);
     expect(how[0]).toMatch(/^GitVolt downloads a small helper program, gitvolt-agent \(about 4 MB for each of Linux x86_64 and ARM64\)/);
     expect(how[1]).toContain('no port is opened');
     expect(how[2]).toContain('Forge accounts and tokens stay on this computer');
+  });
+
+  it('remote repositories are marked experimental: the caption, the first line and the command\'s tooltip', () => {
+    expect(REMOTE_EXPERIMENTAL).toBe(true);
+    expect(REMOTE_CAPTION).toBe('Remote · Experimental');
+    expect(OPEN_REMOTE_TOOLTIP).toBe('Open a repository over SSH or in a Docker or Podman container (experimental)');
   });
 
   it('recent: pinned first, then newest; the filter narrows it', () => {

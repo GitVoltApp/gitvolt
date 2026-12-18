@@ -15,6 +15,7 @@ test-scripts:
     scripts/test-licenses.sh
     scripts/test-version-order.sh
     scripts/test-release.sh
+    scripts/test-agent-pins.sh
     scripts/test-site-shots.sh
     scripts/test-site-release.sh
     scripts/test-workflows.sh
@@ -32,6 +33,27 @@ parity-strings:
 # command, and the pushed tag builds a draft GitHub release. See docs/releasing.md.
 release version:
     @scripts/release.sh "{{version}}"
+
+# Pins the remote agent the app sends (its own release line: agent-release.yml publishes agent/v<version>): reads the
+# published release's SHA256SUMS with gh, checks each asset against the digest GitHub computed for it, and writes
+# packaging/agent.json (scripts/agent-pins.py), so the pins are the bytes actually published. Commit it before the app's
+# release, which refuses placeholder pins. See docs/releasing.md.
+pin-agent version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    repo=${GITVOLT_RELEASE_REPO:-GitVoltApp/gitvolt}
+    tag="agent/v{{version}}"
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    gh api "repos/$repo/releases/tags/$tag" > "$tmp/release.json"
+    [ "$(jq -r .draft "$tmp/release.json")" = false ] || { echo "pin-agent: $tag isn't published yet" >&2; exit 1; }
+    gh release download "$tag" --repo "$repo" --pattern SHA256SUMS --dir "$tmp"
+    while read -r hash name; do
+      got=$(jq -r --arg n "${name#\*}" '.assets[] | select(.name == $n) | .digest // "none"' "$tmp/release.json")
+      [ -n "$got" ] || { echo "pin-agent: $tag has no asset $name" >&2; exit 1; }
+      [ "$got" = "sha256:$hash" ] || [ "$got" = none ] || { echo "pin-agent: $name is $got on GitHub, not $hash" >&2; exit 1; }
+    done < "$tmp/SHA256SUMS"
+    python3 scripts/agent-pins.py write "{{version}}" "$tmp/SHA256SUMS"
+    echo "Commit packaging/agent.json, then release the app (just release <version>)."
 
 # cargo-nextest when it's installed (each test its own process, every test binary at once: about
 # half the wall time of `cargo test` here); otherwise plain `cargo test`. No doctests to miss.

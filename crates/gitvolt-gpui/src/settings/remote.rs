@@ -14,6 +14,14 @@ use serde_json::json;
 pub(crate) const PAGE_SUMMARY: &str = "Opening repositories over SSH and in Docker or Podman containers, through \
                                        GitVolt's agent there. The largest preview loaded by itself is under Diffs \
                                        and editors.";
+
+/// The page's summary: experimental for now (`optin::EXPERIMENTAL`).
+pub(crate) fn page_summary() -> String {
+    match crate::open::remote::optin::EXPERIMENTAL {
+        true => format!("Experimental. {PAGE_SUMMARY}"),
+        false => PAGE_SUMMARY.to_string(),
+    }
+}
 pub(crate) const REMOVE: &str = "Remove downloaded agents";
 
 pub(crate) fn defs() -> Vec<Def> {
@@ -48,8 +56,8 @@ pub(crate) fn defs() -> Vec<Def> {
             "remoteAgents",
             "Downloaded agents",
             "remote agent gitvolt-agent download cache remove delete disk size version",
-            "GitVolt's agent for each kind of machine, from this version's GitHub release, checked against the \
-             checksums built into the app. Removing them turns remote repositories off.",
+            "GitVolt's agent for each kind of machine, from the GitHub release of the agent version this app pins, \
+             checked against the checksums built into the app. Removing them turns remote repositories off.",
             Ctl::Custom(agents_control),
             Binding::None,
         ),
@@ -131,10 +139,16 @@ mod tests {
     use crate::backend::Agents;
     use crate::open::remote::tests::{Release, Scratch};
     use crate::settings::test_support::open_on;
-    use gitvolt_core::updates::agent::AgentDownloads;
+    use gitvolt_core::updates::agent::{AgentDownloads, AgentPins};
     use std::path::Path;
     use std::prelude::v1::test;
     use std::sync::Arc;
+
+    /// Experimental for now (`optin::EXPERIMENTAL`): the page's summary says so first.
+    #[test]
+    fn the_page_says_it_is_experimental() {
+        assert!(page_summary().starts_with("Experimental. Opening repositories over SSH"), "{}", page_summary());
+    }
 
     #[test]
     fn the_agents_say_what_is_kept_and_where() {
@@ -162,8 +176,7 @@ mod tests {
         let downloads = Arc::new(AgentDownloads::new(
             Arc::new(Release::default()),
             "https://github.example",
-            "2.1.0",
-            Some(""),
+            Some(AgentPins::from_sums("2.1.0", "")),
             dir.clone(),
         ));
         window

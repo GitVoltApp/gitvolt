@@ -322,7 +322,7 @@ fn all_on(mac: bool) -> Vec<Command> {
             "Open remote repository…",
             File,
             "server",
-            "Open a repository over SSH or in a Docker or Podman container",
+            crate::open::remote::optin::OPEN_TOOLTIP,
             &[],
         )
         .run(|v, _, cx| v.open_remote_form_tab(None, cx)),

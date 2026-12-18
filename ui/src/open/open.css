@@ -13,6 +13,7 @@
 .open-hint { margin: 0 0 10px; font-size: 12px; color: var(--text-secondary); }
 /* The remote box's explanation (the desktop app's `optin.rs`): what it is, then how, in the hint's size. */
 .open-remote-what { margin: 0 0 8px; color: var(--text-selected); }
+.open-remote-experimental { margin-bottom: 4px; }
 .open-remote-how { margin: 0 0 8px; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); }
 .open-scroll > .dim { margin: 8px 0 0; }
 .open-folders { list-style: none; margin: 0 0 4px; padding: 0; display: flex; flex-direction: column; gap: 2px; }

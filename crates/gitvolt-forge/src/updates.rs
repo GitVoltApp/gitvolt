@@ -4,7 +4,9 @@
 //! A download may start only under `<web>/GitVoltApp/gitvolt/releases/download/` (owner and repo
 //! in any case, as GitHub takes them), and follow redirects only
 //! to GitHub's asset storage hosts (`objects.githubusercontent.com`, and
-//! `release-assets.githubusercontent.com`, where GitHub moved them in 2025); all https.
+//! `release-assets.githubusercontent.com`, where GitHub moved them in 2025); all https. The remote agent's release
+//! line downloads the same way, from its own tag (`releases/download/agent/v0.1.0/…`); the list has its releases too,
+//! which core's update check skips (only `v<version>` tags are the app's).
 
 use crate::http::{ClientConfig, DownloadTo, HttpClient, REQUEST_TIMEOUT, under};
 use gitvolt_core::forge::ForgeFuture;

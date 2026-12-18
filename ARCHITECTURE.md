@@ -99,8 +99,9 @@ the Playwright suite drives; see [Testing](#testing).
 (the forge, settings, openers, updates). **`gitvolt-remote`** is the pipe both ends share (frames,
 compression, the hello), the app's client, `AgentClient`, and the bootstrap that uploads and starts
 the agent through the system's `ssh` or `docker exec -i` (`bootstrap.rs`, `bootstrap.sh`); the app
-downloads the agent from its own release (`gitvolt-core`'s `updates/agent.rs`), checked against the
-SHA-256 its build carries. Nothing in the app uses them yet; see
+downloads the agent from the agent's own release (`gitvolt-core`'s `updates/agent.rs`; the agent has
+its own version and `agent/v<version>` tags, and the app pins one in `packaging/agent.json`), checked
+against the SHA-256 its build carries. Nothing in the app uses them yet; see
 [docs/decisions/remote-agent.md](docs/decisions/remote-agent.md).
 
 **`gitvolt-graph`** is the graph's pure pipeline: the walk's order, the pinned trunk, the WIP rows,

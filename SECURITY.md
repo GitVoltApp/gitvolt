@@ -318,8 +318,10 @@ container's, or the user named for it), opens no port and makes no connection of
   agent of the same connection (the link dropped without the remote noticing, or the app was
   restarted meanwhile) stops the old one, only if that one's command line names the same connection.
 - **`GITVOLT_AGENT_BINARY`** (a local build sent instead of the release's agent) is honoured only by
-  a build without the release's SHA-256s, a build from source; a release ignores it. The release
-  workflow checks that each app binary carries its agents' SHA-256s.
+  a build without the agent's SHA-256s, a build from source; a release ignores it. The agent has its
+  own release line (`agent/v<version>`); the app pins one published version in
+  `packaging/agent.json`, written from that release's `SHA256SUMS` (`just pin-agent`), and the app's
+  release workflow refuses placeholder pins and checks that each app binary carries the four digests.
 
 ### Git hooks and repository config
 

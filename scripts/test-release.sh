@@ -95,7 +95,8 @@ export GIT_AUTHOR_NAME='Release Test' GIT_AUTHOR_EMAIL=release-test@example.com
 export GIT_COMMITTER_NAME='Release Test' GIT_COMMITTER_EMAIL=release-test@example.com
 repo="$work/repo"
 files=(CHANGELOG.md Cargo.toml Cargo.lock justfile packaging/app.json ui/package.json ui/package-lock.json
-       scripts/version.py scripts/changelog.py scripts/set-version.py scripts/release.sh scripts/package-version.sh)
+       scripts/version.py scripts/changelog.py scripts/set-version.py scripts/release.sh scripts/package-version.sh
+       scripts/agent-pins.py packaging/agent.json)
 for f in "${files[@]}"; do mkdir -p "$repo/$(dirname "$f")"; cp "$root/$f" "$repo/$f"; done
 for m in $(python3 -c 'import tomllib,sys; print(" ".join(tomllib.load(open(sys.argv[1],"rb"))["workspace"]["members"]))' "$root/Cargo.toml"); do
   mkdir -p "$repo/$m"; cp "$root/$m/Cargo.toml" "$repo/$m/Cargo.toml"
@@ -133,6 +134,18 @@ untouched() { # the failed release left no commit, no tag and no change behind
 
 release 0.1 >/dev/null 2>&1 && fail "released an invalid version"; untouched invalid
 release 0.1.0-1 >/dev/null 2>&1 && fail "released a numeric pre-release"; untouched numeric-pre
+
+# The remote agent unpinned (packaging/agent.json's placeholder digests): refused; pinned (fictionally) for the rest.
+pins=$repo/packaging/agent.json
+jq '.sha256[] |= "PLACEHOLDER"' "$pins" > "$work/pins" && cp "$work/pins" "$pins"
+git -C "$repo" commit -q --allow-empty -am "Unpinned agent" && git -C "$repo" push -q origin main
+base=$(git -C "$repo" rev-parse HEAD)
+err=$(release 0.1.0-alpha.1 2>&1) && fail "released with the remote agent unpinned"
+grep -q "just pin-agent" <<<"$err" || fail "unclear unpinned-agent message: $err"
+untouched unpinned
+jq --arg h "$(printf '%064d' 7)" '.sha256[] |= $h' "$pins" > "$work/pins" && cp "$work/pins" "$pins"
+git -C "$repo" commit -q -am "Pinned agent" && git -C "$repo" push -q origin main
+base=$(git -C "$repo" rev-parse HEAD)
 
 git -C "$repo" checkout -q -b topic
 err=$(release 0.1.0-alpha.1 2>&1) && fail "released from a branch other than main"
@@ -194,11 +207,15 @@ eq ui-package "$(jq -r .version "$repo/ui/package.json")" 0.1.0-alpha.1
 eq ui-lock "$(jq -r '.version + " " + .packages[""].version' "$repo/ui/package-lock.json")" '0.1.0-alpha.1 0.1.0-alpha.1'
 # Cargo.lock: exactly the workspace members' versions changed (one line each), nothing else.
 lockdiff=$(git -C "$repo" diff -U0 HEAD~1 HEAD -- Cargo.lock | grep -E '^[-+][^-+]' | sort | uniq -c | sed 's/^ *//')
-members=$(python3 -c 'import tomllib,sys; print(len(tomllib.load(open(sys.argv[1],"rb"))["workspace"]["members"]))' "$repo/Cargo.toml")
+members=$(python3 -c 'import tomllib,sys,os; r=os.path.dirname(sys.argv[1]); print(sum(tomllib.load(open(os.path.join(r,m,"Cargo.toml"),"rb"))["package"].get("version") == {"workspace": True} for m in tomllib.load(open(sys.argv[1],"rb"))["workspace"]["members"]))' "$repo/Cargo.toml")
 eq cargo-lock "$lockdiff" "$(printf '%s +version = "0.1.0-alpha.1"\n%s -version = "%s"' "$members" "$members" "$old")"
 for m in gitvolt-core gitvolt-forge gitvolt-gpui gitvolt-graph gitvolt-graph-wasm gitvolt-harness; do
   grep -A1 -xF "name = \"$m\"" "$repo/Cargo.lock" | grep -qxF 'version = "0.1.0-alpha.1"' || fail "Cargo.lock: $m not bumped"
 done
+# The remote agent keeps its own version (agent/v<version>, its own release line).
+agent=$(python3 -c 'import tomllib,sys; print(tomllib.load(open(sys.argv[1],"rb"))["package"]["version"])' "$repo/crates/gitvolt-agent/Cargo.toml")
+[ "$agent" != 0.1.0-alpha.1 ] || fail "gitvolt-agent's own version was bumped"
+grep -A1 -xF 'name = "gitvolt-agent"' "$repo/Cargo.lock" | grep -qxF "version = \"$agent\"" || fail "Cargo.lock: gitvolt-agent bumped"
 # Each JSON/TOML edit changed only the version line.
 for f in Cargo.toml packaging/app.json ui/package.json; do
   eq "$f diff" "$(git -C "$repo" diff -U0 HEAD~1 HEAD -- "$f" | grep -cE '^[-+][^-+]')" 2

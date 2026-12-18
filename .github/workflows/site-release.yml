@@ -4,7 +4,9 @@
 # github-actions[bot] ("Site: downloads for 0.6.0") when it changed; then starts site.yml on main.
 # A push made with the workflow's token starts no workflow, but a workflow_dispatch does, and on
 # main the github-pages environment accepts the deploy (a release event's ref is its tag). It runs
-# when a release is published, and by hand (Run workflow on main) after editing or deleting one.
+# when a release is published, and by hand (Run workflow on main) after editing or deleting one. The remote agent's
+# releases (agent/v* tags, agent-release.yml) aren't the app's: their publishing starts nothing here, and
+# site-release.py never picks one (only v<version> tags count).
 # Only the job that pushes holds a write token; the releases are read with a read-only one.
 # Actions are pinned by commit, as in release.yml.
 name: Site downloads
@@ -34,6 +36,7 @@ jobs:
   # the next job as outputs (release.json base64-encoded on one line: a few KB).
   read:
     name: Write release.json
+    if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'agent/')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

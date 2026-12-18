@@ -1,0 +1,225 @@
+# Agent release: the remote agent (crates/gitvolt-agent, docs/decisions/remote-agent.md) has its own release line,
+# apart from the app's: its own version (crates/gitvolt-agent/Cargo.toml) and `agent/v<version>` tags. Pushing such a
+# tag builds the static musl agents (x86_64 and aarch64, each on a runner of its architecture, so each is checked by
+# running it), xz'd and gzipped, with SHA256SUMS, and publishes them as the GitHub release "GitVolt remote agent
+# <version>": a pre-release while the agent is below 1.0, and never the repository's latest release (that's the app's).
+# The app pins one published agent version: `just pin-agent <version>` writes packaging/agent.json from this release's
+# SHA256SUMS, and the app's release (release.yml) refuses to build without real pins. "Run workflow"
+# (workflow_dispatch) with a tag releases that tag; without one it's a dry run of the current branch: the same build
+# and checks, the agents kept as a workflow artifact, no release. See docs/releasing.md.
+name: Agent release
+
+on:
+  push:
+    tags: ['agent/v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release this tag (agent/v0.1.0): build its commit and publish the release. Empty: a dry run.'
+        required: false
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: agent-release-${{ github.ref }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The tag's version must be the agent crate's: a tag that doesn't match fails here, first.
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      ref: ${{ steps.tag.outputs.ref }}
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - name: What this run builds
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag='' ref=$GITHUB_SHA
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            tag=$GITHUB_REF_NAME
+          elif [ -n "$INPUT_TAG" ]; then
+            tag=$INPUT_TAG
+          fi
+          if [ -n "$tag" ]; then
+            [[ $tag =~ ^agent/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$tag isn't an agent/v<version> tag"; exit 1; }
+            ref=refs/tags/$tag
+          fi
+          echo "tag=${tag:-none} ref=$ref"
+          { echo "tag=$tag"; echo "ref=$ref"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.tag.outputs.ref }}
+          persist-credentials: false
+
+      - name: Version
+        id: version
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          conf=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/gitvolt-agent/Cargo.toml", "rb"))["package"]["version"])')
+          v=${TAG#agent/v}
+          [ -n "$v" ] || v=$conf
+          if [ "$v" != "$conf" ]; then
+            echo "::error::The tag $TAG doesn't match crates/gitvolt-agent/Cargo.toml's version $conf."
+            exit 1
+          fi
+          python3 scripts/version.py check "$v"
+          # Below 1.0, or a pre-release version: a GitHub pre-release.
+          pre=$(python3 scripts/version.py prerelease "$v")
+          case $v in 0.*) pre=true ;; esac
+          { echo "version=$v"; echo "prerelease=$pre"; } >> "$GITHUB_OUTPUT"
+          echo "Agent $v (pre-release: $pre)"
+
+  # Static musl builds with the `agent` size profile. zstd-sys is C: Ubuntu's musl-tools compiles it (musl-gcc), signed
+  # by the archive like every apt package. Each is published xz'd, and gzipped for remotes without xz.
+  agent:
+    name: Build the remote agent (${{ matrix.arch }})
+    needs: plan
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+
+      - name: System packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends musl-tools binutils xz-utils
+
+      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.arch }}-unknown-linux-musl
+
+      # Saved from main's dry runs only: a tag's run restores main's cache but saves none.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: release-agent-${{ matrix.arch }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the agent
+        run: |
+          # cc-rs would look for a cross gcc (aarch64-linux-musl-gcc); this runner's own musl-gcc is the one.
+          export "CC_${TARGET//-/_}=musl-gcc"
+          cargo build --locked -p gitvolt-agent --profile agent --target "$TARGET"
+
+      - name: Check, compress and checksum the agent
+        run: |
+          bin=target/$TARGET/agent/gitvolt-agent
+          # Static: no program interpreter, so it runs on any Linux of its architecture, whatever its libc.
+          if readelf -l "$bin" | grep -q INTERP; then echo "::error::$bin is dynamically linked"; exit 1; fi
+          got=$("$bin" --version)
+          [ "$got" = "gitvolt-agent $VERSION" ] || { echo "::error::$bin --version says '$got', not 'gitvolt-agent $VERSION'"; exit 1; }
+          name=gitvolt-agent-$VERSION-linux-$ARCH
+          mkdir -p dist-agent
+          xz -9e -T1 -c "$bin" > "dist-agent/$name.xz"
+          gzip -9 -n -c "$bin" > "dist-agent/$name.gz"
+          (cd dist-agent && sha256sum -- "$name.xz" "$name.gz" > "$name.sha256" && cat "$name.sha256")
+          ls -l "$bin" dist-agent
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gitvolt-agent-${{ needs.plan.outputs.version }}-${{ matrix.arch }}
+          path: dist-agent/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+
+  release:
+    name: Publish the agent release
+    needs: [plan, agent]
+    if: needs.plan.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the release and upload its assets
+      id-token: write # attestations: the Sigstore signing certificate
+      attestations: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: gitvolt-agent-${{ needs.plan.outputs.version }}-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify SHA256SUMS
+        run: |
+          cat dist/*.sha256 > dist/SHA256SUMS
+          rm dist/*.sha256
+          (cd dist && sha256sum -c SHA256SUMS && cat SHA256SUMS)
+          [ "$(grep -c . dist/SHA256SUMS)" -eq 4 ] || { echo "::error::Expected 4 agent assets: $(cat dist/SHA256SUMS)"; exit 1; }
+
+      # As release.yml: attestations need a public repository, or the GITVOLT_ATTEST variable.
+      - name: Build provenance
+        if: ${{ !github.event.repository.private || vars.GITVOLT_ATTEST == 'true' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/gitvolt-agent-*
+
+      # A draft first, its assets uploaded, then published: a re-run after a failed upload finishes the draft (--clobber).
+      # A release that's already published is left alone: the run fails instead. Never the repository's latest release.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > notes.md <<EOF
+          The remote agent GitVolt sends to the machines you open repositories on over SSH, or in Docker or Podman
+          containers (experimental). You don't install it yourself: GitVolt downloads the build for the remote's
+          architecture when remote repositories are turned on, and keeps it only if it has the SHA-256 the app carries
+          (packaging/agent.json).
+
+          Static Linux builds for x86_64 and aarch64, xz'd and gzipped; SHA256SUMS lists their digests. A pre-release
+          while the agent is below 1.0.
+          EOF
+          assets=(dist/gitvolt-agent-*.xz dist/gitvolt-agent-*.gz dist/SHA256SUMS)
+          title="GitVolt remote agent $VERSION"
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "::error::The release $TAG is already published; not replacing its assets."
+              exit 1
+            fi
+            gh release edit "$TAG" --title "$title" --notes-file notes.md --prerelease="$PRERELEASE"
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$TAG" --draft --verify-tag --title "$title" --notes-file notes.md \
+              --prerelease="$PRERELEASE" --latest=false "${assets[@]}"
+          fi
+          gh release edit "$TAG" --draft=false --prerelease="$PRERELEASE" --latest=false
+          url=$(gh release view "$TAG" --json url --jq .url)
+          echo "Published: $url. Pin it in the app: just pin-agent $VERSION" | tee -a "$GITHUB_STEP_SUMMARY"

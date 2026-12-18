@@ -172,7 +172,7 @@ fn fixed(text: &'static str) -> fn(&GitVolt) -> String {
         "accounts" => |_| "Forge accounts for merge requests, pull requests, forks and avatars.".into(),
         "hosts" => |_| "Which forge a self-hosted host runs.".into(),
         "network" => |_| super::network::PAGE_SUMMARY.into(),
-        "remote" => |_| super::remote::PAGE_SUMMARY.into(),
+        "remote" => |_| super::remote::page_summary(),
         _ => |_| String::new(),
     }
 }

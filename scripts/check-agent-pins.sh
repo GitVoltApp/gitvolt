@@ -1,15 +1,25 @@
 #!/usr/bin/env bash
-# Usage: scripts/check-agent-pins.sh <app binary> <SHA256SUMS> — the release's check that the app carries the remote
-# agents' SHA-256s it was built with (GITVOLT_AGENT_SHA256SUMS, gitvolt-core's updates/agent.rs `PINNED`): it downloads
-# only an agent whose digest it carries, so one missing would leave the remote form with nothing to send.
+# Usage: scripts/check-agent-pins.sh [<app binary>] — the release's check of the remote agent the app pins
+# (packaging/agent.json, gitvolt-core's updates/agent.rs `PINS_JSON`): the file has real digests, not the placeholders
+# `just pin-agent` replaces, and the binary, when named, carries each of them (a packaged build embeds the file). The
+# app downloads only an agent whose digest it carries, so an unpinned release would leave the remote form with nothing
+# to send. GITVOLT_DRY_RUN=1 (a dry run of the release workflow) turns placeholders into a warning and skips the binary.
 set -euo pipefail
-bin=${1:?usage: check-agent-pins.sh <app binary> <SHA256SUMS>}
-sums=${2:?usage: check-agent-pins.sh <app binary> <SHA256SUMS>}
+here=$(cd "$(dirname "$0")" && pwd)
+bin=${1:-}
+if ! sums=$(python3 "$here/agent-pins.py" sums 2>&1); then
+  if [ "${GITVOLT_DRY_RUN:-}" = 1 ]; then
+    echo "::warning::${sums#agent-pins: } (fine for a dry run, refused for a release)"
+    exit 0
+  fi
+  echo "::error::${sums#agent-pins: }"
+  exit 1
+fi
+[ -n "$bin" ] || { echo "packaging/agent.json pins the remote agent"; exit 0; }
 n=0
 while read -r hash name; do
-  [ -n "$hash" ] || continue
   grep -qaF "$hash" "$bin" || { echo "::error::$bin doesn't carry the SHA-256 of $name ($hash)"; exit 1; }
   n=$((n + 1))
-done < "$sums"
-[ "$n" -gt 0 ] || { echo "::error::$sums names no agent"; exit 1; }
+done <<<"$sums"
+[ "$n" = 4 ] || { echo "::error::packaging/agent.json names $n agents, not 4"; exit 1; }
 echo "$bin carries the $n agents' SHA-256s"

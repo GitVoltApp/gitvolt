@@ -24,6 +24,9 @@ cat > "$work/releases.json" <<EOF
     {"name": "SHA256SUMS", "size": 9, "digest": null}]},
   {"tag_name": "v0.9.1", "draft": false, "prerelease": false, "published_at": "2026-02-20T10:00:00Z", "assets": []},
   {"tag_name": "nightly", "draft": false, "prerelease": true, "published_at": "2026-02-19T10:00:00Z", "assets": []},
+  {"tag_name": "agent/v9.0.0", "draft": false, "prerelease": false, "published_at": "2026-03-05T10:00:00Z", "assets": [
+    {"name": "gitvolt-agent-9.0.0-linux-x86_64.xz", "size": 4, "digest": "sha256:$(h 9)"}]},
+  {"tag_name": "agent/v0.1.0", "draft": false, "prerelease": true, "published_at": "2026-03-04T10:00:00Z", "assets": []},
   {"tag_name": "v1.1.0", "draft": false, "prerelease": false, "published_at": "2026-02-01T10:00:00Z", "assets": [
     {"name": "GitVolt_1.1.0_amd64.deb", "size": 11, "digest": "sha256:$(h 1)"},
     {"name": "GitVolt-1.1.0-1.x86_64.rpm", "size": 12, "digest": "sha256:$(h 2)"},
@@ -51,6 +54,8 @@ eq pick-stable "$(sr pick "$work/releases.json")" v1.1.0
 eq pick-tag "$(sr pick "$work/releases.json" v1.2.0-rc.1)" v1.2.0-rc.1
 fails "v2.0.0 isn't a published release" pick "$work/releases.json" v2.0.0
 fails "nightly isn't a published release" pick "$work/releases.json" nightly
+# The remote agent's own release line is never the site's downloads.
+fails "agent/v9.0.0 isn't a published release" pick "$work/releases.json" agent/v9.0.0
 jq '[.[] | select(.prerelease)]' "$work/releases.json" > "$work/pre.json"
 eq pick-only-pre "$(sr pick "$work/pre.json")" v1.2.0-rc.1
 echo '[]' > "$work/none.json"

@@ -422,22 +422,33 @@ fn before_swap() -> Option<gitvolt_core::updates::BeforeSwap> {
     None
 }
 
-/// The agent the remote form sends to a machine (docs/decisions/remote-agent.md): this version's from its GitHub release,
-/// checked against the SHA-256s this build carries and kept. Made once; an older version's kept agents are replaced by
-/// this one's in the background (the network is asked only when there are some, and only with remote repositories on:
-/// `enabled`, the `remoteRepositories` setting). A build from source carries no SHA-256s and downloads nothing: there,
-/// and only there, `GITVOLT_AGENT_BINARY` names a local build to send instead.
+/// The agent the remote form sends to a machine (docs/decisions/remote-agent.md): the version packaging/agent.json pins,
+/// from the agent's own GitHub release (`agent/v<version>`), checked against the SHA-256s this build carries and kept.
+/// Made once; another agent version's kept agents (from before an app update) are replaced by this one's in the
+/// background (the network is asked only when there are some, and only with remote repositories on: `enabled`, the
+/// `remoteRepositories` setting). Only a packaged build carries the pins: a build from source (or a package built before
+/// `just pin-agent`, whose digests are placeholders) downloads nothing, and there, and only there,
+/// `GITVOLT_AGENT_BINARY` names a local build to send instead.
 fn agent_source(
     runtime: &tokio::runtime::Runtime,
     enabled: bool,
 ) -> (Arc<dyn gitvolt_remote::bootstrap::AgentSource>, backend::Agents) {
-    use gitvolt_core::updates::agent::{AgentDownloads, GITHUB_WEB, PINNED};
+    use gitvolt_core::updates::agent::{AgentDownloads, AgentPins, GITHUB_WEB, PINS_JSON};
     let dir = gitvolt_core::paths::data_base().join(APP_DIR).join("remote-agent");
     let releases = Arc::new(gitvolt_forge::updates::GitHubReleases::github());
-    let downloads = Arc::new(AgentDownloads::new(releases, GITHUB_WEB, APP_VERSION, PINNED, dir));
+    let pins = match PACKAGED.then(|| AgentPins::parse(PINS_JSON)) {
+        Some(Ok(pins)) => Some(pins),
+        Some(Err(e)) => {
+            eprintln!("{e}: this build downloads no remote agent");
+            None
+        }
+        None => None,
+    };
+    let pinned = pins.is_some();
+    let downloads = Arc::new(AgentDownloads::new(releases, GITHUB_WEB, pins, dir));
     downloads.set_enabled(enabled);
     match gitvolt_remote::bootstrap::LocalAgent::from_env() {
-        Some(_) if PINNED.is_some() => {
+        Some(_) if pinned => {
             eprintln!(
                 "GITVOLT_AGENT_BINARY is ignored: this build sends only the release's agent it carries the SHA-256 of"
             )

@@ -1295,7 +1295,7 @@ impl GitVolt {
                     "tabbar.openRemote",
                     "Open remote repository…",
                     "server",
-                    "Open a repository over SSH or in a Docker or Podman container",
+                    crate::open::remote::optin::OPEN_TOOLTIP,
                     move |_, cx| {
                         d.update(cx, |v, cx| v.open_remote_form_tab(Some(v.tabs.len()), cx)).ok();
                     },

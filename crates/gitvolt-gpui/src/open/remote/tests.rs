@@ -1,7 +1,7 @@
 use super::*;
 use crate::backend::{ConnState, ConnectSpec, Connector, ConnectorFactory, REMOTE_REPOS};
 use gitvolt_core::error::GbError;
-use gitvolt_core::updates::agent::{AgentArch, AgentDownloads};
+use gitvolt_core::updates::agent::{AgentArch, AgentDownloads, AgentPins};
 use gitvolt_remote::bootstrap::{AgentFolder, Progress};
 use gitvolt_remote::frame::{Inbox, Kind, put_frame, read_frame};
 use gitvolt_remote::{AgentClient, Hello, PROTOCOL, RemoteFacts};
@@ -834,9 +834,10 @@ impl gitvolt_core::updates::UpdateSource for Release {
     }
 }
 
-const VERSION: &str = "2.1.0";
+/// The pinned agent's version (its own release line, `agent/v0.1.0`).
+const VERSION: &str = "0.1.0";
 
-/// The release of [`VERSION`] with both architectures' agents, and the pins a build of it carries.
+/// The agent release of [`VERSION`] with both architectures' agents, and the pins a build of it carries.
 fn release(scratch: &Scratch) -> (Release, String) {
     let mut r = Release::default();
     let mut pins = String::new();
@@ -847,7 +848,8 @@ fn release(scratch: &Scratch) -> (Release, String) {
         std::fs::write(&file, &body).unwrap();
         pins += &format!("{}  {name}\n", gitvolt_core::updates::release::sha256_file(&file).unwrap());
         std::fs::remove_file(&file).unwrap();
-        r.files.insert(format!("https://github.example/GitVoltApp/gitvolt/releases/download/v{VERSION}/{name}"), body);
+        let url = format!("https://github.example/GitVoltApp/gitvolt/releases/download/agent/v{VERSION}/{name}");
+        r.files.insert(url, body);
     }
     (r, pins)
 }
@@ -860,8 +862,9 @@ fn off_tab(
     cache: &std::path::Path,
 ) -> (WindowHandle<GitVolt>, VisualTestContext, tokio::runtime::Runtime, u32, Arc<AgentDownloads>) {
     let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 0);
+    let pins = pins.map(|p| AgentPins::from_sums(VERSION, p));
     let downloads =
-        Arc::new(AgentDownloads::new(Arc::new(release), "https://github.example", VERSION, pins, cache.to_path_buf()));
+        Arc::new(AgentDownloads::new(Arc::new(release), "https://github.example", pins, cache.to_path_buf()));
     let d = downloads.clone();
     let id = window
         .update(&mut cx, |v, _, cx| {
@@ -985,4 +988,23 @@ fn the_web_uis_remote_box_says_the_same() {
     for line in [optin::WHAT, optin::HOW[0], optin::HOW[1], optin::HOW[2]] {
         assert!(web.contains(line), "the web UI lacks: {line}");
     }
+    let marks = include_str!("../../../../../ui/src/open/remoteExperimental.ts");
+    for line in [optin::EXPERIMENTAL_NOTE, "Remote · Experimental", "(experimental)"] {
+        assert!(marks.contains(line), "the web UI lacks: {line}");
+    }
+    assert_eq!(marks.contains("REMOTE_EXPERIMENTAL = true"), optin::EXPERIMENTAL, "both UIs mark it, or neither");
+}
+
+/// Experimental for now: the caption, the explanation's first line and the command's tooltip say so (Settings' summary:
+/// settings/remote.rs).
+#[gpui::test]
+fn remote_repositories_are_marked_experimental(cx: &mut TestAppContext) {
+    assert_eq!(optin::CAPTION, "Remote · Experimental");
+    assert!(optin::EXPERIMENTAL_NOTE.starts_with("Experimental: "));
+    let command = crate::commands::get("file.openRemote").expect("the command");
+    assert!(command.full_tooltip().contains("Docker or Podman container (experimental)"), "{}", command.full_tooltip());
+
+    let scratch = Scratch::new("experimental");
+    let (_window, mut cx, _rt, _, _) = off_tab(cx, Release::default(), None, scratch.path());
+    assert!(drawn(&mut cx, "remote-enable"), "the explanation, under its caption, is drawn");
 }

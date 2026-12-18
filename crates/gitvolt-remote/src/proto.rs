@@ -14,7 +14,7 @@ pub const PROTOCOL: u32 = 2;
 #[serde(rename_all = "camelCase")]
 pub struct Hello {
     pub protocol: u32,
-    /// `Cargo.toml`'s version, or the build's own (`GITVOLT_BUILD_VERSION`).
+    /// The agent's own version (its `Cargo.toml`'s: the `agent/v<version>` release line).
     pub agent_version: String,
     pub facts: RemoteFacts,
 }

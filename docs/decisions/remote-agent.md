@@ -38,11 +38,23 @@ These are the maintainer's decisions; the rest of this file works them out.
   has no SSH code of its own. For containers, `docker exec -i <container> …` or `podman exec -i …`.
 - **Remote side: Linux only.** Static musl builds for x86_64 and aarch64. No APE/Cosmopolitan.
 - **The agent is an optional download, not bundled** (decided after the spike measured it at 3.8 MB
-  with xz per architecture, [Size](#size)). It's published with each tagged GitHub release, and the
+  with xz per architecture, [Size](#size)). It's published in its own GitHub releases, and the
   app downloads the one for the remote's architecture when the user first sets up a remote, checked
-  against a SHA-256 the app itself carries for its own version. It's then updated along with the
-  app's own updates. Installers stay as they are. This is a new remote resource for PRIVACY.md; the
+  against a SHA-256 the app itself carries for the agent version it pins. It's then updated when an
+  app update pins a newer one. Installers stay as they are. This is a new remote resource for PRIVACY.md; the
   core makes the request, as it does the update check.
+- **Its own release line** (December 2026): the agent has its own version (0.1.0 first, its
+  `Cargo.toml`'s, independent of the app's; the pipe's compatibility stays `PROTOCOL`), its own
+  `agent/v<version>` tags and its own workflow (`agent-release.yml`), publishing pre-releases while
+  it's below 1.0, never the repository's latest release. The app pins one published version in
+  `packaging/agent.json` (`just pin-agent`, from the published `SHA256SUMS`), so an app release no
+  longer rebuilds the agent, and an app fix doesn't make every remote download a new agent. Only
+  `v<version>` tags are app releases: the update check and the website's downloads skip the agent's.
+  It goes 1.0, and the feature loses its Experimental mark, once users have tried it.
+- **Experimental, for now** (December 2026): the Open screen's Remote box caption ("Remote ·
+  Experimental"), the opt-in explanation's first line, Settings › Remote repositories' summary and
+  "Open remote repository…"'s tooltip say so, in both UIs; one constant each (`optin::EXPERIMENTAL`,
+  `REMOTE_EXPERIMENTAL` in `ui/src/open/remoteExperimental.ts`) takes it out.
 - **Opt-in: explained, downloaded on enable** (December 2026). Remote repositories are off by default
   (`AppSettings::remote_repositories`). Until they're on, the Open screen's Remote box says what they
   are and what they imply (a helper program downloaded from the release and checked, copied to the
@@ -260,13 +272,13 @@ SECURITY.md's model holds; remote mode adds these points.
   the openers. It opens no listening port and makes no network connection of its own: its only
   channel is the stdin and stdout ssh or `docker exec` gave it, so whoever can talk to it already
   has a shell as that user. git's own network (fetch, push) is git's, as today.
-- **The binary comes from GitVolt's own release**, downloaded once per version and architecture
-  over https from the release download URL (only GitHub's asset hosts may serve its redirect), and
-  kept only if its SHA-256 is the one this app's build carries for it (the release workflow builds
-  the agents first and builds their digests into the app). It's cached in the app's data dir (0700)
+- **The binary comes from the agent's own GitHub release** (`agent/v<version>`), downloaded once per
+  agent version and architecture over https from the release download URL (only GitHub's asset
+  hosts may serve its redirect), and kept only if its SHA-256 is the one this app's build carries for
+  it (`packaging/agent.json`, embedded in a packaged build). It's cached in the app's data dir (0700)
   and never run, or even unpacked, on the local machine. On the remote it's written into a folder
   only the user can read and checked by size (and SHA-256 where the remote has `sha256sum`) before
-  it runs. A folder another user created is refused, not repaired. A build from source has no
+  it runs. A folder another user created is refused, not repaired. A build from source carries no
   pins and downloads nothing; `GITVOLT_AGENT_BINARY` names a local build to send instead.
 - **Tokens never cross the pipe.** Forge requests run locally; the agent never sees a forge token.
   Credentials git asks for on the remote go through askpass to the app's prompt and back, as they
@@ -355,16 +367,19 @@ form that opens one, with its connections' lifecycle ([The connection form](#the
 - **`gitvolt-core::updates::agent`**: `AgentDownloads`, the release's agents (`AgentArch`,
   `AgentFormat`, `asset_name`), downloaded through the update code's `UpdateSource` (the forge's
   `GitHubReleases`: the Network settings' proxy and trust, the release download URL and GitHub's
-  asset hosts only, no token), checked against `PINNED` (`GITVOLT_AGENT_SHA256SUMS` at build time),
-  cached in `<dir>/<version>/`, one download at a time.
-- **The release** (`.github/workflows/release.yml`'s `agent` job, docs/releasing.md): each
-  architecture on its own runner (`ubuntu-24.04`, `ubuntu-24.04-arm`), `--profile agent --target
+  asset hosts only, no token) from `releases/download/agent/v<version>/`, checked against
+  `AgentPins` (`PINS_JSON`, packaging/agent.json, in a packaged build), cached in
+  `<dir>/<agent version>/`, one download at a time.
+- **The release** (`.github/workflows/agent-release.yml`, on `agent/v*` tags, docs/releasing.md):
+  each architecture on its own runner (`ubuntu-24.04`, `ubuntu-24.04-arm`), `--profile agent --target
   <arch>-unknown-linux-musl` with Ubuntu's `musl-tools` for zstd's C, checked static and run
-  (`--version`), then `xz -9e` and `gzip -9`. The app jobs wait for both and get the four digests as
-  `GITVOLT_AGENT_SHA256SUMS`; the release job publishes the assets in `SHA256SUMS`. The digests come
-  from the run's own builds rather than a file `just release` commits: the agent isn't built
-  reproducibly across machines, so only the bytes the run publishes can be pinned. Each app job then
-  checks that the binary carries all four (`scripts/check-agent-pins.sh`; the Windows job's own lines).
+  (`--version` must say the tag's version), then `xz -9e` and `gzip -9`, published with `SHA256SUMS`
+  as "GitVolt remote agent <version>". `just pin-agent <version>` writes `packaging/agent.json` from
+  the published `SHA256SUMS` (each asset also checked against GitHub's own digest): the agent isn't
+  built reproducibly across machines, so only the bytes published can be pinned. The app's release
+  (`release.yml`) builds no agent: each app job checks that `packaging/agent.json` has real digests
+  (placeholders fail a release) and that the binary carries all four (`scripts/check-agent-pins.sh`;
+  the Windows job's own lines).
 
 ### The pipe as built
 
@@ -584,8 +599,9 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
 - **At startup** (`main.rs`'s `agent_source`): `AgentDownloads` over `GitHubReleases::github()` in
   `<data>/remote-agent`, made once (`Backends::set_agent_source`, and `set_agents` for the opt-in and
   Settings), told whether remote repositories are on, and `refresh()`ed in the background; in a
-  build without pins (from source), `LocalAgent::from_env()` when `GITVOLT_AGENT_BINARY` is set. A release
-  ignores the variable, saying so on stderr: it sends only an agent whose SHA-256 it carries.
+  build without pins (from source, or a package built before `just pin-agent`), `LocalAgent::from_env()`
+  when `GITVOLT_AGENT_BINARY` is set. A release ignores the variable, saying so on stderr: it sends only an
+  agent whose SHA-256 it carries.
 - **Paths from a remote tab** (`Backends::open_beside`, `peek_beside`): a worktree's tab (Open in a new tab,
   a worktree just added, the checkout toast's link) and a submodule's open through the originating tab's
   connection (`OpenAs::from`), and a tab is "already showing" a path only on the same connection. The
@@ -621,10 +637,10 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
 
 **The bootstrap and download,** for the connect:
 
-- `AgentDownloads::new(Arc::new(GitHubReleases::github()), updates::agent::GITHUB_WEB, APP_VERSION,
-  updates::agent::PINNED, <data dir>/remote-agent)`, or `LocalAgent::from_env()` first when
-  `GITVOLT_AGENT_BINARY` is set; `refresh()` once at startup (it asks the network only when an
-  older version's folder exists).
+- `AgentDownloads::new(Arc::new(GitHubReleases::github()), updates::agent::GITHUB_WEB,
+  AgentPins::parse(PINS_JSON).ok() (packaged builds only), <data dir>/remote-agent)`, or
+  `LocalAgent::from_env()` first when `GITVOLT_AGENT_BINARY` is set; `refresh()` once at startup (it
+  asks the network only when another agent version's folder exists).
 - `bootstrap::start(&Transport::ssh("ada@devbox:2222")?, &BootOptions { folder, keep }, &source,
   settings, calls)` gives a `Remote { client, child, booted }`; `start_command` takes the command
   from `transport.command(&script(…))` with the askpass environment added (`SSH_ASKPASS`,
@@ -657,8 +673,8 @@ The script's last step is `exec <folder>/agent-<version>-<key>/gitvolt-agent --s
 - Each agent holds a shared `flock` on `<its subfolder>/.lock` and sets its time on start; it
   removes the other `agent-*` subfolders whose lock it can take and whose `.lock` (or, without one,
   the subfolder) is a day old. The script needs no cleanup of its own.
-- `--version` prints `gitvolt-agent <version>` (`GITVOLT_BUILD_VERSION` when set at build time,
-  else `Cargo.toml`'s): the script's "is this the expected version" check.
+- `--version` prints `gitvolt-agent <version>`, the agent's own (its `Cargo.toml`'s, the
+  `agent/v<version>` release line, not the app's): the script's "is this the expected version" check.
 - `--no-login-shell` skips the login shell's environment (on by default: `ssh host cmd` runs a
   non-login shell). A forwarded `SSH_AUTH_SOCK` winning over a profile's own isn't done yet.
 - Exit codes: 0 when the app closed the pipe, 2 refused (folder, protocol, welcome), 64 a usage

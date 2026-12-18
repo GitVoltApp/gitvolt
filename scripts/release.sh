@@ -6,8 +6,10 @@
 # and creates the annotated tag v<version>. It never pushes; it prints the push command, and the
 # pushed tag starts .github/workflows/release.yml (docs/releasing.md).
 # Refuses, before changing anything: an invalid version (scripts/version.py), a branch other than
-# main, uncommitted changes to tracked files, main behind origin/main, an existing tag, or a
-# version not newer than every v* tag. If a later step fails, the edited files are restored.
+# main, uncommitted changes to tracked files, main behind origin/main, an existing tag, a
+# version not newer than every v* tag, or the remote agent not pinned yet (packaging/agent.json's placeholder digests:
+# the agent has its own release line, and `just pin-agent` pins the published one). If a later step fails, the edited
+# files are restored.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fail() { echo "release: $*" >&2; exit 1; }
@@ -26,6 +28,8 @@ while read -r tag; do
   python3 scripts/version.py check "${tag#v}" 2>/dev/null || continue
   [ "$(python3 scripts/version.py cmp "$v" "${tag#v}")" = 1 ] || fail "$v is not newer than $tag"
 done < <(git tag -l 'v*')
+python3 scripts/agent-pins.py check >/dev/null ||
+  fail "the remote agent isn't pinned: publish agent/v<version> (agent-release.yml), run 'just pin-agent <version>' and commit packaging/agent.json"
 
 files=(packaging/app.json Cargo.toml Cargo.lock ui/package.json ui/package-lock.json CHANGELOG.md)
 committed=

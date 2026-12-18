@@ -13,13 +13,28 @@ use gpui::prelude::*;
 use gpui::*;
 use serde_json::json;
 
-/// What the feature is: the explanation's first line.
+/// Remote repositories are experimental for now: the Remote box's caption, the explanation's first line, Settings › Remote
+/// repositories' summary and "Open remote repository…"'s tooltip say so. `false` takes every mark out (and the web UI's
+/// `REMOTE_EXPERIMENTAL`, ui/src/open/remoteExperimental.ts).
+pub(crate) const EXPERIMENTAL: bool = true;
+/// The explanation's first line while [`EXPERIMENTAL`].
+pub(crate) const EXPERIMENTAL_NOTE: &str =
+    "Experimental: remote repositories are new and may change. Feedback is welcome in GitHub issues.";
+/// The Remote box's caption (drawn uppercase).
+pub(crate) const CAPTION: &str = if EXPERIMENTAL { "Remote · Experimental" } else { "Remote" };
+/// "Open remote repository…"'s tooltip, in the command palette and the tab strip's menu.
+pub(crate) const OPEN_TOOLTIP: &str = if EXPERIMENTAL {
+    "Open a repository over SSH or in a Docker or Podman container (experimental)"
+} else {
+    "Open a repository over SSH or in a Docker or Podman container"
+};
+/// What the feature is: the explanation's first line after [`EXPERIMENTAL_NOTE`].
 pub(crate) const WHAT: &str =
     "Open a repository on another machine over SSH, or inside a Docker or Podman container, from this app.";
 /// How it works and what it implies, short and factual (PRIVACY.md and SECURITY.md say it at length).
 pub(crate) const HOW: [&str; 5] = [
     "GitVolt downloads a small helper program, gitvolt-agent (about 4 MB for each of Linux x86_64 and ARM64), from \
-     GitVolt's GitHub release for this version, and keeps it only if it matches the checksums built into the app.",
+     its GitHub release, and keeps it only if it matches the checksums built into the app.",
     "When you connect, it's copied to the machine's temporary folder and runs there as your user, over your SSH \
      connection (or docker exec, podman exec): no port is opened. It's removed when you disconnect, unless you keep it.",
     // On one line: `just parity-strings` finds the web UI's copy of it.
@@ -241,7 +256,10 @@ pub(crate) fn explanation(this: &mut GitVolt, id: u32, cx: &mut Context<GitVolt>
     });
     section_box("open-box-remote")
         .flex_none()
-        .child(heading("Remote"))
+        .child(heading(CAPTION))
+        .when(EXPERIMENTAL, |d| {
+            d.child(div().flex_none().mb(px(4.)).text_color(theme::text_selected()).child(EXPERIMENTAL_NOTE))
+        })
         .child(div().flex_none().mb(px(8.)).text_color(theme::text_selected()).child(WHAT))
         .child(div().flex().flex_col().flex_none().gap(px(4.)).mb(px(8.)).children(bullets))
         .children(error.map(error_text))

@@ -1,17 +1,20 @@
 //! The remote agent's download (docs/decisions/remote-agent.md): the static musl `gitvolt-agent`
-//! for the remote's architecture, from this version's own GitHub release, kept only if its SHA-256
-//! is the one this build carries for it.
+//! for the remote's architecture, from the agent's own GitHub release (`agent/v<version>`, its own
+//! release line, apart from the app's `v<version>`), kept only if its SHA-256 is the one this build
+//! carries for it.
 //!
-//! - **The pins.** The release workflow builds the agents first and hands their `SHA256SUMS` lines
-//!   to the app's build (`GITVOLT_AGENT_SHA256SUMS`, read here at compile time), so a release asset
-//!   swapped after the build is refused. A build from source has none and downloads nothing; it
-//!   can point at a local agent instead (`gitvolt_remote::bootstrap::LocalAgent`).
+//! - **The pins.** `packaging/agent.json` names the one agent version the app sends and the four
+//!   assets' SHA-256s (`just pin-agent <version>` writes it from the published release's
+//!   `SHA256SUMS`, so the pins come from the bytes actually published). A packaged build carries it
+//!   ([`PINS_JSON`], read at compile time), so a release asset swapped after it's pinned is refused.
+//!   A build from source carries none and downloads nothing; it can point at a local agent instead
+//!   (`gitvolt_remote::bootstrap::LocalAgent`).
 //! - **The assets.** `gitvolt-agent-<version>-linux-<arch>.xz`, and `.gz` for a remote without
 //!   `xz` (busybox has it, most distributions' container images don't). The app never runs or
 //!   unpacks them: the remote does.
-//! - **The cache.** `<dir>/<version>/`, one file per asset, checked again before each use. A new
-//!   version (an update) gets its own folder: `refresh` fetches what the previous version had
-//!   fetched and removes the old folders.
+//! - **The cache.** `<dir>/<agent version>/`, one file per asset, checked again before each use. An
+//!   app update that pins another agent version gets its own folder: `refresh` fetches what the
+//!   previous one had fetched and removes the old folders.
 //! - **Opt-in.** Nothing is downloaded until the user turns remote repositories on (`set_enabled`,
 //!   from the app's `remoteRepositories` setting): "Download and enable" fetches both
 //!   architectures' agents (`fetch`), and only then does a connection or an update download one.
@@ -20,20 +23,83 @@
 //! Network settings' proxy and trust, and only from the release download URLs.
 
 use super::release::{parse_sums, sha256_file};
+use super::version::Version;
 use super::{DownloadProgress, RELEASES_REPO, UpdateSource};
 use crate::error::{GbError, GbErrorKind};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// This build's pins: the release's agent assets' `SHA256SUMS` lines. `None` in a build from source.
-pub const PINNED: Option<&str> = option_env!("GITVOLT_AGENT_SHA256SUMS");
+/// `packaging/agent.json`, as committed: the agent version the app pins and its assets' SHA-256s. Only a packaged build
+/// uses it (the app's `main.rs`); until `just pin-agent` has run its digests are placeholders, which [`AgentPins::parse`]
+/// refuses, and so does the release workflow.
+pub const PINS_JSON: &str = include_str!("../../../../packaging/agent.json");
 /// Where releases are downloaded from (`GitHubReleases`'s web base).
 pub const GITHUB_WEB: &str = "https://github.com";
+/// The agent's release tags: `agent/v0.1.0`.
+pub const TAG_PREFIX: &str = "agent/v";
 /// An agent's folder on the remote is keyed by its version and this many hex digits of its
 /// digest (the `.xz` asset's, whichever format is sent).
 pub const KEY_LEN: usize = 16;
+
+/// The agent a build sends: its version and its release assets' SHA-256s (`packaging/agent.json`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentPins {
+    /// Plain: `0.1.0`.
+    pub version: String,
+    /// Asset name to lowercase hex digest.
+    pub sha256: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct PinsFile {
+    version: String,
+    sha256: HashMap<String, String>,
+}
+
+impl AgentPins {
+    /// `packaging/agent.json`, strictly: a plain version, and a 64-digit hex SHA-256 for each of its four assets (both
+    /// architectures, `.xz` and `.gz`) and nothing else. A placeholder digest is refused, saying how to pin.
+    pub fn parse(json: &str) -> Result<AgentPins, String> {
+        let file: PinsFile =
+            serde_json::from_str(json).map_err(|e| format!("packaging/agent.json isn't the agent's pins: {e}"))?;
+        let version = file.version;
+        match Version::parse(&version) {
+            Some(v) if !version.starts_with('v') && v.without_build() == version => {}
+            _ => return Err(format!("packaging/agent.json: \"{version}\" isn't a plain agent version")),
+        }
+        let mut want: Vec<String> = AgentArch::ALL
+            .iter()
+            .flat_map(|a| [AgentFormat::Xz, AgentFormat::Gzip].map(|f| asset_name(&version, *a, f)))
+            .flatten()
+            .collect();
+        want.sort();
+        let mut got: Vec<String> = file.sha256.keys().cloned().collect();
+        got.sort();
+        if got != want {
+            return Err(format!("packaging/agent.json names {got:?}, not agent {version}'s assets {want:?}"));
+        }
+        if file.sha256.values().any(|h| !is_digest(h)) {
+            return Err(format!(
+                "packaging/agent.json has placeholder digests: publish agent/v{version}, then run `just pin-agent \
+                 {version}`"
+            ));
+        }
+        let sha256 = file.sha256.into_iter().map(|(k, v)| (k, v.to_ascii_lowercase())).collect();
+        Ok(AgentPins { version, sha256 })
+    }
+
+    /// `sha256sum` lines for `version`'s assets (a test's): a damaged line is no pin, and never a panic.
+    pub fn from_sums(version: &str, sums: &str) -> AgentPins {
+        AgentPins { version: version.to_string(), sha256: parse_sums(sums) }
+    }
+}
+
+fn is_digest(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
 
 /// The remote's architecture: what the release builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -118,12 +184,12 @@ pub struct AgentFile {
 /// How far `fetch` has got: the architecture it's downloading, and the bytes received so far.
 pub type FetchProgress = Arc<dyn Fn(AgentArch, u64) + Send + Sync>;
 
-/// This version's agents, downloaded when the user turns remote repositories on, or when a remote
-/// first needs one in a format not fetched then, and kept.
+/// The pinned agent version's agents, downloaded when the user turns remote repositories on, or when a remote first
+/// needs one in a format not fetched then, and kept.
 pub struct AgentDownloads {
     source: Arc<dyn UpdateSource>,
     web: String,
-    /// Plain: no build metadata.
+    /// The agent's (plain), as pinned; empty in a build without pins.
     version: String,
     pins: HashMap<String, String>,
     dir: PathBuf,
@@ -134,15 +200,16 @@ pub struct AgentDownloads {
 }
 
 impl AgentDownloads {
-    /// `version`: the app's (its build metadata is dropped); `pinned`: [`PINNED`], or a test's;
-    /// `dir`: the cache's root (`<data>/remote-agent`); `web`: [`GITHUB_WEB`], or a test server's.
-    pub fn new(source: Arc<dyn UpdateSource>, web: &str, version: &str, pinned: Option<&str>, dir: PathBuf) -> Self {
-        let version = version.split('+').next().unwrap_or(version).to_string();
+    /// `pins`: [`PINS_JSON`]'s in a packaged build, a test's, or `None` (a build from source); `dir`: the cache's root
+    /// (`<data>/remote-agent`); `web`: [`GITHUB_WEB`], or a test server's.
+    pub fn new(source: Arc<dyn UpdateSource>, web: &str, pins: Option<AgentPins>, dir: PathBuf) -> Self {
+        let AgentPins { version, sha256 } =
+            pins.unwrap_or(AgentPins { version: String::new(), sha256: HashMap::new() });
         Self {
             source,
             web: web.trim_end_matches('/').to_string(),
             version,
-            pins: pinned.map(parse_sums).unwrap_or_default(),
+            pins: sha256,
             dir,
             busy: tokio::sync::Mutex::new(()),
             enabled: AtomicBool::new(false),
@@ -158,17 +225,17 @@ impl AgentDownloads {
         self.enabled.load(Ordering::Relaxed)
     }
 
-    /// Whether this build carries the agents' SHA-256s: a release does, a build from source doesn't.
+    /// Whether this build carries the agents' SHA-256s: a packaged one does, a build from source doesn't.
     pub fn has_pins(&self) -> bool {
         !self.pins.is_empty()
     }
 
-    /// Where this version's agents are kept.
+    /// Where the pinned version's agents are kept.
     pub fn version_dir(&self) -> PathBuf {
         self.dir.join(&self.version)
     }
 
-    /// The agents kept for this version: each file's name and size, as Settings lists them (not checked again).
+    /// The agents kept for the pinned version: each file's name and size, as Settings lists them (not checked again).
     pub fn downloaded(&self) -> Vec<(String, u64)> {
         let mut out: Vec<(String, u64)> = std::fs::read_dir(self.version_dir())
             .into_iter()
@@ -193,6 +260,7 @@ impl AgentDownloads {
         }
     }
 
+    /// The pinned agent's version (empty without pins): what its `--version` answers.
     pub fn version(&self) -> &str {
         &self.version
     }
@@ -213,14 +281,15 @@ impl AgentDownloads {
             true => no_download(),
             false => GbError::new(
                 GbErrorKind::InvalidInput,
-                format!("GitVolt {} has no remote agent for {} machines", self.version, arch.name()),
+                format!("GitVolt's remote agent {} has no build for {} machines", self.version, arch.name()),
             ),
         }
     }
 
-    /// The release download URL of the asset.
+    /// The release download URL of the asset, under the agent's own tag (`agent/v0.1.0`: GitHub takes the slash as it
+    /// is, and the forge's download check accepts it as part of the path).
     pub fn url(&self, asset: &str) -> String {
-        format!("{}/{RELEASES_REPO}/releases/download/v{}/{asset}", self.web, self.version)
+        format!("{}/{RELEASES_REPO}/releases/download/{TAG_PREFIX}{}/{asset}", self.web, self.version)
     }
 
     /// Whether the agent for `arch` in `format` is here already: what `get` gives at once, without the network.
@@ -289,7 +358,11 @@ impl AgentDownloads {
             return Err(match e.kind {
                 GbErrorKind::NotFound => GbError::new(
                     GbErrorKind::NotFound,
-                    format!("GitVolt {}'s release has no remote agent for {} ({name})", self.version, arch.name()),
+                    format!(
+                        "GitVolt's remote agent {} has no release asset for {} ({name})",
+                        self.version,
+                        arch.name()
+                    ),
                 ),
                 kind => GbError::new(kind, format!("Couldn't download GitVolt's remote agent: {}", e.message)),
             });
@@ -308,10 +381,9 @@ impl AgentDownloads {
         Ok(AgentFile { path, ..file })
     }
 
-    /// After an update: this version's agents for what the previous versions had fetched, then
-    /// the previous versions' folders removed. The app calls it at startup; it asks nothing of
-    /// the network unless an older folder exists. A build without pins, or with remote
-    /// repositories off, only removes them.
+    /// After an app update that pins another agent version: that version's agents for what the previous ones had
+    /// fetched, then the previous versions' folders removed. The app calls it at startup; it asks nothing of the network
+    /// unless another version's folder exists. A build without pins, or with remote repositories off, only removes them.
     pub async fn refresh(&self) -> Result<Vec<AgentFile>, GbError> {
         let mut wanted = Vec::new();
         let mut old = Vec::new();
@@ -431,7 +503,7 @@ mod tests {
 
     fn served(version: &str) -> Arc<Files> {
         let f = Files::default();
-        let base = format!("https://github.example/GitVoltApp/gitvolt/releases/download/v{version}");
+        let base = format!("https://github.example/GitVoltApp/gitvolt/releases/download/agent/v{version}");
         f.files.lock().unwrap().insert(format!("{base}/gitvolt-agent-{version}-linux-x86_64.xz"), XZ.to_vec());
         f.files.lock().unwrap().insert(format!("{base}/gitvolt-agent-{version}-linux-x86_64.gz"), GZ.to_vec());
         Arc::new(f)
@@ -439,7 +511,8 @@ mod tests {
 
     /// With remote repositories on.
     fn downloads(files: &Arc<Files>, version: &str, pinned: Option<&str>, dir: &Path) -> AgentDownloads {
-        let d = AgentDownloads::new(files.clone(), "https://github.example/", version, pinned, dir.to_path_buf());
+        let pins = pinned.map(|p| AgentPins::from_sums(version, p));
+        let d = AgentDownloads::new(files.clone(), "https://github.example/", pins, dir.to_path_buf());
         d.set_enabled(true);
         d
     }
@@ -461,7 +534,7 @@ mod tests {
     async fn downloads_checks_and_keeps_the_pinned_agent() {
         let dir = tempfile::tempdir().unwrap();
         let files = served("2.1.0");
-        let d = downloads(&files, "2.1.0+202612170900.abc1234", Some(&pins("2.1.0")), dir.path());
+        let d = downloads(&files, "2.1.0", Some(&pins("2.1.0")), dir.path());
         assert_eq!(d.version(), "2.1.0");
         assert_eq!(d.key(AgentArch::X86_64), Some(sha(XZ)[..KEY_LEN].to_string()));
         assert_eq!(d.key(AgentArch::Aarch64), None, "no pin, no agent");
@@ -495,7 +568,7 @@ mod tests {
         files.files.lock().unwrap().clear();
         let e = d.get(AgentArch::X86_64, AgentFormat::Xz).await.unwrap_err();
         assert_eq!(e.kind, GbErrorKind::NotFound);
-        assert!(e.message.contains("2.1.0's release has no remote agent for x86_64"), "{}", e.message);
+        assert!(e.message.contains("agent 2.1.0 has no release asset for x86_64"), "{}", e.message);
 
         let dev = downloads(&files, "2.1.0", None, dir.path());
         assert_eq!(dev.key(AgentArch::X86_64), None);
@@ -534,9 +607,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let files = served("2.1.0");
         let both = format!("{}{}  gitvolt-agent-2.1.0-linux-aarch64.xz\n", pins("2.1.0"), sha(GZ));
-        let base = "https://github.example/GitVoltApp/gitvolt/releases/download/v2.1.0";
+        let base = "https://github.example/GitVoltApp/gitvolt/releases/download/agent/v2.1.0";
         files.files.lock().unwrap().insert(format!("{base}/gitvolt-agent-2.1.0-linux-aarch64.xz"), GZ.to_vec());
-        let d = AgentDownloads::new(files.clone(), "https://github.example/", "2.1.0", Some(&both), dir.path().into());
+        let pinned = Some(AgentPins::from_sums("2.1.0", &both));
+        let d = AgentDownloads::new(files.clone(), "https://github.example/", pinned, dir.path().into());
         assert!(!d.enabled() && d.has_pins());
         let e = d.get(AgentArch::X86_64, AgentFormat::Xz).await.unwrap_err();
         assert!(e.message.contains("Remote repositories are off"), "{}", e.message);
@@ -567,8 +641,57 @@ mod tests {
         d.remove_all().await.unwrap();
         assert!(!dir.path().exists() && d.downloaded().is_empty());
         d.remove_all().await.unwrap();
-        let dev = AgentDownloads::new(files.clone(), "https://github.example/", "2.1.0", None, dir.path().into());
+        let dev = AgentDownloads::new(files.clone(), "https://github.example/", None, dir.path().into());
         assert!(!dev.has_pins());
         assert!(dev.fetch(Arc::new(|_, _| {})).await.unwrap_err().message.contains("GITVOLT_AGENT_BINARY"));
+    }
+
+    fn pins_json(version: &str, digest: &str) -> String {
+        let names = ["x86_64.xz", "x86_64.gz", "aarch64.xz", "aarch64.gz"]
+            .map(|n| format!("\"gitvolt-agent-{version}-linux-{n}\": \"{digest}\""));
+        format!("{{\"version\": \"{version}\", \"sha256\": {{{}}}}}", names.join(", "))
+    }
+
+    /// `packaging/agent.json`: the version and four digests are read; a placeholder, a missing or extra asset, another
+    /// version's assets or a tag for a version are refused, a placeholder saying how to pin.
+    #[test]
+    fn the_pins_file_is_read_strictly() {
+        let good = AgentPins::parse(&pins_json("0.1.0", &sha(XZ).to_ascii_uppercase())).unwrap();
+        assert_eq!(good.version, "0.1.0");
+        assert_eq!(good.sha256.len(), 4);
+        assert_eq!(good.sha256["gitvolt-agent-0.1.0-linux-aarch64.gz"], sha(XZ));
+
+        let e = AgentPins::parse(&pins_json("0.1.0", "PLACEHOLDER: run `just pin-agent 0.1.0`")).unwrap_err();
+        assert!(e.contains("placeholder digests") && e.contains("just pin-agent 0.1.0"), "{e}");
+        let short = pins_json("0.1.0", &sha(XZ)).replacen(", \"gitvolt-agent-0.1.0-linux-x86_64.gz\"", ", \"x\"", 1);
+        assert!(AgentPins::parse(&short).unwrap_err().contains("not agent 0.1.0's assets"));
+        let other = pins_json("0.1.0", &sha(XZ)).replacen("\"version\": \"0.1.0\"", "\"version\": \"0.2.0\"", 1);
+        assert!(AgentPins::parse(&other).unwrap_err().contains("not agent 0.2.0's assets"));
+        for version in ["v0.1.0", "0.1", "0.1.0+202612180900.abc1234", "../0.1.0"] {
+            let e = AgentPins::parse(&pins_json(version, &sha(XZ))).unwrap_err();
+            assert!(e.contains("isn't a plain agent version"), "{version}: {e}");
+        }
+        assert!(AgentPins::parse("not json").unwrap_err().contains("isn't the agent's pins"));
+    }
+
+    /// The committed file is the pins' shape: real digests, or the placeholders a release refuses.
+    #[test]
+    fn the_committed_pins_file_is_pinned_or_says_how() {
+        match AgentPins::parse(PINS_JSON) {
+            Ok(p) => assert!(p.version.starts_with(|c: char| c.is_ascii_digit()), "{p:?}"),
+            Err(e) => assert!(e.contains("placeholder digests"), "{e}"),
+        }
+    }
+
+    /// The agent comes from its own release line's tag, and its cache folder is the agent's version, whatever the app's.
+    #[test]
+    fn downloads_come_from_the_agent_tag_and_are_kept_by_agent_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = downloads(&served("0.1.0"), "0.1.0", Some(&pins("0.1.0")), dir.path());
+        assert_eq!(
+            d.url("gitvolt-agent-0.1.0-linux-x86_64.xz"),
+            "https://github.example/GitVoltApp/gitvolt/releases/download/agent/v0.1.0/gitvolt-agent-0.1.0-linux-x86_64.xz"
+        );
+        assert_eq!(d.version_dir(), dir.path().join("0.1.0"));
     }
 }

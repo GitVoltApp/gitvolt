@@ -1,0 +1,10 @@
+{
+  "comment": "The remote agent this app sends (its own release line, agent/v<version>), and its release assets' SHA-256s. Written by `just pin-agent <version>` from the published release's SHA256SUMS; see docs/releasing.md. PLACEHOLDER digests until agent/v0.1.0 is published and pinned: a release refuses them.",
+  "version": "0.1.0",
+  "sha256": {
+    "gitvolt-agent-0.1.0-linux-aarch64.gz": "PLACEHOLDER: run `just pin-agent 0.1.0` once agent/v0.1.0 is published",
+    "gitvolt-agent-0.1.0-linux-aarch64.xz": "PLACEHOLDER: run `just pin-agent 0.1.0` once agent/v0.1.0 is published",
+    "gitvolt-agent-0.1.0-linux-x86_64.gz": "PLACEHOLDER: run `just pin-agent 0.1.0` once agent/v0.1.0 is published",
+    "gitvolt-agent-0.1.0-linux-x86_64.xz": "PLACEHOLDER: run `just pin-agent 0.1.0` once agent/v0.1.0 is published"
+  }
+}

@@ -427,7 +427,7 @@ pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &
 
     section_box("open-box-remote")
         .flex_none()
-        .child(heading("Remote"))
+        .child(heading(super::optin::CAPTION))
         .child(div().flex().flex_none().mb(px(10.)).child(segmented(kinds)))
         .child(target)
         .child(path_row)
