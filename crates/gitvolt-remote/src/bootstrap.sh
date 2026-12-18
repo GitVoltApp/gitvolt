@@ -5,7 +5,13 @@
 #   KX KA the folder keys of the x86_64 and aarch64 agents ("" when the app has none);
 #   W     the folder: tmp (/tmp/gitvolt-<uid>), runtime ($XDG_RUNTIME_DIR/gitvolt), cache
 #         (~/.cache/gitvolt-agent, only with the user's OK) or an absolute path the user named;
-#   KEEP  1 keeps the agent after the connection ends, 0 removes it.
+#   KEEP  1 keeps the agent after the connection ends, 0 removes it;
+#   SID   the app's connection, in hex ("" for none): an agent of the same one still running there is stopped.
+#
+# While it checks and sends the agent it holds a shared lock on the agent's folder (flock, when the remote has it), as
+# the agent does once it runs, so an agent of the same version ending without being kept never removes the folder from
+# under it: the agent takes that lock over (`--boot-lock 9`). Its `.boot-<pid>` mark says the same where there's no
+# flock, and the agent removes it.
 #
 # It speaks in lines starting GITVOLT-BOOT, which the app reads until READY; then the agent takes
 # its place and the pipe is the agent's:
@@ -24,7 +30,7 @@
 set -f;
 umask 077;
 say() { echo "GITVOLT-BOOT $*"; };
-fail() { say "FAIL $*"; exit 3; };
+fail() { if [ -n "${mk:-}" ]; then rm -f "$mk"; fi; say "FAIL $*"; exit 3; };
 for t in uname id head mkdir ls mv chmod rm wc; do
   command -v "$t" >/dev/null 2>&1 || fail tool "$t";
 done;
@@ -49,14 +55,21 @@ if [ -L "$b" ]; then fail folder "$b"; fi;
 [ -d "$b" ] || fail folder "$b";
 set -- $(ls -ldn "$b");
 [ "${3:-}" = "$(id -u)" ] || fail folder "$b";
-case "$1" in drwx------|drwx------.) ;; *) fail folder "$b" ;; esac;
+case "$1" in drwx------|drwx------.) ;; drwx------+) fail acl "$b" ;; *) fail folder "$b" ;; esac;
 d="$b/agent-${V:-dev}-$k";
 bin="$d/gitvolt-agent";
 [ -d "$d" ] || mkdir "$d" 2>/dev/null || wfail nofolder "$d";
+mk="$d/.boot-$$";
+: > "$mk" 2>/dev/null || wfail nofolder "$d";
+lk=;
+if command -v flock >/dev/null 2>&1; then
+  exec 9>>"$d/.lock"; flock -s 9 && lk=1;
+  if [ -f "$mk" ]; then :; else mkdir "$d" 2>/dev/null; : > "$mk" || wfail nofolder "$d"; exec 9>>"$d/.lock"; flock -s 9 || lk=; fi;
+fi;
 p="$d/.probe-$$";
 echo "exit 0" > "$p" 2>/dev/null || { rm -f "$p"; wfail nofolder "$d"; };
 chmod 700 "$p"; "$p" >/dev/null 2>&1; s=$?; rm -f "$p";
-if [ "$s" = 0 ]; then :; else rmdir "$d" 2>/dev/null; fail noexec "$b"; fi;
+if [ "$s" = 0 ]; then :; else rm -f "$mk" "$d/.lock"; mk=; rmdir "$d" 2>/dev/null; fail noexec "$b"; fi;
 ok() {
   o=$("$bin" --version 2>&1) || return 1;
   if [ -n "$V" ]; then [ "$o" = "gitvolt-agent $V" ]; else case "$o" in "gitvolt-agent "*) ;; *) return 1 ;; esac; fi;
@@ -68,7 +81,7 @@ if [ -f "$bin" ] && ok; then :; else
   case "$fmt" in xz|gzip|raw) ;; *) fail protocol "unknown format $fmt" ;; esac;
   [ "$size" -gt 0 ] 2>/dev/null || fail protocol "bad size $size";
   t="$d/.upload-$$";
-  gone() { rm -f "$t" "$t.part"; exit 1; };
+  gone() { rm -f "$t" "$t.part" "$mk"; exit 1; };
   trap gone HUP INT TERM PIPE;
   head -c "$size" > "$t.part" || { rm -f "$t.part"; wfail upload "writing it failed"; };
   [ "$(wc -c < "$t.part")" -eq "$size" ] || { rm -f "$t.part"; wfail upload "it arrived short"; };
@@ -84,7 +97,11 @@ if [ -f "$bin" ] && ok; then :; else
   rm -f "$t.part";
   { chmod 700 "$t" && mv -f "$t" "$bin"; } || { rm -f "$t"; wfail upload "moving it in place failed"; };
   trap - HUP INT TERM PIPE;
-  ok || { rm -f "$bin"; rmdir "$d" 2>/dev/null; fail start $o; };
+  ok || { rm -f "$bin" "$mk" "$d/.lock"; mk=; rmdir "$d" 2>/dev/null; fail start $o; };
 fi;
+set -- --stdio --root "$b";
+if [ "$KEEP" = 1 ]; then :; else set -- "$@" --remove-on-exit; fi;
+if [ -n "$SID" ]; then set -- "$@" --session "$SID"; fi;
+if [ -n "$lk" ]; then set -- "$@" --boot-lock 9; fi;
 say READY;
-if [ "$KEEP" = 1 ]; then exec "$bin" --stdio --root "$b"; else exec "$bin" --stdio --root "$b" --remove-on-exit; fi
+exec "$bin" "$@"

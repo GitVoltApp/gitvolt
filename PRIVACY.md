@@ -134,8 +134,8 @@ needs GitVolt's agent on that machine. GitVolt downloads it from its own release
 - **Kept** only if its SHA-256 is the one this GitVolt was built with (each release build carries
   its agents'); otherwise it's deleted. GitVolt never runs it on your computer: it sends it to the
   machine you connect to, through your own `ssh`, `docker` or `podman`, with nothing else.
-- A build from source has no agent to download and asks no one; `GITVOLT_AGENT_BINARY` names a
-  local build to send instead.
+- A build from source has no agent to download and asks no one; there, and only there,
+  `GITVOLT_AGENT_BINARY` names a local build to send instead.
 - **The machines themselves:** GitVolt connects only to the hosts and containers you name, through
   your own `ssh`, `docker exec` or `podman exec`; it sends them the agent and your requests about
   the repository there, and nothing else goes anywhere new. To suggest hosts and containers, the
@@ -143,6 +143,11 @@ needs GitVolt's agent on that machine. GitVolt downloads it from its own release
   `docker ps` / `podman ps` on your computer. What you connected to (the host or container, the
   path and the agent's options, never a password or key) is kept in the profile, under Recent
   connections, until you forget it.
+- **The forge, for a repository there:** its remotes are what that machine says, so GitVolt asks a
+  forge about one with your account only once you've agreed to that project on that machine (the
+  MR section asks; your answer is kept in the profile, `remoteForgeProjects`). Until then no forge
+  request names it, and no forge data about it goes to that machine. "Use SSH instead" on a
+  credential prompt there asks the forge only while an operation you started there runs.
 
 ### Avatars
 

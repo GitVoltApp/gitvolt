@@ -171,7 +171,17 @@ fn a_remote_tab_reads_writes_and_hears_its_agent(cx: &mut TestAppContext) {
     });
     assert!(matches!(changed, AppEvent::RepoChanged { repo, .. } if repo == id), "{changed:?}");
 
-    // The forge here, on the remote repository's remotes.
+    // The forge here, on the remote repository's remotes: none of its projects until agreed to on that machine.
+    let projects = wait(&rt, api.dispatch(Request::ForgeRepoProjects { repo: id, refresh: false })).unwrap();
+    assert_eq!(
+        (projects["remotes"][0]["remote"].as_str(), projects["remotes"][0]["path"].as_str()),
+        (Some("origin"), None)
+    );
+    let store = api.local.store();
+    let mut profile = store.with_profile(Clone::clone);
+    let project = gitvolt_core::api::forge_project_key("forge.example.test", "group/shop");
+    profile.remote_forge_projects.insert("devbox".into(), vec![project]);
+    store.save_profile(profile).unwrap();
     let projects = wait(&rt, api.dispatch(Request::ForgeRepoProjects { repo: id, refresh: false })).unwrap();
     assert_eq!(
         (projects["remotes"][0]["remote"].as_str(), projects["remotes"][0]["path"].as_str()),

@@ -545,6 +545,13 @@ fn all_on(mac: bool) -> Vec<Command> {
                     v.forge_open_create(b, window, cx);
                 }
             }),
+        Command::new("forge.useAccountRemote", "Use my forge account for this remote repository", Repository, "key-round", "Let GitVolt ask the forge about this remote repository's project with your account (asked once per machine and project)", &[])
+            .when(|v, _| v.tabs.get(v.active).is_some_and(|t| t.forge.confirm.is_some()))
+            .run(|v, _, cx| {
+                if let Some(tab) = v.tabs.get(v.active).map(|t| t.id) {
+                    v.forge_agree(tab, cx);
+                }
+            }),
         Command::new("forge.openMr", "Open MR/PR for the current branch", Repository, "git-pull-request", "Show the current branch's merge request or pull request", &[])
             .when(|v, _| v.current_branch_mr().is_some())
             .run(|v, _, cx| {

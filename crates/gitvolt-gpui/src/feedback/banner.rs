@@ -82,10 +82,11 @@ impl GitVolt {
     /// Reconnect and Close connection.
     pub(crate) fn connection_banner(&self, tab: &Tab, cx: &mut Context<Self>) -> Option<Banner> {
         let label = tab.remote.as_ref()?.to_string();
-        let state = self.api.state(&label)?;
+        let key = tab.conn.as_ref()?.to_string();
+        let state = self.api.state(&key)?;
         let weak = cx.weak_entity();
         let close = {
-            let (w, l) = (weak.clone(), label.clone());
+            let (w, l) = (weak.clone(), key.clone());
             BannerAction {
                 label: "Close connection".into(),
                 tip: Some("Close every tab on that machine".into()),
@@ -101,7 +102,7 @@ impl GitVolt {
                 (format!("The connection to {label} dropped ({why}). Reconnecting… (try {attempt})"), vec![close])
             }
             crate::backend::ConnState::Lost { why } => {
-                let (w, l) = (weak, label.clone());
+                let (w, l) = (weak, key.clone());
                 let again = BannerAction {
                     label: "Reconnect".into(),
                     tip: None,
@@ -114,7 +115,7 @@ impl GitVolt {
             }
         };
         Some(Banner {
-            id: format!("banner-conn-{label}").into(),
+            id: format!("banner-conn-{key}").into(),
             text: text.into(),
             accent: Some(theme::orange()),
             actions,

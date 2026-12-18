@@ -229,6 +229,20 @@ fn fetch_interval_ms(v: &GitVolt) -> u64 {
     u64::from(secs) * 1000
 }
 
+/// The profile agrees to `project` (`forge_project_key`) on the machine `key` names, once.
+pub(crate) fn agree_project(profile: &mut serde_json::Value, key: &str, project: &str) {
+    if !profile["remoteForgeProjects"].is_object() {
+        profile["remoteForgeProjects"] = serde_json::json!({});
+    }
+    let list = &mut profile["remoteForgeProjects"][key];
+    if !list.is_array() {
+        *list = serde_json::json!([]);
+    }
+    if let Some(list) = list.as_array_mut().filter(|l| !l.iter().any(|p| p == project)) {
+        list.push(project.into());
+    }
+}
+
 fn tab_forge(v: &mut GitVolt, tab: u32) -> Option<&mut store::TabForge> {
     v.tabs.iter_mut().find(|t| t.id == tab).map(|t| &mut t.forge)
 }
@@ -411,6 +425,30 @@ impl GitVolt {
         if let Some(tab) = self.forge_poller.as_ref().map(|p| p.tab) {
             self.forge_after_write(tab, cx);
         }
+    }
+
+    /// "Use my account" on a remote repository's forge question: the project is agreed to for that machine
+    /// (`remoteForgeProjects`, kept in the profile), then the forge is asked, once the core has it.
+    pub(crate) fn forge_agree(&mut self, tab: u32, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.iter().find(|t| t.id == tab) else { return };
+        let (Some(key), Some(question)) = (t.conn.as_ref().map(|k| k.to_string()), t.forge.confirm.clone()) else {
+            return;
+        };
+        let project = gitvolt_core::api::forge_project_key(&question.host, &question.path);
+        let saved = self.save_profile_now(move |p| agree_project(p, &key, &project), cx);
+        if let Some(f) = tab_forge(self, tab) {
+            f.confirm = None;
+            f.recheck = true;
+            f.activated_at = None;
+        }
+        cx.spawn(async move |this, cx| {
+            if let Some(saved) = saved {
+                let _ = saved.await;
+            }
+            this.update(cx, |v, cx| v.forge_after_write(tab, cx)).ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     /// The list for the filter chosen now. An answer for a filter no longer chosen is dropped.
@@ -621,6 +659,33 @@ async fn poll_once(
             })?;
             notify(&this, cx, tab);
             let t = target.as_ref();
+            // A remote repository's project, not agreed to: the section asks, and nothing more is asked.
+            let question = t.filter(|t| t.confirm).and_then(|t| {
+                Some((
+                    t.remote.clone(),
+                    store::ForgeAsk { kind: t.account?, host: t.host.clone()?, path: t.path.clone()? },
+                ))
+            });
+            with(&this, cx, tab, |f| f.confirm = question.as_ref().map(|(_, a)| a.clone()))?;
+            if let Some((remote, question)) = question {
+                with(&this, cx, tab, |f| {
+                    f.kind = Some(question.kind);
+                    f.remote = Some(remote);
+                    f.project = None;
+                    f.account_id = None;
+                    f.mapped.clear();
+                    Rc::make_mut(&mut f.by_ref).clear();
+                    f.history.clear();
+                    f.upstreams.clear();
+                    f.list = None;
+                    f.error = None;
+                    f.badges_error = None;
+                    f.failures = 0;
+                    f.updated_at = Some(now_ms());
+                })?;
+                notify(&this, cx, tab);
+                return Some(Ok(Outcome::default()));
+            }
             if let Some(t) = t.filter(|t| t.project.is_none() && t.account.is_some() && t.error.is_some()) {
                 // The target is on a forge but its project can't be loaded: say why, don't hide the section or show another remote.
                 let account_id = t.account_id.clone();

@@ -397,7 +397,7 @@ pub(crate) fn repo_menu(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> Vec<MenuR
                 None => display.clone(),
             };
             let (w, p) = (weak.clone(), path.clone());
-            let (tw, tp) = (weak.clone(), path.clone());
+            let (tw, tp, from) = (weak.clone(), path.clone(), tab.id);
             rows.push(
                 MenuRow::action(
                     format!("repo.worktree:{path}"),
@@ -421,7 +421,7 @@ pub(crate) fn repo_menu(this: &GitVolt, weak: &WeakEntity<GitVolt>) -> Vec<MenuR
                         tooltip: "Open in a new tab".into(),
                         run: Rc::new(move |_, cx| {
                             let p = tp.clone();
-                            tw.update(cx, |v, cx| v.open_worktree_tab(p, cx)).ok();
+                            tw.update(cx, |v, cx| v.open_worktree_tab(from, p, cx)).ok();
                         }),
                         disabled: None,
                     }],

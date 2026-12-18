@@ -14,7 +14,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, BufReader};
 use tokio::sync::{broadcast, oneshot, watch};
 
 /// How long the agent has to say hello once its pipe is open (the bootstrap has already run).
@@ -25,6 +25,19 @@ const STDERR_LINES: usize = 50;
 const STDERR_GRACE: Duration = Duration::from_millis(500);
 /// The panic hook's prefix (`gitvolt-agent`'s `main`): the line a crash leaves.
 pub const CRASH_PREFIX: &str = "gitvolt-agent: internal error: ";
+/// A line of the agent's stderr is cut here: the rest of it is read and dropped.
+pub const STDERR_LINE: usize = 4096;
+/// The app doesn't trust the agent, so what it reads is bounded by what it is. A `blobBytes` reply is the biggest a
+/// request gets (the core's own cap on a file it reads whole), a JSON reply next (the graph); an event, a call or an
+/// error is small, and an agent's event can't hold more than `EVENTS` of them in memory together.
+pub const MAX_BYTES_REPLY: usize = gitvolt_core::diff::MAX_FORCED_BYTES as usize + 1024;
+pub const MAX_JSON_REPLY: usize = 128 << 20;
+pub const MAX_SMALL: usize = 256 << 10;
+/// Messages begun and not finished, and their bytes together: only replies to requests waiting get that far.
+const MAX_PARTIAL: usize = 64;
+const MAX_HELD: usize = 256 << 20;
+/// The agent's events waiting for the app to read them.
+const EVENTS: usize = 256;
 
 /// Answers the agent's calls (`proto::Call`) with JSON, or an error.
 pub type CallHandler = Arc<dyn Fn(Call) -> BoxFuture<'static, Result<serde_json::Value, GbError>> + Send + Sync>;
@@ -63,15 +76,16 @@ pub(crate) struct Stderr {
 /// A child's stderr as it's kept: its last lines, and whether it ended.
 pub(crate) type KeptStderr = (Arc<Stderr>, watch::Receiver<bool>);
 
-/// Reads a child's stderr as it comes: each line to the app's log (target
-/// `gitvolt_remote::agent`), the last [`STDERR_LINES`] kept.
+/// Reads a child's stderr as it comes: each line, cut at [`STDERR_LINE`] and redacted as every log line is, to the app's
+/// log (target `gitvolt_remote::agent`), the last [`STDERR_LINES`] kept.
 pub(crate) fn keep_stderr(stderr: tokio::process::ChildStderr) -> KeptStderr {
     let kept = Arc::new(Stderr::default());
     let (done_tx, done) = watch::channel(false);
     let lines = kept.clone();
     tokio::spawn(async move {
-        let mut reader = BufReader::new(stderr).lines();
-        while let Ok(Some(line)) = reader.next_line().await {
+        let mut reader = BufReader::new(stderr);
+        while let Some(line) = next_line(&mut reader, STDERR_LINE).await {
+            let line = gitvolt_core::redact::redact(&line);
             tracing::info!(target: "gitvolt_remote::agent", "{line}");
             let mut kept = lines.lines.lock().unwrap_or_else(|e| e.into_inner());
             if kept.len() == STDERR_LINES {
@@ -82,6 +96,30 @@ pub(crate) fn keep_stderr(stderr: tokio::process::ChildStderr) -> KeptStderr {
         let _ = done_tx.send(true);
     });
     (kept, done)
+}
+
+/// The next line, without its end, cut at `max` bytes (the rest of it read and dropped); `None` at the end.
+pub(crate) async fn next_line<R: AsyncRead + Unpin>(reader: &mut BufReader<R>, max: usize) -> Option<String> {
+    let mut line = Vec::new();
+    let n = (&mut *reader).take(max as u64).read_until(b'\n', &mut line).await.ok()?;
+    if n == 0 {
+        return None;
+    }
+    if line.last() != Some(&b'\n') {
+        // Cut: skip to the line's end, never holding more of it.
+        let mut skip = Vec::new();
+        loop {
+            skip.clear();
+            match (&mut *reader).take(max as u64).read_until(b'\n', &mut skip).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) if skip.last() == Some(&b'\n') => break,
+                Ok(_) => {}
+            }
+        }
+        line.extend_from_slice("…".as_bytes());
+    }
+    let text = String::from_utf8_lossy(&line);
+    Some(text.trim_end_matches(['\n', '\r']).to_string())
 }
 
 /// What the child's stderr said last, once it ended (or [`STDERR_GRACE`] passed).
@@ -160,7 +198,7 @@ impl AgentClient {
     {
         let outbox = Outbox::new();
         tokio::spawn(outbox.clone().run(writer));
-        let mut inbox = Inbox::default();
+        let mut inbox = Inbox::bounded(1, MAX_SMALL);
         let hello = match tokio::time::timeout(HELLO_WAIT, read_hello(&mut reader, &mut inbox)).await {
             Ok(Ok(hello)) => hello,
             Ok(Err(e)) => {
@@ -189,9 +227,10 @@ impl AgentClient {
             hello,
             next_id: AtomicU32::new(1),
             waiting: Mutex::new(Ok(HashMap::new())),
-            events: broadcast::channel(1024).0,
+            events: broadcast::channel(EVENTS).0,
             gone,
         });
+        let inbox = Inbox::bounded(MAX_PARTIAL, MAX_HELD);
         tokio::spawn(read_loop(inner.clone(), reader, inbox, calls, stderr));
         Ok(AgentClient { inner })
     }
@@ -264,6 +303,10 @@ impl Inner {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn is_waiting(&self, id: u32) -> bool {
+        self.waiting().as_ref().is_ok_and(|w| w.contains_key(&id))
+    }
+
     fn answer(&self, id: u32, reply: Result<Reply, GbError>) {
         let tx = self.waiting().as_mut().ok().and_then(|w| w.remove(&id));
         match tx {
@@ -279,7 +322,9 @@ async fn read_hello<R: AsyncRead + Unpin>(reader: &mut R, inbox: &mut Inbox) -> 
     loop {
         let frame = read_frame(reader).await.map_err(|e| disconnected(Some(e.to_string())))?;
         let Some(frame) = frame else { return Err(disconnected(None)) };
-        let Some(msg) = inbox.push(frame).map_err(|e| disconnected(Some(e.to_string())))? else { continue };
+        let Some(msg) = inbox.push_within(frame, MAX_SMALL).map_err(|e| disconnected(Some(e.to_string())))? else {
+            continue;
+        };
         return match msg.kind {
             Kind::Hello => serde_json::from_slice(&msg.payload)
                 .map_err(|e| GbError::other(format!("the remote agent's hello isn't readable: {e}"))),
@@ -302,7 +347,21 @@ async fn read_loop<R: AsyncRead + Unpin>(
             Ok(None) => break disconnected(None),
             Err(e) => break disconnected(Some(e.to_string())),
         };
-        let msg = match inbox.push(frame) {
+        let Some(kind) = Kind::from_byte(frame.kind) else {
+            break disconnected(Some(format!("unknown frame kind {}", frame.kind)));
+        };
+        let limit = match kind {
+            // A reply no request waits for (never asked, or answered already) is dropped unread.
+            Kind::Json | Kind::Bytes | Kind::Error if frame.id != 0 && !inner.is_waiting(frame.id) => {
+                tracing::warn!("the remote agent answered request {}, which isn't waiting", frame.id);
+                inbox.discard(kind, frame.id);
+                continue;
+            }
+            Kind::Bytes => MAX_BYTES_REPLY,
+            Kind::Json => MAX_JSON_REPLY,
+            _ => MAX_SMALL,
+        };
+        let msg = match inbox.push_within(frame, limit) {
             Ok(Some(msg)) => msg,
             Ok(None) => continue,
             Err(e) => break disconnected(Some(e.to_string())),
@@ -384,7 +443,7 @@ fn to_vec<T: Serialize + ?Sized>(v: &T) -> Result<Vec<u8>, GbError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::put_frame;
+    use crate::frame::{CHUNK, put_frame};
     use crate::proto::RemoteFacts;
     use tokio::io::AsyncWriteExt;
 
@@ -412,6 +471,103 @@ mod tests {
         let err = AgentClient::connect(r, w, AgentSettings::default(), refuse_calls()).await.err().unwrap();
         assert_eq!(err.kind, GbErrorKind::InvalidInput);
         assert!(err.message.contains(&format!("speaks protocol {}", PROTOCOL + 1)), "{}", err.message);
+    }
+
+    /// A client over a fake agent's pipe, its welcome read: the agent's ends.
+    async fn connected()
+    -> (AgentClient, tokio::io::ReadHalf<tokio::io::DuplexStream>, tokio::io::WriteHalf<tokio::io::DuplexStream>, Inbox)
+    {
+        let (agent, app) = tokio::io::duplex(1 << 20);
+        let (mut agent_r, mut agent_w) = tokio::io::split(agent);
+        agent_w.write_all(&hello(PROTOCOL)).await.unwrap();
+        let (r, w) = tokio::io::split(app);
+        let client = AgentClient::connect(r, w, AgentSettings::default(), refuse_calls()).await.unwrap();
+        let mut inbox = Inbox::default();
+        let welcome = inbox.push(read_frame(&mut agent_r).await.unwrap().unwrap()).unwrap().unwrap();
+        assert_eq!(welcome.kind, Kind::Welcome);
+        (client, agent_r, agent_w, inbox)
+    }
+
+    async fn send_frame(w: &mut (impl AsyncWriteExt + Unpin), kind: u8, id: u32, payload: &[u8]) {
+        let mut wire = Vec::new();
+        put_frame(&mut wire, kind, id, payload);
+        w.write_all(&wire).await.unwrap();
+    }
+
+    /// A hostile agent's replies to requests the app never made (or answered already), however many and however big,
+    /// are dropped as they come: never held, never read as JSON. The request waiting gets its own.
+    #[tokio::test]
+    async fn replies_no_request_waits_for_are_dropped_unread() {
+        let (client, mut agent_r, mut agent_w, mut inbox) = connected().await;
+        let pending = tokio::spawn({
+            let client = client.clone();
+            async move { client.dispatch(&serde_json::json!({"method": "commandLog"})).await }
+        });
+        let req = inbox.push(read_frame(&mut agent_r).await.unwrap().unwrap()).unwrap().unwrap();
+        for id in 100..300 {
+            send_frame(&mut agent_w, Kind::Json as u8 | crate::frame::MORE, id, &vec![b' '; CHUNK]).await;
+        }
+        send_frame(&mut agent_w, Kind::Bytes as u8, req.id + 1, b"unasked").await;
+        send_frame(&mut agent_w, Kind::Json as u8, req.id, b"[1]").await;
+        assert_eq!(pending.await.unwrap().unwrap(), serde_json::json!([1]));
+        send_frame(&mut agent_w, Kind::Json as u8, req.id, b"[2]").await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), client.disconnected()).await.is_err(),
+            "still connected"
+        );
+    }
+
+    /// An event that unpacks past what an event can be (a zstd bomb: 8 MB of it in one small frame) ends the pipe
+    /// rather than being unpacked.
+    #[tokio::test]
+    async fn an_event_bomb_ends_the_pipe() {
+        let (client, _agent_r, mut agent_w, _) = connected().await;
+        let bomb = zstd::bulk::compress(&vec![b'a'; 8 << 20], 3).unwrap();
+        send_frame(&mut agent_w, Kind::Event as u8 | crate::frame::COMPRESSED, 0, &bomb).await;
+        let why = tokio::time::timeout(Duration::from_secs(5), client.disconnected()).await.expect("it ended");
+        assert!(why.message.contains("once unpacked"), "{}", why.message);
+    }
+
+    /// Messages begun and never finished, each with an id of its own: past a few dozen, the pipe ends.
+    #[tokio::test]
+    async fn a_flood_of_messages_begun_ends_the_pipe() {
+        let (client, _agent_r, mut agent_w, _) = connected().await;
+        for id in 0..=MAX_PARTIAL as u32 {
+            send_frame(&mut agent_w, Kind::Event as u8 | crate::frame::MORE, id, b"{").await;
+        }
+        let why = tokio::time::timeout(Duration::from_secs(5), client.disconnected()).await.expect("it ended");
+        assert!(why.message.contains("messages begun"), "{}", why.message);
+    }
+
+    /// A line of the agent's stderr is cut, the rest of it dropped as it's read, and redacted like every log line.
+    #[tokio::test]
+    async fn a_long_stderr_line_is_cut_and_redacted() {
+        let token = format!("glpat-{}", "a".repeat(24));
+        let text = format!("{}\nfetch with {token}\nlast\n", "x".repeat(1 << 20));
+        let mut reader = BufReader::new(text.as_bytes());
+        let first = next_line(&mut reader, STDERR_LINE).await.unwrap();
+        assert!(first.len() <= STDERR_LINE + 3 && first.ends_with('…'), "{}", first.len());
+        assert_eq!(next_line(&mut reader, STDERR_LINE).await.unwrap(), format!("fetch with {token}"));
+        assert_eq!(next_line(&mut reader, STDERR_LINE).await.as_deref(), Some("last"));
+        assert_eq!(next_line(&mut reader, STDERR_LINE).await, None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_agents_stderr_is_kept_cut_and_redacted() {
+        let token = format!("glpat-{}", "b".repeat(24));
+        let mut sh = tokio::process::Command::new("sh");
+        sh.args(["-c", &format!("head -c 300000 /dev/zero | tr '\\0' x >&2; echo >&2; echo \"token {token}\" >&2")])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        let mut child = sh.spawn().unwrap();
+        let kept = keep_stderr(child.stderr.take().unwrap());
+        let _ = child.wait().await;
+        let tail = stderr_tail(&kept).await;
+        let lines: Vec<&str> = tail.lines().collect();
+        assert_eq!(lines.len(), 2, "{}", tail.len());
+        assert!(lines[0].len() <= STDERR_LINE + 3, "{}", lines[0].len());
+        assert_eq!(lines[1], "token ***");
     }
 
     #[tokio::test]

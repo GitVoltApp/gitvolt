@@ -150,7 +150,7 @@ impl AgentDownloads {
 
     /// The agent's folder key on the remote: [`KEY_LEN`] digits of the `.xz` asset's pin.
     pub fn key(&self, arch: AgentArch) -> Option<String> {
-        self.pinned(arch, AgentFormat::Xz).map(|p| p[..KEY_LEN].to_string())
+        self.pinned(arch, AgentFormat::Xz).and_then(|p| p.get(..KEY_LEN)).map(str::to_string)
     }
 
     /// Why there's no agent for `arch`: a build without pins isn't a release.
@@ -355,6 +355,19 @@ mod tests {
 
     fn downloads(files: &Arc<Files>, version: &str, pinned: Option<&str>, dir: &Path) -> AgentDownloads {
         AgentDownloads::new(files.clone(), "https://github.example/", version, pinned, dir.to_path_buf())
+    }
+
+    /// The pins a build carries are read safely: a short, garbled or partial line is no pin, and never a panic.
+    #[test]
+    fn a_damaged_pin_line_is_no_pin() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = served("2.1.0");
+        let short = "abc  gitvolt-agent-2.1.0-linux-x86_64.xz\nnot a line\n\n  gitvolt-agent-2.1.0-linux-aarch64.xz\n";
+        let d = downloads(&files, "2.1.0", Some(short), dir.path());
+        assert_eq!((d.key(AgentArch::X86_64), d.key(AgentArch::Aarch64)), (None, None));
+        let mixed = format!("{short}{}", pins("2.1.0"));
+        let d = downloads(&files, "2.1.0", Some(&mixed), dir.path());
+        assert_eq!(d.key(AgentArch::X86_64), Some(sha(XZ)[..KEY_LEN].to_string()));
     }
 
     #[tokio::test]

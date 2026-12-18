@@ -14,9 +14,13 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   against the SHA-256 the app carries), sends it to `/tmp/gitvolt-<uid>/` or `$XDG_RUNTIME_DIR`, as you choose, and
   keeps or removes it when you disconnect; a temp folder that can't run programs asks before using
   `~/.cache/gitvolt-agent/`. ssh's passphrase and password prompts come to GitVolt's credential prompt; a host whose key
-  ssh doesn't know yet says to connect once in a terminal. A remote tab shows `host:path`, reconnects by itself when
-  the connection drops, keeping its state, and Close connection ends it; Recent connections reopens one. The web demo
-  says it's the desktop app's.
+  ssh doesn't know yet (a jump host's too) says to connect once in a terminal. A remote tab shows `host:path`,
+  reconnects by itself when the connection drops, keeping its state (a reconnect that needs a password waits for
+  Reconnect rather than asking unattended), and Close connection ends it; Recent connections reopens one. The app
+  doesn't trust the machine's agent: what it sends is bounded, its credential prompts show only for an operation you
+  started there and say which machine asks, and the forge is asked about a remote repository's project only once you
+  agree to it on that machine ("Use your GitLab account for group/project on build-01?"). A worktree or submodule
+  opened from a remote tab opens on that machine. The web demo says it's the desktop app's.
 - **A light and a dark theme that follow the system,** in both apps: Settings › Theme's "Follow the system's light or
   dark mode" shows the light theme while the system is in light mode and the dark theme while it's in dark mode,
   switching as soon as the system does. Turning it on keeps the theme on screen, as the light or the dark one by its

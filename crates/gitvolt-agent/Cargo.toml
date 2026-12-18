@@ -13,7 +13,7 @@ license.workspace = true
 # Without the desktop's routes (forge, settings, openers, updates, fonts, logs).
 gitvolt-core = { path = "../gitvolt-core", default-features = false }
 gitvolt-remote = { path = "../gitvolt-remote" }
-tokio = { workspace = true, features = ["io-std"] }
+tokio = { workspace = true, features = ["io-std", "signal"] }
 tokio-util = { workspace = true, features = ["rt"] }
 serde.workspace = true
 serde_json.workspace = true

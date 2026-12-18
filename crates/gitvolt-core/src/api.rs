@@ -34,6 +34,7 @@ mod router;
 mod writes;
 
 pub use facts::{FactsAsk, RepoFacts};
+pub use forge::forge_project_key;
 pub use reads::GraphAnswer;
 pub use reply::{AnyJson, Bytes, Reply};
 pub(crate) use repos::{FileStamp, RepoHandle, config_stamp, file_stamp, odb_nearly_full, open_options};

@@ -366,6 +366,11 @@ jobs:
           GITVOLT_PACKAGE_COMPRESSION: release
         run: CARGO_BUILD_JOBS=$(nproc) just package
 
+      # The app downloads only an agent whose SHA-256 it carries (PINNED, gitvolt-core's updates/agent.rs): each of
+      # this run's is in the binary, or the remote form would have no agent to send.
+      - name: Check the app carries the agents' SHA-256s
+        run: scripts/check-agent-pins.sh target/release/gitvolt-gpui agent/SHA256SUMS
+
       - name: Check the Arch package
         run: just check-arch-pkg
 
@@ -521,6 +526,15 @@ jobs:
           $env:CARGO_BUILD_JOBS = "$env:NUMBER_OF_PROCESSORS"
           just package-windows
 
+      # As on Linux: the app carries each agent's SHA-256 it downloads against.
+      - name: Check the app carries the agents' SHA-256s
+        run: |
+          $bin = [System.IO.File]::ReadAllText((Resolve-Path target/release/gitvolt-gpui.exe), [System.Text.Encoding]::ASCII)
+          foreach ($l in Get-ChildItem agent/*.sha256 | ForEach-Object { Get-Content $_ } | Where-Object { $_ }) {
+            $hash = ($l -split '\s+', 2)[0]
+            if (-not $bin.Contains($hash)) { throw "gitvolt-gpui.exe doesn't carry the agent's SHA-256 $hash" }
+          }
+
       - name: Save the packaging tools
         if: steps.tools.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -659,6 +673,10 @@ jobs:
       - name: Delete the signing keychain
         if: always()
         run: scripts/macos-keychain.sh delete
+
+      # As on Linux: the app carries each agent's SHA-256 it downloads against.
+      - name: Check the app carries the agents' SHA-256s
+        run: scripts/check-agent-pins.sh target/release/gitvolt-gpui agent/SHA256SUMS
 
       - name: Collect the disk image and its checksum
         env:

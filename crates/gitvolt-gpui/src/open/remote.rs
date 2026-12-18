@@ -53,7 +53,9 @@ pub(crate) struct Listing {
 /// The folder browser: the machine's folders through its agent, once connected.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Browser {
-    /// The connection it lists through.
+    /// The connection it lists through (`backend::Connection::key`).
+    pub(crate) key: String,
+    /// The machine, as the browser names it.
     pub(crate) label: String,
     pub(crate) listing: Option<Listing>,
     pub(crate) error: Option<String>,
@@ -78,8 +80,9 @@ pub(crate) struct RemoteForm {
     pub(crate) busy: Option<String>,
     /// What's connecting, to cancel it.
     pub(crate) task: Option<tokio::task::AbortHandle>,
-    /// The machine it connects to, while it does: an idle connection to it isn't let go meanwhile.
-    pub(crate) label: Option<String>,
+    /// The connection it starts, while it does (`backend::Connection::key`): an idle one to the same machine isn't let
+    /// go meanwhile.
+    pub(crate) key: Option<String>,
     /// Each start's number: a step or an answer of an earlier one is ignored.
     pub(crate) attempt: u64,
     /// The last start was Browse…'s: the `noexec` question's answer starts it again.
@@ -133,7 +136,7 @@ impl RemoteForm {
             fallback: None,
             busy: None,
             task: None,
-            label: None,
+            key: None,
             attempt: 0,
             want_browse: false,
             error: None,
@@ -267,8 +270,8 @@ fn transport_of(name: &str) -> RemoteTransport {
     }
 }
 
-/// The machine as tabs name it, and the connection its tabs share: the SSH host, or the container (`user@container`
-/// with a user, a connection of its own).
+/// The machine as tabs name it: the SSH host, or the container (`user@container` with a user). The connection its tabs
+/// share is its key (`Transport::key`), which tells transports apart.
 pub(crate) fn label_of(t: &Transport) -> String {
     match t {
         Transport::Docker { container, user: Some(u) } | Transport::Podman { container, user: Some(u) } => {

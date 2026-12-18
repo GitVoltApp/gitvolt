@@ -713,3 +713,80 @@ async fn the_network_status_reads_gits_config_and_the_settings_problems() {
     assert!(s["extraCaError"].as_str().unwrap().starts_with("Couldn't read the extra CA certificates in "), "{s}");
     assert_eq!(s["git"][0]["key"], "http.proxy");
 }
+
+/// A remote repository's remotes are its agent's word. One naming a private project on a host the user has an account
+/// on gets no forge request, and nothing the forge knows goes back to the agent, until the user agrees to that project
+/// on that machine (`remoteForgeProjects`); the forge section is told to ask (`confirm`).
+#[tokio::test]
+async fn a_remote_repositorys_forge_project_waits_for_the_users_yes() {
+    use crate::forge::fake::{FakeConnector, FakeProvider, MemTokens, mr, project};
+    use crate::forge::{ForgeKind, MrState, TokenStorage};
+    struct Agent(Arc<Api>, u32, Arc<std::sync::Mutex<Vec<String>>>);
+    impl RepoFacts for Agent {
+        fn key(&self) -> String {
+            "ssh://build-01:/srv/repo".into()
+        }
+        fn ask(&self, ask: FactsAsk) -> futures_util::future::BoxFuture<'_, Result<serde_json::Value, GbError>> {
+            self.2.lock().unwrap().push(serde_json::to_value(&ask).unwrap()["fact"].as_str().unwrap().to_string());
+            Box::pin(self.0.dispatch(Request::ForgeFacts { repo: self.1, ask }))
+        }
+        fn machine(&self) -> Option<String> {
+            Some("ssh://build-01".into())
+        }
+    }
+    const TOKEN: &str = "glpat-FAKE-test-token";
+    let p = FakeProvider::new(ForgeKind::GitLab, "gitlab.example.com");
+    p.projects.lock().unwrap().insert("group/private".into(), project("gitlab.example.com", "group/private", None, 1));
+    p.mrs.lock().unwrap().push(mr(12, "group/private", "dev", MrState::Open));
+    let conn = Arc::new(FakeConnector::default());
+    let fake = conn.add(TOKEN, p);
+    let here = Arc::new(api().with_forge(conn, MemTokens::new(TokenStorage::Keyring)));
+    here.dispatch(req(serde_json::json!({"method": "addForgeAccount", "params": {"host": "gitlab.example.com", "kind": "gitlab", "token": TOKEN}}))).await.unwrap();
+    let before = fake.calls().len();
+    let r = TestRepo::new();
+    r.commit("a");
+    r.git(&["remote", "add", "origin", "https://gitlab.example.com/group/private.git"]);
+    r.git(&["update-ref", "refs/remotes/origin/dev", "HEAD"]);
+    let agent = Arc::new(api().as_remote_agent());
+    let on_agent = open(&agent, &r).await as u32;
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    here.set_repo_facts(77, Some(Arc::new(Agent(agent, on_agent, asked.clone()))));
+
+    let projects = here
+        .dispatch(req(serde_json::json!({"method": "forgeRepoProjects", "params": {"repo": 77, "refresh": false}})))
+        .await
+        .unwrap();
+    let origin = &projects["remotes"][0];
+    assert_eq!(
+        (origin["confirm"].as_bool(), origin["path"].as_str(), origin["account"].as_str(), origin["project"].is_null()),
+        (Some(true), Some("group/private"), Some("gitlab"), true),
+        "{projects}"
+    );
+    assert_eq!(projects["target"], "origin");
+    let mr_list =
+        || here.dispatch(req(serde_json::json!({"method": "forgeMrList", "params": {"repo": 77, "filter": "all"}})));
+    let none =
+        |l: Result<serde_json::Value, GbError>| l.map_or(true, |l| l["mrs"].as_array().is_none_or(Vec::is_empty));
+    assert!(none(mr_list().await));
+    let badges = here.dispatch(req(serde_json::json!({"method": "forgeBranchMrs", "params": {"repo": 77, "refs": ["refs/remotes/origin/dev"]}}))).await;
+    assert!(badges.map_or(true, |b| b["mrs"].as_array().is_none_or(Vec::is_empty)), "no MR of the project");
+    assert_eq!(fake.calls().len(), before, "the forge was asked nothing: {:?}", &fake.calls()[before..]);
+    assert!(asked.lock().unwrap().iter().all(|a| a == "remotes" || a == "badgeRefs"), "{:?}", asked.lock().unwrap());
+
+    // Agreed to on another machine: still nothing here.
+    let agree = |machine: &str| {
+        let mut p = here.store().with_profile(Clone::clone);
+        p.remote_forge_projects.insert(machine.into(), vec![forge_project_key("GitLab.example.com", "group/private")]);
+        here.store().save_profile(p).unwrap();
+    };
+    agree("docker://build-01");
+    assert!(none(mr_list().await));
+    agree("ssh://build-01");
+    let projects = here
+        .dispatch(req(serde_json::json!({"method": "forgeRepoProjects", "params": {"repo": 77, "refresh": false}})))
+        .await
+        .unwrap();
+    assert_eq!(projects["remotes"][0]["project"]["path"], "group/private");
+    assert!(projects["remotes"][0].get("confirm").is_none(), "said only when it asks");
+    assert_eq!(mr_list().await.unwrap()["mrs"][0]["number"], 12);
+}

@@ -43,7 +43,21 @@ pub enum Writer {
 
 /// Serves one pipe until the app closes it. `Err` when the app was refused (its welcome missing or
 /// of another protocol): the agent then exits with the message on its stderr.
-pub async fn serve<R>(api: Arc<Api>, mut reader: R, writer: Writer, facts: RemoteFacts) -> Result<(), GbError>
+pub async fn serve<R>(api: Arc<Api>, reader: R, writer: Writer, facts: RemoteFacts) -> Result<(), GbError>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    serve_until(api, reader, writer, facts, std::future::pending()).await
+}
+
+/// [`serve`], ending as if the app hung up once `stop` is ready (a newer agent of the same connection took over).
+pub async fn serve_until<R>(
+    api: Arc<Api>,
+    mut reader: R,
+    writer: Writer,
+    facts: RemoteFacts,
+    stop: impl std::future::Future<Output = ()>,
+) -> Result<(), GbError>
 where
     R: AsyncRead + Unpin + Send + 'static,
 {
@@ -98,8 +112,16 @@ where
     }
     let events = tokio::spawn(forward_events(api.subscribe(), outbox.clone()));
     let tasks = TaskTracker::new();
+    let mut stop = std::pin::pin!(stop);
     let end = loop {
-        let frame = match read_frame(&mut reader).await {
+        let frame = tokio::select! {
+            f = read_frame(&mut reader) => f,
+            () = &mut stop => {
+                tracing::info!("stopped: a newer agent of this connection took over");
+                break Ok(());
+            }
+        };
+        let frame = match frame {
             Ok(Some(frame)) => frame,
             Ok(None) => break Ok(()),
             Err(e) => break Err(e),

@@ -48,6 +48,12 @@ pub trait RepoFacts: Send + Sync {
     fn key(&self) -> String;
     /// `ask`'s answer, as JSON (`FactsAsk` says what each is).
     fn ask(&self, ask: FactsAsk) -> BoxFuture<'_, Result<serde_json::Value, GbError>>;
+    /// The remote machine the repository is on (its connection's key, `ssh://ada@build-01`), whose agent's word its
+    /// remotes are: the forge is asked about one only once the user agreed to it there
+    /// (`Profile::remote_forge_projects`). `None` for a repository here.
+    fn machine(&self) -> Option<String> {
+        None
+    }
 }
 
 impl<'a> dyn RepoFacts + 'a {

@@ -191,6 +191,32 @@ async fn background_op_is_denied_without_prompt() {
     assert!(rx.try_recv().is_err(), "a background op never emits authWaiting");
 }
 
+/// ssh starting a remote agent through a jump host: the inner ssh doesn't get the command's
+/// `StrictHostKeyChecking=yes`, and asks about the jump host's key through askpass. Refused, never shown: the connect's
+/// op refuses host keys. A passphrase for the same op still comes to the prompt.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_key_question_is_refused_for_a_connect() {
+    let (_d, s, ops, bus) = server().await;
+    let mut rx = bus.subscribe();
+    let op = ops.begin(OpKind::Clone, None, true);
+    op.refuse_host_keys();
+    let question = "The authenticity of host 'jump.example.test (192.0.2.7)' can't be established.\n\
+                    ED25519 key fingerprint is SHA256:0000000000000000000000000000000000000000000.\n\
+                    Are you sure you want to continue connecting (yes/no/[fingerprint])? ";
+    assert_eq!(ask(&s, &s.token, op.id, question).await, 1);
+    assert!(op.auth_denied());
+    assert!(rx.try_recv().is_err(), "it never reached the UI");
+    assert!(is_host_key_question("Accept updated hostkeys? (yes/no): "));
+    assert!(!is_host_key_question("Enter passphrase for key '/home/ada/.ssh/id_ed25519': "));
+    let s2 = s.clone();
+    tokio::spawn(async move {
+        if let Ok(AppEvent::AuthWaiting { prompt, .. }) = rx.recv().await {
+            s2.answer(prompt, Some("p".into())).unwrap();
+        }
+    });
+    assert_eq!(ask(&s, &s.token, op.id, "Enter passphrase for key '/home/ada/.ssh/id_ed25519': ").await, 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn interactive_prompt_round_trip() {
     let (_d, s, ops, bus) = server().await;

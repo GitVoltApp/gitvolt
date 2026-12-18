@@ -78,7 +78,17 @@ impl Transport {
             },
         };
         let dashed = |s: &str| s.is_empty() || s.starts_with('-');
-        if dashed(host) || user.is_some_and(dashed) {
+        // A host name, an ssh-config alias or an IP address; nothing a shell or ssh's own `%` tokens read (a user's
+        // `ProxyCommand … %h` runs it through a shell: CVE-2023-51385).
+        let named = |s: &str, more: &[u8]| {
+            s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b) || more.contains(&b))
+        };
+        let v6 = |s: &str| s.contains(':') && s.bytes().all(|b| b.is_ascii_hexdigit() || b":.".contains(&b));
+        if dashed(host)
+            || user.is_some_and(dashed)
+            || !(named(host, b"+") || v6(host))
+            || !user.is_none_or(|u| named(u, b"+@"))
+        {
             return Err(bad());
         }
         let destination = match user {
@@ -105,6 +115,23 @@ impl Transport {
             Transport::Ssh { destination, .. } => destination.clone(),
             Transport::Docker { container, .. } | Transport::Podman { container, .. } => container.clone(),
             Transport::Command { program, .. } => program.display().to_string(),
+        }
+    }
+
+    /// What tells one machine from another, for the connections the app shares between its tabs and what it remembers
+    /// per machine: the transport, the user, the host or container, the port. `label` is only for showing.
+    pub fn key(&self) -> String {
+        match self {
+            Transport::Ssh { destination, port: Some(p), .. } => format!("ssh://{destination}:{p}"),
+            Transport::Ssh { destination, .. } => format!("ssh://{destination}"),
+            Transport::Docker { container, user } | Transport::Podman { container, user } => {
+                let scheme = if matches!(self, Transport::Docker { .. }) { "docker" } else { "podman" };
+                match user {
+                    Some(u) => format!("{scheme}://{u}@{container}"),
+                    None => format!("{scheme}://{container}"),
+                }
+            }
+            Transport::Command { program, args } => format!("command://{} {}", program.display(), args.join(" ")),
         }
     }
 
@@ -193,7 +220,22 @@ impl Default for BootOptions {
 /// any, for a local build); `keys`: each architecture's folder key, for those the app has an
 /// agent for.
 pub fn script(version: Option<&str>, keys: &[(AgentArch, String)], options: &BootOptions) -> Result<String, BootError> {
+    script_for(version, keys, options, None)
+}
+
+/// [`script`] for the connection `session` names (hex digits, the same each time it reconnects): an agent of that
+/// session still running there (a link that dropped without the remote noticing) is stopped by the new one.
+pub fn script_for(
+    version: Option<&str>,
+    keys: &[(AgentArch, String)],
+    options: &BootOptions,
+    session: Option<&str>,
+) -> Result<String, BootError> {
     let invalid = |message: String| Err(BootError::Invalid { message });
+    let session = session.unwrap_or("");
+    if !session.bytes().all(|b| b.is_ascii_hexdigit()) || session.len() > 32 {
+        return invalid(format!("\"{session}\" isn't a session"));
+    }
     let version = version.unwrap_or("");
     if !version.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-".contains(&b)) {
         return invalid(format!("\"{version}\" isn't an agent version"));
@@ -217,7 +259,7 @@ pub fn script(version: Option<&str>, keys: &[(AgentArch, String)], options: &Boo
         }
     };
     let values = format!(
-        "V=\"{version}\"; KX=\"{}\"; KA=\"{}\"; W=\"{folder}\"; KEEP={};",
+        "V=\"{version}\"; KX=\"{}\"; KA=\"{}\"; W=\"{folder}\"; KEEP={}; SID=\"{session}\";",
         key(AgentArch::X86_64),
         key(AgentArch::Aarch64),
         u8::from(options.keep)
@@ -372,6 +414,9 @@ pub enum BootError {
     /// The folder isn't this user's private one (another user made it, a link, not 0700):
     /// refused, never repaired.
     NotPrivate { folder: String },
+    /// The folder has an ACL (`ls` shows `drwx------+`): it may let other users in whatever its mode says, and the
+    /// remote may have nothing to read it with, so it's refused as one that isn't private.
+    HasAcl { folder: String },
     /// The folder doesn't run programs (mounted `noexec`): the UI offers [`AgentFolder::Cache`]
     /// or a folder the user names.
     NoExec { folder: String },
@@ -415,6 +460,11 @@ impl fmt::Display for BootError {
                 f,
                 "{folder} on the remote isn't this user's private folder (another user may have made it), so \
                  GitVolt doesn't use it"
+            ),
+            BootError::HasAcl { folder } => write!(
+                f,
+                "{folder} on the remote has an ACL, which may let other users in, so GitVolt doesn't use it \
+                 (setfacl -b removes it)"
             ),
             BootError::NoExec { folder } => write!(f, "The remote's {folder} doesn't allow running programs"),
             BootError::NoSpace { folder } => write!(f, "Not enough space in {folder} (needs about {NEEDS_MB} MB)"),
@@ -470,6 +520,7 @@ impl BootError {
             "platform" => BootError::Unsupported { uname: detail },
             "nofolder" => BootError::NoFolder { folder: detail },
             "folder" => BootError::NotPrivate { folder: detail },
+            "acl" => BootError::HasAcl { folder: detail },
             "noexec" => BootError::NoExec { folder: detail },
             "space" => BootError::NoSpace { folder: detail },
             "upload" => BootError::Upload { message: detail },
@@ -529,8 +580,18 @@ pub async fn start(
 /// The command [`start`] runs: the bootstrap for `source`'s agent with `options`, at the end of `transport`. The
 /// caller adds the environment (askpass, for ssh's prompts) and gives it to [`start_command_with`].
 pub fn command(transport: &Transport, options: &BootOptions, source: &dyn AgentSource) -> Result<Command, BootError> {
+    command_for(transport, options, source, None)
+}
+
+/// [`command`] for a connection's `session` ([`script_for`]).
+pub fn command_for(
+    transport: &Transport,
+    options: &BootOptions,
+    source: &dyn AgentSource,
+    session: Option<&str>,
+) -> Result<Command, BootError> {
     let keys = AgentArch::ALL.iter().filter_map(|a| source.key(*a).map(|k| (*a, k))).collect::<Vec<_>>();
-    Ok(transport.command(&script(source.version().as_deref(), &keys, options)?))
+    Ok(transport.command(&script_for(source.version().as_deref(), &keys, options, session)?))
 }
 
 /// [`start`] over a command already made: `transport.command(&script(…))`, with the caller's
@@ -619,6 +680,7 @@ pub(crate) async fn boot(
                     stderr: stderr_tail(&stderr).await,
                 });
             }
+            let text = gitvolt_core::redact::redact(&text);
             tracing::info!(target: "gitvolt_remote::agent", "{text}");
             booted.noise.push(text);
             continue;

@@ -297,7 +297,12 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
             .border_color(theme::section_border())
             .child(header);
         if !panel.collapsed {
-            if panel.rows.is_empty() {
+            let ask = (panel.rows.is_empty() && kind == SectionKind::Mrs && !panel.filtering)
+                .then(|| crate::forge::section::confirm_view(tab, cx))
+                .flatten();
+            if let Some(ask) = ask {
+                section = section.child(ask);
+            } else if panel.rows.is_empty() {
                 section =
                     section.child(div().px(px(12.)).py(px(6.)).italic().text_color(theme::text_disabled()).child(
                         if panel.filtering {

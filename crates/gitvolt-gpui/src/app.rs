@@ -510,25 +510,48 @@ impl GitVolt {
     pub(crate) fn listen(&mut self, cx: &mut Context<Self>) {
         let (api, rt) = (self.api.clone(), self.rt.clone());
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        // The core's here and the remote agents' (already in the app's ids), into one stream.
-        for mut events in [api.subscribe(), api.remote_events()] {
-            let tx = tx.clone();
-            rt.spawn(async move {
-                loop {
-                    match events.recv().await {
-                        Ok(e) => {
-                            if tx.send(e).is_err() {
-                                return;
-                            }
+        // The core's here.
+        let mut events = api.subscribe();
+        rt.spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(e) => {
+                        if tx.send(e).is_err() {
+                            return;
                         }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                     }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 }
-            });
-        }
+            }
+        });
+        // The remote agents' (already in the app's ids), bounded: an agent that floods them while the window is busy
+        // loses some, as a lagging subscriber of the core's does, rather than growing a queue here.
+        let (remote_tx, mut remote_rx) = tokio::sync::mpsc::channel(256);
+        let mut remote = api.remote_events();
+        rt.spawn(async move {
+            loop {
+                match remote.recv().await {
+                    Ok(e) => {
+                        if remote_tx.send(e).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        });
         cx.spawn(async move |this, cx| {
             while let Some(e) = rx.recv().await {
+                if this.update(cx, |this, cx| this.on_event(e, cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            while let Some(e) = remote_rx.recv().await {
                 if this.update(cx, |this, cx| this.on_event(e, cx)).is_err() {
                     return;
                 }

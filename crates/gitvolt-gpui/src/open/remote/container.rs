@@ -216,7 +216,7 @@ fn through_the_container(cx: &mut TestAppContext) {
     assert_eq!(docker(&["exec", &c.0, "sh", "-c", &count("agent-")], None), "1", "the agent there");
 
     // Close connection: the tab closes and the agent that wasn't kept goes.
-    window.update(&mut cx, |v, _, cx| v.close_connection(host.clone(), cx)).unwrap();
+    window.update(&mut cx, |v, _, cx| v.close_connection(format!("ssh://{host}"), cx)).unwrap();
     cx.run_until_parked();
     let mut left = String::new();
     for _ in 0..50 {
@@ -247,7 +247,7 @@ fn through_the_container(cx: &mut TestAppContext) {
     let remote = window.read_with(&cx, |v, _| v.tabs[v.active].remote.as_ref().map(|r| r.to_string())).unwrap();
     assert_eq!(remote.as_deref(), Some(format!("ada@{}", c.0).as_str()), "{error:?}");
     assert_eq!(rows(&window, &mut cx), ["First commit"]);
-    window.update(&mut cx, |v, _, cx| v.close_connection(format!("ada@{}", c.0), cx)).unwrap();
+    window.update(&mut cx, |v, _, cx| v.close_connection(format!("docker://ada@{}", c.0), cx)).unwrap();
     cx.run_until_parked();
     drop(c);
 }

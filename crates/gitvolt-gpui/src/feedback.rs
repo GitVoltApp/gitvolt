@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::time::Duration;
 
 mod activity;
-mod auth;
+pub(crate) mod auth;
 mod banner;
 pub(crate) mod perf;
 mod schedule;
@@ -259,6 +259,7 @@ impl GitVolt {
                                 alias: None,
                                 at: None,
                                 activate: true,
+                                from: None,
                             },
                             cx,
                         );

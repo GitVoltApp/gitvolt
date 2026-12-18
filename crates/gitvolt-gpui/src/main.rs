@@ -362,13 +362,18 @@ fn with_updates(api: Api, scripted: bool) -> Api {
     api.with_updates(UpdateConfig { source, runner: Arc::new(runner), dir, kind, exe })
 }
 
-/// The agent the remote form sends to a machine (docs/decisions/remote-agent.md): a local build when
-/// `GITVOLT_AGENT_BINARY` names one, else this version's from its GitHub release, checked against the SHA-256s this build
-/// carries and kept. Made once; an older version's kept agents are replaced by this one's in the background (the network
-/// is asked only when there are some). A build from source carries no SHA-256s and downloads nothing.
+/// The agent the remote form sends to a machine (docs/decisions/remote-agent.md): this version's from its GitHub release,
+/// checked against the SHA-256s this build carries and kept. Made once; an older version's kept agents are replaced by
+/// this one's in the background (the network is asked only when there are some). A build from source carries no
+/// SHA-256s and downloads nothing: there, and only there, `GITVOLT_AGENT_BINARY` names a local build to send instead.
 fn agent_source(runtime: &tokio::runtime::Runtime) -> Arc<dyn gitvolt_remote::bootstrap::AgentSource> {
     use gitvolt_core::updates::agent::{AgentDownloads, GITHUB_WEB, PINNED};
     match gitvolt_remote::bootstrap::LocalAgent::from_env() {
+        Some(_) if PINNED.is_some() => {
+            eprintln!(
+                "GITVOLT_AGENT_BINARY is ignored: this build sends only the release's agent it carries the SHA-256 of"
+            )
+        }
         Some(Ok(local)) => return Arc::new(local),
         Some(Err(e)) => eprintln!("GITVOLT_AGENT_BINARY: {}; the release's agent is used", e.message),
         None => {}

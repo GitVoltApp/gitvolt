@@ -275,17 +275,35 @@ impl GitVolt {
         });
     }
 
-    /// Opens the submodule as a repository tab; one with nothing checked out says so instead.
-    fn open_submodule(&mut self, worktree: String, path: String, cx: &mut Context<Self>) {
+    /// Opens the submodule as a repository tab, on the machine its worktree is on; one with nothing checked out says
+    /// so instead.
+    pub(crate) fn open_submodule(&mut self, worktree: String, path: String, cx: &mut Context<Self>) {
         let dir = format!("{}/{path}", worktree.trim_end_matches('/'));
+        let from = self
+            .tabs
+            .get(self.active)
+            .filter(|t| t.worktree == worktree)
+            .or_else(|| self.tabs.iter().find(|t| !t.is_open_tab() && t.worktree == worktree))
+            .map(|t| crate::app::core_repo(t.id));
         let api = self.api.clone();
         let d = dir.clone();
-        let peek = self.rt.spawn(async move { api.dispatch(Request::PeekRepo { path: d }).await });
+        let peek = self.rt.spawn(async move { api.peek_beside(from, d).await });
+        #[cfg(test)]
+        let peek = std::future::ready(self.rt.block_on(peek));
         cx.spawn(async move |this, cx| {
             let ok = matches!(peek.await, Ok(Ok(_)));
             this.update(cx, |this, cx| {
                 if ok {
-                    this.open_in(dir, None, cx);
+                    let how = crate::app::OpenAs {
+                        path: dir,
+                        in_tab: None,
+                        new_tab: false,
+                        alias: None,
+                        at: None,
+                        activate: true,
+                        from,
+                    };
+                    this.open_as(how, cx);
                 } else {
                     toast::show(format!("{path} isn't initialised: Submodules: Update checks it out"), cx);
                 }

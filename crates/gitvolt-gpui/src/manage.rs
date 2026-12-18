@@ -542,6 +542,8 @@ impl GitVolt {
         const ID: &str = "create-worktree";
         let Some(tab) = self.tabs.get(self.active) else { return };
         let ctx = tab.write_target();
+        // A remote repository's worktree is a path on its machine: this machine's folder dialog can't pick one.
+        let here = tab.remote.is_none();
         let existing = branch["kind"] == "existing";
         let taken: Vec<String> = tab.locals().into_iter().map(|b| b.name).collect();
         let first = branch["name"].as_str().unwrap_or_default().to_string();
@@ -735,14 +737,11 @@ impl GitVolt {
                         .child(div().flex().child(box_of(&name, name.read(cx).is_focused(window)))),
                 )
                 .when_some(error, |d, e| d.child(div().text_color(theme::red()).child(e)))
-                .child(
-                    div().flex().flex_col().gap(px(4.)).child("Directory").child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(box_of(&dir, dir.read(cx).is_focused(window)))
-                            .child(crate::ui::anchor(
+                .child(div().flex().flex_col().gap(px(4.)).child("Directory").child(
+                    div().flex().items_center().gap(px(6.)).child(box_of(&dir, dir.read(cx).is_focused(window))).when(
+                        here,
+                        |d| {
+                            d.child(crate::ui::anchor(
                                 "wt-browse",
                                 controls::tabbable(
                                     controls::button("wt-browse", "Browse…", ButtonKind::Plain, true)
@@ -750,9 +749,10 @@ impl GitVolt {
                                     &stops[0],
                                     move |window, cx| b2(window, cx),
                                 ),
-                            )),
+                            ))
+                        },
                     ),
-                )
+                ))
                 .when_some(suggest_error.borrow().clone().filter(|_| path.is_empty()), |d, e| {
                     d.child(div().text_color(theme::red()).child(e))
                 })
@@ -810,7 +810,7 @@ impl GitVolt {
             let made = out["path"].as_str().map_or_else(|| path.clone(), str::to_string);
             this.reload(repo, cx);
             if open {
-                this.open_worktree_tab(made, cx);
+                this.open_worktree_tab(repo, made, cx);
             }
         });
         self.write(w, cx);

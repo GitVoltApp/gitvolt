@@ -419,6 +419,7 @@ fn the_target_is_origin_unless_it_forks_another_remotes_project() {
         account_id: None,
         project: p,
         error: None,
+        confirm: false,
     };
     assert_eq!(
         target_remote(
@@ -453,6 +454,7 @@ fn rpath(remote: &str, path: &str, p: Option<ForgeProject>) -> RemoteProject {
         account_id: None,
         project: p,
         error: None,
+        confirm: false,
     }
 }
 
@@ -509,6 +511,7 @@ fn the_target_follows_the_choice_then_a_forks_parent_then_a_failed_origin() {
         account_id: None,
         project: None,
         error: None,
+        confirm: false,
     };
     assert_eq!(target_remote(&[bare, fork], None).as_deref(), Some("alice"));
 }

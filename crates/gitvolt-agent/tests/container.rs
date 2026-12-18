@@ -1,7 +1,8 @@
 //! The bootstrap against a real remote: an Ubuntu container running sshd (`gitvolt-remote-test:1`,
 //! built here once), reached through the system's `ssh` and through `docker exec`. It uploads the
 //! built agent, opens a fictional repository through it, and hits the failures a real machine has:
-//! a `noexec` folder, a full one, one another user made. Needs Docker, so it's ignored by default:
+//! a `noexec` folder, a full one, one another user made, a jump host whose key ssh doesn't know. Needs Docker, so it's
+//! ignored by default:
 //! `just test-remote-containers`. The container is removed at the end; the image is kept for the
 //! next run (`docker rmi gitvolt-remote-test:1`).
 #![cfg(target_os = "linux")]
@@ -10,8 +11,9 @@ use gitvolt_core::updates::agent::AgentFormat;
 use gitvolt_remote::bootstrap::{AgentFolder, BootError, BootOptions, LocalAgent, Remote, Transport, start};
 use gitvolt_remote::{AgentSettings, refuse_calls};
 use serde_json::json;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 const IMAGE: &str = "gitvolt-remote-test:1";
@@ -174,11 +176,45 @@ async fn the_bootstrap_through_sshd_and_docker_exec() {
     assert_eq!(e, BootError::NoExec { folder: "/mnt/noexec/gitvolt".into() });
     let e = started(&exec, &named("/mnt/small/gitvolt"), &agent).await.err().unwrap();
     assert_eq!(e, BootError::NoSpace { folder: "/mnt/small/gitvolt".into() });
-    let left = docker(&["exec", &c.0, "sh", "-c", "find /mnt/small/gitvolt -type f | wc -l"]);
+    let left = docker(&["exec", &c.0, "sh", "-c", "find /mnt/small/gitvolt -type f ! -name .lock | wc -l"]);
     assert_eq!(left, "0", "nothing left of the upload");
     docker(&["exec", &c.0, "mkdir", "-m", "700", "/mnt/small/taken"]);
     let e = started(&exec, &named("/mnt/small/taken"), &agent).await.err().unwrap();
     assert_eq!(e, BootError::NotPrivate { folder: "/mnt/small/taken".into() }, "root's, not ada's");
+
+    // A jump host whose key ssh doesn't know: the command's `StrictHostKeyChecking=yes` reaches only the last hop, so
+    // the jump's own ssh asks through askpass (it inherits `SSH_ASKPASS_REQUIRE=force`). The app's askpass refuses a
+    // host key's question for a connect and never shows it: ssh then fails on the key.
+    let api = gitvolt_core::api::Api::new(
+        gitvolt_core::git::GitCli::new(Arc::new(gitvolt_core::log::CommandLog::new(10))),
+        None,
+    );
+    let sockets = tempfile::tempdir().unwrap();
+    api.start_askpass(sockets.path(), PathBuf::from(env!("CARGO_BIN_EXE_gitvolt-agent"))).await.unwrap();
+    let mut events = api.subscribe();
+    let (connecting, env) = api.connect_prompts(true).expect("askpass runs");
+    let known = keys.path().join("known_hosts");
+    let host_key = docker(&["exec", &c.0, "cat", "/etc/ssh/ssh_host_ed25519_key.pub"]);
+    std::fs::write(&known, format!("localhost {host_key}\n")).unwrap();
+    let mut jump = Transport::ssh("ada@localhost").unwrap();
+    if let Transport::Ssh { options, .. } = &mut jump {
+        let (key, known) = (key.to_str().unwrap().to_string(), format!("UserKnownHostsFile={}", known.display()));
+        let via = format!("ada@127.0.0.1:{port}");
+        for o in ["-F", "/dev/null", "-i", &key, "-o", "IdentitiesOnly=yes", "-o", &known, "-o", "LogLevel=ERROR"] {
+            options.push(o.into());
+        }
+        options.extend(["-J".into(), via]);
+    }
+    let mut cmd = gitvolt_remote::bootstrap::command(&jump, &kept, &agent).unwrap();
+    cmd.envs(env.iter().map(|(k, v)| (k, v)));
+    let jumped = gitvolt_remote::bootstrap::start_command(cmd, &agent, AgentSettings::default(), refuse_calls());
+    let e = tokio::time::timeout(Duration::from_secs(30), jumped).await.expect("never left waiting").err().unwrap();
+    assert!(matches!(e, BootError::HostKey { .. }), "{e:?}");
+    assert!(connecting.auth_denied(), "askpass was asked, and refused");
+    while let Ok(ev) = events.try_recv() {
+        assert!(!matches!(ev, gitvolt_core::events::AppEvent::AuthWaiting { .. }), "a prompt showed: {ev:?}");
+    }
+    drop(connecting);
 
     // A user the container doesn't have: docker's own error, as it is.
     let e = started(&Transport::docker(&c.0, Some("nobody-here")).unwrap(), &kept, &agent).await.err().unwrap();

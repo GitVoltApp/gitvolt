@@ -126,6 +126,10 @@ struct Machine {
     noexec: bool,
     /// Ends the agent running now: its pipe closes.
     drop_now: Arc<tokio::sync::Notify>,
+    /// Whether each start was asked for by the user (a start by itself may not prompt).
+    asked: Arc<Mutex<Vec<bool>>>,
+    /// The machine wants a password: a start no one asked for fails as it would, refusing ssh's prompt.
+    password: Arc<Mutex<bool>>,
 }
 
 impl Machine {
@@ -137,10 +141,17 @@ impl Machine {
         let m = self.clone();
         Arc::new(move |spec: ConnectSpec, progress: Progress, failed| -> Connector {
             let m = m.clone();
-            Arc::new(move |settings, calls| {
+            Arc::new(move |settings, calls, asked| {
                 let (m, spec, progress, failed) = (m.clone(), spec.clone(), progress.clone(), failed.clone());
                 Box::pin(async move {
                     m.starts.lock().unwrap().push(spec.clone());
+                    m.asked.lock().unwrap().push(asked);
+                    if !asked && *m.password.lock().unwrap() {
+                        return Err(GbError::new(
+                            gitvolt_core::error::GbErrorKind::AuthFailed,
+                            crate::backend::NEEDS_CREDENTIAL,
+                        ));
+                    }
                     progress(BootStep::Connecting);
                     let fail = m.fail.lock().unwrap().clone().or_else(|| {
                         (m.noexec && spec.options.folder == AgentFolder::Tmp)
@@ -211,6 +222,7 @@ async fn serve(stream: DuplexStream, drop_now: Arc<tokio::sync::Notify>) {
                 };
                 (Kind::Json, json!({"path": at, "parent": "/home", "folders": folders, "more": false}))
             }
+            "peekRepo" if path.ends_with("/vendor/lib") => (Kind::Json, json!({"path": path})),
             "watchRepo" | "unwatchRepo" | "holdRepo" | "releaseRepo" | "releaseAll" | "unwatchAll" => {
                 (Kind::Json, Value::Null)
             }
@@ -377,7 +389,7 @@ fn a_failed_start_says_why_in_the_form(cx: &mut TestAppContext) {
         Some("This container has no shell (sh), which GitVolt's agent needs. Use a container whose image has a shell.")
     );
     assert_eq!(busy, None);
-    assert!(window.read_with(&cx, |v, _| v.api.labels().is_empty()).unwrap(), "nothing left connected");
+    assert!(window.read_with(&cx, |v, _| v.api.keys().is_empty()).unwrap(), "nothing left connected");
 }
 
 /// A temp folder that can't run programs asks, in place, which folder to use instead; the answer starts it again there.
@@ -454,7 +466,7 @@ fn a_dropped_connection_reconnects_keeping_its_tab_then_closes(cx: &mut TestAppC
         rt.block_on(async { tokio::time::sleep(Duration::from_millis(10)).await });
     }
     assert_eq!(machine.starts(), 2, "started again");
-    wait_for(&window, &mut cx, &rt, "devbox", |s| *s == ConnState::Connected);
+    wait_for(&window, &mut cx, &rt, "ssh://devbox", |s| *s == ConnState::Connected);
     let (tab_id, same) =
         window.read_with(&cx, |v, _| (v.tabs[v.active].id, v.tabs[v.active].state_id.clone())).unwrap();
     assert_eq!((tab_id, same), (REMOTE_REPOS, state_id), "the same tab");
@@ -463,7 +475,7 @@ fn a_dropped_connection_reconnects_keeping_its_tab_then_closes(cx: &mut TestAppC
     *machine.fail.lock().unwrap() =
         Some(BootError::Ssh { message: "ssh: connect to host devbox port 22: No route to host".into() });
     machine.drop_now.notify_waiters();
-    wait_for(&window, &mut cx, &rt, "devbox", |s| matches!(s, ConnState::Lost { .. }));
+    wait_for(&window, &mut cx, &rt, "ssh://devbox", |s| matches!(s, ConnState::Lost { .. }));
     let banner = window
         .update(&mut cx, |v, _, cx| {
             let t = v.tabs.iter().find(|t| t.id == REMOTE_REPOS).unwrap();
@@ -482,20 +494,156 @@ fn a_dropped_connection_reconnects_keeping_its_tab_then_closes(cx: &mut TestAppC
 
     // Reconnect, once the machine is back.
     *machine.fail.lock().unwrap() = None;
-    window.update(&mut cx, |v, _, cx| v.reconnect_remote("devbox", cx)).unwrap();
-    wait_for(&window, &mut cx, &rt, "devbox", |s| *s == ConnState::Connected);
+    window.update(&mut cx, |v, _, cx| v.reconnect_remote("ssh://devbox", cx)).unwrap();
+    wait_for(&window, &mut cx, &rt, "ssh://devbox", |s| *s == ConnState::Connected);
+    assert_eq!(
+        *machine.asked.lock().unwrap(),
+        [true, false, false, false, false, true],
+        "only the user's starts may ask"
+    );
 
     // Close connection: its tabs close and the connection ends.
-    window.update(&mut cx, |v, _, cx| v.close_connection("devbox".into(), cx)).unwrap();
+    window.update(&mut cx, |v, _, cx| v.close_connection("ssh://devbox".into(), cx)).unwrap();
     cx.run_until_parked();
-    let (remote_tabs, labels) =
-        window.read_with(&cx, |v, _| (v.tabs.iter().filter(|t| t.remote.is_some()).count(), v.api.labels())).unwrap();
-    assert_eq!((remote_tabs, labels.len()), (0, 0));
+    let (remote_tabs, keys) =
+        window.read_with(&cx, |v, _| (v.tabs.iter().filter(|t| t.remote.is_some()).count(), v.api.keys())).unwrap();
+    assert_eq!((remote_tabs, keys.len()), (0, 0));
 
     // Forget: the saved connection goes.
     let saved = window.read_with(&cx, |v, _| v.profile["remoteConnections"][0].clone()).unwrap();
     window.update(&mut cx, |v, _, cx| v.forget_remote_connection(saved, cx)).unwrap();
     assert_eq!(window.read_with(&cx, |v, _| v.profile["remoteConnections"].clone()).unwrap(), json!([]));
+}
+
+/// A machine that wants a password: a reconnect by itself would have to ask, so it stops at once and waits for
+/// Reconnect, which may ask.
+#[gpui::test]
+fn a_reconnect_that_needs_a_password_waits_for_reconnect(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    let (window, mut cx, rt, id) = open_tab(cx, &machine);
+    type_in(&window, &mut cx, id, |f| &f.host, "devbox");
+    type_in(&window, &mut cx, id, |f| &f.path, "/srv/shop");
+    window.update(&mut cx, |v, _, cx| v.connect_remote(id, cx)).unwrap();
+    cx.run_until_parked();
+    *machine.password.lock().unwrap() = true;
+    machine.drop_now.notify_waiters();
+    wait_for(&window, &mut cx, &rt, "ssh://devbox", |s| matches!(s, ConnState::Lost { .. }));
+    assert_eq!(machine.starts(), 2, "one try by itself, not the rest");
+    let state = window.read_with(&cx, |v, _| v.api.state("ssh://devbox")).unwrap();
+    assert_eq!(state, Some(ConnState::Lost { why: crate::backend::NEEDS_CREDENTIAL.into() }));
+    window.update(&mut cx, |v, _, cx| v.reconnect_remote("ssh://devbox", cx)).unwrap();
+    wait_for(&window, &mut cx, &rt, "ssh://devbox", |s| *s == ConnState::Connected);
+    assert_eq!(*machine.asked.lock().unwrap(), [true, false, true]);
+}
+
+/// A worktree's or a submodule's tab from a remote tab opens on that machine, through its connection, not on this
+/// one's disk at the same path; and a local tab at that path isn't taken for it.
+#[gpui::test]
+fn a_worktree_or_submodule_of_a_remote_tab_opens_on_its_machine(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    type_in(&window, &mut cx, id, |f| &f.host, "devbox");
+    type_in(&window, &mut cx, id, |f| &f.path, "/srv/shop");
+    window.update(&mut cx, |v, _, cx| v.connect_remote(id, cx)).unwrap();
+    cx.run_until_parked();
+    let remote = window.read_with(&cx, |v, _| v.tabs[v.active].id).unwrap();
+    window
+        .update(&mut cx, |v, _, cx| {
+            // A tab here showing the same path: not the remote worktree's.
+            let mut here = crate::app::Tab::new(7, "shop-feature".into(), cx);
+            here.worktree = "/srv/shop-feature".into();
+            v.tabs.push(here);
+            v.open_worktree_tab(remote, "/srv/shop-feature".into(), cx);
+        })
+        .unwrap();
+    for _ in 0..50 {
+        cx.run_until_parked();
+        if window
+            .read_with(&cx, |v, _| v.tabs.iter().any(|t| t.conn.is_some() && t.worktree == "/srv/shop-feature"))
+            .unwrap()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let opened = window
+        .read_with(&cx, |v, _| {
+            let t = &v.tabs[v.active];
+            (
+                t.worktree.clone(),
+                t.conn.as_ref().map(|c| c.to_string()),
+                v.api.remote_label(crate::app::core_repo(t.id)),
+            )
+        })
+        .unwrap();
+    assert_eq!(opened, ("/srv/shop-feature".into(), Some("ssh://devbox".into()), Some("devbox".into())));
+    assert_eq!(machine.starts(), 1, "through the connection open");
+
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.active = v.tabs.iter().position(|t| t.id == remote).unwrap();
+            v.open_submodule("/srv/shop".into(), "vendor/lib".into(), cx);
+        })
+        .unwrap();
+    for _ in 0..50 {
+        cx.run_until_parked();
+        if window.read_with(&cx, |v, _| v.tabs[v.active].worktree == "/srv/shop/vendor/lib").unwrap() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let sub = window.read_with(&cx, |v, _| (v.tabs[v.active].worktree.clone(), v.tabs[v.active].conn.clone())).unwrap();
+    assert_eq!((sub.0.as_str(), sub.1.as_deref()), ("/srv/shop/vendor/lib", Some("ssh://devbox")));
+}
+
+/// A remote repository's forge project, not agreed to: the section asks, in place; the answer (or the palette's
+/// command) is kept for that machine in the profile, once.
+#[gpui::test]
+fn the_forge_question_is_answered_for_the_machine(cx: &mut TestAppContext) {
+    use gitvolt_core::forge::ForgeKind;
+    let machine = Machine::default();
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    type_in(&window, &mut cx, id, |f| &f.host, "devbox");
+    type_in(&window, &mut cx, id, |f| &f.path, "/srv/shop");
+    window.update(&mut cx, |v, _, cx| v.connect_remote(id, cx)).unwrap();
+    cx.run_until_parked();
+    let ask = crate::forge::store::ForgeAsk {
+        kind: ForgeKind::GitLab,
+        host: "GitLab.example.test".into(),
+        path: "group/private".into(),
+    };
+    assert_eq!(
+        crate::forge::section::ask_text(ask.kind, &ask.path, "devbox"),
+        "Use your GitLab account for group/private on devbox?"
+    );
+    assert!(crate::commands::get("forge.useAccountRemote").is_some(), "in the registry");
+    let invoke = |cx: &mut VisualTestContext| {
+        window.update(cx, |v, window, cx| crate::commands::invoke("forge.useAccountRemote", v, window, cx)).unwrap()
+    };
+    assert!(!invoke(&mut cx), "nothing to ask yet");
+    window
+        .update(&mut cx, |v, _, cx| {
+            let t = &mut v.tabs[v.active];
+            t.forge.kind = Some(ask.kind);
+            t.forge.confirm = Some(ask.clone());
+            t.sync_mr_section(cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(invoke(&mut cx), "Ctrl+P's command answers it");
+    // Asked again (a second machine's tab, say): kept once.
+    window
+        .update(&mut cx, |v, _, cx| {
+            let tab = v.tabs[v.active].id;
+            v.tabs[v.active].forge.confirm = Some(ask.clone());
+            v.forge_agree(tab, cx);
+        })
+        .unwrap();
+    let (profile, confirm) = window
+        .read_with(&cx, |v, _| (v.profile["remoteForgeProjects"].clone(), v.tabs[v.active].forge.confirm.clone()))
+        .unwrap();
+    assert_eq!(profile, json!({"ssh://devbox": ["gitlab.example.test/group/private"]}), "once, for that machine");
+    assert_eq!(confirm, None);
 }
 
 /// "Open remote repository…" is a command (Ctrl+P, the File menu): a new Open tab with the keyboard in the SSH host.

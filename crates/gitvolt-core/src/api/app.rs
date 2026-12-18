@@ -123,13 +123,18 @@ impl Api {
         self.forge.as_ref()?.ssh_clone_url(&self.store, url).await
     }
 
-    /// For `ssh` connecting to a remote agent's machine: askpass's environment under an interactive op of its own,
-    /// registered while the returned guard lives, so a key's passphrase or a password comes to the app's credential
-    /// prompt as a `git fetch`'s does. No event says the op started: it's the prompt's, not an op the UI lists. `None`
-    /// without askpass.
-    pub fn connect_prompts(&self) -> Option<(crate::ops::OpGuard, Vec<(std::ffi::OsString, std::ffi::OsString)>)> {
+    /// For `ssh` connecting to a remote agent's machine: askpass's environment under an op of its own, registered
+    /// while the returned guard lives, so a key's passphrase or a password comes to the app's credential prompt as a
+    /// `git fetch`'s does. No event says the op started: it's the prompt's, not an op the UI lists. Not `interactive`
+    /// (a reconnect no one asked for): a prompt is refused, and the guard's `auth_denied` says one was needed. A host
+    /// key's question (a jump host's) is always refused. `None` without askpass.
+    pub fn connect_prompts(
+        &self,
+        interactive: bool,
+    ) -> Option<(crate::ops::OpGuard, Vec<(std::ffi::OsString, std::ffi::OsString)>)> {
         let server = self.askpass.get()?;
-        let op = self.ops.begin(crate::events::OpKind::Clone, None, true);
+        let op = self.ops.begin(crate::events::OpKind::Clone, None, interactive);
+        op.refuse_host_keys();
         let env = server.env_for(Some(op.id));
         Some((op, env))
     }

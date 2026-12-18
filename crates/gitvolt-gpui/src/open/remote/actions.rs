@@ -34,13 +34,13 @@ impl GitVolt {
 
     /// Browse…: connects, then lists the path's folders (the home folder's, with no path).
     pub(crate) fn browse_remote(&mut self, id: u32, cx: &mut Context<Self>) {
-        let browsing = self.remote_form_mut(id).and_then(|f| f.browser.as_ref().map(|b| b.label.clone()));
+        let browsing = self.remote_form_mut(id).and_then(|f| f.browser.as_ref().map(|b| b.key.clone()));
         let Some(f) = self.remote_form_mut(id) else { return };
         let fields = f.fields(cx);
         // Already connected there: list at once.
-        if let (Some(label), Ok(t)) = (browsing, fields.transport())
-            && label == label_of(&t)
-            && self.api.connection(&label).is_some()
+        if let (Some(key), Ok(t)) = (browsing, fields.transport())
+            && key == t.key()
+            && self.api.connection(&key).is_some()
         {
             let path = if fields.path.is_empty() { "~".to_string() } else { fields.path };
             return self.remote_list(id, path, cx);
@@ -61,12 +61,12 @@ impl GitVolt {
                 return cx.notify();
             }
         };
-        let label = label_of(&transport);
+        let (key, label) = (transport.key(), label_of(&transport));
         f.busy = Some(step_text(&BootStep::Connecting));
         f.error = None;
         f.no_exec = None;
         f.want_browse = browse;
-        f.label = Some(label.clone());
+        f.key = Some(key.clone());
         f.attempt += 1;
         let attempt = f.attempt;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<BootStep>();
@@ -83,9 +83,10 @@ impl GitVolt {
         let failed: BootFailure = Arc::default();
         let connector =
             self.api.connector(ConnectSpec { transport, options: fields.options() }, progress, failed.clone());
-        let (api, path, conn_label, asked) = (self.api.clone(), fields.path.clone(), label.clone(), fields.clone());
+        let (api, path, asked) = (self.api.clone(), fields.path.clone(), fields.clone());
+        let (conn_key, conn_label) = (key.clone(), label.clone());
         let job = self.rt.spawn(async move {
-            let conn = api.connect(&conn_label, connector).await;
+            let conn = api.connect(&conn_key, &conn_label, connector).await;
             sender.lock().unwrap_or_else(|e| e.into_inner()).take();
             let conn = conn?;
             if browse {
@@ -125,7 +126,7 @@ impl GitVolt {
         let job = std::future::ready(self.rt.block_on(job));
         cx.spawn(async move |this, cx| {
             let result = job.await;
-            this.update(cx, |this, cx| this.remote_started(id, attempt, (label, asked), result, failed, cx)).ok();
+            this.update(cx, |this, cx| this.remote_started(id, attempt, (key, label, asked), result, failed, cx)).ok();
         })
         .detach();
     }
@@ -142,7 +143,7 @@ impl GitVolt {
         &mut self,
         id: u32,
         attempt: u64,
-        (label, fields): (String, super::Fields),
+        (key, label, fields): (String, String, super::Fields),
         result: Result<Result<Started, GbError>, tokio::task::JoinError>,
         failed: BootFailure,
         cx: &mut Context<Self>,
@@ -159,11 +160,11 @@ impl GitVolt {
         let Some(f) = self.remote_form_mut(id) else { return };
         f.busy = None;
         f.task = None;
-        f.label = None;
+        f.key = None;
         let transport = fields.transport;
         match result {
             Ok(Ok(Started::Listed(v))) => {
-                f.browser = Some(Browser { label, listing: Some(listing_of(&v)), error: None });
+                f.browser = Some(Browser { key, label, listing: Some(listing_of(&v)), error: None });
             }
             Ok(Ok(Started::Opened(o))) => {
                 let saved = fields.saved(&o.path, chrono::Utc::now().timestamp());
@@ -199,7 +200,7 @@ impl GitVolt {
             task.abort();
         }
         f.busy = None;
-        f.label = None;
+        f.key = None;
         f.attempt += 1;
         self.drop_idle_connections(cx);
         cx.notify();
@@ -207,10 +208,12 @@ impl GitVolt {
 
     /// The browser goes into `path`, through its connection.
     pub(crate) fn remote_list(&mut self, id: u32, path: String, cx: &mut Context<Self>) {
-        let Some(label) = self.remote_form_mut(id).and_then(|f| f.browser.as_ref().map(|b| b.label.clone())) else {
+        let Some((key, label)) =
+            self.remote_form_mut(id).and_then(|f| f.browser.as_ref().map(|b| (b.key.clone(), b.label.clone())))
+        else {
             return;
         };
-        let Some(conn) = self.api.connection(&label) else {
+        let Some(conn) = self.api.connection(&key) else {
             if let Some(b) = self.remote_form_mut(id).and_then(|f| f.browser.as_mut()) {
                 b.error = Some(format!("Not connected to {label} any more"));
             }
@@ -392,53 +395,50 @@ impl GitVolt {
         .detach();
     }
 
-    /// Close connection: its tabs close, and its agent ends (removing itself unless the connection keeps it).
-    pub(crate) fn close_connection(&mut self, label: String, cx: &mut Context<Self>) {
-        let ids: Vec<String> = self
-            .tabs
-            .iter()
-            .filter(|t| t.remote.as_deref() == Some(label.as_str()))
-            .map(|t| t.state_id.clone())
-            .collect();
+    /// Close connection (`key`: `backend::Connection::key`): its tabs close, and its agent ends (removing itself unless
+    /// the connection keeps it).
+    pub(crate) fn close_connection(&mut self, key: String, cx: &mut Context<Self>) {
+        let ids: Vec<String> =
+            self.tabs.iter().filter(|t| t.conn.as_deref() == Some(key.as_str())).map(|t| t.state_id.clone()).collect();
         let was = self.tabs.get(self.active).map(|t| t.state_id.clone());
         self.drop_tabs(&ids, [was, None], false, cx);
         for s in self.tabs.iter_mut().filter_map(|t| t.open_screen.as_mut()) {
-            if s.remote.browser.as_ref().is_some_and(|b| b.label == label) {
+            if s.remote.browser.as_ref().is_some_and(|b| b.key == key) {
                 s.remote.browser = None;
             }
         }
         if self.tabs.is_empty() {
             self.open_blank_tab(cx);
         }
-        self.close_connections(vec![label], cx);
+        self.close_connections(vec![key], cx);
         cx.notify();
     }
 
     /// Reconnect, on a lost connection.
-    pub(crate) fn reconnect_remote(&mut self, label: &str, cx: &mut Context<Self>) {
-        self.api.reconnect(label);
+    pub(crate) fn reconnect_remote(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.api.reconnect(key);
         cx.notify();
     }
 
     /// Lets go of the connections nothing uses: no tab on them, no Open tab browsing or connecting through them.
     pub(crate) fn drop_idle_connections(&mut self, cx: &mut Context<Self>) {
         let mut used: HashSet<String> =
-            self.tabs.iter().filter_map(|t| t.remote.as_ref().map(|r| r.to_string())).collect();
+            self.tabs.iter().filter_map(|t| t.conn.as_ref().map(|r| r.to_string())).collect();
         for f in self.tabs.iter().filter_map(|t| t.open_screen.as_ref()).map(|s| &s.remote) {
-            used.extend(f.browser.as_ref().map(|b| b.label.clone()));
-            used.extend(f.label.clone());
+            used.extend(f.browser.as_ref().map(|b| b.key.clone()));
+            used.extend(f.key.clone());
         }
-        let idle: Vec<String> = self.api.labels().into_iter().filter(|l| !used.contains(l)).collect();
+        let idle: Vec<String> = self.api.keys().into_iter().filter(|k| !used.contains(k)).collect();
         if !idle.is_empty() {
             self.close_connections(idle, cx);
         }
     }
 
-    fn close_connections(&mut self, labels: Vec<String>, cx: &mut Context<Self>) {
+    fn close_connections(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
         let api = self.api.clone();
         let closed = self.rt.spawn(async move {
-            for label in labels {
-                api.close(&label).await;
+            for key in keys {
+                api.close(&key).await;
             }
         });
         #[cfg(test)]

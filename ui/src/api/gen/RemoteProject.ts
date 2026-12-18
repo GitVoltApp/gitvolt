@@ -17,4 +17,9 @@ accountId: string | null, project: ForgeProject | null,
 /**
  * Why there's no project although there's an account (not found, rejected, unreachable).
  */
-error: string | null, };
+error: string | null, 
+/**
+ * A remote repository's remote whose project the forge hasn't been asked about: the user says first whether their
+ * account may be used for it (`Profile::remote_forge_projects`).
+ */
+confirm?: boolean, };

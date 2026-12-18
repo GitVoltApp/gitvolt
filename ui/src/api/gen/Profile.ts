@@ -32,7 +32,13 @@ recent: Array<RecentRepo>,
 /**
  * Repositories opened on other machines through the remote form, newest first.
  */
-remoteConnections?: Array<RemoteConnection>, reposFolder: string | null, 
+remoteConnections?: Array<RemoteConnection>, 
+/**
+ * Per remote machine (its connection's key, `ssh://ada@build-01`): the forge projects (`host/path`, the host in
+ * lower case) the user agreed to use their forge accounts for. A remote repository's remotes are its agent's
+ * word, so the forge is asked nothing about one until the user says yes (docs/decisions/remote-agent.md).
+ */
+remoteForgeProjects?: { [key in string]: Array<string> }, reposFolder: string | null, 
 /**
  * The folders "Your repos" scans, merged. `None` = never set (see `migrate_repos_folders`).
  */

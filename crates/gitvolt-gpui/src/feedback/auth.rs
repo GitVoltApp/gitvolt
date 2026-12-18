@@ -22,18 +22,27 @@ impl GitVolt {
             return;
         }
         self.auth_shown = first.as_ref().map(|p| p.prompt);
+        // A remote agent's prompt says which machine asks: what it says is that machine's word.
+        let host = first.as_ref().and_then(|p| self.api.prompt_host(p.prompt));
         let this = cx.weak_entity();
         self.with_window(cx, move |window, cx| {
             modal::close(AUTH_ID, window, cx);
             if let Some(p) = first {
-                open_auth(p, this, window, cx);
+                open_auth(p, host, this, window, cx);
             }
         });
     }
 }
 
-/// The credential prompt: one at a time; the credential helper decides whether anything is remembered.
-fn open_auth(p: crate::ops::AuthPrompt, this: WeakEntity<GitVolt>, window: &mut Window, cx: &mut App) {
+/// The credential prompt: one at a time; the credential helper decides whether anything is remembered. `host`: the
+/// remote machine whose agent asks, said above its words.
+fn open_auth(
+    p: crate::ops::AuthPrompt,
+    host: Option<String>,
+    this: WeakEntity<GitVolt>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let input = cx.new(|cx| TextInput::new(cx).secret(p.secret).claim_escape());
     let id = p.prompt;
     type Answer = Rc<dyn Fn(Option<String>, &mut App)>;
@@ -79,6 +88,16 @@ fn open_auth(p: crate::ops::AuthPrompt, this: WeakEntity<GitVolt>, window: &mut 
                     .child(icon("key-round", 16., theme::text_selected()))
                     .child(modal::title("Authentication required")),
             )
+            .when_some(host.clone(), |d, host| {
+                d.child(
+                    div()
+                        .id("auth-host")
+                        .mt(px(6.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text_normal())
+                        .child(asks(&host)),
+                )
+            })
             .child(div().mt(px(6.)).text_color(theme::text_secondary()).child(text.clone()))
             .when_some(ssh.clone(), |d, offer| {
                 d.child(
@@ -158,6 +177,11 @@ fn open_auth(p: crate::ops::AuthPrompt, this: WeakEntity<GitVolt>, window: &mut 
     });
     m.keep.push(sub);
     modal::open(m, window, cx);
+}
+
+/// The line above a remote agent's prompt: which machine asks.
+pub(crate) fn asks(host: &str) -> String {
+    format!("{host} asks:")
 }
 
 impl GitVolt {

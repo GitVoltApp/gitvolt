@@ -23,6 +23,8 @@ pub(crate) struct OpenAs {
     pub(crate) alias: Option<String>,
     pub(crate) at: Option<usize>,
     pub(crate) activate: bool,
+    /// The repository it's opened from (a tab's worktree, a submodule): the path is on that one's machine.
+    pub(crate) from: Option<u32>,
 }
 
 type AfterReload = Box<dyn FnOnce(&mut GitVolt, &mut Context<GitVolt>)>;
@@ -80,6 +82,8 @@ pub(crate) struct Tab {
     /// On a remote agent's machine: its name (`backend::Connection::label`). What needs the repository's files on this
     /// machine (an editor, the file manager) says it can't, and the tab isn't saved for the next start.
     pub(crate) remote: Option<SharedString>,
+    /// And the connection it's reached through (`backend::Connection::key`): two machines may show the same name.
+    pub(crate) conn: Option<SharedString>,
     /// What's unfolded this session under its preset, until it switches.
     pub(crate) expanded: Vec<String>,
     /// The reveal panel open, and the hover that may open one.
@@ -284,6 +288,7 @@ impl Tab {
             worktree: String::new(),
             repo_path: String::new(),
             remote: None,
+            conn: None,
             expanded: Vec::new(),
             reveal: None,
             reveal_hover: 0,

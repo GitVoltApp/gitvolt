@@ -17,6 +17,11 @@ use crate::forge::types::{
 use crate::remotes::HostKind;
 use std::sync::Arc;
 
+/// A forge project as `Profile::remote_forge_projects` names it: `host/path`, the host in lower case.
+pub fn forge_project_key(host: &str, path: &str) -> String {
+    format!("{}/{}", host.to_ascii_lowercase(), path.trim_matches('/'))
+}
+
 impl Api {
     /// The repo's remotes for the forge, the chosen main remote (when it still exists) flagged,
     /// each carrying the repository's chosen forge account (used where it's on the remote's host:
@@ -32,7 +37,28 @@ impl Api {
     }
 
     async fn forge_remotes_from(&self, facts: &dyn RepoFacts) -> Result<Vec<crate::payload::RemotePayload>, GbError> {
-        Ok(self.flag_remotes(facts.remotes().await?, &facts.key()))
+        Ok(self.forge_remotes_asked(facts).await?.0)
+    }
+
+    /// The remotes for the forge, and those of a remote repository the user hasn't agreed to use their accounts for
+    /// (`remote_forge_projects`): in the first list those have no host or path, so no forge request can be about
+    /// them, and no answer to one goes back to the agent.
+    async fn forge_remotes_asked(
+        &self,
+        facts: &dyn RepoFacts,
+    ) -> Result<(Vec<crate::payload::RemotePayload>, Vec<crate::payload::RemotePayload>), GbError> {
+        let mut list = self.flag_remotes(facts.remotes().await?, &facts.key());
+        let Some(machine) = facts.machine() else { return Ok((list, Vec::new())) };
+        let agreed = self.store.with_profile(|p| p.remote_forge_projects.get(&machine).cloned().unwrap_or_default());
+        let mut unasked = Vec::new();
+        for r in &mut list {
+            let project = r.host.as_deref().zip(r.path.as_deref()).map(|(h, p)| forge_project_key(h, p));
+            if !project.is_some_and(|p| agreed.contains(&p)) {
+                unasked.push(r.clone());
+                (r.host, r.path) = (None, None);
+            }
+        }
+        Ok((list, unasked))
     }
 
     /// The profile's main remote and forge account for the repository at `key` (`Profile::repos`), on its remotes.
@@ -189,15 +215,33 @@ impl Api {
     }
 
     pub(super) async fn forge_repo_projects(&self, repo: u32, refresh: bool) -> Result<RepoProjects, GbError> {
-        let list = self.forge_remotes(repo).await?;
+        let (list, unasked) = self.forge_remotes_asked(&*self.facts(repo)?).await?;
         match &self.forge {
             Some(hub) => {
                 // A fork relationship this lookup learned (or saw change) moves the default
                 // trunk: the graph refreshes once.
                 let before = hub.cached_forks(&self.store, &list);
-                let projects = hub.repo_projects(&self.store, &list, refresh).await;
+                let mut projects = hub.repo_projects(&self.store, &list, refresh).await;
                 if hub.cached_forks(&self.store, &list) != before {
                     self.bus.emit(AppEvent::RefsUpdated { repo });
+                }
+                // A remote repository's remote on a host with an account, not agreed to: the forge section asks.
+                let accounts = self.store.profile_accounts().forge_accounts;
+                for r in unasked {
+                    let account = r
+                        .host
+                        .as_deref()
+                        .and_then(|h| crate::forge::hub::account_for_selected(&accounts, h, r.account.as_deref()));
+                    let (Some(rp), Some(account)) = (projects.remotes.iter_mut().find(|p| p.remote == r.name), account)
+                    else {
+                        continue;
+                    };
+                    (rp.host, rp.path, rp.account, rp.account_id) =
+                        (r.host, r.path, Some(account.kind), Some(account.id.clone()));
+                    rp.confirm = true;
+                }
+                if projects.target.is_none() {
+                    projects.target = projects.remotes.iter().find(|r| r.confirm).map(|r| r.remote.clone());
                 }
                 Ok(projects)
             }

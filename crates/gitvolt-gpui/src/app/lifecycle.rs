@@ -51,37 +51,44 @@ impl GitVolt {
 
     /// `in_tab`: the Open tab the repository takes the place of.
     pub(crate) fn open_in(&mut self, path: String, in_tab: Option<u32>, cx: &mut Context<Self>) {
-        self.open_as(OpenAs { path, in_tab, new_tab: false, alias: None, at: None, activate: true }, cx);
+        self.open_as(OpenAs { path, in_tab, new_tab: false, alias: None, at: None, activate: true, from: None }, cx);
     }
 
-    /// "Open in a new tab": a second tab on the same repository, whichever worktree this path is.
-    fn open_new_tab(&mut self, path: String, cx: &mut Context<Self>) {
-        self.open_as(OpenAs { path, in_tab: None, new_tab: true, alias: None, at: None, activate: true }, cx);
+    /// "Open in a new tab": a second tab on the same repository (`from`'s, on its machine), whichever worktree this
+    /// path is.
+    fn open_new_tab(&mut self, from: u32, path: String, cx: &mut Context<Self>) {
+        let from = Some(core_repo(from));
+        self.open_as(OpenAs { path, in_tab: None, new_tab: true, alias: None, at: None, activate: true, from }, cx);
     }
 
-    /// The tab already showing it, else one of its own on the same repository (web: `openWorktreeTab`).
-    pub(crate) fn open_worktree_tab(&mut self, path: String, cx: &mut Context<Self>) {
-        if let Some(i) = self.tabs.iter().position(|t| !t.is_open_tab() && t.worktree == path) {
+    /// The tab already showing it, else one of its own on the same repository (web: `openWorktreeTab`). `from`: the
+    /// tab (or repository) it's opened from: a worktree of a remote repository is a path on that machine.
+    pub(crate) fn open_worktree_tab(&mut self, from: u32, path: String, cx: &mut Context<Self>) {
+        let conn = self.api.remote_key(core_repo(from));
+        let same = |t: &Tab| !t.is_open_tab() && t.worktree == path && t.conn.as_deref() == conn.as_deref();
+        if let Some(i) = self.tabs.iter().position(same) {
             self.active = i;
             self.save_tabs(cx);
             cx.notify();
             return;
         }
-        self.open_new_tab(path, cx);
+        self.open_new_tab(from, path, cx);
     }
 
     pub(crate) fn open_as(&mut self, how: OpenAs, cx: &mut Context<Self>) {
-        let OpenAs { path, in_tab, new_tab, alias, at: place, activate } = how;
+        let OpenAs { path, in_tab, new_tab, alias, at: place, activate, from } = how;
         let asked = path.clone();
         let api = self.api.clone();
         let opened = self.rt.spawn(async move {
-            let v = crate::reads::open(&api, path, |repo, worktree| {
-                if activate {
-                    // Its watch reads the worktree shown first, the others' after.
-                    api.show_worktree(repo, worktree);
-                }
-            })
-            .await?;
+            let shown = api.clone();
+            let v = api
+                .open_beside(from, path, |repo, worktree| {
+                    if activate {
+                        // Its watch reads the worktree shown first, the others' after.
+                        shown.show_worktree(repo, worktree);
+                    }
+                })
+                .await?;
             let id = v["id"].as_u64().unwrap_or(0) as u32;
             Ok::<_, gitvolt_core::error::GbError>((
                 id,
@@ -90,6 +97,9 @@ impl GitVolt {
                 v["path"].as_str().unwrap_or_default().to_string(),
             ))
         });
+        // A test waits for the read here, as `open_remote_tab` does: a tokio thread never wakes the test's scheduler.
+        #[cfg(test)]
+        let opened = std::future::ready(self.rt.block_on(opened));
         cx.spawn(async move |this, cx| {
             let result = opened.await;
             this.update(cx, |this, cx| match result {
@@ -182,7 +192,7 @@ impl GitVolt {
         let api = self.api.clone();
         let asked = path.clone();
         let opened = self.rt.spawn(async move {
-            let conn = api.connect(&label, connect).await?;
+            let conn = api.connect(&label, &label, connect).await?;
             let v = api.open_remote(&conn, path).await?;
             let repo = v["id"].as_u64().unwrap_or(0) as u32;
             api.show_worktree(repo, v["worktree"].as_str().unwrap_or_default());
@@ -249,6 +259,7 @@ impl GitVolt {
         tab.worktree = o.worktree.clone();
         tab.repo_path = o.path;
         tab.remote = self.api.remote_label(o.id).map(Into::into);
+        tab.conn = self.api.remote_key(o.id).map(Into::into);
         tab.relabel();
         if let Some(s) = state_id {
             tab.state_id = s;
@@ -791,12 +802,15 @@ impl GitVolt {
                     self.closed_tabs.remove(0);
                 }
             }
-            // The last tab on it stops watching.
+            // The last tab on it stops watching; a remote one isn't opened again when its connection reconnects.
             if !self.tabs.iter().any(|t| core_repo(t.id) == core_repo(tab.id) && !t.is_open_tab()) {
                 crate::forge::forget_picker_answers(core_repo(tab.id));
                 let api = self.api.clone();
                 self.rt.spawn(async move {
-                    api.dispatch(Request::UnwatchRepo { repo: crate::app::core_repo(tab.id) }).await
+                    let repo = crate::app::core_repo(tab.id);
+                    let unwatched = api.dispatch(Request::UnwatchRepo { repo }).await;
+                    api.forget_remote(repo);
+                    unwatched
                 });
             }
         }
@@ -816,7 +830,9 @@ impl GitVolt {
     pub(crate) fn reopen_tab(&mut self, cx: &mut Context<Self>) {
         if let Some(c) = self.closed_tabs.pop() {
             let at = Some(c.index);
-            self.open_as(OpenAs { path: c.path, in_tab: None, new_tab: true, alias: c.alias, at, activate: true }, cx);
+            let how =
+                OpenAs { path: c.path, in_tab: None, new_tab: true, alias: c.alias, at, activate: true, from: None };
+            self.open_as(how, cx);
         }
     }
 }

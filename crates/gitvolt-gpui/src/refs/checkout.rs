@@ -194,7 +194,7 @@ impl GitVolt {
                         v.set_active_tab(i, cx);
                         v.switch_worktree(path, cx)
                     } else {
-                        v.open_worktree_tab(path, cx)
+                        v.open_worktree_tab(repo, path, cx)
                     }
                 })
                 .ok();

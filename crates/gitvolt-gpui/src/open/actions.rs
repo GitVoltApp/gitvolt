@@ -61,22 +61,32 @@ impl GitVolt {
 
     /// A change to the profile, saved at once. The web UI saves through `saveProfile` too.
     pub(crate) fn update_profile(&mut self, change: impl FnOnce(&mut Value), cx: &mut Context<Self>) {
+        drop(self.save_profile_now(change, cx));
+    }
+
+    /// `update_profile`, with the save to wait for: what reads the profile in the core next goes after it.
+    pub(crate) fn save_profile_now(
+        &mut self,
+        change: impl FnOnce(&mut Value),
+        cx: &mut Context<Self>,
+    ) -> Option<tokio::task::JoinHandle<()>> {
         if self.profile.is_null() {
-            return;
+            return None;
         }
         change(&mut self.profile);
         self.colours_cache.borrow_mut().clear();
         self.sync_side_prefs(cx);
         let body = crate::write::call("saveProfile", json!({ "profile": self.profile }));
-        if !cfg!(test) {
-            let api = self.api.clone();
-            self.rt.spawn(async move {
-                if let Ok(req) = crate::write::request_of(body) {
-                    api.dispatch(req).await.ok();
-                }
-            });
-        }
         cx.notify();
+        if cfg!(test) {
+            return None;
+        }
+        let api = self.api.clone();
+        Some(self.rt.spawn(async move {
+            if let Ok(req) = crate::write::request_of(body) {
+                api.dispatch(req).await.ok();
+            }
+        }))
     }
 
     /// A repository opened: it heads the recent list.

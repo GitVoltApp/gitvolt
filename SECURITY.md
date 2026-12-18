@@ -233,7 +233,13 @@ container's, or the user named for it), opens no port and makes no connection of
   "yes". For GitVolt's connections this wins over an ssh config's `accept-new`.
 - **ssh's prompts** (a key's passphrase, a password) come to GitVolt's credential prompt through
   askpass, as git's do, under an op of their own that lasts only while the agent starts: a prompt
-  after that is denied.
+  after that is denied. A host key's question is denied too, never shown: a jump host's (`ProxyJump`
+  runs an ssh of its own, which the command's `StrictHostKeyChecking=yes` doesn't reach). A reconnect
+  GitVolt starts by itself after the link drops never prompts: one that needs a password or a
+  passphrase stops and waits for Reconnect.
+- **The SSH host field** takes a host name, an ssh-config alias, an IP address and a user of
+  letters, digits and `._-+` (`@` in a user): nothing a shell or ssh's own `%` tokens would read in a
+  config's `ProxyCommand` (CVE-2023-51385).
 - **The agent** is the one this build carries the SHA-256 of (PRIVACY.md, "Remote agent"), never
   run on your computer. On the remote it goes into a folder only that user can read, which the
   bootstrap creates or checks (a directory, not a link, owned by the user, mode 0700) and refuses
@@ -241,6 +247,37 @@ container's, or the user named for it), opens no port and makes no connection of
   once you've said so, when the temp folder can't run programs.
 - **Repository config and hooks run there,** as `git status` in an ssh shell on that machine would.
   Previews of the repository's files are parsed here, by the same workers as a local repository's.
+- **The app doesn't trust the agent.** Whoever controls that machine controls what its agent says,
+  so the app takes from it only what it asked for, and bounded:
+  - what it reads is capped by what it is (a reply to a request waiting, up to the core's own cap on
+    a file read whole for `blobBytes`; an event, a call or an error at 256 KB), compressed or not;
+    replies no request waits for are dropped unread; messages begun are capped in number and bytes;
+    its stderr lines are cut at 4 KB and redacted before the log;
+  - its events count only for the repositories opened through it and the ops the app saw start
+    there, with ids in its own range: a **credential prompt** shows only for an op of its that's
+    running, and says which machine asks ("build-01 asks:"), so it can't pass for one of the app's
+    own;
+  - its one call into the app, "Use SSH instead"'s `forgeSshUrl`, is answered only while an op you
+    started there runs, one at a time and a few per op: it can't make the forge answer for any
+    project it names;
+  - **the forge**: a remote repository's remotes are its word, so before GitVolt asks a forge about
+    one with your account, the MR section asks "Use your GitLab account for group/project on
+    build-01?", once per machine (its transport, user, host and port) and project, kept in the
+    profile. Until then no forge request is made for it, and nothing the forge knows of it (MRs,
+    their commits, review files) goes back to the agent;
+  - a path opened from a remote tab (a worktree's tab, a submodule) opens on that machine, never on
+    this one's disk; that tab's worktree dialog has no Browse… (this machine's folders).
+- **Connections are told apart** by transport, user, host and port, never by the name a tab shows:
+  an SSH host and a container of the same name are different machines.
+- **The agent's folder:** one with an ACL (`ls` shows `drwx------+`) is refused, saying so: it may
+  let other users in whatever its mode says, and the remote may have nothing to read it with. While
+  a connection starts the agent it holds a shared lock on the agent's subfolder (where the remote
+  has `flock`) and leaves a mark, so an agent that ends without being kept never removes the folder
+  from under it; an agent killed before removing itself is removed at the next start. A new
+  agent of the same connection (the link dropped without the remote noticing) stops the old one.
+- **`GITVOLT_AGENT_BINARY`** (a local build sent instead of the release's agent) is honoured only by
+  a build without the release's SHA-256s, a build from source; a release ignores it. The release
+  workflow checks that each app binary carries its agents' SHA-256s.
 
 ### Git hooks and repository config
 

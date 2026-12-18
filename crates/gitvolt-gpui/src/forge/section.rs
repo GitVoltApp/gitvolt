@@ -138,6 +138,44 @@ pub(crate) fn main_chip(remote: &str, kind: Option<ForgeKind>, chosen: bool) -> 
 }
 
 /// A dim warning after a remote's name: why its forge project couldn't be loaded.
+/// A remote repository's forge question, in the section's place: its remotes are that machine's word, so the forge is
+/// asked nothing about the project until the user agrees, once per machine and project.
+pub(crate) fn ask_text(kind: ForgeKind, path: &str, machine: &str) -> String {
+    format!("Use your {} account for {path} on {machine}?", super::text::forge_name(kind))
+}
+
+/// The question and its answer, where the section's list would be; `None` when there's none to ask.
+pub(crate) fn confirm_view(tab: &Tab, cx: &mut Context<GitVolt>) -> Option<AnyElement> {
+    let ask = tab.forge.confirm.as_ref()?;
+    let machine = tab.remote.as_ref()?;
+    let id = tab.id;
+    Some(
+        div()
+            .id("forge-confirm")
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(6.))
+            .px(px(12.))
+            .py(px(6.))
+            .child(div().text_color(theme::text_normal()).child(ask_text(ask.kind, &ask.path, machine)))
+            .child(div().text_size(px(11.)).text_color(theme::text_secondary()).child(format!(
+                "{machine} says this repository's remote is there. Nothing is asked of {} until you agree.",
+                super::text::forge_name(ask.kind)
+            )))
+            .child(
+                crate::ui::controls::button(
+                    "forge-confirm-yes",
+                    "Use my account",
+                    crate::ui::controls::ButtonKind::Primary,
+                    true,
+                )
+                .on_click(cx.listener(move |v, _, _, cx| v.forge_agree(id, cx))),
+            )
+            .into_any_element(),
+    )
+}
+
 pub(crate) fn lookup_warning(why: &str) -> impl IntoElement + use<> {
     tip(
         format!("Not on the forge: {why}"),

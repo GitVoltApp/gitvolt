@@ -153,36 +153,74 @@ impl Outgoing {
 }
 
 /// Puts chunked messages back together: frames of different messages may come between a
-/// message's own.
-#[derive(Default)]
+/// message's own. The agent's end takes what the app sends up to [`MAX_MESSAGE`]; the app's end,
+/// which doesn't trust the agent, bounds each message by what it is ([`Inbox::push_within`]), and
+/// the messages begun and their bytes ([`Inbox::bounded`]).
 pub struct Inbox {
     partial: HashMap<(Kind, u32), Vec<u8>>,
+    /// The bytes of `partial`'s messages, together.
+    held: usize,
+    max_partial: usize,
+    max_held: usize,
+}
+
+impl Default for Inbox {
+    fn default() -> Self {
+        Inbox { partial: HashMap::new(), held: 0, max_partial: usize::MAX, max_held: usize::MAX }
+    }
 }
 
 impl Inbox {
+    /// At most `messages` begun and not finished at once, holding `bytes` together.
+    pub fn bounded(messages: usize, bytes: usize) -> Self {
+        Inbox { max_partial: messages, max_held: bytes, ..Inbox::default() }
+    }
+
     /// The message this frame completes, if it does.
     pub fn push(&mut self, frame: Frame) -> io::Result<Option<Message>> {
+        self.push_within(frame, MAX_MESSAGE)
+    }
+
+    /// [`Inbox::push`], refusing a message over `limit` bytes, reassembled or decompressed.
+    pub fn push_within(&mut self, frame: Frame, limit: usize) -> io::Result<Option<Message>> {
         let kind = Kind::from_byte(frame.kind).ok_or_else(|| bad(format!("unknown frame kind {}", frame.kind)))?;
+        let limit = limit.min(MAX_MESSAGE);
         let compressed = frame.kind & COMPRESSED != 0;
         let more = frame.kind & MORE != 0;
         let key = (kind, frame.id);
         let payload = match self.partial.remove(&key) {
             None if !more => frame.payload,
             so_far => {
+                let begun = so_far.is_some();
                 let mut whole = so_far.unwrap_or_default();
+                self.held -= whole.len();
                 whole.extend_from_slice(&frame.payload);
-                if whole.len() > MAX_MESSAGE {
-                    return Err(bad(format!("a message over {MAX_MESSAGE} bytes")));
+                if whole.len() > limit {
+                    return Err(bad(format!("a {kind:?} message over {limit} bytes")));
                 }
                 if more {
+                    if !begun && self.partial.len() >= self.max_partial {
+                        return Err(bad(format!("more than {} messages begun at once", self.max_partial)));
+                    }
+                    self.held += whole.len();
+                    if self.held > self.max_held {
+                        return Err(bad(format!("messages begun holding over {} bytes", self.max_held)));
+                    }
                     self.partial.insert(key, whole);
                     return Ok(None);
                 }
                 whole
             }
         };
-        let payload = if compressed { decompress(&payload)? } else { payload };
+        let payload = if compressed { decompress(&payload, limit)? } else { payload };
         Ok(Some(Message { kind, id: frame.id, payload }))
+    }
+
+    /// Forgets a message begun: its frames go nowhere (a reply no request waits for).
+    pub fn discard(&mut self, kind: Kind, id: u32) {
+        if let Some(gone) = self.partial.remove(&(kind, id)) {
+            self.held -= gone.len();
+        }
     }
 
     /// Messages begun and not finished.
@@ -191,11 +229,12 @@ impl Inbox {
     }
 }
 
-fn decompress(data: &[u8]) -> io::Result<Vec<u8>> {
+/// zstd's output, never past `limit`: a small frame may claim to unpack to gigabytes.
+fn decompress(data: &[u8], limit: usize) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
-    zstd::stream::read::Decoder::new(data)?.take(MAX_MESSAGE as u64 + 1).read_to_end(&mut out)?;
-    if out.len() > MAX_MESSAGE {
-        return Err(bad(format!("a message over {MAX_MESSAGE} bytes")));
+    zstd::stream::read::Decoder::new(data)?.take(limit as u64 + 1).read_to_end(&mut out)?;
+    if out.len() > limit {
+        return Err(bad(format!("a message over {limit} bytes once unpacked")));
     }
     Ok(out)
 }
@@ -321,6 +360,42 @@ mod tests {
         assert!(read_frame(&mut cut).await.is_err());
         let mut huge: &[u8] = &[0xff, 0xff, 0xff, 0x7f, 5, 0, 0, 0, 0];
         assert_eq!(read_frame(&mut huge).await.unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// A bomb: one small frame that unpacks past the limit is refused without unpacking it all.
+    #[test]
+    fn a_compressed_message_unpacking_past_its_limit_is_refused() {
+        let big = vec![b'a'; 8 << 20];
+        let z = zstd::bulk::compress(&big, LEVEL).unwrap();
+        assert!(z.len() < CHUNK, "{}", z.len());
+        let frame = Frame { kind: Kind::Event as u8 | COMPRESSED, id: 0, payload: z };
+        let err = Inbox::default().push_within(frame.clone(), 1 << 20).unwrap_err();
+        assert!(err.to_string().contains("once unpacked"), "{err}");
+        assert_eq!(Inbox::default().push(frame).unwrap().unwrap().payload.len(), big.len(), "within the agent's");
+    }
+
+    /// Messages begun and never finished: past the count, or the bytes held, the pipe is refused; a discarded one
+    /// gives its bytes back.
+    #[test]
+    fn messages_begun_are_bounded_by_count_and_bytes() {
+        let part = |id| Frame { kind: Kind::Json as u8 | MORE, id, payload: vec![0; CHUNK] };
+        let mut inbox = Inbox::bounded(3, 4 * CHUNK);
+        for id in 1..=3 {
+            assert_eq!(inbox.push(part(id)).unwrap(), None);
+        }
+        assert!(inbox.push(part(4)).unwrap_err().to_string().contains("more than 3 messages"));
+        let mut inbox = Inbox::bounded(10, 3 * CHUNK);
+        for _ in 0..3 {
+            assert_eq!(inbox.push(part(1)).unwrap(), None);
+        }
+        inbox.discard(Kind::Json, 1);
+        assert_eq!(inbox.pending(), 0);
+        for id in 1..=3 {
+            assert_eq!(inbox.push(part(id)).unwrap(), None);
+        }
+        assert!(inbox.push(part(1)).unwrap_err().to_string().contains("holding over"));
+        let small = Frame { kind: Kind::Event as u8 | MORE, id: 0, payload: vec![0; CHUNK] };
+        assert!(Inbox::default().push_within(small.clone(), 100).is_err(), "over its own limit");
     }
 
     #[test]

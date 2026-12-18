@@ -866,8 +866,9 @@ impl GitVolt {
         if tab.worktree == path {
             return None;
         }
-        let other = self.tabs.iter().any(|t| t.id != tab.id && !t.is_open_tab() && t.worktree == path);
-        let (weak, p, shown) = (this.clone(), path.to_string(), self.worktree_shown(path));
+        let other =
+            self.tabs.iter().any(|t| t.id != tab.id && !t.is_open_tab() && t.worktree == path && t.conn == tab.conn);
+        let (weak, p, shown, from) = (this.clone(), path.to_string(), self.worktree_shown(path), tab.id);
         let tooltip = if other {
             format!("Switch to the tab already showing {shown}")
         } else {
@@ -880,7 +881,7 @@ impl GitVolt {
             tooltip,
             move |_, cx| {
                 let p = p.clone();
-                weak.update(cx, |v, cx| v.open_worktree_tab(p, cx)).ok();
+                weak.update(cx, |v, cx| v.open_worktree_tab(from, p, cx)).ok();
             },
         ))
     }
@@ -1180,7 +1181,7 @@ impl GitVolt {
                 )
                 .disabled_if(last.then_some("No tabs to the right")),
             ],
-            tab.remote.clone().map_or(Vec::new(), |label| {
+            tab.remote.clone().zip(tab.conn.clone()).map_or(Vec::new(), |(label, key)| {
                 let weak = this.clone();
                 vec![MenuRow::action(
                     "tab.closeConnection",
@@ -1188,8 +1189,8 @@ impl GitVolt {
                     "log-out",
                     "Close every tab on that machine and end GitVolt's agent there",
                     move |_, cx| {
-                        let label = label.to_string();
-                        weak.update(cx, |v, cx| v.close_connection(label, cx)).ok();
+                        let key = key.to_string();
+                        weak.update(cx, |v, cx| v.close_connection(key, cx)).ok();
                     },
                 )]
             }),

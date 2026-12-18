@@ -272,6 +272,14 @@ SECURITY.md's model holds; remote mode adds these points.
 - **PRIVACY.md** gets a section: GitVolt connects to the hosts and containers you name, through your
   own `ssh`/`docker`/`podman`; it sends them its agent and your requests, and nothing else leaves
   for anywhere new.
+- **The app doesn't trust the agent.** Whoever controls the machine controls what its agent says (a
+  security review in December 2026 went through what a hostile one could do; SECURITY.md has the
+  list). So the app takes only what it asked for, bounded: its reads are capped by what each message
+  is, its events count only for what it opened through the agent and the ops it saw start there, a
+  credential prompt is one of those ops' and names the machine, its one call into the app is
+  answered only while the user's op runs, and the forge hears of a remote repository's project only
+  once the user agreed to it on that machine ([The app's side](#the-apps-side)). A path opened from a
+  remote tab opens on that machine.
 
 ## What remote mode disables
 
@@ -345,9 +353,8 @@ form that opens one, with its connections' lifecycle ([The connection form](#the
   (`--version`), then `xz -9e` and `gzip -9`. The app jobs wait for both and get the four digests as
   `GITVOLT_AGENT_SHA256SUMS`; the release job publishes the assets in `SHA256SUMS`. The digests come
   from the run's own builds rather than a file `just release` commits: the agent isn't built
-  reproducibly across machines, so only the bytes the run publishes can be pinned. Once the app uses
-  `AgentDownloads`, the Linux job should also check that the binary carries them (today nothing
-  reads `PINNED`, so the linker drops it).
+  reproducibly across machines, so only the bytes the run publishes can be pinned. Each app job then
+  checks that the binary carries all four (`scripts/check-agent-pins.sh`; the Windows job's own lines).
 
 ### The pipe as built
 
@@ -369,7 +376,13 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   makes it smaller, then cut in 64 KB frames. Each end has one writer and one queue (`Outbox`); it
   writes one frame of the message at its head and puts the rest at the back, so a small reply waits
   behind at most one chunk of a big one. A message is reassembled by its kind and id; over 1 GiB,
-  assembled or decompressed, the pipe is refused.
+  assembled or decompressed, the pipe is refused. The app's end bounds what it reads by what it is
+  (`client.rs`): a `Bytes` reply to a request waiting up to the core's cap on a file read whole
+  (`MAX_FORCED_BYTES`, 64 MB), a `Json` reply 128 MB, anything else (an event, a call, an error, the
+  hello) 256 KB, zstd's output stopped at the same bound; a reply no request waits for is dropped,
+  frame by frame, before it's put together; at most 64 messages begun at once, 256 MB together; the
+  agent's stderr lines are cut at 4 KB and redacted before the log; 256 events wait for the app at
+  most.
 - **Events.** The agent subscribes to the core's bus once and sends each event as it comes. An
   `opProgress` replaces the same op's progress still queued (the newer one goes at the end, so it
   never overtakes what came before it): when the pipe falls behind, only the latest goes.
@@ -382,7 +395,17 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   order they finish.
 - **The reverse call.** The agent starts askpass on its own socket in its folder, with itself as
   `GIT_ASKPASS`; an HTTPS prompt's "Use SSH instead" asks the app `forgeSshUrl` (two seconds at
-  most, as locally), and a `null` or an error falls back to the URL derived from the HTTPS one.
+  most, as locally), and a `null` or an error falls back to the URL derived from the HTTPS one. The
+  app answers only while an op the user started there runs (the call comes just before the prompt it's
+  for, so it can't wait for the prompt itself), one call at a time, three for each op the user starts:
+  an agent can't make the forge answer for whatever project it names, whenever it likes.
+- **A second agent of the same connection.** A link that drops without the remote noticing (sshd keeps
+  the session until its TCP keepalive gives up, hours) leaves the agent running, its stdin open. The app
+  names each connection (`--session <hex>`, the same across its reconnects); the new agent finds the
+  old one's pid in `<folder>/session-<hex>.pid` and, if that's this user's `gitvolt-agent`, sends it
+  SIGTERM, which ends it as a closed stdin does (`serve_until`). The ssh command's
+  `ServerAliveInterval=15`, `ServerAliveCountMax=4` notice a dead link on the app's side within a
+  minute.
 - **Shutdown.** When stdin closes, the agent cancels every running op (no one can answer its
   prompts), unwatches, releases its holds, gives the requests still running five seconds, sends
   what's queued and exits 0. In the client, a closed pipe ends every request waiting with a
@@ -411,14 +434,20 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   remote graph read is always the versioned one.
 - **Ids.** The app numbers remote repositories from `REMOTE_REPOS` (2^19, inside a tab id's 20 core
   bits), one per connection and agent id, the same each time it's opened; an op's or a credential
-  prompt's id carries its connection's number from bit 40 up. An agent's events come on a stream of their
-  own (`remote_events`, merged with the core's in `GitVolt::listen`) with their repository, op and prompt
-  ids rewritten; one about a repository the app didn't open through it is dropped, and the app's own
-  (`openRequested`, `updateChanged`) never come from an agent. A reply naming an op (a push's, a pull's,
+  prompt's id carries its connection's number from bit 40 up, and an agent's own id past bit 40 is
+  dropped (it would be another connection's). An agent's events come on a stream of their own
+  (`remote_events`, merged with the core's in `GitVolt::listen`) with their repository, op and prompt ids
+  rewritten; one about a repository the app didn't open through it is dropped, and the app's own
+  (`openRequested`, `updateChanged`) never come from an agent. An op's events count once the app saw
+  its `opStarted` there (`Seen`, 256 ops at most), until its `opFinished`; an `authWaiting` for no op
+  running is dropped, so an agent can't pop a prompt of its own; the prompt the app shows says which
+  machine asks ("build-01 asks:", `Backends::prompt_host`). A reply naming an op (a push's, a pull's,
   the queue's) is rewritten too.
-- **Connections.** `Backends::connect(label, connect)` runs the `Connector` (the bootstrap's `start`, or
-  `spawn_connector(cmd)`'s `AgentClient::spawn`), or takes the connection already open to `label`: a
-  machine's tabs share its agent. The welcome carries `AgentSettings` from
+- **Connections.** `Backends::connect(key, label, connect)` runs the `Connector` (the bootstrap's `start`,
+  or `spawn_connector(cmd)`'s `AgentClient::spawn`), or takes the connection already open to `key`: a
+  machine's tabs share its agent, and two connects at once to it share one start. The key is
+  `Transport::key` (`ssh://ada@build-01:2222`, `docker://web`, `podman://ada@web`): an SSH host and a
+  container of the same name are two machines. `label` (`ada@build-01:2222`, `web`) is only shown. The welcome carries `AgentSettings` from
   the store here, sent again after a `saveSettings`, `saveProfile`, `switchProfile` or an account added or
   removed. The agent's `forgeSshUrl` call is answered with `Api::forge_ssh_url`.
 - **The forge's facts** (`gitvolt_core::api::RepoFacts`, `api/facts.rs`): the forge's handlers read a
@@ -428,6 +457,16 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   `forgeFacts` (not a desktop request) from the same code; and the app plugs an `AgentFacts` in for each
   remote repository (`Api::set_repo_facts`), whose profile settings are kept under `host:path`. The
   remotes aren't cached yet: each forge request asks for them.
+- **The forge asks first.** A remote repository's remotes are its agent's word: one naming a private
+  project on a host the user has an account on would have the forge look it up with the token, and send
+  its MRs' refs, commits and review files back to the agent. So `RepoFacts::machine` names the connection
+  (`AgentFacts`: its key), and the core's `forge_remotes_asked` takes the host and path off every remote
+  whose project (`forge_project_key`: `host/path`, the host in lower case) isn't in
+  `Profile::remote_forge_projects[<connection key>]`: no forge request can be about it. `forgeRepoProjects`
+  lists such a remote with `confirm` (its host, path and the account's kind, no project), and the MR
+  section asks in its place: "Use your GitLab account for group/project on build-01?", with "Use my
+  account" (and `forge.useAccountRemote` in Ctrl+P). The answer goes into the profile for that machine,
+  then the forge is asked; another machine, or another transport to one of the same name, asks again.
 - **`GitVolt::open_remote_tab(label, connect, path)`** (`app/lifecycle.rs`) connects, opens the repository,
   tells the agent the worktree shown, asks it to watch, and adds the tab after the active one. The tab
   isn't a recent and isn't saved with the profile's tabs or the closed ones: a start couldn't reconnect it.
@@ -478,8 +517,13 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   16 s apart, each reopening its repositories under the same app ids (the agent's may differ:
   `Backend::Remote` and `AgentFacts` hold the app's id and ask the connection for the agent's), showing
   the worktrees shown and starting the watchers again, then telling each tab to read again
-  (`refsUpdated`, `repoChanged`). After that it's `Lost`, with why (a crash's is the agent's last line),
-  until Reconnect. A remote tab's banner says which, with Reconnect and Close connection. Close
+  (`refsUpdated`, `repoChanged`). Only the repositories a tab still shows reopen (the last tab on one
+  closing forgets it, `forget_remote`), each on its own: one that vanished meanwhile leaves its tabs
+  saying it's gone and the others open. A try by itself never prompts (`connect_prompts(false)`: askpass
+  refuses, and the op's `auth_denied` says one was needed): one that would have asked for a password or a
+  passphrase ends the tries at once, `Lost` with "connecting again needs your password or your key's
+  passphrase", and Reconnect, the user's, may ask. After the tries it's `Lost`, with why (a crash's is the
+  agent's last line), until Reconnect. A remote tab's banner says which, with Reconnect and Close connection. Close
   connection (also in the tab's menu) closes the machine's tabs, closes the pipe and waits up to 5 s for
   the agent to exit (removing itself unless kept); a machine whose last tab closes, and an Open tab's
   browser closed, let go of their connection the same way. Several tabs on one machine share one
@@ -488,9 +532,18 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   `host:name`. Remote tabs still aren't saved for the next start: Recent connections reopens them.
 - **The web UI** can't start ssh or docker: its Open screen's Remote section shows "Open remote
   repository…" disabled with "Desktop app only…", and its `file.openRemote` opens the Open screen.
-- **At startup** (`main.rs`'s `agent_source`): `LocalAgent::from_env()` when `GITVOLT_AGENT_BINARY` is set,
-  else `AgentDownloads` over `GitHubReleases::github()` in `<data>/remote-agent`, made once
-  (`Backends::set_agent_source`) and `refresh()`ed in the background.
+- **At startup** (`main.rs`'s `agent_source`): `AgentDownloads` over `GitHubReleases::github()` in
+  `<data>/remote-agent`, made once (`Backends::set_agent_source`) and `refresh()`ed in the background; in a
+  build without pins (from source), `LocalAgent::from_env()` when `GITVOLT_AGENT_BINARY` is set. A release
+  ignores the variable, saying so on stderr: it sends only an agent whose SHA-256 it carries.
+- **Paths from a remote tab** (`Backends::open_beside`, `peek_beside`): a worktree's tab (Open in a new tab,
+  a worktree just added, the checkout toast's link) and a submodule's open through the originating tab's
+  connection (`OpenAs::from`), and a tab is "already showing" a path only on the same connection. The
+  other requests that take a path and no repository stay the app's on purpose: the Open screen's
+  (`openRepo` of a folder, `scanFolders`, `suggestReposFolder`, `clone`'s destination, `pickFolder`), the
+  openers (disabled in a remote tab), a launch's or a dropped folder's path, and the profile's saved tabs
+  (remote tabs aren't saved). A remote tab's worktree dialog has no Browse… (this machine's folder
+  dialog); `listFolders` goes to the connection by name.
 
 ### What the next steps get
 
@@ -538,7 +591,17 @@ The script's last step is `exec <folder>/agent-<version>-<key>/gitvolt-agent --s
   checks come first; this is the agent not trusting them. A folder under a link (a `$HOME` that is
   one) still finds its own subfolder: the comparison is on the real path.
 - `--remove-on-exit` removes the agent's own subfolder when it ends, unless another agent runs from
-  it (it takes the `.lock` exclusively first); the folder's `data/` stays.
+  it (it takes the `.lock` exclusively first) or a bootstrap is starting from it; the folder's `data/`
+  stays. The bootstrap holds a shared `flock` on `<subfolder>/.lock` from before it checks the binary
+  until the agent holds its own (`--boot-lock 9`: the agent closes that fd once its lock is taken), and
+  leaves `.boot-<pid>` meanwhile (the agent, which has its pid, removes it): a remote without `flock`
+  is covered by the mark alone, which narrows the race rather than closing it. An agent started this
+  way leaves `.remove` in its subfolder: killed before it could remove itself, the next agent there
+  removes the subfolder, however recent.
+- A folder with an ACL (`ls -ldn` shows `drwx------+`) is refused, "has an ACL" (`BootError::HasAcl`):
+  an ACL may let other users in whatever the mode says, and `getfacl` may not be there to tell a
+  harmless one, so it's treated as a folder that isn't private; `setfacl -b` removes it.
+- `--session <hex>` names the app's connection ([The pipe as built](#the-pipe-as-built)).
 - Data in `<folder>/data/` (the journal, temp index files, remote tags), the askpass socket in
   `<folder>/`: nothing outside it.
 - Each agent holds a shared `flock` on `<its subfolder>/.lock` and sets its time on start; it
@@ -561,9 +624,13 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
 
 - `gitvolt-remote`'s unit tests: frames, compression, chunks and their reassembly interleaved,
   refused lengths and kinds; the outbox's round robin, coalescing, waiting and a gone reader; the
-  client refusing another protocol, and failing what's in flight when the pipe closes.
+  client refusing another protocol, and failing what's in flight when the pipe closes. A hostile
+  agent: replies to no request dropped unread, an event that's a zstd bomb and a flood of messages
+  begun each ending the pipe, a long stderr line cut and redacted; a message's bound, compressed or not.
 - `gitvolt-agent`'s folder tests: a folder that isn't private refused, its own subfolder found,
-  stale agents removed and running or recent ones kept.
+  stale agents removed and running or recent ones kept; `--remove-on-exit` leaving a folder a
+  bootstrap starts from (its mark, or its lock); an unkept agent that was killed removed at the next
+  start; a session's note, never signalling a program that isn't an agent.
 - `crates/gitvolt-agent/tests/pipe.rs`: the built agent as a child process over its stdio, on the
   core's fictional fixtures. Opening a repository, the graph whole then as a delta after a commit
   made through the agent, the WIP list, a diff, staging, the commit and its undo; the watcher's
@@ -574,16 +641,21 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   another protocol refused with exit 2; stdin closed, exit 0. They live in the agent's package, not
   the harness's: only a package's own tests get its binary built for them (`CARGO_BIN_EXE_*`), and
   they need nothing of the harness but the core's fixtures.
-- The core: `Request::desktop_only` and `as_remote_agent`'s refusal
+- The core: a remote repository's forge project asked about nothing, and its MRs never sent, until
+  agreed to on that machine (`a_remote_repositorys_forge_project_waits_for_the_users_yes`); a jump host's
+  host-key question refused for a connect, a passphrase still asked; damaged pin lines no pins;
+  `Request::desktop_only` and `as_remote_agent`'s refusal
   (`api::tests::dispatch::a_remote_agents_core_refuses_the_desktops_requests`); requests read back from
   their JSON, without a secret; the forge's requests on a repository read through facts that ask
   another core's `forgeFacts` (`forge_requests_read_a_remote_repository_through_its_facts`).
 - The bootstrap (`gitvolt-remote`'s `bootstrap/tests.rs`): ssh targets and the three commands; the
   script as one line without quotes, backslashes or `!`, and values that would break out of it
-  refused; then the script itself under the system's `sh` (dash), bash and busybox's ash with a
+  refused; SSH hosts a shell or `%` tokens would read refused; connection keys telling transports,
+  users and ports apart; then the script itself under the system's `sh` (dash), bash and busybox's ash with a
   fake agent: the upload in xz, gzip and raw, then reused, kept or `--remove-on-exit`; another
   version re-sent; the runtime and cache folders; a fake `uname` (armv7l, Darwin, arm64); a folder
-  that isn't private, a link, a missing parent; a damaged upload leaving nothing; a remote that
+  that isn't private, a link, a missing parent, one with an ACL; the session and the boot lock passed to
+  the agent; a damaged upload leaving nothing (but the lock file); a remote that
   ends without a word (no `sh`, a failed exit); shellcheck on `bootstrap.sh`.
 - `crates/gitvolt-agent/tests/bootstrap.rs`: the built agent through the bootstrap over a local
   `sh`, a fictional repository opened through it, kept, then removed on exit.
@@ -597,7 +669,12 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   `gitvolt-forge`'s `updates::tests::the_remote_agent_downloads_from_the_release_and_is_checked_against_its_pin`
   (a local HTTP server: a match, a mismatch, a 404).
 - The app (`backend::tests`): over a fake agent on a pipe, a remote repository's requests going to it in
-  its ids and the rest staying, ops out and back, events in the app's ids; and, on Unix, the built agent
+  its ids and the rest staying, ops out and back, events in the app's ids; a hostile agent's prompts
+  for no op (and after it finished), op ids past its bits, and op events before their start, dropped,
+  a real prompt naming its machine; `forgeSshUrl` refused unsolicited, for a background op, past three
+  and for a URL that isn't https; two connects at once sharing a start, an SSH host and a container of
+  the same name two connections; a reconnect reopening only what tabs show, one gone leaving the other;
+  `unwatchAll` answered past a stalled agent; and, on Unix, the built agent
   as a child (`backend::tests::agent`, which builds it for its own profile): a remote tab opening a
   fictional repository and showing its graph, a commit's files, a diff, a big image held until "Load", a
   stage and a commit there and the next graph a newer version, the watcher's `repoChanged` in the app's
@@ -611,8 +688,10 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   sharing the connection; a failed start's words; the `noexec` question, a relative folder refused, the
   cache folder connecting and remembered; Browse… listing, going into a folder and filling the path; a
   dropped pipe reconnecting with the same tab, failed tries ending lost with the banner's words and
-  Reconnect working again, Close connection closing the tabs and the connection, and Forget; the
-  `file.openRemote` command. `backend::tests::agent` builds the agent with a connector that's an `Fn` now.
+  Reconnect working again (only the user's starts may prompt), a reconnect that needs a password waiting
+  for Reconnect, Close connection closing the tabs and the connection, and Forget; a worktree's and a
+  submodule's tab from a remote tab opening on its machine; the forge question answered for the machine,
+  once; the `file.openRemote` command. `backend::tests::agent` builds the agent with a connector that's an `Fn` now.
 - `open::remote::container` (`just test-remote-containers`, Docker, ignored by default): the form's real
   path into the same sshd container as `gitvolt-agent`'s, with `/tmp` mounted `noexec`: an `ssh` first on
   the PATH adds the test's key. A host key ssh doesn't know fails with "connect once in a terminal"; the

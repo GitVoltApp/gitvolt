@@ -26,6 +26,9 @@ pub struct OpEntry {
     pub stop_requested: tokio::sync::Notify,
     auth_denied: AtomicBool,
     prompt_cancelled: AtomicBool,
+    /// An ssh starting a remote agent: a host key's question (a jump host's: the command's own
+    /// `StrictHostKeyChecking=yes` covers only the last hop) is refused, never asked.
+    host_keys_refused: AtomicBool,
     /// The remotes it talks to, in the order it does (a credential prompt's remote).
     remotes: Mutex<Vec<OpRemote>>,
     /// The remotes whose credential prompt the user turned into "Use SSH instead".
@@ -50,6 +53,14 @@ impl OpEntry {
 
     pub fn auth_denied(&self) -> bool {
         self.auth_denied.load(Ordering::SeqCst)
+    }
+
+    pub fn refuse_host_keys(&self) {
+        self.host_keys_refused.store(true, Ordering::SeqCst);
+    }
+
+    pub fn refuses_host_keys(&self) -> bool {
+        self.host_keys_refused.load(Ordering::SeqCst)
     }
 
     /// The user cancelled one of this op's credential prompts: git then fails with an auth
@@ -117,6 +128,7 @@ impl OpRegistry {
             stop_requested: tokio::sync::Notify::new(),
             auth_denied: AtomicBool::new(false),
             prompt_cancelled: AtomicBool::new(false),
+            host_keys_refused: AtomicBool::new(false),
             remotes: Mutex::default(),
             ssh_switches: Mutex::default(),
         });

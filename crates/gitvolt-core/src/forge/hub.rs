@@ -530,6 +530,11 @@ pub struct RemoteProject {
     pub project: Option<ForgeProject>,
     /// Why there's no project although there's an account (not found, rejected, unreachable).
     pub error: Option<String>,
+    /// A remote repository's remote whose project the forge hasn't been asked about: the user says first whether their
+    /// account may be used for it (`Profile::remote_forge_projects`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub confirm: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -557,6 +562,7 @@ impl RepoProjects {
                     account_id: None,
                     project: None,
                     error: None,
+                    confirm: false,
                 })
                 .collect(),
             target: None,
@@ -700,6 +706,7 @@ impl ForgeHub {
                 account_id: None,
                 project: None,
                 error: None,
+                confirm: false,
             };
             if let (Some(host), Some(path)) = (&r.host, &r.path) {
                 rp.account = account.map(|a| a.kind);

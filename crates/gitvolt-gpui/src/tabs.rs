@@ -1030,6 +1030,7 @@ impl GitVolt {
                     alias: t["alias"].as_str().map(str::to_string),
                     at: Some(usize::MAX),
                     activate: i == 0,
+                    from: None,
                 },
                 cx,
             );

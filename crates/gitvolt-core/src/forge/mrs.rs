@@ -340,6 +340,7 @@ impl ForgeHub {
                     account_id: account.map(|a| a.id.clone()),
                     project: account.and_then(|_| known(r)).map(|(_, p)| p),
                     error: None,
+                    confirm: false,
                 }
             })
             .collect();

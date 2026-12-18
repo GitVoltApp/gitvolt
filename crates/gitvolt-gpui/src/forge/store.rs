@@ -69,13 +69,25 @@ pub(crate) struct CachedMrs {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RemoteProject {
     pub(crate) remote: String,
-    host: Option<String>,
+    pub(crate) host: Option<String>,
     pub(crate) path: Option<String>,
     pub(crate) account: Option<ForgeKind>,
     /// Which of the host's accounts is used (`ForgeAccount.id`).
     pub(crate) account_id: Option<String>,
     pub(crate) project: Option<ForgeProject>,
     pub(crate) error: Option<String>,
+    /// A remote repository's: the forge isn't asked until the user agrees (`ForgeAsk`).
+    #[serde(default)]
+    pub(crate) confirm: bool,
+}
+
+/// A remote repository's target project the forge hasn't been asked about: its remotes are the agent's word, so the
+/// section asks first whether the user's account may be used for it on that machine (`remoteForgeProjects`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ForgeAsk {
+    pub(crate) kind: ForgeKind,
+    pub(crate) host: String,
+    pub(crate) path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -104,6 +116,8 @@ type NoteAt = (String, Option<(bool, u32, Option<u32>)>);
 pub(crate) struct TabForge {
     /// The kind of the account behind the repo's target project; `None`: no MR/PR UI for this repo.
     pub(crate) kind: Option<ForgeKind>,
+    /// Asking before the forge is asked about a remote repository's project (`ForgeAsk`).
+    pub(crate) confirm: Option<ForgeAsk>,
     pub(crate) remote: Option<String>,
     pub(crate) project: Option<ForgeProject>,
     /// The remotes with a project on the target's host.
@@ -188,6 +202,7 @@ impl Default for TabForge {
             compare_seen: None,
             account_id: None,
             kind: None,
+            confirm: None,
             remote: None,
             project: None,
             mapped: Vec::new(),

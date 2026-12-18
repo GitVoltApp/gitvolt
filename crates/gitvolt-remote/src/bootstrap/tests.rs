@@ -18,9 +18,31 @@ fn ssh_targets_parse_as_the_form_takes_them() {
     assert_eq!(ssh("[fd00::7]:2200"), Ok(("fd00::7".into(), Some(2200))));
     assert_eq!(ssh("ada@[fd00::7]"), Ok(("ada@fd00::7".into(), None)));
     assert_eq!(ssh("fd00::7"), Ok(("fd00::7".into(), None)), "a bare IPv6 address has no port");
+    assert_eq!(
+        ssh("ada.lovelace+work@build-01.example_test"),
+        Ok(("ada.lovelace+work@build-01.example_test".into(), None))
+    );
     for bad in ["", "-oProxyCommand=x", "ada@-oProxyCommand=x", "@host", "host:0", "host:99999", "a b", "[fd00::7"] {
         assert!(ssh(bad).is_err(), "{bad:?}");
     }
+    // What a shell, or ssh's own `%` tokens in a user's ProxyCommand, would read (CVE-2023-51385).
+    for bad in
+        ["host$(id)", "host;id", "ho`id`st", "host%h", "$(id)@host", "ada|x@host", "host&", "[fd00::7%eth0]", "h\\x"]
+    {
+        assert!(ssh(bad).is_err(), "{bad:?}");
+    }
+}
+
+/// A connection's key tells machines apart by transport, user, host and port; the label is only for showing.
+#[test]
+fn a_connection_key_tells_transports_users_and_ports_apart() {
+    let key = |t: Result<Transport, BootError>| t.unwrap().key();
+    assert_eq!(key(Transport::ssh("web")), "ssh://web");
+    assert_eq!(key(Transport::ssh("ada@web:2222")), "ssh://ada@web:2222");
+    assert_eq!(key(Transport::docker("web", None)), "docker://web");
+    assert_eq!(key(Transport::podman("web", Some("ada"))), "podman://ada@web");
+    assert_ne!(key(Transport::ssh("ada@box")), key(Transport::docker("box", Some("ada"))));
+    assert_ne!(key(Transport::ssh("web")), key(Transport::ssh("web:2222")));
 }
 
 #[test]
@@ -64,7 +86,10 @@ const KEY: &str = "0123456789abcdef";
 #[test]
 fn the_script_is_one_line_any_login_shell_passes_on() {
     let s = script(Some("2.1.0"), &[(AgentArch::X86_64, KEY.into())], &BootOptions::default()).unwrap();
-    assert!(s.starts_with(&format!("V=\"2.1.0\"; KX=\"{KEY}\"; KA=\"\"; W=\"tmp\"; KEEP=1; set -f;")), "{s}");
+    assert!(s.starts_with(&format!("V=\"2.1.0\"; KX=\"{KEY}\"; KA=\"\"; W=\"tmp\"; KEEP=1; SID=\"\"; set -f;")), "{s}");
+    let s = script_for(None, &[], &BootOptions::default(), Some("ab12cd")).unwrap();
+    assert!(s.contains("SID=\"ab12cd\";"), "{s}");
+    assert!(matches!(script_for(None, &[], &BootOptions::default(), Some("ab\"; id")), Err(BootError::Invalid { .. })));
     for c in ['\n', '\'', '\\', '!', '#'] {
         assert!(!s.contains(c), "{c:?} in the script");
     }
@@ -107,6 +132,9 @@ fn the_failures_are_typed_and_worded() {
     );
     assert_eq!(BootError::from_fail("platform Linux armv7l"), BootError::Unsupported { uname: "Linux armv7l".into() });
     assert_eq!(BootError::from_fail("tool head"), BootError::MissingTool { tool: "head".into() });
+    let acl = BootError::from_fail("acl /tmp/gitvolt-1000");
+    assert_eq!(acl, BootError::HasAcl { folder: "/tmp/gitvolt-1000".into() });
+    assert!(acl.to_string().contains("has an ACL"), "{acl}");
     assert!(matches!(BootError::from_fail("something new"), BootError::Failed { .. }));
     let e = BootError::Unsupported { uname: "Linux riscv64".into() };
     assert_eq!(e.to_string(), "GitVolt's agent runs on 64-bit Linux (x86_64 or arm64); this machine is Linux riscv64");
@@ -134,8 +162,22 @@ mod local {
         std::sync::Arc::new(|_| {})
     }
 
+    /// Started, it takes the bootstrap's mark away as the agent does (its pid is the bootstrap's: `exec`).
     const FAKE_AGENT: &str = "#!/bin/sh\ncase \"$1\" in --version) echo \"gitvolt-agent 9.9.9\" ;; \
-                              *) echo \"FAKE-AGENT $*\" ;; esac\n";
+                              *) rm -f \"$(dirname \"$0\")/.boot-$$\"; echo \"FAKE-AGENT $*\" ;; esac\n";
+
+    /// What the bootstrap adds when it held the folder's lock: the remote has flock, or not.
+    fn lock_arg() -> &'static str {
+        match std::process::Command::new("flock").arg("--version").output().is_ok() {
+            true => " --boot-lock 9",
+            false => "",
+        }
+    }
+
+    /// A folder's entries, the lock file left out (it outlives a failed start: another agent may hold it).
+    fn entries(dir: &Path) -> Vec<std::ffi::OsString> {
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n != ".lock").collect()
+    }
 
     /// Serves the fake agent in `format`, when the remote can unpack it.
     struct Fake {
@@ -283,17 +325,16 @@ mod local {
                 assert_eq!(booted.sent, Some((AgentArch::X86_64, format)), "{shell:?}");
                 assert_eq!(booted.offered.last(), Some(&AgentFormat::Raw), "{shell:?}: raw is always offered");
                 assert_eq!(booted.noise, ["Welcome to a fictional host"], "{shell:?}");
-                assert_eq!(said, format!("FAKE-AGENT --stdio --root {}", r.folder()), "{shell:?}");
+                assert_eq!(said, format!("FAKE-AGENT --stdio --root {}{}", r.folder(), lock_arg()), "{shell:?}");
                 assert_eq!(mode(Path::new(&r.folder())), 0o700, "{shell:?}");
                 let dir = r.agent_dir("9.9.9");
                 assert_eq!(mode(&dir.join("gitvolt-agent")), 0o700);
-                let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
-                assert_eq!(left, ["gitvolt-agent"], "{shell:?} {format:?}: no temp file left");
+                assert_eq!(entries(&dir), ["gitvolt-agent"], "{shell:?} {format:?}: no temp file or mark left");
 
                 let (again, _) = r.boot(&shell, &source, &r.options(false)).await;
                 assert_eq!(again.sent, None, "{shell:?}: this version is there");
                 let (_, said) = r.boot(&shell, &source, &r.options(false)).await;
-                assert_eq!(said, format!("FAKE-AGENT --stdio --root {} --remove-on-exit", r.folder()));
+                assert_eq!(said, format!("FAKE-AGENT --stdio --root {} --remove-on-exit{}", r.folder(), lock_arg()));
             }
         }
     }
@@ -325,10 +366,11 @@ mod local {
         let mut s = boot(c, &source, &quiet()).await.unwrap();
         let mut said = String::new();
         s.reader.read_line(&mut said).await.unwrap();
-        assert_eq!(said.trim_end(), format!("FAKE-AGENT --stdio --root {}/gitvolt", runtime.path().display()));
+        let lock = lock_arg();
+        assert_eq!(said.trim_end(), format!("FAKE-AGENT --stdio --root {}/gitvolt{lock}", runtime.path().display()));
         let o = BootOptions { folder: AgentFolder::Cache, keep: true };
         let (_, said) = r.boot(&["sh"], &source, &o).await;
-        assert_eq!(said, format!("FAKE-AGENT --stdio --root {}/.cache/gitvolt-agent", r.home.path().display()));
+        assert_eq!(said, format!("FAKE-AGENT --stdio --root {}/.cache/gitvolt-agent{lock}", r.home.path().display()));
     }
 
     #[tokio::test]
@@ -390,8 +432,36 @@ mod local {
         let r = Remote::new();
         let e = r.fail(&["sh"], &source, &r.options(true)).await;
         assert_eq!(e, BootError::Upload { message: "it arrived damaged (SHA-256)".into() });
-        let left: Vec<_> = std::fs::read_dir(r.agent_dir("9.9.9")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let left = entries(&r.agent_dir("9.9.9"));
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// A folder with an ACL (`ls` shows `drwx------+`) is refused, saying so: it may let others in whatever its mode.
+    #[tokio::test]
+    async fn a_folder_with_an_acl_is_refused_saying_so() {
+        let source = Fake::new(AgentFormat::Raw).unwrap();
+        let r = Remote::new();
+        std::fs::create_dir(r.folder()).unwrap();
+        std::fs::set_permissions(r.folder(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let ls = r.bin.path().join("ls");
+        std::fs::write(&ls, "#!/bin/sh\n/bin/ls \"$@\" | sed 's/^drwx------ /drwx------+ /'\n").unwrap();
+        std::fs::set_permissions(&ls, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut c = r.command(&["sh"], &source, &r.options(true));
+        c.env("PATH", format!("{}:{}", r.bin.path().display(), std::env::var("PATH").unwrap()));
+        assert_eq!(boot(c, &source, &quiet()).await.err().unwrap(), BootError::HasAcl { folder: r.folder() });
+    }
+
+    /// The connection's session goes to the agent, which stops an earlier agent of it.
+    #[tokio::test]
+    async fn the_session_goes_to_the_agent() {
+        let source = Fake::new(AgentFormat::Raw).unwrap();
+        let r = Remote::new();
+        let keys = [(AgentArch::X86_64, KEY.to_string())];
+        let s = script_for(source.version().as_deref(), &keys, &r.options(true), Some("ab12")).unwrap();
+        let mut b = boot(r.command_with(&["sh"], s), &source, &quiet()).await.unwrap();
+        let mut said = String::new();
+        b.reader.read_line(&mut said).await.unwrap();
+        assert_eq!(said.trim_end(), format!("FAKE-AGENT --stdio --root {} --session ab12{}", r.folder(), lock_arg()));
     }
 
     #[tokio::test]

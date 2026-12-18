@@ -1,4 +1,4 @@
-//! `gitvolt-agent --stdio [--root <folder>] [--remove-on-exit] [--no-login-shell]`: the core answering the app's
+//! `gitvolt-agent --stdio [--root <folder>] [--remove-on-exit] [--session <hex>] [--no-login-shell]`: the core answering the app's
 //! requests over stdin and stdout, at the far end of `ssh <host> …` or `docker exec -i`
 //! (docs/decisions/remote-agent.md). Its log goes to stderr, which ssh carries back to the app; a
 //! crash leaves one line there for the app to show (`gitvolt_remote::client::CRASH_PREFIX`).
@@ -8,12 +8,15 @@
 //!   folder, gone when the agent exits.
 //! - `--remove-on-exit`: removes its own subfolder of `--root` when it ends, unless another agent
 //!   runs from it (the bootstrap's "don't keep the agent"); the folder's data stays.
+//! - `--session`: the app's connection. An agent of the same one still running in `--root` (a link that dropped
+//!   without the remote noticing) is asked to stop (SIGTERM, which ends an agent as a closed stdin does).
+//! - `--boot-lock <fd>`: the bootstrap's lock on the agent's subfolder, let go once the agent holds its own.
 //! - `--no-login-shell`: git runs with the agent's own environment, not the login shell's.
 //!
 //! git runs this same binary as its askpass (`GIT_ASKPASS`), which asks the agent over its socket.
 
 use gitvolt_agent::folder::{Folder, STALE_AFTER};
-use gitvolt_agent::{Writer, facts, serve, version};
+use gitvolt_agent::{Writer, facts, serve_until, version};
 use gitvolt_core::api::Api;
 use gitvolt_core::error::GbError;
 use gitvolt_core::git::GitCli;
@@ -24,7 +27,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-const USAGE: &str = "usage: gitvolt-agent --stdio [--root <folder>] [--remove-on-exit] [--no-login-shell] | --version";
+const USAGE: &str = "usage: gitvolt-agent --stdio [--root <folder>] [--remove-on-exit] [--session <hex>] [--boot-lock <fd>] \
+                     [--no-login-shell] | --version";
 
 struct Args {
     stdio: bool,
@@ -32,10 +36,21 @@ struct Args {
     root: Option<PathBuf>,
     remove_on_exit: bool,
     login_shell: bool,
+    session: Option<String>,
+    #[cfg_attr(not(unix), allow(dead_code, reason = "the bootstrap's flock is unix's"))]
+    boot_lock: Option<i32>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
-    let mut out = Args { stdio: false, version: false, root: None, remove_on_exit: false, login_shell: true };
+    let mut out = Args {
+        stdio: false,
+        version: false,
+        root: None,
+        remove_on_exit: false,
+        login_shell: true,
+        session: None,
+        boot_lock: None,
+    };
     while let Some(a) = args.next() {
         match a.as_str() {
             "--stdio" => out.stdio = true,
@@ -43,6 +58,14 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--no-login-shell" => out.login_shell = false,
             "--remove-on-exit" => out.remove_on_exit = true,
             "--root" => out.root = Some(args.next().ok_or("--root needs a folder")?.into()),
+            "--session" => {
+                let s =
+                    args.next().filter(|s| !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+                out.session = Some(s.ok_or("--session needs hex digits")?);
+            }
+            "--boot-lock" => {
+                out.boot_lock = Some(args.next().and_then(|f| f.parse().ok()).ok_or("--boot-lock needs a fd")?)
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -105,10 +128,19 @@ async fn run(args: Args) -> Result<(), GbError> {
     let folder = match &args.root {
         Some(root) => {
             let own = exe.as_deref().and_then(|e| Folder::own_of(root, e));
-            Some(Folder::open(root, own.as_deref())?)
+            Some(Folder::open_as(root, own.as_deref(), args.remove_on_exit)?)
         }
         None => None,
     };
+    #[cfg(unix)]
+    {
+        if let (Some(f), Some(fd)) = (&folder, args.boot_lock) {
+            f.release_boot_lock(fd);
+        }
+        if let Some(stopped) = folder.as_ref().zip(args.session.as_deref()).and_then(|(f, s)| f.take_session(s)) {
+            tracing::info!("stopped this connection's earlier agent ({stopped})");
+        }
+    }
     let mut cli = GitCli::new(Arc::new(CommandLog::new(1000)));
     if args.login_shell {
         // `ssh host cmd` runs a non-login shell: PATH additions and the like come from the login one.
@@ -139,9 +171,26 @@ async fn run(args: Args) -> Result<(), GbError> {
         }
     }
     let facts = facts(folder.as_ref().map(Folder::root));
-    let served = serve(api, tokio::io::stdin(), Writer::Blocking(Box::new(std::io::stdout())), facts).await;
+    let served =
+        serve_until(api, tokio::io::stdin(), Writer::Blocking(Box::new(std::io::stdout())), facts, stopped()).await;
+    if let (Some(f), Some(s)) = (&folder, &args.session) {
+        f.end_session(s);
+    }
     if let Some(f) = folder.filter(|_| args.remove_on_exit) {
         f.remove_own();
     }
     served
+}
+
+/// SIGTERM: a newer agent of this connection took over (`--session`), or the system shuts down. It ends the agent as
+/// a closed stdin does.
+async fn stopped() {
+    #[cfg(unix)]
+    {
+        if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            term.recv().await;
+            return;
+        }
+    }
+    std::future::pending::<()>().await
 }

@@ -7,7 +7,12 @@
 //!
 //! A connection whose pipe drops (the link, the agent's crash) connects again by itself, with a growing pause between
 //! tries, and opens its repositories again under the same app ids: the tabs keep their state and read again. After a few
-//! failed tries it waits for "Reconnect" (`ConnState`).
+//! failed tries it waits for "Reconnect" (`ConnState`); a try by itself never asks for a password, so one that needs it
+//! waits for Reconnect too.
+//!
+//! The app doesn't trust an agent: what it sends is bounded (`gitvolt_remote::client`), its events are taken only about
+//! what the app opened through it and for the ops it saw start there (a credential prompt is one of those ops', and
+//! says the machine), and its one call into the app (`forgeSshUrl`) is answered only while the user's op runs there.
 
 use crate::reads::{Core, GraphAsk};
 use futures::future::BoxFuture;
@@ -27,8 +32,23 @@ use tokio::sync::broadcast;
 /// process numbers its own from 1, and never gets near.
 pub(crate) const REMOTE_REPOS: u32 = 1 << 19;
 /// A connection's ops and credential prompts, which its agent numbers from 1 as the core here does, carry the
-/// connection's number from this bit up.
+/// connection's number from this bit up. An agent's own id past it is refused.
 const OP_BITS: u32 = 40;
+const OP_MASK: u64 = (1 << OP_BITS) - 1;
+/// The ops of an agent's the app follows at once; past it, a new one's events are dropped.
+const MAX_OPS: usize = 256;
+/// Its credential prompts waiting at once (git asks one at a time per op); past it, a new one is dropped.
+const MAX_PROMPTS: usize = 16;
+/// The `forgeSshUrl` calls an agent may make for each op the user starts there (a username's and a password's
+/// prompts, each asking once).
+const SSH_URLS_PER_OP: u32 = 3;
+/// How long a request every backend gets (`unwatchAll`, `releaseAll`) waits for an agent.
+#[cfg(not(test))]
+const ALL_WAIT: Duration = Duration::from_secs(3);
+#[cfg(test)]
+const ALL_WAIT: Duration = Duration::from_millis(200);
+/// Why an automatic reconnect stopped: it would have had to ask for a password or a key's passphrase.
+pub(crate) const NEEDS_CREDENTIAL: &str = "connecting again needs your password or your key's passphrase";
 
 /// The tries a dropped connection makes by itself before it waits for "Reconnect", and the pause before each.
 #[cfg(not(test))]
@@ -44,13 +64,15 @@ const RETRY_PAUSES: &[Duration] = &[Duration::from_millis(10), Duration::from_mi
 /// How long a closed connection's agent has to exit (and remove itself, when it isn't kept).
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
 
-/// What starts a remote agent and connects to it, given the welcome's settings and the app's answers to the agent's
-/// calls: its client, and the process to keep (`ssh`'s, `docker exec`'s). Run again to reconnect. The remote form's is
-/// `Backends::boot_connector` (the bootstrap); `spawn_connector` starts a command that is the agent.
+/// What starts a remote agent and connects to it, given the welcome's settings, the app's answers to the agent's
+/// calls and whether the user asked for this start (else a credential prompt is refused, and the start fails with
+/// `AuthFailed`): its client, and the process to keep (`ssh`'s, `docker exec`'s). Run again to reconnect. The remote
+/// form's is `Backends::boot_connector` (the bootstrap); `spawn_connector` starts a command that is the agent.
 pub(crate) type Connector = Arc<
     dyn Fn(
             AgentSettings,
             CallHandler,
+            bool,
         ) -> BoxFuture<'static, Result<(AgentClient, Option<tokio::process::Child>), GbError>>
         + Send
         + Sync,
@@ -60,7 +82,7 @@ pub(crate) type Connector = Arc<
 #[cfg_attr(not(all(test, unix)), allow(dead_code, reason = "the agent-over-a-pipe test's; the app's is the bootstrap"))]
 pub(crate) fn spawn_connector(cmd: impl Fn() -> tokio::process::Command + Send + Sync + 'static) -> Connector {
     let cmd = Arc::new(cmd);
-    Arc::new(move |settings, calls| {
+    Arc::new(move |settings, calls, _| {
         let cmd = cmd.clone();
         Box::pin(async move {
             let (client, child) = AgentClient::spawn(&mut cmd(), settings, calls).await?;
@@ -109,6 +131,8 @@ pub(crate) struct Backends {
     agent_source: OnceLock<Arc<dyn AgentSource>>,
     /// A test's connectors in the bootstrap's place.
     factory: OnceLock<ConnectorFactory>,
+    /// A machine being connected to, by its key: a second connect to it waits, and shares the connection.
+    connecting: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 #[derive(Default)]
@@ -124,7 +148,10 @@ struct Remotes {
 /// One agent, and what the app knows of it.
 pub(crate) struct Connection {
     number: u32,
-    /// The machine it runs on, as the tab says it before the path (`host:path`).
+    /// Which machine, as a transport reaches it (`Transport::key`: `ssh://ada@build-01`, `docker://web`): what tells
+    /// connections apart, and what the profile remembers per machine.
+    pub(crate) key: String,
+    /// The machine it runs on, as the tab says it before the path (`host:path`): for showing only.
     pub(crate) label: String,
     /// Swapped for a new one when it reconnects.
     client: RwLock<AgentClient>,
@@ -138,6 +165,20 @@ pub(crate) struct Connection {
     closing: AtomicBool,
     /// "Reconnect", once the tries have failed.
     retry: tokio::sync::Notify,
+    seen: Arc<Mutex<Seen>>,
+}
+
+/// What the app saw of an agent: the ops it started (a credential prompt is only for one of those), and the
+/// `forgeSshUrl` calls it may still answer.
+#[derive(Default)]
+pub(crate) struct Seen {
+    /// The agent's ops running, by its id: whether the user started them.
+    running: HashMap<u64, bool>,
+    /// Its credential prompts waiting, by its id.
+    prompts: std::collections::HashSet<u64>,
+    /// The calls left since the user last started an op there, and whether one is being answered.
+    ssh_urls: u32,
+    asking: bool,
 }
 
 /// A connection's repositories: the agent's ids and the app's, and what reopens them after a reconnect.
@@ -168,10 +209,11 @@ impl Backends {
         Self {
             local,
             remote: RwLock::new(Remotes::default()),
-            events: broadcast::channel(1024).0,
+            events: broadcast::channel(256).0,
             changes: broadcast::channel(64).0,
             agent_source: OnceLock::new(),
             factory: OnceLock::new(),
+            connecting: Mutex::default(),
         }
     }
 
@@ -199,9 +241,11 @@ impl Backends {
     /// prompts (a key's passphrase, a password) come to the app's credential prompt through askpass, as git's do.
     fn boot_connector(&self, spec: ConnectSpec, progress: Progress, failed: BootFailure) -> Connector {
         let (source, local) = (self.agent_source.get().cloned(), self.local.clone());
-        Arc::new(move |settings, calls| {
-            let (spec, source, local, progress, failed) =
-                (spec.clone(), source.clone(), local.clone(), progress.clone(), failed.clone());
+        // The same each time it reconnects: an agent of this connection still running there is stopped by the next.
+        let session = session_id();
+        Arc::new(move |settings, calls, asked| {
+            let (spec, source, local, progress, failed, session) =
+                (spec.clone(), source.clone(), local.clone(), progress.clone(), failed.clone(), session.clone());
             Box::pin(async move {
                 let Some(source) = source else {
                     return Err(GbError::new(GbErrorKind::NotFound, "This build of GitVolt has no remote agent"));
@@ -211,18 +255,24 @@ impl Backends {
                     GbError::from(e)
                 };
                 let mut cmd =
-                    gitvolt_remote::bootstrap::command(&spec.transport, &spec.options, &*source).map_err(fail)?;
-                // Held until the agent answers: a prompt after that has no op to come to.
+                    gitvolt_remote::bootstrap::command_for(&spec.transport, &spec.options, &*source, Some(&session))
+                        .map_err(fail)?;
+                // Held until the agent answers: a prompt after that has no op to come to. A start no one asked for
+                // (a reconnect by itself) refuses one.
                 let prompts =
-                    matches!(spec.transport, Transport::Ssh { .. }).then(|| local.connect_prompts()).flatten();
+                    matches!(spec.transport, Transport::Ssh { .. }).then(|| local.connect_prompts(asked)).flatten();
                 if let Some((_, env)) = &prompts {
                     cmd.envs(env.iter().map(|(k, v)| (k, v)));
                 }
                 let started =
                     gitvolt_remote::bootstrap::start_command_with(cmd, &*source, settings, calls, progress).await;
+                let denied = prompts.as_ref().is_some_and(|(op, _)| op.auth_denied());
                 drop(prompts);
-                let remote = started.map_err(fail)?;
-                Ok((remote.client, Some(remote.child)))
+                match started {
+                    Err(_) if denied && !asked => Err(GbError::new(GbErrorKind::AuthFailed, NEEDS_CREDENTIAL)),
+                    Err(e) => Err(fail(e)),
+                    Ok(remote) => Ok((remote.client, Some(remote.child))),
+                }
             })
         })
     }
@@ -248,14 +298,25 @@ impl Backends {
         self.remotes().repos.get(&repo).map(|c| c.label.clone())
     }
 
-    /// The state of the connection to `label`; `None` when there's none.
-    pub(crate) fn state(&self, label: &str) -> Option<ConnState> {
-        self.remotes().conns.values().find(|c| c.label == label).map(|c| c.state())
+    /// The connection a remote repository is reached through (`Connection::key`); `None` for one here.
+    pub(crate) fn remote_key(&self, repo: u32) -> Option<String> {
+        self.remotes().repos.get(&repo).map(|c| c.key.clone())
     }
 
-    /// The machines connected.
-    pub(crate) fn labels(&self) -> Vec<String> {
-        self.remotes().conns.values().map(|c| c.label.clone()).collect()
+    /// The machine a credential prompt comes from: a remote agent's (its id carries the connection), else `None`.
+    pub(crate) fn prompt_host(&self, prompt: u64) -> Option<String> {
+        let number = u32::try_from(prompt >> OP_BITS).ok().filter(|n| *n != 0)?;
+        self.remotes().conns.get(&number).map(|c| c.label.clone())
+    }
+
+    /// The state of the connection `key` names; `None` when there's none.
+    pub(crate) fn state(&self, key: &str) -> Option<ConnState> {
+        self.connection(key).map(|c| c.state())
+    }
+
+    /// The connections open, by key.
+    pub(crate) fn keys(&self) -> Vec<String> {
+        self.remotes().conns.values().map(|c| c.key.clone()).collect()
     }
 
     /// Told when a connection's state changes, or one closes.
@@ -263,19 +324,33 @@ impl Backends {
         self.changes.subscribe()
     }
 
-    /// "Reconnect" on a lost connection: it tries again.
-    pub(crate) fn reconnect(&self, label: &str) {
-        if let Some(c) = self.remotes().conns.values().find(|c| c.label == label) {
+    /// "Reconnect" on a lost connection: it tries again, and may ask for a password.
+    pub(crate) fn reconnect(&self, key: &str) {
+        if let Some(c) = self.connection(key) {
             c.retry.notify_one();
         }
     }
 
-    /// Ends the connection to `label`: the agent cancels what runs, lets go of its watchers and exits, removing itself
-    /// from the machine unless the connection keeps it. Its repositories are forgotten; the caller closed their tabs.
-    pub(crate) async fn close(&self, label: &str) {
+    /// No tab shows the remote repository `repo` any more (its watcher let go): a reconnect doesn't open it again, and
+    /// the forge here stops reading it. Nothing for one here.
+    pub(crate) fn forget_remote(&self, repo: u32) {
+        let Some(conn) = self.remotes_mut().repos.remove(&repo) else { return };
+        let mut ids = conn.ids();
+        ids.opened.remove(&repo);
+        if let Some(agent) = ids.to_agent.remove(&repo) {
+            ids.to_app.remove(&agent);
+        }
+        drop(ids);
+        self.local.set_repo_facts(repo, None);
+    }
+
+    /// Ends the connection `key` names: the agent cancels what runs, lets go of its watchers and exits, removing
+    /// itself from the machine unless the connection keeps it. Its repositories are forgotten; the caller closed their
+    /// tabs.
+    pub(crate) async fn close(&self, key: &str) {
         let conn = {
             let mut remotes = self.remotes_mut();
-            let Some(number) = remotes.conns.values().find(|c| c.label == label).map(|c| c.number) else { return };
+            let Some(number) = remotes.conns.values().find(|c| c.key == key).map(|c| c.number) else { return };
             let conn = remotes.conns.remove(&number).expect("found above");
             remotes.repos.retain(|_, c| c.number != number);
             conn
@@ -321,14 +396,22 @@ impl Backends {
                 answer
             }
             Routed::Remote(conn, json) => conn.dispatch(&json).await,
+            // Here first, then every agent at once, each given a moment: a stalled link holds up nothing.
             Routed::All(req) => {
+                let json = serde_json::to_value(&req).map_err(json_err)?;
+                let answer = self.local.dispatch(req).await;
                 let conns: Vec<_> = self.remotes().conns.values().cloned().collect();
-                for conn in conns {
-                    if let Err(e) = conn.client().dispatch(&req).await {
-                        eprintln!("{} on {}: {}", method_of(&req), conn.label, e.message);
+                let json = &json;
+                futures::future::join_all(conns.into_iter().map(|conn| async move {
+                    let method = json["method"].as_str().unwrap_or_default();
+                    match tokio::time::timeout(ALL_WAIT, conn.client().dispatch(json)).await {
+                        Ok(Ok(_)) => {}
+                        Ok(Err(e)) => eprintln!("{method} on {}: {}", conn.label, e.message),
+                        Err(_) => eprintln!("{method} on {}: no answer", conn.label),
                     }
-                }
-                self.local.dispatch(req).await
+                }))
+                .await;
+                answer
             }
         }
     }
@@ -381,10 +464,10 @@ impl Backends {
             Request::CancelOp { op: id }
             | Request::AuthAnswer { prompt: id, .. }
             | Request::AuthUseSsh { prompt: id } => {
-                let conn = (*id >> OP_BITS) as u32;
+                let conn = u32::try_from(*id >> OP_BITS).unwrap_or(0);
                 return Ok(match remotes.conns.get(&conn) {
                     Some(c) if conn != 0 => {
-                        *id &= (1 << OP_BITS) - 1;
+                        *id &= OP_MASK;
                         Routed::Remote(c.clone(), serde_json::to_value(&req).map_err(json_err)?)
                     }
                     _ => Routed::Local(req),
@@ -413,40 +496,56 @@ impl Backends {
         }
     }
 
-    /// The connection to the machine `label` names: the one already open to it, else what `connect` starts (the
-    /// bootstrap; the built agent in tests). Its tabs share it, as a machine's agent watches and queues for all of them.
-    pub(crate) async fn connect(&self, label: &str, connect: Connector) -> Result<Arc<Connection>, GbError> {
-        if let Some(c) = self.remotes().conns.values().find(|c| c.label == label) {
-            return Ok(c.clone());
+    /// The connection to the machine `key` names (`Transport::key`; `label` is how tabs show it): the one already open
+    /// to it, else what `connect` starts (the bootstrap; the built agent in tests). Its tabs share it, as a machine's
+    /// agent watches and queues for all of them; two connects at once to the same machine share one start.
+    pub(crate) async fn connect(&self, key: &str, label: &str, connect: Connector) -> Result<Arc<Connection>, GbError> {
+        let gate =
+            self.connecting.lock().unwrap_or_else(|e| e.into_inner()).entry(key.to_string()).or_default().clone();
+        let _one = gate.lock().await;
+        if let Some(c) = self.connection(key) {
+            return Ok(c);
         }
-        let (client, child) = connect(self.agent_settings(), self.calls()).await?;
-        Ok(self.adopt_with(label, client, child, Some(connect)))
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let (client, child) = connect(self.agent_settings(), calls(&self.local, seen.clone()), true).await?;
+        Ok(self.adopt_with(key, label, client, child, Some(connect), seen))
     }
 
-    /// A connected agent's client, as a connection of the app's (a test's fake agent over a pipe): with nothing to
-    /// start it again, a dropped pipe is lost.
+    /// A connected agent's client, as a connection of the app's (a test's fake agent over a pipe, its calls answered
+    /// by `calls_for(seen)`): with nothing to start it again, a dropped pipe is lost.
     #[cfg_attr(not(test), allow(dead_code, reason = "tests' fake agents"))]
     pub(crate) fn adopt(
         &self,
-        label: &str,
+        key: &str,
         client: AgentClient,
         child: Option<tokio::process::Child>,
+        seen: Arc<Mutex<Seen>>,
     ) -> Arc<Connection> {
-        self.adopt_with(label, client, child, None)
+        self.adopt_with(key, key, client, child, None, seen)
+    }
+
+    /// The handler for an agent's calls, and what it reads of the connection's ops: a test's, for `adopt`.
+    #[cfg_attr(not(test), allow(dead_code, reason = "tests' fake agents"))]
+    pub(crate) fn calls_for(&self) -> (CallHandler, Arc<Mutex<Seen>>) {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        (calls(&self.local, seen.clone()), seen)
     }
 
     fn adopt_with(
         &self,
+        key: &str,
         label: &str,
         client: AgentClient,
         child: Option<tokio::process::Child>,
         connector: Option<Connector>,
+        seen: Arc<Mutex<Seen>>,
     ) -> Arc<Connection> {
         let conn = {
             let mut remotes = self.remotes_mut();
             remotes.next_conn += 1;
             let conn = Arc::new(Connection {
                 number: remotes.next_conn,
+                key: key.into(),
                 label: label.into(),
                 client: RwLock::new(client),
                 child: Mutex::new(child),
@@ -455,6 +554,7 @@ impl Backends {
                 state: Mutex::new(ConnState::Connected),
                 closing: AtomicBool::new(false),
                 retry: tokio::sync::Notify::new(),
+                seen,
             });
             remotes.conns.insert(conn.number, conn.clone());
             conn
@@ -496,14 +596,46 @@ impl Backends {
         Ok(v)
     }
 
+    /// Opens `path` where the repository `from` (a tab's) is: on its machine, through its connection, for a remote
+    /// one (a worktree or a submodule of it is a path there), else here. As `reads::open`: `then` hears the id and the
+    /// worktree before the watch is asked.
+    pub(crate) async fn open_beside(
+        self: &Arc<Self>,
+        from: Option<u32>,
+        path: String,
+        then: impl FnOnce(u32, &str),
+    ) -> Result<Value, GbError> {
+        let Some(conn) = from.and_then(|r| self.remotes().repos.get(&r).cloned()) else {
+            return crate::reads::open(self, path, then).await;
+        };
+        let v = self.open_remote(&conn, path).await?;
+        let repo = v["id"].as_u64().and_then(|i| u32::try_from(i).ok()).unwrap_or(0);
+        then(repo, v["worktree"].as_str().unwrap_or_default());
+        let watch = self.clone();
+        tokio::spawn(async move {
+            if let Err(e) = watch.dispatch(Request::WatchRepo { repo }).await {
+                eprintln!("Couldn't watch remote repository {repo}: {}", e.message);
+            }
+        });
+        Ok(v)
+    }
+
+    /// `peekRepo` where the repository `from` is, as `open_beside`.
+    pub(crate) async fn peek_beside(&self, from: Option<u32>, path: String) -> Result<Value, GbError> {
+        match from.and_then(|r| self.remotes().repos.get(&r).cloned()) {
+            Some(conn) => conn.client().dispatch(&Request::PeekRepo { path }).await,
+            None => self.local.dispatch(Request::PeekRepo { path }).await,
+        }
+    }
+
     /// A folder's subfolders on `conn`'s machine (`listFolders`): the remote form's folder browser.
     pub(crate) async fn list_folders(&self, conn: &Arc<Connection>, path: String) -> Result<Value, GbError> {
         conn.client().dispatch(&Request::ListFolders { path }).await
     }
 
-    /// The connection to `label`, if there's one.
-    pub(crate) fn connection(&self, label: &str) -> Option<Arc<Connection>> {
-        self.remotes().conns.values().find(|c| c.label == label).cloned()
+    /// The connection `key` names, if there's one.
+    pub(crate) fn connection(&self, key: &str) -> Option<Arc<Connection>> {
+        self.remotes().conns.values().find(|c| c.key == key).cloned()
     }
 
     /// The settings the agents' cores read, from the profile and settings here.
@@ -520,10 +652,6 @@ impl Backends {
             }
         }
     }
-
-    fn calls(&self) -> CallHandler {
-        calls(&self.local)
-    }
 }
 
 fn agent_settings(local: &Api) -> AgentSettings {
@@ -531,17 +659,49 @@ fn agent_settings(local: &Api) -> AgentSettings {
     AgentSettings::of(&store.with_settings(Clone::clone), &store.with_profile(Clone::clone))
 }
 
-/// What the agents ask the app: an HTTPS prompt's "Use SSH instead" asks the forge here for the project's SSH URL.
-fn calls(local: &Arc<Api>) -> CallHandler {
+/// What an agent asks the app: an HTTPS prompt's "Use SSH instead" asks the forge here for the project's SSH URL. It
+/// asks just before the prompt it's for, so only while an op the user started there runs, one call at a time, a few
+/// for each op: an agent can't make the forge answer for whatever project it names whenever it likes.
+fn calls(local: &Arc<Api>, seen: Arc<Mutex<Seen>>) -> CallHandler {
     let local = local.clone();
     Arc::new(move |call| {
-        let local = local.clone();
+        let (local, seen) = (local.clone(), seen.clone());
         Box::pin(async move {
             match call {
-                Call::ForgeSshUrl { url } => Ok(local.forge_ssh_url(&url).await.map_or(Value::Null, Value::from)),
+                Call::ForgeSshUrl { url } => {
+                    let allowed = {
+                        let mut s = seen.lock().unwrap_or_else(|e| e.into_inner());
+                        let ok = !s.asking && s.ssh_urls > 0 && s.running.values().any(|user| *user);
+                        if ok {
+                            s.asking = true;
+                            s.ssh_urls -= 1;
+                        }
+                        ok
+                    };
+                    if !allowed || !url.starts_with("https://") {
+                        return Err(GbError::new(
+                            GbErrorKind::InvalidInput,
+                            "No credential prompt of an operation you started there is waiting",
+                        ));
+                    }
+                    let answer = local.forge_ssh_url(&url).await;
+                    seen.lock().unwrap_or_else(|e| e.into_inner()).asking = false;
+                    Ok(answer.map_or(Value::Null, Value::from))
+                }
             }
         })
     })
+}
+
+/// A connection's own name for the agents it starts, the same across its reconnects (`--session`).
+fn session_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(NEXT.fetch_add(1, Ordering::Relaxed));
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+    h.write_u32(std::process::id());
+    format!("{:016x}", h.finish())
 }
 
 /// Watches a connection's pipe: when it drops without the app closing it, connects again (`RETRY_PAUSES`), then waits
@@ -570,6 +730,8 @@ async fn supervise(
             return;
         };
         let mut attempt = 0;
+        // The user's Reconnect: that try may ask for a password; one by itself never does.
+        let mut asked = false;
         loop {
             if attempt == RETRY_PAUSES.len() {
                 c.set_state(ConnState::Lost { why: why.clone() }, &changes);
@@ -577,18 +739,20 @@ async fn supervise(
                 if c.closing.load(Ordering::SeqCst) {
                     return;
                 }
-                attempt = 0;
+                (attempt, asked) = (0, true);
             }
             c.set_state(ConnState::Reconnecting { attempt: attempt + 1, why: why.clone() }, &changes);
-            tokio::select! {
-                _ = tokio::time::sleep(RETRY_PAUSES[attempt]) => {}
-                _ = c.retry.notified() => {}
+            if !asked {
+                tokio::select! {
+                    _ = tokio::time::sleep(RETRY_PAUSES[attempt]) => {}
+                    _ = c.retry.notified() => asked = true,
+                }
             }
             if c.closing.load(Ordering::SeqCst) {
                 return;
             }
             attempt += 1;
-            let started = connector(agent_settings(&local), calls(&local)).await;
+            let started = connector(agent_settings(&local), calls(&local, c.seen.clone()), asked).await;
             let resumed = match started {
                 Ok((client, child)) => c.resume(client, child, &events).await,
                 Err(e) => Err(e),
@@ -603,8 +767,14 @@ async fn supervise(
                     c.set_state(ConnState::Connected, &changes);
                     break;
                 }
+                // It would have asked: no more tries by themselves, Reconnect asks.
+                Err(e) if e.kind == GbErrorKind::AuthFailed && !asked => {
+                    why = e.message;
+                    attempt = RETRY_PAUSES.len();
+                }
                 Err(e) => why = e.message,
             }
+            asked = false;
         }
     }
 }
@@ -621,10 +791,6 @@ fn json_err(e: serde_json::Error) -> GbError {
     GbError::other(format!("a request for the remote agent: {e}"))
 }
 
-fn method_of(req: &Request) -> String {
-    serde_json::to_value(req).ok().and_then(|v| v["method"].as_str().map(str::to_string)).unwrap_or_default()
-}
-
 impl Connection {
     fn client(&self) -> AgentClient {
         self.client.read().unwrap_or_else(|e| e.into_inner()).clone()
@@ -632,6 +798,10 @@ impl Connection {
 
     fn ids(&self) -> std::sync::MutexGuard<'_, Ids> {
         self.ids.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn state(&self) -> ConnState {
@@ -688,24 +858,27 @@ impl Connection {
         events: &broadcast::Sender<AppEvent>,
     ) -> Result<(), GbError> {
         let opened: Vec<(u32, Reopen)> = self.ids().opened.iter().map(|(a, r)| (*a, r.clone())).collect();
+        // Each on its own: one that's gone (moved, deleted) leaves its tabs saying so, and the others reopen.
         let mut fresh = Vec::new();
         for (app, r) in &opened {
-            let v = client.dispatch(&Request::OpenRepo { path: r.path.clone() }).await?;
-            let id = v["id"]
-                .as_u64()
-                .and_then(|i| u32::try_from(i).ok())
-                .ok_or_else(|| GbError::other("openRepo: no id"))?;
-            fresh.push((*app, id));
+            let open = client.dispatch(&Request::OpenRepo { path: r.path.clone() }).await;
+            match open.map(|v| v["id"].as_u64().and_then(|i| u32::try_from(i).ok())) {
+                Ok(Some(id)) => fresh.push((*app, id, r.clone())),
+                Ok(None) => eprintln!("{} on {}: openRepo answered no id", r.path, self.label),
+                Err(e) => eprintln!("{} on {} didn't open again: {}", r.path, self.label, e.message),
+            }
         }
         {
             let mut ids = self.ids();
-            ids.to_app = fresh.iter().map(|(a, i)| (*i, *a)).collect();
-            ids.to_agent = fresh.iter().copied().collect();
+            ids.to_app = fresh.iter().map(|(a, i, _)| (*i, *a)).collect();
+            ids.to_agent = fresh.iter().map(|(a, i, _)| (*a, *i)).collect();
         }
+        // The ops the last agent ran ended with it.
+        *self.seen() = Seen::default();
         *self.client.write().unwrap_or_else(|e| e.into_inner()) = client.clone();
         *self.child.lock().unwrap_or_else(|e| e.into_inner()) = child;
         self.pump(events.clone());
-        for ((app, r), (_, id)) in opened.iter().zip(&fresh) {
+        for (app, id, r) in &fresh {
             if let Some(w) = &r.shown {
                 let _ = client.control(&Control::ShowWorktree { repo: *id, worktree: w.clone() });
             }
@@ -730,16 +903,16 @@ impl Connection {
         Ok(v)
     }
 
-    /// An op id of this agent's, in the app's numbering.
-    fn op_in(&self, op: u64) -> u64 {
-        op | (u64::from(self.number) << OP_BITS)
+    /// An op id of this agent's, in the app's numbering; `None` for one past its bits (another connection's).
+    fn op_in(&self, op: u64) -> Option<u64> {
+        (op & !OP_MASK == 0).then(|| op | (u64::from(self.number) << OP_BITS))
     }
 
     /// The ops a reply names (a push's, a pull's, the queue's), in the app's numbering.
     fn ops_in_reply(&self, v: &mut Value) {
         let mut shift = |o: &mut Value| {
             if let Some(op) = o.get("op").and_then(Value::as_u64) {
-                o["op"] = self.op_in(op).into();
+                o["op"] = self.op_in(op).map_or(Value::Null, Value::from);
             }
         };
         shift(v);
@@ -751,9 +924,12 @@ impl Connection {
         }
     }
 
-    /// An event of this agent's, in the app's ids; `None` for a repository no tab opened through the app.
+    /// An event of this agent's, in the app's ids; `None` for a repository no tab opened through the app, an op the
+    /// app didn't see start there (or past `MAX_OPS` of them), an id past its bits, or a credential prompt for none
+    /// of the ops running.
     fn event_in(&self, mut e: AppEvent) -> Option<AppEvent> {
         let ids = self.ids();
+        let mut seen = self.seen();
         let to_app = &ids.to_app;
         let repo = |r: &mut u32| -> Option<()> {
             *r = *to_app.get(r)?;
@@ -775,23 +951,50 @@ impl Connection {
             AppEvent::QueueChanged { repo: r, running, queued, .. } => {
                 repo(r)?;
                 for item in running.iter_mut().chain(queued.iter_mut()) {
-                    item.op = self.op_in(item.op);
+                    item.op = self.op_in(item.op)?;
                 }
             }
-            AppEvent::OpStarted { op, repo: r, .. } | AppEvent::OpFinished { op, repo: r, .. } => {
+            AppEvent::OpStarted { op, repo: r, interactive, .. } => {
                 some_repo(r)?;
-                *op = self.op_in(*op);
+                let theirs = *op;
+                *op = self.op_in(theirs)?;
+                if !seen.running.contains_key(&theirs) && seen.running.len() >= MAX_OPS {
+                    return None;
+                }
+                seen.running.insert(theirs, *interactive);
+                if *interactive {
+                    seen.ssh_urls = SSH_URLS_PER_OP;
+                }
+            }
+            AppEvent::OpFinished { op, repo: r, .. } => {
+                some_repo(r)?;
+                seen.running.remove(op)?;
+                *op = self.op_in(*op)?;
             }
             AppEvent::OpProgress { op, .. }
             | AppEvent::OpRemote { op, .. }
             | AppEvent::OpOutput { op, .. }
-            | AppEvent::OpStashStep { op, .. } => *op = self.op_in(*op),
+            | AppEvent::OpStashStep { op, .. } => {
+                seen.running.contains_key(op).then_some(())?;
+                *op = self.op_in(*op)?;
+            }
+            // Only for an op of the agent's the app saw start, and still running: a prompt the agent makes up
+            // otherwise never shows. The prompt then says which machine asks.
             AppEvent::AuthWaiting { prompt, op, repo: r, .. } => {
                 some_repo(r)?;
-                *prompt = self.op_in(*prompt);
-                *op = self.op_in(*op);
+                seen.running.contains_key(op).then_some(())?;
+                let theirs = *prompt;
+                *prompt = self.op_in(theirs)?;
+                *op = self.op_in(*op)?;
+                if !seen.prompts.contains(&theirs) && seen.prompts.len() >= MAX_PROMPTS {
+                    return None;
+                }
+                seen.prompts.insert(theirs);
             }
-            AppEvent::AuthResolved { prompt } => *prompt = self.op_in(*prompt),
+            AppEvent::AuthResolved { prompt } => {
+                seen.prompts.remove(prompt);
+                *prompt = self.op_in(*prompt)?;
+            }
             // The app's alone: an agent has no launches or updates.
             AppEvent::OpenRequested { .. } | AppEvent::UpdateChanged { .. } => return None,
         }
@@ -865,6 +1068,10 @@ struct AgentFacts {
 impl RepoFacts for AgentFacts {
     fn key(&self) -> String {
         self.key.clone()
+    }
+
+    fn machine(&self) -> Option<String> {
+        Some(self.conn.key.clone())
     }
 
     fn ask(&self, ask: FactsAsk) -> BoxFuture<'_, Result<Value, GbError>> {

@@ -95,6 +95,13 @@ pub fn tied_remote<'a>(remotes: &'a [OpRemote], origin: &str) -> Option<&'a OpRe
 }
 
 /// Username prompts and ssh yes/no questions aren't secret; passwords, passphrases, PINs are.
+/// ssh asking whether to trust a host's key (or to update it): a question a one-line prompt can't show the
+/// fingerprint and warnings of, as a terminal does.
+pub fn is_host_key_question(prompt: &str) -> bool {
+    let p = prompt.to_ascii_lowercase();
+    ["continue connecting", "authenticity of host", "accept updated hostkeys", "(yes/no"].iter().any(|w| p.contains(w))
+}
+
 pub fn is_secret(prompt: &str) -> bool {
     let p = prompt.trim().to_ascii_lowercase();
     !p.starts_with("username") && ["password", "passphrase", "pin", "token"].iter().any(|w| p.contains(w))
@@ -326,6 +333,11 @@ impl AskpassServer {
             return None;
         }
         if entry.cancel.is_cancelled() {
+            return None;
+        }
+        if entry.refuses_host_keys() && is_host_key_question(&text) {
+            tracing::warn!("askpass: refused ssh's question about a host key; connect once with ssh in a terminal");
+            entry.deny_auth();
             return None;
         }
         let ssh = self.ssh_offer(&entry, &text).await;

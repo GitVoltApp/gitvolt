@@ -447,7 +447,7 @@ async fn auth_answer_and_cancel_op_dispatch() {
     api.dispatch(req(serde_json::json!({"method": "cancelOp", "params": {"op": op.id}}))).await.unwrap();
     assert!(op.cancel.is_cancelled());
     assert!(api.net_env(op.id).is_empty(), "no askpass: no askpass environment");
-    assert!(api.connect_prompts().is_none(), "nor for a remote agent's ssh");
+    assert!(api.connect_prompts(true).is_none(), "nor for a remote agent's ssh");
     let dir = tempfile::tempdir().unwrap();
     api.start_askpass(dir.path(), "/bin/false".into()).await.unwrap();
     let first = api.askpass().unwrap().socket_path().to_path_buf();
@@ -457,8 +457,11 @@ async fn auth_answer_and_cancel_op_dispatch() {
     let env = api.net_env(op.id);
     assert!(env.iter().any(|(k, v)| k == crate::askpass::ENV_OP && *v == *op.id.to_string()));
     // ssh starting a remote agent: its prompts come under an interactive op of their own, while the guard lives.
-    let (guard, env) = api.connect_prompts().expect("askpass runs");
-    assert!(api.ops().get(guard.id).is_some_and(|o| o.interactive));
+    let (guard, env) = api.connect_prompts(true).expect("askpass runs");
+    assert!(api.ops().get(guard.id).is_some_and(|o| o.interactive && o.refuses_host_keys()));
+    let (unasked, _) = api.connect_prompts(false).expect("askpass runs");
+    assert!(!unasked.interactive, "a reconnect no one asked for never prompts");
+    drop(unasked);
     assert!(env.iter().any(|(k, v)| k == "SSH_ASKPASS_REQUIRE" && v == "force"), "{env:?}");
     assert!(env.iter().any(|(k, v)| k == crate::askpass::ENV_OP && *v == *guard.id.to_string()));
     let connecting = guard.id;

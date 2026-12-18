@@ -7,7 +7,12 @@
 //! Each running agent holds a shared lock on its own subfolder's `.lock`, whose time says when it
 //! last started. On start an agent removes the other versions' subfolders that no agent holds and
 //! that haven't started for [`STALE_AFTER`]: an old version's agent, kept after a disconnect, then
-//! left behind by an update.
+//! left behind by an update. One that wasn't to be kept (`.remove`: it was killed before it could
+//! remove itself) goes at once.
+//!
+//! The bootstrap holds the same shared lock while it checks and sends the agent (when the remote
+//! has `flock`), and leaves a `.boot-<pid>` mark meanwhile: an agent ending never removes a folder
+//! another connection is starting from.
 
 use std::fs::File;
 use std::io;
@@ -16,8 +21,14 @@ use std::time::{Duration, SystemTime};
 
 /// An agent subfolder unused for this long, and not running, goes.
 pub const STALE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+/// A bootstrap's mark this recent says it's starting from the subfolder (an older one was killed).
+const BOOTING: Duration = Duration::from_secs(10 * 60);
 const LOCK: &str = ".lock";
 const PREFIX: &str = "agent-";
+/// The bootstrap's mark while it starts from a subfolder: `.boot-<its pid>`, which the agent it execs has.
+const BOOT: &str = ".boot-";
+/// In a subfolder whose agent wasn't to be kept: a next agent removes it if that one couldn't.
+const REMOVE: &str = ".remove";
 
 pub struct Folder {
     root: PathBuf,
@@ -31,6 +42,12 @@ impl Folder {
     /// this user's, mode 0700): it's never repaired, as the bootstrap never reuses one. `own` is the
     /// subfolder this agent runs from, if it's one of `root`'s.
     pub fn open(root: &Path, own: Option<&Path>) -> io::Result<Folder> {
+        Self::open_as(root, own, false)
+    }
+
+    /// [`Folder::open`], for an agent that removes its subfolder when it ends (`remove`): if it can't (killed), the
+    /// next agent there does. Its bootstrap's mark goes once it holds the lock itself.
+    pub fn open_as(root: &Path, own: Option<&Path>, remove: bool) -> io::Result<Folder> {
         check_private(root)?;
         // The binary's path is the real one (`/proc/self/exe`); `root` may be under a link (`$HOME`).
         let real = root.canonicalize()?;
@@ -40,6 +57,11 @@ impl Folder {
                 let f = File::options().create(true).truncate(false).write(true).open(own.join(LOCK))?;
                 f.lock_shared()?;
                 f.set_modified(SystemTime::now())?;
+                match remove {
+                    true => drop(File::create(own.join(REMOVE))),
+                    false => drop(std::fs::remove_file(own.join(REMOVE))),
+                }
+                let _ = std::fs::remove_file(own.join(format!("{BOOT}{}", std::process::id())));
                 Some(f)
             }
             None => None,
@@ -62,11 +84,65 @@ impl Folder {
         let Some(own) = self.own.take() else { return false };
         drop(self._lock.take());
         let Ok(lock) = File::options().write(true).open(own.join(LOCK)) else { return false };
-        lock.try_lock().is_ok() && std::fs::remove_dir_all(&own).is_ok()
+        // Exclusive, kept until it's gone: a bootstrap's shared lock waits, and finds the folder gone.
+        lock.try_lock().is_ok() && !booting(&own) && std::fs::remove_dir_all(&own).is_ok()
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Lets go of the lock the bootstrap took on this agent's subfolder (`--boot-lock <fd>`), now that the agent holds
+    /// its own: kept, it would stop the agent removing its subfolder when it ends. Only if `fd` is that lock.
+    #[cfg(unix)]
+    pub fn release_boot_lock(&self, fd: i32) {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        use std::os::unix::fs::MetadataExt;
+        let Some(own) = &self.own else { return };
+        let (Ok(held), Ok(lock)) =
+            (std::fs::metadata(format!("/proc/self/fd/{fd}")), std::fs::metadata(own.join(LOCK)))
+        else {
+            return;
+        };
+        if fd > 2 && (held.dev(), held.ino()) == (lock.dev(), lock.ino()) {
+            // SAFETY: `fd` is open (its metadata was read) and is the bootstrap's lock on our `.lock`, which nothing
+            // in this process opened: closing it closes nothing else.
+            drop(unsafe { OwnedFd::from_raw_fd(fd) });
+        }
+    }
+
+    /// The connection `session` names (the app's, the same each time it reconnects): an agent of it still running
+    /// here (the link dropped without the remote noticing, so its stdin never closed) is asked to stop, and this one
+    /// is noted in its place. The pid of the one stopped.
+    #[cfg(unix)]
+    pub fn take_session(&self, session: &str) -> Option<i32> {
+        use nix::sys::signal::{Signal, kill};
+        use nix::unistd::Pid;
+        let file = self.session_file(session)?;
+        let me = std::process::id() as i32;
+        let old = std::fs::read_to_string(&file).ok().and_then(|s| s.trim().parse::<i32>().ok());
+        let stopped = old
+            .filter(|p| *p != me && *p > 1 && is_agent(*p))
+            .filter(|p| kill(Pid::from_raw(*p), Signal::SIGTERM).is_ok());
+        let next = file.with_extension(format!("pid.{me}"));
+        if std::fs::write(&next, me.to_string()).is_ok() && std::fs::rename(&next, &file).is_err() {
+            let _ = std::fs::remove_file(&next);
+        }
+        stopped
+    }
+
+    /// This agent ends: the session's note goes, unless a newer agent of it took its place.
+    pub fn end_session(&self, session: &str) {
+        let Some(file) = self.session_file(session) else { return };
+        let mine = std::fs::read_to_string(&file).is_ok_and(|s| s.trim() == std::process::id().to_string());
+        if mine {
+            let _ = std::fs::remove_file(&file);
+        }
+    }
+
+    fn session_file(&self, session: &str) -> Option<PathBuf> {
+        let fine = !session.is_empty() && session.len() <= 32 && session.bytes().all(|b| b.is_ascii_hexdigit());
+        fine.then(|| self.root.join(format!("session-{session}.pid")))
     }
 
     /// The core's data dir: the journal lasts as long as the folder.
@@ -98,13 +174,30 @@ impl Folder {
             };
             let used = std::fs::metadata(if held.is_some() { &lock } else { &path }).and_then(|m| m.modified());
             let stale = used.is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= older_than));
-            if stale && std::fs::remove_dir_all(&path).is_ok() {
+            let unkept = held.is_some() && path.join(REMOVE).exists();
+            if (stale || unkept) && !booting(&path) && std::fs::remove_dir_all(&path).is_ok() {
                 removed.push(path);
             }
             drop(held);
         }
         removed
     }
+}
+
+/// Whether `pid` is this user's GitVolt agent (another user's isn't readable).
+#[cfg(unix)]
+fn is_agent(pid: i32) -> bool {
+    std::fs::read_link(format!("/proc/{pid}/exe"))
+        .is_ok_and(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("gitvolt-agent")))
+}
+
+/// A bootstrap is starting from `dir`: its mark is there, and recent.
+fn booting(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    entries.flatten().any(|e| {
+        e.file_name().to_str().is_some_and(|n| n.starts_with(BOOT))
+            && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age < BOOTING))
+    })
 }
 
 #[cfg(unix)]
@@ -229,6 +322,76 @@ mod tests {
         assert!(second.remove_own());
         assert!(!own.exists() && t.path().exists());
         assert!(!Folder::open(t.path(), None).unwrap().remove_own(), "no subfolder of its own");
+    }
+
+    /// `--remove-on-exit` racing a second connection's start: while its bootstrap's mark is there (or it holds the
+    /// lock), the agent ending leaves the folder; the agent it starts takes the mark away.
+    #[test]
+    fn an_agent_ending_leaves_a_folder_another_connection_starts_from() {
+        let t = root();
+        let own = agent_dir(t.path(), "agent-2.1.0-aaaa");
+        let first = Folder::open_as(t.path(), Some(&own), true).unwrap();
+        let mark = own.join(format!("{BOOT}4242"));
+        std::fs::write(&mark, b"").unwrap();
+        assert!(!first.remove_own(), "a bootstrap is starting from it");
+        assert!(own.join("gitvolt-agent").exists());
+
+        // Its shared lock, with no mark (the remote has flock).
+        std::fs::remove_file(&mark).unwrap();
+        let boot = File::options().append(true).open(own.join(LOCK)).unwrap();
+        boot.lock_shared().unwrap();
+        let second = Folder::open_as(t.path(), Some(&own), true).unwrap();
+        assert!(!second.remove_own());
+        drop(boot);
+
+        // The agent a bootstrap execs has its pid: its mark goes once it holds the lock.
+        let mine = own.join(format!("{BOOT}{}", std::process::id()));
+        std::fs::write(&mine, b"").unwrap();
+        let third = Folder::open_as(t.path(), Some(&own), true).unwrap();
+        assert!(!mine.exists());
+        assert!(third.remove_own());
+        assert!(!own.exists());
+    }
+
+    /// An agent that wasn't to be kept and was killed (its `.remove` there, its lock free) goes at the next start,
+    /// however recent; a kept one, or one a bootstrap starts from, stays.
+    #[test]
+    fn an_unkept_agent_killed_before_removing_itself_goes_at_the_next_start() {
+        let t = root();
+        let killed = agent_dir(t.path(), "agent-2.0.0-bbbb");
+        drop(Folder::open_as(t.path(), Some(&killed), true).unwrap());
+        assert!(killed.join(REMOVE).exists());
+        let kept = agent_dir(t.path(), "agent-2.0.1-cccc");
+        drop(Folder::open_as(t.path(), Some(&kept), false).unwrap());
+        let starting = agent_dir(t.path(), "agent-2.0.2-dddd");
+        drop(Folder::open_as(t.path(), Some(&starting), true).unwrap());
+        std::fs::write(starting.join(format!("{BOOT}77")), b"").unwrap();
+        let own = agent_dir(t.path(), "agent-2.1.0-aaaa");
+        let folder = Folder::open(t.path(), Some(&own)).unwrap();
+        assert_eq!(folder.remove_stale(STALE_AFTER), [killed]);
+        assert!(kept.exists() && starting.exists());
+    }
+
+    /// A session's note: a pid that isn't an agent is never signalled; the note is this agent's until it ends, and a
+    /// newer agent's isn't removed by an older one ending.
+    #[test]
+    fn a_session_notes_its_agent_and_never_signals_another_program() {
+        let t = root();
+        let folder = Folder::open(t.path(), None).unwrap();
+        let mut sleeper = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        std::fs::write(t.path().join("session-ab12.pid"), sleeper.id().to_string()).unwrap();
+        assert_eq!(folder.take_session("ab12"), None, "sleep isn't an agent");
+        assert!(sleeper.try_wait().unwrap().is_none(), "and still runs");
+        let _ = sleeper.kill();
+        let note = std::fs::read_to_string(t.path().join("session-ab12.pid")).unwrap();
+        assert_eq!(note, std::process::id().to_string());
+        assert_eq!(folder.take_session("../x"), None, "not a session");
+        std::fs::write(t.path().join("session-ab12.pid"), "1").unwrap();
+        folder.end_session("ab12");
+        assert!(t.path().join("session-ab12.pid").exists(), "a newer agent's");
+        std::fs::write(t.path().join("session-ab12.pid"), std::process::id().to_string()).unwrap();
+        folder.end_session("ab12");
+        assert!(!t.path().join("session-ab12.pid").exists());
     }
 
     #[test]
