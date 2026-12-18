@@ -1,6 +1,7 @@
 //! Where forge tokens live:
-//! - the system Secret Service (libsecret's D-Bus API, through `keyring`), service `gitvolt`,
-//!   account `<profile-id>/<host>`;
+//! - the system keyring, service `gitvolt`: on Linux the Secret Service (libsecret's D-Bus API,
+//!   through `keyring`) and on Windows the Credential Manager, an item per account
+//!   `<profile-id>/<host>`; on macOS one Keychain item for them all (`one_item`, `macos`);
 //! - when there's none, `~/.local/share/gitvolt/forge-tokens`: file 0600, directory 0700, always
 //!   written through a 0600 temp file and a rename. Settings › Accounts warns about these.
 //!
@@ -50,7 +51,8 @@ pub enum BackendError {
 }
 
 impl BackendError {
-    fn reason(&self) -> &str {
+    /// What went wrong (redacted; never a token).
+    pub fn reason(&self) -> &str {
         match self {
             Self::Unavailable(r) | Self::Other(r) => r,
         }
@@ -62,6 +64,19 @@ pub trait SecretBackend: Send + Sync {
     fn set(&self, account: &str, secret: &str) -> Result<(), BackendError>;
     fn get(&self, account: &str) -> Result<Option<String>, BackendError>;
     fn delete(&self, account: &str) -> Result<(), BackendError>;
+}
+
+/// One store shared: the app keeps the macOS item for the update's hand-off and the launch's read.
+impl<T: SecretBackend + ?Sized> SecretBackend for std::sync::Arc<T> {
+    fn set(&self, account: &str, secret: &str) -> Result<(), BackendError> {
+        (**self).set(account, secret)
+    }
+    fn get(&self, account: &str) -> Result<Option<String>, BackendError> {
+        (**self).get(account)
+    }
+    fn delete(&self, account: &str) -> Result<(), BackendError> {
+        (**self).delete(account)
+    }
 }
 
 /// The system keyring (keyring 4's v1 API: the Secret Service on Linux), entries of one service.
@@ -331,6 +346,11 @@ impl TokenStore for SystemTokenStore {
         Ok(Some(TokenStorage::Keyring))
     }
 }
+
+pub mod handoff;
+#[cfg(target_os = "macos")]
+pub mod macos;
+pub mod one_item;
 
 #[cfg(test)]
 mod tests;

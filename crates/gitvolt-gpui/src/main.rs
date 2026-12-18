@@ -197,6 +197,54 @@ const APP_DIR: &str = if PACKAGED {
 /// changed in one being the other's. Everything else of the preview stays apart.
 const SHARED_TOKENS: bool = PACKAGED || PREVIEW;
 
+/// The keyring service of this build's forge tokens (`SHARED_TOKENS`).
+const TOKEN_SERVICE: &str = if SHARED_TOKENS { gitvolt_core::forge::KEYRING_SERVICE } else { APP_DIR };
+
+/// macOS: the forge tokens' one Keychain item (gitvolt-forge's `tokens::one_item`), which the launch reads and an
+/// in-app update hands to the new build.
+#[cfg(target_os = "macos")]
+static KEYCHAIN: std::sync::OnceLock<
+    Arc<gitvolt_forge::tokens::one_item::OneItem<gitvolt_forge::tokens::macos::MacKeychain>>,
+> = std::sync::OnceLock::new();
+
+/// The system keyring of `TOKEN_SERVICE`: an item per account, or on macOS the one item (`KEYCHAIN`).
+fn system_keyring() -> Box<dyn gitvolt_forge::tokens::SecretBackend> {
+    #[cfg(target_os = "macos")]
+    {
+        use gitvolt_forge::tokens::{macos::MacKeychain, one_item::OneItem};
+        Box::new(KEYCHAIN.get_or_init(|| Arc::new(OneItem::new(MacKeychain::new(TOKEN_SERVICE)))).clone())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Box::new(gitvolt_forge::tokens::KeyringBackend::new(TOKEN_SERVICE))
+    }
+}
+
+/// macOS: the tokens' item read at launch, off the UI thread, so its one prompt after an update that handed nothing
+/// over comes now, not on some account's first use; the per-account items of earlier builds (the accounts of every
+/// profile whose token is in the keyring) are copied into it, once. Nothing without the real keychain.
+#[cfg(target_os = "macos")]
+fn read_keychain_at_launch(store: Arc<gitvolt_core::settings::SettingsStore>) {
+    use gitvolt_core::forge::{AccountKey, TokenStorage, hub::ForgeHub};
+    let Some(item) = KEYCHAIN.get().cloned() else { return };
+    std::thread::spawn(move || {
+        let mut legacy = Vec::new();
+        for meta in store.state().profiles {
+            let Some(p) = store.profile(&meta.id) else { continue };
+            let keyring = p.forge_accounts.iter().filter(|a| a.storage == TokenStorage::Keyring);
+            legacy.extend(keyring.map(|a| ForgeHub::key_for(&p.id, a).keyring_account()));
+            if p.proxy_password == Some(TokenStorage::Keyring) {
+                legacy.push(
+                    AccountKey { profile: p.id.clone(), host: ":proxy".into(), id: String::new() }.keyring_account(),
+                );
+            }
+        }
+        if let Err(e) = item.preload(&legacy) {
+            eprintln!("Couldn't read the forge tokens from the Keychain: {}", e.reason());
+        }
+    });
+}
+
 /// The title bar's name: the preview build says it is one.
 const APP_NAME: &str = if PREVIEW { "GitVolt (GPUI preview)" } else { "GitVolt" };
 
@@ -235,13 +283,18 @@ fn with_openers(api: Api, shell_env: Option<Arc<ShellEnv>>) -> Api {
 /// packaged app (GitVolt itself) and the preview use GitVolt's on purpose (`SHARED_TOKENS`).
 ///
 /// `GITVOLT_TEST_FORGE=<http://127.0.0.1:port>` (or any scripted run, or `off`) never touches the keyring: tokens go in a
-/// file in the (isolated) data folder, only the fake forge's hosts can be reached, and a link only prints.
+/// file in the (isolated) data folder, only the fake forge's hosts can be reached, and a link only prints. Unless
+/// `GITVOLT_TEST_KEYCHAIN` is set too: the keyring and the real hosts all the same, for scripts/test-macos-upgrade.sh's
+/// in-app update from a fake GitHub, which hands the tokens over.
 fn with_forge(api: Api, scripted: bool) -> Api {
     use gitvolt_forge::connector::{Forge, ForgeConfig};
     use gitvolt_forge::endpoints::HostEndpoints;
-    use gitvolt_forge::tokens::{FileTokenStore, KeyringBackend, SystemTokenStore};
+    use gitvolt_forge::tokens::{FileTokenStore, SystemTokenStore};
     let data = gitvolt_core::paths::data_base().join(APP_DIR);
-    let test = hook_var("GITVOLT_TEST_FORGE").or_else(|| scripted.then(|| "off".to_string()));
+    let test = match hook("GITVOLT_TEST_KEYCHAIN") {
+        Some(_) => None,
+        None => hook_var("GITVOLT_TEST_FORGE").or_else(|| scripted.then(|| "off".to_string())),
+    };
     if let Some(base) = test {
         let mut overrides = std::collections::HashMap::new();
         // Only ever this machine's own address.
@@ -281,14 +334,8 @@ fn with_forge(api: Api, scripted: bool) -> Api {
     }
     let child_env: ChildEnvHook = Arc::new(|_| {});
     let avatar_dir = gitvolt_core::paths::cache_base().map(|c| c.join(APP_DIR).join("forge-avatars"));
-    let tokens = if SHARED_TOKENS {
-        SystemTokenStore::system(gitvolt_core::paths::data_dir().join("forge-tokens"))
-    } else {
-        SystemTokenStore::new(
-            Some(Box::new(KeyringBackend::new(APP_DIR))),
-            FileTokenStore::new(data.join("forge-tokens")),
-        )
-    };
+    let file = if SHARED_TOKENS { gitvolt_core::paths::data_dir() } else { data };
+    let tokens = SystemTokenStore::new(Some(system_keyring()), FileTokenStore::new(file.join("forge-tokens")));
     let api = api.with_forge(
         Arc::new(Forge::new(ForgeConfig { overrides: Default::default(), only_overrides: false, avatar_dir })),
         Arc::new(tokens),
@@ -359,7 +406,20 @@ fn with_updates(api: Api, scripted: bool) -> Api {
     updates::set_has_releases(releases != Releases::None);
     let runner = SystemRunner { hook: Arc::new(|_| {}), quit: Arc::new(|| {}) };
     let dir = gitvolt_core::paths::cache_base().unwrap_or_default().join(APP_DIR).join("updates");
-    api.with_updates(UpdateConfig { source, runner: Arc::new(runner), dir, kind, exe })
+    api.with_updates(UpdateConfig { source, runner: Arc::new(runner), dir, kind, exe, before_swap: before_swap() })
+}
+
+/// macOS: once a `.dmg` update has staged the new bundle, the forge tokens go to it (gitvolt-forge's `tokens::macos`),
+/// so it reads them with no Keychain prompt. Only GitVolt itself, with the real keychain.
+#[cfg(target_os = "macos")]
+fn before_swap() -> Option<gitvolt_core::updates::BeforeSwap> {
+    let item = KEYCHAIN.get().cloned().filter(|_| PACKAGED)?;
+    Some(Arc::new(move |staged: &Path| gitvolt_forge::tokens::macos::hand_off_before_swap(&item, staged)))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn before_swap() -> Option<gitvolt_core::updates::BeforeSwap> {
+    None
 }
 
 /// The agent the remote form sends to a machine (docs/decisions/remote-agent.md): this version's from its GitHub release,
@@ -415,6 +475,12 @@ fn main() {
     if worker::run_if_worker() || media::run_if_video_worker() {
         return;
     }
+    // macOS: the old build, after an in-app update, handing this one the forge tokens; before the single-instance check
+    // (the old build is still running) and before anything of the app starts.
+    #[cfg(target_os = "macos")]
+    if std::env::args().nth(1).as_deref() == Some(gitvolt_forge::tokens::macos::RECEIVE_ARG) {
+        std::process::exit(gitvolt_forge::tokens::macos::receive_tokens(TOKEN_SERVICE));
+    }
     // Git and ssh run this binary as their askpass: it asks the running app over its socket, prints
     // the answer and exits, before any of the app starts.
     if let Some(code) = gitvolt_core::askpass::run_client_from_env() {
@@ -450,6 +516,8 @@ fn main() {
     let exit_store = store.clone();
     let saved_store = store.clone();
     let saved = store.state();
+    #[cfg(target_os = "macos")]
+    let keychain_store = store.clone();
     let api = with_updates(with_forge(api.with_store(store), scripted), scripted);
     // This build's log files, in its cache folder (GitVolt's own when packaged): Settings' Debug logging and Logs folder work on them.
     let logging = gitvolt_core::paths::cache_base()
@@ -459,6 +527,9 @@ fn main() {
         None => (api, None),
     };
     let api = Arc::new(with_openers(api, opener_env));
+    // Once the log is up, which it writes to.
+    #[cfg(target_os = "macos")]
+    read_keychain_at_launch(keychain_store);
     runtime.spawn(shell_env.warm());
     // Week-old copies of stored versions written for "Open in…", as 1.x dropped them at startup. A later launch that hands
     // its path over never gets here, and the copies' folder is this build's own.

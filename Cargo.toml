@@ -46,6 +46,10 @@ dunce = "1.0.5"
 ts-rs = "12.0.1"
 # Forge tokens in the Secret Service. v1 feature: zbus Secret Service on Linux.
 keyring = "4.2"
+# macOS: the forge tokens' one Keychain item and the update's hand-off of them, with its code-signature checks
+# (gitvolt-forge's tokens/macos.rs). Already in the tree on macOS through keyring's Keychain store; same versions.
+security-framework = "3.7"
+core-foundation = "0.10"
 tempfile = "3.27"
 # Retry-After as an HTTP date (forge HTTP). Already in the tree through hyper.
 httpdate = "1.0.3"

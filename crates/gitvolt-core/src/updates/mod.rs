@@ -21,7 +21,8 @@ use crate::error::{GbError, GbErrorKind};
 use crate::events::{AppEvent, EventBus};
 use crate::forge::ForgeFuture;
 use install::{
-    InstallCommand, InstallKind, app_bundle, bundle_replaceable, install_command, manual_command, relaunch_command,
+    InstallCommand, InstallKind, app_bundle, bundle_replaceable, dmg_staging, dmg_swap_command, install_command,
+    manual_command, relaunch_command,
 };
 use release::{GhRelease, SUMS_ASSET, SumCheck, asset_name, check_sum, sha256_file, updates_since};
 use serde::{Deserialize, Serialize};
@@ -197,7 +198,14 @@ pub struct UpdateConfig {
     pub kind: InstallKind,
     /// The running binary, as it was at startup: Restart GitVolt starts it again.
     pub exe: Option<PathBuf>,
+    /// A `.dmg` update's step between staging the new bundle and swapping it in: on macOS the app
+    /// hands the new build its forge tokens (gitvolt-forge's `tokens::macos`).
+    pub before_swap: Option<BeforeSwap>,
 }
+
+/// Called with the staged bundle before the swap; what it returns is called after it, with whether
+/// the swap went through. Both block (they run on the blocking pool).
+pub type BeforeSwap = Arc<dyn Fn(&Path) -> Box<dyn FnOnce(bool) + Send> + Send + Sync>;
 
 /// The release found and where its files are.
 #[derive(Clone)]
@@ -549,7 +557,11 @@ impl Updates {
             return Ok(InstallOutcome::Quitting);
         }
         tracing::info!(target: "gitvolt_core::updates", "installing the update: {}", cmd.display());
-        let ran = self.cfg.runner.run(&cmd).await;
+        let mut ran = self.cfg.runner.run(&cmd).await;
+        // A `.dmg`'s bundle is staged beside the running one: the step before the swap, then the swap.
+        if let (InstallKind::Dmg, Some(b), Ok(RunOutput { code: Some(0), .. })) = (kind, &bundle, &ran) {
+            ran = self.swap(b).await;
+        }
         let manual = manual_command(kind, &file).unwrap_or_default();
         let mut output = None;
         // deb, arch and rpm run through pkexec; a .dmg's script runs as this user.
@@ -574,6 +586,31 @@ impl Updates {
         let mut inner = self.lock();
         self.set(&mut inner, UpdateState::Ready { release });
         Ok(InstallOutcome::Manual { command: manual, reason, output })
+    }
+
+    /// A staged `.dmg` bundle swapped in over `bundle`, with `before_swap` around it.
+    async fn swap(&self, bundle: &Path) -> std::io::Result<RunOutput> {
+        let (Some(cmd), Some(staged)) = (dmg_swap_command(bundle), dmg_staging(bundle)) else {
+            return Err(std::io::Error::other("no bundle to swap"));
+        };
+        let finish = match self.cfg.before_swap.clone() {
+            Some(step) => {
+                let at = staged.clone();
+                tokio::task::spawn_blocking(move || step(&at)).await.ok()
+            }
+            None => None,
+        };
+        tracing::info!(target: "gitvolt_core::updates", "swapping in the update: {}", cmd.display());
+        let ran = self.cfg.runner.run(&cmd).await;
+        let swapped = matches!(&ran, Ok(RunOutput { code: Some(0), .. }));
+        if !swapped {
+            // The script removes it on its own failure; one that never ran doesn't.
+            let _ = std::fs::remove_dir_all(&staged);
+        }
+        if let Some(finish) = finish {
+            let _ = tokio::task::spawn_blocking(move || finish(swapped)).await;
+        }
+        ran
     }
 
     /// Back to unchecked, any download stopped (the harness's reset).

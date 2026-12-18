@@ -572,7 +572,12 @@ host had first, the name 1.5.0 gave every account, so a downgrade still finds th
 only; the host's other accounts keep their names, and the host's own name goes to a new account
 only when the host has none. Where there's no Secret Service, they go
 to `~/.local/share/gitvolt/forge-tokens` (file 0600, directory 0700), and Settings › Accounts warns
-about it. Tokens never go in settings files, and nothing logs, prints or formats one.
+about it. Tokens never go in settings files, and nothing logs, prints or formats one. On macOS they
+are one Keychain item instead (`tokens/one_item.rs`, account `:tokens.<n>`, read at launch, the older
+per-account items copied in once and left alone), and an in-app update's old build hands them to the
+new one before the bundle swap, each checking the other's running code against GitVolt's designated
+requirement (`tokens/handoff.rs`, `tokens/macos.rs`, core's `UpdateConfig::before_swap`), so an
+update asks the Keychain nothing (SECURITY.md, "Forge tokens").
 
 **Cache** (`forge/cache.rs`): per project, the last MR/PR lists and badge lookups with their ETags,
 in `<data dir>/forge-cache/<profile>/<account id>/`. A relaunch shows the last list at once, and its first poll

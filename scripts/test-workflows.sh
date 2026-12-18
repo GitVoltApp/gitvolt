@@ -2,8 +2,8 @@
 # Self-test for .github/workflows/: every action pinned by commit with its version as a comment,
 # every workflow starting from no permissions (each job asks for what it needs, never write-all),
 # every checkout without persisted credentials, no pull_request_target, no secret but the
-# workflow's own token and, in the jobs that build the .dmg, the macOS signing certificate's two
-# (nor all of them, through secrets[...] or toJSON(secrets)) and no forced
+# workflow's own token and, in the jobs that build the .dmg or sign the upgrade check's 9.9.9, the
+# macOS signing certificate's two (nor all of them, through secrets[...] or toJSON(secrets)) and no forced
 # refspec (+HEAD:, +refs/); the site's deploy only from main and its downloads never force-pushed;
 # the release's three app builds waiting for the remote agent's and carrying its SHA-256s; then actionlint (with shellcheck on the run: scripts) over the site's workflows, when it's
 # installed.

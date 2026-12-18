@@ -649,7 +649,8 @@ jobs:
           { echo 'GITVOLT_AGENT_SHA256SUMS<<GITVOLT_AGENT_SUMS'; cat agent/SHA256SUMS; echo GITVOLT_AGENT_SUMS; } >> "$GITHUB_ENV"
 
       # 1.x's certificate: the same designated requirement, so the forge tokens 1.x keeps in the
-      # login keychain carry over to 2.0 (the keychain still asks once: docs/releasing.md).
+      # login keychain carry over to 2.0 (the keychain asks once then: docs/releasing.md), and an in-app
+      # update's old build hands them to the new one.
       - name: Signing keychain
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
@@ -700,8 +701,9 @@ jobs:
 
   # A dry run's check on a fresh Mac (scripts/test-macos-upgrade.sh): 1.8.1's .dmg from its release, launched on
   # a fictional repository and account so it writes its settings and moves a fictional token into the keychain; then this
-  # .dmg over it: the hardened runtime, 1.8.1's settings and keychain item read (a prompt for it is a warning), and the in-app update from
-  # a fake GitHub. Screenshots and logs in the workflow artifact. A release doesn't wait for it.
+  # .dmg over it: the hardened runtime, 1.8.1's settings and keychain item read (a prompt for it is expected and reported),
+  # and the in-app update from a fake GitHub to this build re-signed as 9.9.9, which must get two accounts' tokens from it
+  # with no Keychain prompt. Screenshots and logs in the workflow artifact. A release doesn't wait for it.
   macos-upgrade:
     name: Install the disk image over 1.8.1
     needs: [plan, macos]
@@ -722,8 +724,21 @@ jobs:
           path: dmg
           merge-multiple: true
 
+      # The release certificate, for the update's 9.9.9: the build before it hands the forge tokens only to a build with
+      # GitVolt's designated requirement (SECURITY.md, "Forge tokens").
+      - name: Signing keychain
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          GITVOLT_MACOS_SIGNING_REQUIRED: ${{ github.repository == 'GitVoltApp/gitvolt' }}
+        run: scripts/macos-keychain.sh import
+
       - name: 1.8.1, then this build over it, then its update
         run: scripts/test-macos-upgrade.sh dmg/GitVolt_*_aarch64.dmg out
+
+      - name: Delete the signing keychain
+        if: always()
+        run: scripts/macos-keychain.sh delete
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()

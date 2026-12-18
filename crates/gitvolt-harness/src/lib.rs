@@ -335,6 +335,7 @@ impl Harness {
             dir: runtime_tmp.path().join("updates"),
             kind: gitvolt_core::updates::install::InstallKind::Deb,
             exe: Some("/fake/bin/gitvolt".into()),
+            before_swap: None,
         };
         let mut env = isolated_git_env();
         if opts.golden {

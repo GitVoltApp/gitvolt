@@ -36,6 +36,13 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Changed
 
+- **macOS: one Keychain prompt per update at most, none after an in-app update** (#44). All your forge tokens, every
+  profile's, are one Keychain item, read at launch, instead of an item per account read on its first use, which asked
+  once per account after every update. An in-app update's old build then hands the tokens to the new one, which saves
+  them as its own item, so it asks nothing; each side first checks the other's running code is GitVolt's (its signing
+  certificate and bundle id). A `.dmg` installed by hand, or an update from a build that wasn't allowed with Always
+  Allow, still asks once at launch; the first start of this version asks once per account as it copies them in. The
+  per-account items are left in place, so a downgrade still finds them. Linux and Windows are unchanged.
 - **Open repository's sections are boxes,** in both apps: Recent, Open, Clone, Remote and Your repos each sit in a
   card like the MR view's, captioned the same way, with each box's main button (Open directory…, Clone, Connect) at
   its bottom right. Under 1200 px wide, Recent sits over Your repos beside the rest, rather than three narrow columns.

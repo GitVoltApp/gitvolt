@@ -70,12 +70,17 @@ fn builds_each_kinds_install_command() {
     let dmg = Path::new("/Users/u/Library/Caches/GitVolt/updates/GitVolt_0.3.0_aarch64.dmg");
     let app = Path::new("/Applications/GitVolt.app");
     let c = install_command(InstallKind::Dmg, dmg, Some(app)).unwrap();
-    assert_eq!((c.program.as_str(), c.args[1].as_str()), ("/bin/sh", DMG_INSTALL));
+    let staged = format!("/Applications/.GitVolt.app.new.{}", std::process::id());
+    assert_eq!(dmg_staging(app).unwrap(), Path::new(&staged));
+    assert_eq!((c.program.as_str(), c.args[1].as_str()), ("/bin/sh", DMG_STAGE));
     assert_eq!(
         c.args[2..],
-        ["gitvolt-update".to_string(), dmg.display().to_string(), "/Applications/GitVolt.app".into()],
+        ["gitvolt-update".to_string(), dmg.display().to_string(), staged.clone()],
         "the paths are arguments, never part of the script"
     );
+    let c = dmg_swap_command(app).unwrap();
+    assert_eq!((c.program.as_str(), c.args[1].as_str()), ("/bin/sh", DMG_SWAP));
+    assert_eq!(c.args[2..], ["gitvolt-update".to_string(), "/Applications/GitVolt.app".into(), staged]);
     assert_eq!(install_command(InstallKind::Dmg, dmg, None), None, "not running from a bundle");
     assert_eq!(
         manual_command(InstallKind::Dmg, dmg).unwrap(),
@@ -200,8 +205,13 @@ fn a_dmg_update_replaces_the_bundle_and_detaches() {
     std::fs::write(app.join("Contents/stale"), "only in the old one").unwrap();
     assert!(bundle_replaceable(&app));
 
-    let c = install_command(InstallKind::Dmg, &dmg, Some(&app)).unwrap();
-    let out = Command::new(&c.program).args(&c.args).env("TMPDIR", dir.path()).output().unwrap();
+    let stage = install_command(InstallKind::Dmg, &dmg, Some(&app)).unwrap();
+    let swap = dmg_swap_command(&app).unwrap();
+    let run = |c: &InstallCommand| Command::new(&c.program).args(&c.args).env("TMPDIR", dir.path()).output().unwrap();
+    let out = run(&stage);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(std::fs::read_to_string(app.join("Contents/MacOS/GitVolt")).unwrap(), "old", "staged, not swapped yet");
+    let out = run(&swap);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(std::fs::read_to_string(app.join("Contents/MacOS/GitVolt")).unwrap(), "new");
     assert!(!app.join("Contents/stale").exists(), "replaced, not merged");
@@ -222,14 +232,16 @@ fn a_dmg_update_replaces_the_bundle_and_detaches() {
     println!("xattr -r of the installed bundle: {xattrs:?}");
     assert!(!xattrs.contains("com.apple.quarantine"), "{xattrs}");
 
-    // A broken image leaves the installed bundle as it was.
+    // A broken image leaves the installed bundle as it was, and stages nothing.
     std::fs::write(&dmg, "not a disk image").unwrap();
-    let out = Command::new(&c.program).args(&c.args).env("TMPDIR", dir.path()).output().unwrap();
+    let out = run(&stage);
     assert!(!out.status.success());
     assert_eq!(std::fs::read_to_string(app.join("Contents/MacOS/GitVolt")).unwrap(), "new");
+    let left: Vec<_> = std::fs::read_dir(&apps).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, ["GitVolt.app"]);
 }
 
-/// The script's own steps, `hdiutil` and `ditto` stood in for (the image is a folder, so it
+/// The scripts' own steps, `hdiutil` and `ditto` stood in for (the image is a folder, so it
 /// runs on any unix): a GitVolt image's `GitVolt.app` replaces the bundle; an image under the
 /// old name leaves it as it was; and a swap that fails puts the bundle back.
 #[cfg(unix)]
@@ -258,14 +270,21 @@ fn a_dmg_update_takes_the_images_gitvolt_app_only() {
     let app = apps.join("GitVolt.app");
     std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
     std::fs::write(app.join("Contents/MacOS/GitVolt"), "old").unwrap();
+    // Staged, then (if that went) swapped, as the updater runs them.
     let run = |image: &Path, path: &str| {
-        let c = install_command(InstallKind::Dmg, image, Some(&app)).unwrap();
-        std::process::Command::new(&c.program)
-            .args(&c.args)
-            .env("PATH", path)
-            .env("TMPDIR", dir.path())
-            .output()
-            .unwrap()
+        let exec = |c: InstallCommand| {
+            std::process::Command::new(&c.program)
+                .args(&c.args)
+                .env("PATH", path)
+                .env("TMPDIR", dir.path())
+                .output()
+                .unwrap()
+        };
+        let staged = exec(install_command(InstallKind::Dmg, image, Some(&app)).unwrap());
+        if !staged.status.success() {
+            return staged;
+        }
+        exec(dmg_swap_command(&app).unwrap())
     };
     let installed = || std::fs::read_to_string(app.join("Contents/MacOS/GitVolt")).unwrap();
     let left = || -> Vec<_> { std::fs::read_dir(&apps).unwrap().map(|e| e.unwrap().file_name()).collect() };
