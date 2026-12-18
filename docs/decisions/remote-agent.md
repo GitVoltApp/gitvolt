@@ -7,8 +7,8 @@ works on repositories on the machine it runs on. This records what was decided, 
 code as it is (2.0.7), and what a spike in December 2026 measured. The agent is
 `crates/gitvolt-agent`, the pipe both ends share, the app's client and the bootstrap
 `crates/gitvolt-remote`, the download `gitvolt-core`'s `updates/agent.rs`, the app's tabs over it
-`crates/gitvolt-gpui/src/backend.rs` ([What's built](#whats-built)); the spike's throwaway code is on
-the `remote-spike` branch.
+`crates/gitvolt-gpui/src/backend.rs` ([What's built](#whats-built)); the spike's throwaway code is gone,
+and what it measured is below.
 
 **Decision:** a headless `gitvolt-agent`, built from the core, runs on the remote machine or in
 the container and answers the core's own Request/answer API over its stdin and stdout, as VS Code
@@ -628,7 +628,7 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
 
 ### What it is
 
-`crates/gitvolt-agent` on the `remote-spike` branch:
+A throwaway `crates/gitvolt-agent`, since replaced by the real one ([What's built](#whats-built)):
 
 - **`gitvolt-agent --stdio`** (`src/main.rs`): `Api::new` with nothing plugged in (no forge,
   openers, updates or askpass), reading frames from stdin, running each request as its own tokio
