@@ -170,7 +170,8 @@ fn text(path: &Path) -> String {
 /// - arch: `pkexec pacman -U --noconfirm <file>`;
 /// - rpm: [`rpm_install_command`] with this system's [`RpmTool`];
 /// - nsis: the installer itself, with its normal UI; msi: `msiexec /i <file>` (UAC asks);
-/// - dmg: [`DMG_INSTALL`] over `bundle`, the running app's `.app` (none outside one);
+/// - dmg: [`DMG_STAGE`], the image's bundle copied beside `bundle`, the running app's `.app` (none
+///   outside one), which [`dmg_swap_command`] then swaps in;
 /// - none for a build from source.
 pub fn install_command(kind: InstallKind, file: &Path, bundle: Option<&Path>) -> Option<InstallCommand> {
     file.file_name()?;
@@ -184,7 +185,8 @@ pub fn install_command(kind: InstallKind, file: &Path, bundle: Option<&Path>) ->
         InstallKind::Nsis => Some(InstallCommand::new(&text(file), &[])),
         InstallKind::Msi => Some(InstallCommand::new("msiexec", &["/i", &text(file)])),
         InstallKind::Dmg => {
-            Some(InstallCommand::new("/bin/sh", &["-c", DMG_INSTALL, "gitvolt-update", &text(file), &text(bundle?)]))
+            let staged = dmg_staging(bundle?)?;
+            Some(InstallCommand::new("/bin/sh", &["-c", DMG_STAGE, "gitvolt-update", &text(file), &text(&staged)]))
         }
         InstallKind::Unpackaged => None,
     }
@@ -200,26 +202,48 @@ pub fn rpm_install_command(file: &Path, tool: RpmTool) -> Option<InstallCommand>
     Some(InstallCommand::new("pkexec", &tool.install_args(&file)))
 }
 
-/// A `.dmg` update, as a script of its two arguments (never spliced into it): the verified image
-/// and the running app's bundle. It mounts the image read-only, unbrowsed (no Finder window, no
-/// volume on the desktop), copies its `GitVolt.app` with `ditto` (signature and attributes kept)
-/// beside the bundle under a hidden name, swaps the two with renames in the same folder, and
-/// detaches. The running process keeps its open files; the new bundle takes effect on Restart.
-/// GitVolt's own downloads carry no quarantine flag (it isn't sandboxed and doesn't ask for
-/// `LSFileQuarantineEnabled`), so the copy doesn't either.
-pub const DMG_INSTALL: &str = r#"set -eu
-dmg=$1 app=${2%/}
-dir=${app%/*} name=${app##*/}
-new="$dir/.$name.new.$$" old="$dir/.$name.old.$$"
+/// A `.dmg` update's first step, as a script of its two arguments (never spliced into them): the
+/// verified image and where its bundle goes ([`dmg_staging`]). It mounts the image read-only,
+/// unbrowsed (no Finder window, no volume on the desktop), copies its `GitVolt.app` there with
+/// `ditto` (signature and attributes kept), and detaches; a failure leaves no copy. Between this
+/// and the swap ([`DMG_SWAP`]) the app hands the new build its forge tokens on macOS (core's
+/// `UpdateConfig::before_swap`): the running build's bundle is still the one it runs from, which the
+/// new build checks it by. GitVolt's own downloads carry no quarantine flag (it isn't sandboxed and
+/// doesn't ask for `LSFileQuarantineEnabled`), so the copy doesn't either.
+pub const DMG_STAGE: &str = r#"set -eu
+dmg=$1 new=${2%/}
 mnt=$(mktemp -d "${TMPDIR:-/tmp}/gitvolt-update.XXXXXX")
-finish() { rm -rf "$new"; hdiutil detach -quiet "$mnt" 2>/dev/null || hdiutil detach -quiet -force "$mnt" 2>/dev/null || true; rmdir "$mnt" 2>/dev/null || true; }
+ok=
+finish() { [ -n "$ok" ] || rm -rf "$new"; hdiutil detach -quiet "$mnt" 2>/dev/null || hdiutil detach -quiet -force "$mnt" 2>/dev/null || true; rmdir "$mnt" 2>/dev/null || true; }
 trap finish EXIT
+rm -rf "$new"
 hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$dmg" >/dev/null
 [ -d "$mnt/GitVolt.app" ] || { echo "The disk image has no GitVolt.app." >&2; exit 1; }
 ditto "$mnt/GitVolt.app" "$new"
+ok=1"#;
+
+/// The second step: the staged copy and the running app's bundle swapped with renames in the same
+/// folder (a failed one puts the bundle back and removes the copy). The running process keeps its
+/// open files; the new bundle takes effect on Restart.
+pub const DMG_SWAP: &str = r#"set -eu
+app=${1%/} new=${2%/}
+dir=${app%/*} name=${app##*/}
+old="$dir/.$name.old.$$"
 mv "$app" "$old"
-mv "$new" "$app" || { mv "$old" "$app"; exit 1; }
+mv "$new" "$app" || { mv "$old" "$app"; rm -rf "$new"; exit 1; }
 rm -rf "$old""#;
+
+/// Where a `.dmg` update stages the new bundle: beside `bundle`, hidden, this process's own.
+pub fn dmg_staging(bundle: &Path) -> Option<PathBuf> {
+    let name = bundle.file_name()?.to_string_lossy();
+    Some(bundle.parent()?.join(format!(".{name}.new.{}", std::process::id())))
+}
+
+/// [`DMG_SWAP`] of `bundle` and its staged copy.
+pub fn dmg_swap_command(bundle: &Path) -> Option<InstallCommand> {
+    let staged = dmg_staging(bundle)?;
+    Some(InstallCommand::new("/bin/sh", &["-c", DMG_SWAP, "gitvolt-update", &text(bundle), &text(&staged)]))
+}
 
 /// The `.app` bundle `exe` runs from (`<bundle>/Contents/MacOS/<exe>`), if it is in one.
 pub fn app_bundle(exe: &Path) -> Option<PathBuf> {

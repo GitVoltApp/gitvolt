@@ -145,13 +145,22 @@ runs in your browser, under its rules, not GitVolt's.
 
 ### Forge tokens
 
-- GitHub, GitLab and Forgejo personal access tokens are kept in the system keyring through the
-  `keyring` crate (`crates/gitvolt-forge/src/tokens.rs`): the Secret Service on Linux (GNOME
-  Keyring, KWallet, KeePassXC…), the login Keychain on macOS, the Credential Manager on Windows.
-  Each is an item with the service `gitvolt` and the account `<profile id>/<host>` for a host's
-  first account, `<profile id>/<host>#<user id>` for another account on the same host. Removing
-  an account deletes its own item only. A build from `target/` uses the service `gitvolt-gpui`,
-  apart from the installed app's.
+- GitHub, GitLab and Forgejo personal access tokens are kept in the system keyring
+  (`crates/gitvolt-forge/src/tokens.rs`): the Secret Service on Linux (GNOME Keyring, KWallet,
+  KeePassXC…) and the Credential Manager on Windows, through the `keyring` crate; the login
+  Keychain on macOS, through Security.framework (`tokens/macos.rs`).
+  On Linux and Windows each is an item with the service `gitvolt` and the account
+  `<profile id>/<host>` for a host's first account, `<profile id>/<host>#<user id>` for another
+  account on the same host, and removing an account deletes its own item only. A build from
+  `target/` uses the service `gitvolt-gpui`, apart from the installed app's.
+- **macOS: one Keychain item for all of them** (every profile's), service `gitvolt`, account
+  `:tokens.<n>` (`crates/gitvolt-forge/src/tokens/one_item.rs`), read once at launch. Each change
+  (an account added, its token replaced, an account removed) saves the tokens as a new item and
+  deletes the older one, so the running build is always the item's creator. Earlier versions'
+  per-account items are copied into it the first time and otherwise left as they were, so a
+  downgrade still finds them (as they were then: a token added or replaced since is only in the new
+  item). Removing an account rewrites the item without its token, and deletes the account's own
+  older item too.
 - When no keyring is available, or it refuses the token, the token goes to a fallback file,
   `forge-tokens` in the data folder (`~/.local/share/gitvolt/forge-tokens`): mode 0600 in a 0700
   directory you own, written through a temporary file and a rename, never through a symbolic
@@ -170,8 +179,33 @@ runs in your browser, under its rules, not GitVolt's.
   GitHub and GitLab token formats.
 - Removing an account (Settings › Accounts) deletes its token from the keyring and from the
   fallback file. It doesn't revoke the token on the forge.
-- On macOS the Keychain asks for your password once after each update before it gives the new
-  build the tokens (see "macOS signing" below).
+- **What the Keychain still asks (macOS).** An item trusts the builds in its partition list by
+  their cdhash (GitVolt has no Team ID: "Signing" below), so a new build is asked for the login
+  password before it reads one, once per update at launch; none after an in-app update when the
+  previous build was allowed, since that build hands the tokens over (next point). It asks after a
+  `.dmg` installed by hand, an update from a build that wasn't allowed with **Always Allow**, or a
+  downgrade. The first start of a version with the one item asks once for each account it copies
+  in from its own item.
+- **The in-app update's hand-off (macOS,** `crates/gitvolt-forge/src/tokens/handoff.rs`,
+  `macos.rs`**).** Once the updater has copied the new bundle beside the running one, and before
+  it swaps them (so the running build's code is still on disk, as the check of it needs), the
+  running build, which read the tokens at launch: checks the new bundle's signature against
+  GitVolt's designated requirement (the identifier `com.gitvolt.desktop` and GitVolt's own
+  certificate, "Signing" below); starts its binary in a headless receiving mode
+  (`--receive-forge-tokens`, which runs before the single-instance check and starts nothing of the
+  app) with one end of a Unix socket pair as its input and output; checks that running process's
+  code against the same requirement (by its pid, its own child not yet waited for:
+  `SecCodeCopyGuestWithAttributes`, then `SecCodeCheckValidity`); and only then writes the tokens.
+  The receiver checks the process at the socket's other end the same way, by its audit token
+  (`LOCAL_PEERTOKEN`), before it saves anything, so nothing else can plant tokens. It reads at most
+  1 MB and 4096 tokens, refuses anything malformed, and saves them as a new item, its own, which it
+  reads at launch with no prompt. Once the swap is done the old build deletes its own item
+  (deleting asks nothing); if the swap fails, the new build's goes instead. Both checks are on
+  running code, not on the file, so a binary swapped after the bundle's check gets nothing.
+  Keychain interaction is off on both sides throughout: when the old build can't read the tokens
+  without a prompt, or either side fails a check, nothing is handed over and the new build asks
+  once at launch. Nothing about it logs a token: the log says how many were handed over, or why
+  not.
 
 ### TLS and proxies (Settings › Network)
 
@@ -403,12 +437,13 @@ one.
   built the app; what it gives is a designated requirement that stays the same in every release
   (`identifier "com.gitvolt.desktop" and certificate root = H"a5881f4c…"`), so Privacy &
   Security's folder permissions carry over to updates. Check it with
-  `codesign -d -r- /Applications/GitVolt.app`. The Keychain still asks after an update: its
-  items' partition list names apps without a Team ID by their cdhash, so each new build is
-  asked once (docs/releasing.md, "macOS signing"). The key lives in the repository's Actions
-  secrets and the maintainer's password manager, and reaches a build only in a throwaway
-  keychain on the macOS runner. The updater doesn't check the signature; the checksums above are
-  its check.
+  `codesign -d -r- /Applications/GitVolt.app`. A Keychain item's partition list names apps
+  without a Team ID by their cdhash, so a new build is asked before it reads GitVolt's item, but
+  for an in-app update, which hands it the tokens ("Forge tokens" above; docs/releasing.md, "macOS
+  signing"). The key lives in the repository's Actions secrets and the maintainer's password
+  manager, and reaches a build only in a throwaway keychain on the macOS runner. The install's
+  check is the checksums above: the updater checks the new bundle's signature only before it hands
+  over the forge tokens, and neither installs nor refuses an update by it.
 - **The hardened runtime and its one entitlement.** The app runs under the hardened runtime
   with one entitlement, `com.apple.security.cs.disable-library-validation`
   (`packaging/macos/GitVolt.entitlements`). Videos play through your own libmpv (Homebrew's),

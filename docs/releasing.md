@@ -137,8 +137,9 @@ The old files go with the upgrade: dpkg, rpm and pacman remove what 2.0 no longe
 (Chromium, CEF, its sandbox helper); the NSIS installer runs 1.x's uninstaller first, as every
 update does; the MSI's major upgrade removes 1.x; the `.dmg` update swaps the whole bundle. Left
 behind, in the user's cache folder: 1.x's Chromium profile (`com.gitvolt.desktop/cef/`), which
-nothing reads any more. On macOS the keychain asks once for the forge tokens after the upgrade, as
-after every update ([macOS signing](#macos-signing)).
+nothing reads any more. On macOS the Keychain asks at the first launch after the upgrade for each
+forge account's token, which 1.x kept in an item of its own, as the new build copies them into its
+one item; an in-app update after that asks nothing ([macOS signing](#macos-signing)).
 
 How the upgrade is checked:
 
@@ -146,14 +147,19 @@ How the upgrade is checked:
 |---|---|---|
 | 1.8.1's `.deb`, RPM and Arch package from its release, then 2.0's over them, in Ubuntu, Fedora and Arch containers | `just test-upgrade [deb\|rpm\|arch]`, locally (Docker) | `scripts/test-upgrade.sh`, `scripts/launch-check.sh` |
 | The app updating itself to a fictional release from a fake GitHub (a `.deb`, Ubuntu container) | `just test-update`, locally (Docker) | `scripts/test-update.sh`, `scripts/fake-releases.py` |
-| 1.8.1's `.dmg`, then 2.0's over it, then 2.0's in-app update | the release workflow's `macos-upgrade` job, on a dry run | `scripts/test-macos-upgrade.sh` |
+| 1.8.1's `.dmg`, then 2.0's over it, then 2.0's in-app update, which hands two accounts' tokens over | the release workflow's `macos-upgrade` job, on a dry run | `scripts/test-macos-upgrade.sh` |
 | The MSI and the NSIS installer over 1.8.1's | by hand, on Windows | |
 
 `test-macos-upgrade.sh` runs on a throwaway runner only (it installs apps in `/Applications`,
 edits `/etc/hosts` and listens on port 443): 1.8.1 moves a fictional token into the login keychain,
 then 2.0 must start under the hardened runtime, read 1.8.1's settings and update itself from a fake
-GitHub. Whether the keychain asks before giving 2.0 1.8.1's item is a warning, not a failure; the
-screenshots, logs and the item's access control are in the job's `macos-upgrade` artifact.
+GitHub. The keychain asking before it gives 2.0 1.8.1's item is expected (a `.dmg` installed by hand)
+and reported. The update goes to this build re-signed with the release certificate as 9.9.9 (the job
+imports it, as the `macos` job does), with two fictional accounts whose tokens 2.0 may read: 2.0 must
+copy them into its one item, hand both to 9.9.9 (its log), and 9.9.9 must save them as its own item
+(its cdhash in the partition list) and read them at launch; any Keychain prompt in that step fails
+the job. The screenshots, logs and the items' access control are in the job's `macos-upgrade`
+artifact.
 
 ## The move from GitBoltApp/gitbolt
 
@@ -376,13 +382,16 @@ still asked once, since 1.2.0's requirement was its cdhash; the ones after it do
 with the same certificate and identifier as 1.x, so its requirement is 1.x's, and the upgrade
 keeps the permissions.
 
-**The Keychain still asks after an update.** A login-keychain item (where GitVolt keeps forge
-tokens, through the `keyring` crate) has two checks: its access list, which names apps by the
-designated requirement, so it now matches every release; and its *partition list*, which names
-the app that created it by its Team ID, for code signed with an Apple Developer ID, and otherwise
-by its cdhash (`partition_id: cdhash:…`). A new build has a new cdhash, so it fails the partition
-check and macOS asks again, for the login password, once after each update (and after the upgrade
-from 1.x); **Always Allow** adds that build's cdhash only. Checked on a
+**The Keychain and updates.** A login-keychain item (where GitVolt keeps forge tokens) has two
+checks: its access list, which names apps by the designated requirement, so it matches every
+release; and its *partition list*, which names the app that created it by its Team ID, for code
+signed with an Apple Developer ID, and otherwise by its cdhash (`partition_id: cdhash:…`). A new
+build has a new cdhash, so it fails the partition check and macOS asks for the login password;
+**Always Allow** adds that build's cdhash only. So GitVolt keeps every token in one item, read at
+launch, and an in-app update's old build hands the tokens to the new one, which saves them as its
+own item (SECURITY.md, "Forge tokens"): the Keychain asks once per update at launch, and none
+after an in-app update when the previous build was allowed. It still asks after a `.dmg` installed
+by hand, and at the first start of a version with the one item, once per account it copies in. Checked on a
 `macos-15` runner (October 2026, a one-off job): an item made by a tool signed with this
 certificate is read without a prompt by a rebuild of it in a keychain without partitions, and
 refused (`errSecAuthFailed` with interaction off) in the login keychain. Only a Team ID (Apple
@@ -449,7 +458,7 @@ A dry run of the release workflow shows the new `Authority` and requirement befo
 certificate in the same two secrets, and add notarization (`xcrun notarytool submit --wait` and
 `xcrun stapler staple` on the `.dmg`, in `scripts/package-macos.sh`). Its requirement is Apple's form (`anchor apple generic`
 and the Team ID), so users would see one more round of prompts then too; after it, the Team ID
-would also let the Keychain's **Always Allow** carry over.
+would also let the Keychain's **Always Allow** carry over, and the hand-off would no longer be needed.
 
 **Versions.** `CFBundleShortVersionString` and `CFBundleVersion` are the package version as is
 (`0.4.0-rc.1`, or a local build's stamp): macOS shows it in Finder and nothing compares it, since

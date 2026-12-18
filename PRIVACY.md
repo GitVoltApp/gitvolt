@@ -314,7 +314,7 @@ Manager. A build from source (`target/`) keeps its own `gitvolt-gpui` folders an
 |---|---|
 | `~/.config/gitvolt/settings.json` | App settings, the window's last position, and the GitVolt version that last ran (for What's new). |
 | `~/.config/gitvolt/profiles/<id>/profile.json` | Each profile: open tabs and recent repositories (their paths), repository folders, editor choice, extra git config path, per-repository settings, and the forge accounts (host, user name, where the token is kept, never the token). |
-| System keyring, items with `service` = `gitvolt` | Forge tokens, one per profile and host. |
+| System keyring, items with `service` = `gitvolt` | Forge tokens, one per profile and host; on macOS one item (`:tokens.<n>`) holds them all, beside the per-account items earlier versions left. |
 | `~/.local/share/gitvolt/forge-tokens` | Forge tokens, only when no keyring was available. |
 | `~/.local/share/gitvolt/forge-cache/` | The last MR/PR lists and project data per account, so a restart shows them at once. Removing an account deletes its host's folder. |
 | `~/.local/share/gitvolt/journal/`, `rewrites/`, `tmp/` | The undo journal per worktree, the notes Push uses after a rewrite, and temporary index files. |

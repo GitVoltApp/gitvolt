@@ -143,6 +143,16 @@ fn setup(kind: InstallKind, current: &str, source: Arc<FakeSource>) -> Setup {
 
 /// `setup`, with the running binary at `exe(<the test's temp dir>)`.
 fn setup_at(kind: InstallKind, current: &str, source: Arc<FakeSource>, exe: impl FnOnce(&Path) -> PathBuf) -> Setup {
+    setup_with(kind, current, source, exe, None)
+}
+
+fn setup_with(
+    kind: InstallKind,
+    current: &str,
+    source: Arc<FakeSource>,
+    exe: impl FnOnce(&Path) -> PathBuf,
+    before_swap: Option<super::BeforeSwap>,
+) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let runner = Arc::new(FakeRunner { answer: Mutex::new(Some(0)), ..Default::default() });
     let bus = EventBus::new();
@@ -153,6 +163,7 @@ fn setup_at(kind: InstallKind, current: &str, source: Arc<FakeSource>, exe: impl
         dir: dir.path().join("updates"),
         kind,
         exe: Some(exe(dir.path())),
+        before_swap,
     };
     Setup { updates: Arc::new(Updates::new(cfg, current, bus)), source, runner, dir, events }
 }
@@ -516,12 +527,20 @@ async fn windows_installers_start_and_gitvolt_quits() {
 /// A downloaded and verified `.dmg` update, the app running from `exe(<temp dir>)`.
 #[cfg(unix)]
 async fn dmg_ready(exe: impl FnOnce(&Path) -> PathBuf) -> (Setup, PathBuf) {
+    dmg_ready_with(exe, None).await
+}
+
+#[cfg(unix)]
+async fn dmg_ready_with(
+    exe: impl FnOnce(&Path) -> PathBuf,
+    before_swap: Option<super::BeforeSwap>,
+) -> (Setup, PathBuf) {
     let name = super::release::asset_name(InstallKind::Dmg, &super::version::Version::parse("0.3.0").unwrap()).unwrap();
     let mut releases = deb_release();
     releases[0].assets = vec![asset(&name), asset("SHA256SUMS")];
     let source = FakeSource::with(releases, &format!("{}  {name}\n", sha(PAYLOAD)));
     source.files.lock().unwrap().insert(format!("https://downloads.example/{name}"), PAYLOAD.to_vec());
-    let s = setup_at(InstallKind::Dmg, "0.2.0", source, exe);
+    let s = setup_with(InstallKind::Dmg, "0.2.0", source, exe, before_swap);
     s.updates.check(false, 1).await.unwrap();
     s.updates.start_download().unwrap();
     assert!(matches!(settled(&s.updates).await, UpdateState::Ready { .. }), "{:?}", s.updates.state());
@@ -539,8 +558,11 @@ async fn a_dmg_replaces_the_running_bundle_then_restarts_it() {
     let ran = s.runner.ran.lock().unwrap().clone();
     assert_eq!(
         ran,
-        [install_command(InstallKind::Dmg, &file, Some(&app)).unwrap()],
-        "the script over this bundle, as this user"
+        [
+            install_command(InstallKind::Dmg, &file, Some(&app)).unwrap(),
+            super::install::dmg_swap_command(&app).unwrap()
+        ],
+        "the image's bundle staged beside this one, then swapped in, as this user"
     );
     assert!(
         s.runner.spawned.lock().unwrap().is_empty() && s.runner.quits.load(Ordering::SeqCst) == 0,
@@ -551,6 +573,40 @@ async fn a_dmg_replaces_the_running_bundle_then_restarts_it() {
         s.runner.spawned.lock().unwrap()[0],
         relaunch_command(&app.join("Contents/MacOS/GitVolt"), std::process::id())
     );
+}
+
+/// The app's step around the swap (macOS: the forge tokens handed to the new build) runs with the staged bundle, after
+/// the staging and before the swap, then hears whether the swap went through; a failed staging runs neither.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_dmg_update_runs_the_before_swap_step_with_the_staged_bundle() {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let runner_of: Arc<Mutex<Option<Arc<FakeRunner>>>> = Arc::default();
+    let (record, runs) = (seen.clone(), runner_of.clone());
+    let step: super::BeforeSwap = Arc::new(move |staged: &Path| {
+        let ran = runs.lock().unwrap().as_ref().map_or(0, |r| r.ran.lock().unwrap().len());
+        record.lock().unwrap().push(format!("staged {} after {ran} command(s)", staged.display()));
+        let record = record.clone();
+        Box::new(move |swapped| record.lock().unwrap().push(format!("swapped: {swapped}")))
+    });
+    let (s, _) = dmg_ready_with(|dir| dir.join("Applications/GitVolt.app/Contents/MacOS/GitVolt"), Some(step)).await;
+    *runner_of.lock().unwrap() = Some(s.runner.clone());
+    let app = s.dir.path().join("Applications/GitVolt.app");
+    std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+    let staged = super::install::dmg_staging(&app).unwrap();
+    assert_eq!(staged.parent(), app.parent(), "beside the bundle");
+    *s.runner.answer.lock().unwrap() = Some(1);
+    assert!(matches!(s.updates.install().await.unwrap(), InstallOutcome::Manual { .. }));
+    assert!(seen.lock().unwrap().is_empty(), "a failed staging hands nothing over");
+    *s.runner.answer.lock().unwrap() = Some(0);
+    s.runner.ran.lock().unwrap().clear();
+    assert_eq!(s.updates.install().await.unwrap(), InstallOutcome::Installed);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [format!("staged {} after 1 command(s)", staged.display()), "swapped: true".to_string()]
+    );
+    assert_eq!(s.runner.ran.lock().unwrap().len(), 2, "staged, then swapped");
+    assert!(matches!(s.updates.state(), UpdateState::Installed { .. }));
 }
 
 #[cfg(unix)]
@@ -668,6 +724,7 @@ async fn relaunch_app_restarts_gitvolt_with_no_update_installed() {
         dir: dir.path().join("updates"),
         kind: InstallKind::Deb,
         exe: Some(exe.clone()),
+        before_swap: None,
     };
     let cli =
         crate::git::GitCli::new(Arc::new(crate::log::CommandLog::new(10))).with_env(crate::testing::isolated_git_env());
@@ -692,6 +749,7 @@ fn relaunch_without_the_binary_s_path_asks_to_start_it_again() {
         dir: dir.path().join("updates"),
         kind: InstallKind::Deb,
         exe: None,
+        before_swap: None,
     };
     let updates = Updates::new(cfg, "0.2.0", EventBus::new());
     assert!(updates.relaunch().unwrap_err().message.contains("start it again yourself"));
