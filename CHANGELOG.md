@@ -7,96 +7,35 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Added
 
-- **Delete branches in bulk** (#45), in both apps: Ctrl+click (Cmd on macOS) a branch or a folder in the sidebar's
-  branch panels to select it, Shift+click or Shift+Up/Down for a range, Ctrl/Cmd+Space from the keyboard; Esc or a plain
-  click clears it. A folder stands for every branch under it. Right-click the selection or a folder for "Delete N
-  branches…", or press Delete; "Delete selected branches" is in Ctrl+P. A dialog lists every branch it will delete,
-  locally and on each remote, and the ones it leaves out and why (checked out, in another worktree, a default branch);
-  unmerged branches and the remote ones stay out unless their box is ticked, and the red button names what it does.
-  Local deletes are one undo; a branch that fails doesn't stop the rest, and a toast says which failed and why.
-- **Work over SSH and in Docker/Podman containers** (#41, experimental), in the desktop app: Open repository's Remote
-  form (and "Open remote repository…" in Ctrl+P, the menu and the tab bar's) opens a repository on another machine
-  through your system's `ssh` (a host from `~/.ssh/config` or `user@host:port`), or in a running Docker or Podman
-  container, with a folder browser for its path. GitVolt downloads its agent for that machine's architecture once per
-  agent version (the agent has its own release line, `agent/v0.1.0`, and the app pins one version, checked against the
-  SHA-256s it carries), sends it to `/tmp/gitvolt-<uid>/` or `$XDG_RUNTIME_DIR`, as you choose, and
-  keeps or removes it when you disconnect; a temp folder that can't run programs asks before using
-  `~/.cache/gitvolt-agent/`. ssh's passphrase and password prompts come to GitVolt's credential prompt; a host whose key
-  ssh doesn't know yet (a jump host's too) says to connect once in a terminal. A remote tab shows `host:path`,
-  reconnects by itself when the connection drops, keeping its state (a reconnect that needs a password waits for
-  Reconnect rather than asking unattended), and Close connection ends it; Recent connections reopens one. The app
-  doesn't trust the machine's agent: what it sends is bounded (a hook's long error comes cut rather than ending the
-  connection), its credential prompts show only for an operation you started there while it runs and say which
-  machine asks, and the forge is asked about a remote repository's project only once you
-  agree to it on that machine ("Use your GitLab account for group/project on build-01?"). A worktree or submodule
-  opened from a remote tab opens on that machine. It's opt-in: until it's on, the Remote box says what it is and what
-  it implies (a helper program from GitVolt's release, checked, run on that machine as you over your connection, no
-  port opened; your files and git stay there, forge tokens here), with "Download and enable", which downloads both
-  architectures' agents, with progress and Cancel, before turning it on; nothing is downloaded before, nor after an
-  update while it's off. Settings › Remote repositories has the switch, the agents kept (version, size, folder) and
-  Remove downloaded agents. It's marked Experimental (the Remote box's caption and first line, Settings, the command's
-  tooltip) until the agent reaches 1.0. The web demo explains it the same way and says it's the desktop app's.
-- **A light and a dark theme that follow the system,** in both apps: Settings › Theme's "Follow the system's light or
-  dark mode" shows the light theme while the system is in light mode and the dark theme while it's in dark mode,
-  switching as soon as the system does. Turning it on keeps the theme on screen, as the light or the dark one by its
-  kind. While it's on, Light mode | Dark mode above the theme cards says which one they choose (and the editors below
-  change), starting on the system's mode, and the cards mark each mode's theme; the palette's "Theme: …" sets the one
-  for the mode the system is in.
-- **Settings › Network,** per profile, in both apps (#40): GitVolt's own HTTPS (forge accounts, avatars, update
-  checks) now trusts the system's certificates by default (the Windows certificate store, the macOS Keychain, the Linux
-  CA bundle; off, Mozilla's bundled root store, its webpki-roots version, release month and size named on the page), so a forge behind an internal CA works; "Extra CA certificates" adds a PEM file's CAs either way, its
-  errors shown on the page and in the requests'. The proxy comes from the environment (`HTTPS_PROXY`, `NO_PROXY`…, as
-  before), is none, or is your own http, https or SOCKS proxy with a bypass list, its password kept in the keyring. The
-  page shows git's own `http.proxy` and `http.sslCAInfo`, which push, pull and fetch keep using.
+- **Bulk branch delete** (#45): Ctrl/Cmd+click or Shift+click branches and folders in the sidebar, then right-click or
+  press Delete. A dialog lists what will be deleted and what's skipped; unmerged and remote branches need their own
+  checkbox. Local deletes undo in one step.
+- **Remote repositories over SSH and in Docker/Podman containers** (#41, experimental, desktop app): open a repository
+  on another machine from the Open screen's Remote box. Opt-in: Download and enable fetches a small, checksum-verified
+  helper (`agent/v0.1.0`) that runs there as you over your connection. Forge tokens stay on this computer. See
+  SECURITY.md for what the app trusts and what it doesn't.
+- **Light and dark themes that follow the system:** Settings › Theme picks one theme for each mode.
+- **Settings › Network** (#40), per profile: the system's trusted certificates by default, extra CA certificates, and
+  proxy settings (environment, none, or manual with a bypass list).
 
 ### Changed
 
-- **macOS: one Keychain prompt per update at most, none after an in-app update** (#44). All your forge tokens, every
-  profile's, are one Keychain item, read at launch, instead of an item per account read on its first use, which asked
-  once per account after every update. An in-app update's old build then hands the tokens to the new one, which saves
-  them as its own item, so it asks nothing; each side first checks the other's running code is GitVolt's (its signing
-  certificate and bundle id). A `.dmg` installed by hand, or an update from a build that wasn't allowed with Always
-  Allow, still asks once at launch; the first start of this version asks once per account as it copies them in. The
-  per-account items are left in place, so a downgrade still finds them. Linux and Windows are unchanged.
-- **Open repository's sections are boxes,** in both apps: Recent, Open, Clone, Remote and Your repos each sit in a
-  card like the MR view's, captioned the same way, with each box's main button (Open directory…, Clone, Connect) at
-  its bottom right. Under 1200 px wide, Recent sits over Your repos beside the rest, rather than three narrow columns.
-  The desktop app's Remote form folds its agent's folder and keep option under "Agent options", which says what
-  they're set to, and lists Recent connections under the form in the same box.
-- **A tab started from the tab bar's empty space opens at the far right**, as a browser's new tab does: its menu's
-  Open, Clone and Open remote repository, the double click and the Open button. Ctrl+O, the menu and Ctrl+P still open
-  next to the active tab.
-- **The desktop app asks the core's reads together, and a reload reads only what changed:** opening a tab no longer
-  waits for its watch before reading, the graph and the sidebar are read at once, as are the WIP panel's four reads
-  and a commit's details, message and files; a reload asks for the graph's changes since the version the tab holds
-  (as the web UI does), and reads it whole when the core no longer has that version. On a 20,000-commit repository,
-  time to the graph went from 221 to 192 ms here (410 to 300 ms with 50 ms added to each request, as a remote link
-  would), a commit's files from 69 to 35 ms (210 to 83 ms), and a reload after a commit sends 2.9 KB instead of
-  765 KB, in the same time.
+- **macOS: at most one Keychain prompt per update, none after an in-app update** (#44). All tokens live in one item,
+  and an in-app update hands them to the new build. The first start of this version still asks once per account.
+- **Open screen:** sections in boxes, two columns on narrower windows.
+- **New tabs from the tab bar's empty space open at the far right.**
+- **Faster reads in the desktop app:** independent reads run together, and a reload after a commit sends only what
+  changed in the graph (2.9 KB instead of 765 KB on a 20,000-commit repository).
 
 ### Fixed
 
-- **A colour font draws its own digits and spaces in Settings' font previews** (the desktop app), as in the web UI:
-  "Noto Color Emoji" took them from the fonts after it.
-- **An editor, terminal or folder GitVolt opens comes to the front on Wayland** (the desktop app): the activation
-  token for the click that opened it never reached it, so GNOME left it behind GitVolt's window with a "ready"
-  notification. The web UI opens nothing itself.
-- **The merge tool's panes scroll level, and its strips find the conflicts,** in both apps: Current, Incoming and the
-  output now scroll by their lines' correspondence, as Monaco's merge editor does, so corresponding lines stay level
-  whatever scrolls them (the wheel, a strip, the keys, Find), where lines one side added used to put them out of step.
-  Each side's own changes besides the conflicts are tinted in its pane, as the diff tints an added line. The minimap is
-  gone: a narrow strip like the diff's overview ruler marks each conflict in the side's colour and the side's changes in
-  green, with the view over them; the text gets the width. A press on the strip jumps there and a held slider follows
-  the pointer, where the minimap moved by a little; the strip and the sideways bar show the arrow, not the text's
-  I-beam, and the hunk column and line buttons the hand.
-- **Push after a second rebase forces with the right lease,** in both apps: a branch rebased in GitVolt, pushed from
-  outside it (a terminal, an editor), then rebased again had Push force with the lease from before the first rebase,
-  which the server refused as if someone else had pushed ("origin/x has commits x doesn't have"). A push from outside
-  now ends the first rebase's lease, and the next rewrite leases what that push left.
-- **The graph's Branch / Tag column no longer cuts off a chip at its edge,** in both apps: while a rebase runs, the
-  detached HEAD's chip after the rebased branch's long name was squeezed and half hidden under the Graph column. Only
-  the first chip now gives up room, ellipsizing its name but keeping its icons; the chips after it and the `+N` stay
-  whole, and the connector starts after the rebasing chip instead of under it.
+- **Merge tool:** the panes scroll level by matching lines, a narrow strip marks conflicts and each side's changes
+  instead of the minimap, and its scrollbars follow the pointer.
+- **Push after a second rebase** no longer fails with "origin/x has commits x doesn't have" when the branch was pushed
+  from outside GitVolt in between.
+- **Branch / Tag column:** a chip after a long branch name is no longer cut off.
+- **Wayland:** an editor or folder GitVolt opens comes to the front (desktop app).
+- **Settings font previews:** a colour font draws its own digits and spaces (desktop app).
 
 ## [2.0.7] - 2026-12-14
 
