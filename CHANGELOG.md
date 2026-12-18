@@ -36,6 +36,7 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **Branch / Tag column:** a chip after a long branch name is no longer cut off.
 - **Wayland:** an editor or folder GitVolt opens comes to the front (desktop app).
 - **Settings font previews:** a colour font draws its own digits and spaces (desktop app).
+- **Big rendered Markdown diffs scroll at once** instead of after the whole file is laid out (desktop app).
 
 ## [2.0.7] - 2026-12-14
 

@@ -60,7 +60,7 @@ fn as_json(changes: &[LineChange]) -> serde_json::Value {
 }
 
 /// The line diff's stages on two texts, timed.
-fn stages(old: &str, new: &str, monaco: Option<serde_json::Value>) {
+pub(super) fn stages(old: &str, new: &str, monaco: Option<serde_json::Value>) {
     use crate::diff::anchors::{Anchors, diffs_of};
     use crate::diff::lines::js_trim;
     let ms = |d: Duration| d.as_secs_f64() * 1e3;
@@ -106,7 +106,10 @@ fn stages(old: &str, new: &str, monaco: Option<serde_json::Value>) {
         println!("    {:>9.2} ms  old {:?} new {:?}, {n} runs", ms(*d), c.a, c.b);
     }
     for (name, text) in [("old", old), ("new", new)] {
-        let (mut tk, raw, _) = colourable("api.md", Some(text)).unwrap();
+        let Some((mut tk, raw, _)) = colourable("api.md", Some(text)) else {
+            println!("colours, {name} side: none, past the highlighting limit");
+            continue;
+        };
         let mut each: Vec<(Duration, usize)> = raw
             .iter()
             .enumerate()
@@ -152,11 +155,20 @@ fn bench_a_long_reference_source_diff() {
     }
     let (old, new) = pair();
     stages(&old, &new, None);
+    open_stages(&old, &new);
+}
+
+/// What the rest of opening a source diff takes: its sides, marks, colours, rows and layout.
+pub(super) fn open_stages(old: &str, new: &str) {
+    let (old, new) = (old.to_string(), new.to_string());
     let time = |name: &str, f: &mut dyn FnMut()| {
         let start = Instant::now();
         f();
         println!("{name:<48} {:>9.2} ms", start.elapsed().as_secs_f64() * 1e3);
     };
+    time("DiffData::build, all of it (off the UI thread)", &mut || {
+        DiffData::build(Some(&old), Some(&new), false, "UTF-8".into(), None);
+    });
     let (a, b) = (split_lines(Some(&old)), split_lines(Some(&new)));
     let mut sides = None;
     time("sides (lines, tabs, guides, swatches)", &mut || sides = Some((Side::new(Some(&old)), Side::new(Some(&new)))));
@@ -167,7 +179,10 @@ fn bench_a_long_reference_source_diff() {
         mark_changes(&changes, &a, &b, &mut sa, &mut sb);
     });
     for (name, text) in [("old", &old), ("new", &new)] {
-        let (mut tk, raw, _) = colourable("api.md", Some(text.as_str())).unwrap();
+        let Some((mut tk, raw, _)) = colourable("api.md", Some(text.as_str())) else {
+            println!("colours, {name} side: none, past the highlighting limit");
+            continue;
+        };
         let first = raw.len().min(128);
         time(&format!("colours, {name} side, first 128 lines (grammar)"), &mut || {
             tk.lines(&raw[..first]).unwrap();
@@ -192,11 +207,16 @@ fn bench_a_long_reference_source_diff() {
 #[gpui::test]
 #[ignore = "bench: prints times"]
 fn bench_a_long_reference_first_frame(cx: &mut gpui::TestAppContext) {
+    let (old, new) = pair();
+    first_frames(cx, &old, &new);
+}
+
+/// What opening a diff takes on the UI thread, view by view, to its first frame drawn, and a scroll frame after it.
+pub(super) fn first_frames(cx: &mut gpui::TestAppContext, old: &str, new: &str) {
     use gpui::PlatformTextSystem;
     let platform = gpui_platform::current_platform(false).text_system();
     let text: Arc<dyn PlatformTextSystem> = Arc::new(crate::glyphs::Whole::new(platform));
     text.add_fonts(crate::glyphs::bundled_fonts()).expect("the bundled fonts");
-    let (old, new) = pair();
     let mut app = gpui::TestAppContext::build_with_text_system(cx.dispatcher.clone(), None, text);
     for (name, view, mode, minimap) in [
         ("inline", ViewKind::Diff, Mode::Inline, false),
@@ -209,7 +229,7 @@ fn bench_a_long_reference_first_frame(cx: &mut gpui::TestAppContext) {
             ..crate::metrics::editor_style()
         });
         let start = Instant::now();
-        let mut f = super::keys_tests::open(&mut app, &old, &new, mode, false);
+        let mut f = super::keys_tests::open(&mut app, old, new, mode, false);
         let opened = start.elapsed();
         let start = Instant::now();
         f.window

@@ -12,6 +12,17 @@ use gpui::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+/// A block with a change in it, or holding one (`collect_marks`).
+fn marked(node: &BoxNode) -> bool {
+    node.mark.is_some()
+        || match &node.kind {
+            BoxKind::Flow(kids) | BoxKind::Columns { cols: kids, .. } => kids.iter().any(marked),
+            BoxKind::Details { summary, body, open } => marked(summary) || (*open && body.iter().any(marked)),
+            BoxKind::Table(t) => t.rows.iter().any(|r| r.mark.is_some()),
+            _ => false,
+        }
+}
+
 impl MdState {
     pub(super) fn link_env_side(&self, old_side: bool) -> &MdContext {
         if old_side { self.opts.old_ctx.as_ref().unwrap_or(&self.opts.ctx) } else { &self.opts.ctx }
@@ -59,6 +70,7 @@ impl MdState {
             .map(|_| Top { laid: None, glyphs: 0, h: 0., mt: 0., mb: 0., measured: false, marks: Vec::new() })
             .collect();
         let colours = vec![None; built.codes.len()];
+        let first_marked = built.tops.iter().position(marked);
         if let Some(old) = self.doc.as_ref() {
             let mut retired = self.retired.borrow_mut();
             for s in &old.slots {
@@ -78,6 +90,7 @@ impl MdState {
             colours,
             measured: 0,
             focusables,
+            first_marked,
         });
         self.selection = None;
         self.hover_link = None;
@@ -158,6 +171,10 @@ impl MdState {
             self.scale = window.scale_factor();
             self.reshrink = true;
         }
+        if self.held_at.take().is_some_and(|y| (y - self.scroll).abs() > 0.5) {
+            self.reveal_first_change = false;
+            self.pending_scroll = None;
+        }
         let Some(d) = self.doc.as_mut() else { return false };
         // The box's edges snap to device pixels after the layout measured it: within a device pixel it's the width measured,
         // which laying out again would wrap otherwise than the height the box was given.
@@ -220,6 +237,15 @@ impl MdState {
             change
         };
         if pane {
+            // A diff opening on a change further down: its block first, the view near it, so the reveal below finds it in
+            // this frame; what's above comes in later, moving the scroll with it.
+            if self.reveal_first_change
+                && let Some(i) = d.first_marked.filter(|i| !d.tops[*i].measured)
+            {
+                measure_one(i, d, &mut shaper);
+                Self::reflow(d);
+                self.scroll = (d.offsets[i] + pad_top - view_h / 2.).max(0.);
+            }
             // What's on screen, at its real height, before it's drawn; a block above that changed moves the rest, and
             // the view moves with it, so nothing on screen jumps.
             for _ in 0..4 {
@@ -306,7 +332,10 @@ impl MdState {
             && let Some(first) = self.marks.first().copied()
         {
             let (fits, pad) = (first.0 + first.1 + 16. + self.pad_top() <= self.view_h, self.pad_top());
-            let settled = self.doc.as_ref().is_some_and(|d| d.measured == d.tops.len());
+            // Where it stays once it and every block above it are measured, whatever's still to come below.
+            let settled = self.doc.as_ref().is_some_and(|d| {
+                d.tops.iter().position(|t| !t.marks.is_empty()).is_some_and(|i| d.tops[..=i].iter().all(|t| t.measured))
+            });
             self.scroll = if fits { 0. } else { Self::reveal_top(first.0 + pad, first.1, self.view_h) };
             if settled {
                 self.reveal_first_change = false;
@@ -324,6 +353,9 @@ impl MdState {
             self.pending_anchor = None;
         }
         self.scroll = self.scroll.clamp(0., self.max_scroll());
+        if self.reveal_first_change || self.pending_scroll.is_some() {
+            self.held_at = Some(self.scroll);
+        }
         more
     }
 

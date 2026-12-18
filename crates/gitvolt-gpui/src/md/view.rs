@@ -269,6 +269,8 @@ struct Doc {
     colours: Vec<Option<Arc<Vec<Vec<Span>>>>>,
     measured: usize,
     focusables: Vec<(Focus, usize)>,
+    /// A rendered diff's first block with a change in it, so it opens there before what's above it is laid out.
+    first_marked: Option<usize>,
 }
 
 pub(crate) struct MdState {
@@ -319,6 +321,9 @@ pub(crate) struct MdState {
     pub(super) reveal_first_change: bool,
     /// Back/Forward's scroll for a document shown again: held while it's laid out, then let go.
     pub(crate) pending_scroll: Option<f32>,
+    /// Where the last layout held the view for those two: moved from there by anything else (the wheel, a key, the
+    /// scrollbar), they let go, so the view scrolls while the rest is still being laid out.
+    held_at: Option<f32>,
     /// Each suggestion block's place as the last render put its header's control: left, top, width.
     pub(super) heads_at: Vec<Option<(f32, f32, f32)>>,
     /// Each video's box as the last render laid its player or note over it: slot, left, top, width, height.
@@ -505,6 +510,7 @@ impl MdView {
             pending_anchor: None,
             reveal_first_change: false,
             pending_scroll: None,
+            held_at: None,
             heads_at: Vec::new(),
             videos_at: Vec::new(),
             marks: Rc::default(),
@@ -534,6 +540,7 @@ impl MdView {
             if !keep_scroll {
                 st.scroll = 0.;
             }
+            st.held_at = None;
             st.too_large = false;
             let small = match &content {
                 Content::Text(t) => t.len() <= SYNC_PARSE_CHARS,

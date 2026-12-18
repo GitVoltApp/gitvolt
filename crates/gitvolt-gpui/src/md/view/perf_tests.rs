@@ -116,6 +116,69 @@ fn a_scroll_frame_lays_out_nothing_again_and_paints_only_whats_in_view(cx: &mut 
     }
 }
 
+/// A wheel's turn over the pane.
+fn wheel(cx: &mut VisualTestContext, dy: f32) {
+    cx.simulate_event(ScrollEvent {
+        position: point(px(600.), px(450.)),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-dy))),
+        ..Default::default()
+    });
+}
+
+/// Where the block at the view's top is on screen, and which it is.
+fn top_block(view: &Entity<MdView>, cx: &VisualTestContext) -> (usize, f32) {
+    view.read_with(cx, |v, _| {
+        let st = v.state.borrow();
+        let d = st.doc.as_ref().unwrap();
+        let i = MdState::top_at(d, st.scroll);
+        (i, d.offsets[i] - st.scroll)
+    })
+}
+
+fn measured(view: &Entity<MdView>, cx: &VisualTestContext) -> (usize, usize) {
+    view.read_with(cx, |v, _| v.state.borrow().doc.as_ref().map_or((0, 0), |d| (d.measured, d.tops.len())))
+}
+
+/// A long rendered diff scrolls from its first frame, before the rest of it is laid out: the wheel moves it, a frame
+/// paints what it moved to, and what's on screen stays put while the heights below and above come in. Opened on its
+/// first change (here at the top), or on one further down, the view isn't held there once the wheel has moved it.
+#[gpui::test]
+fn a_long_rendered_diff_scrolls_before_its_layout_is_done(cx: &mut TestAppContext) {
+    let (old, new) = crate::md::sample::changelog();
+    // A made-up one with a line changed a third of the way down.
+    let (_, long) = crate::md::sample::long_changelog(3_000);
+    let far = long.replacen("in release 950.", "in release nine fifty.", 1);
+    for (name, old, new, dy) in [("changelog", &old, &new, 900.), ("far change", &long, &far, -300.)] {
+        let content = Content::Diff { old: old.as_str().into(), new: new.as_str().into(), split: false };
+        let (view, mut cx, _rt) = pane(cx, content, true);
+        let (done, tops) = measured(&view, &cx);
+        assert!(done < tops, "{name}: the first frame lays out what's in view, not all of it ({done} of {tops})");
+        let (first, scroll, pad, h) = view.read_with(&cx, |v, _| {
+            let st = v.state.borrow();
+            (st.marks.first().copied(), st.scroll, st.pad_top(), st.view_h)
+        });
+        let first = first.expect("its first change laid out").0 + pad;
+        assert!(scroll <= first && first < scroll + h, "{name}: it opens on its first change, at {first}: {scroll}");
+        // Heights coming in above move the scroll with them: what's on screen is what moves by the wheel's turn.
+        let (block, y) = top_block(&view, &cx);
+        work();
+        wheel(&mut cx, dy);
+        frame(&mut cx);
+        let painted = work().painted;
+        let moved = view.read_with(&cx, |v, _| {
+            let st = v.state.borrow();
+            st.doc.as_ref().unwrap().offsets[block] - st.scroll
+        });
+        assert!((moved - (y - dy)).abs() < 2., "{name}: the wheel moves it at once: block {block} from {y} to {moved}");
+        assert!(painted > 10, "{name}: what it moved to is painted ({painted} lines)");
+        assert!(measured(&view, &cx).0 < tops, "{name}: still laying out");
+        let shown = top_block(&view, &cx);
+        settle(&view, &mut cx);
+        let now = top_block(&view, &cx);
+        assert!(now.0 == shown.0 && (now.1 - shown.1).abs() < 1., "{name}: what's on screen stays: {shown:?}, {now:?}");
+    }
+}
+
 /// The app's text system, its fonts, as the app has them: the bench's times are the shaping's too.
 fn with_text_system(cx: &TestAppContext, test: impl FnOnce(&mut TestAppContext)) {
     let text = Arc::new(crate::glyphs::Whole::new(gpui_platform::current_platform(!cfg!(windows)).text_system()));
@@ -281,4 +344,78 @@ fn bench_a_long_reference(cx: &mut TestAppContext) {
             println!("an idle frame: {:.2} ms, {} blocks laid out", ms(t), w.layouts);
         }
     });
+}
+
+/// By hand, in a release build: `cargo nextest run -p gitvolt-gpui --release --run-ignored only bench_changelog_rendered
+/// --no-capture`. A long changelog with its top section rewritten (`sample::changelog`, and a made-up 20,000-line one):
+/// each stage of its rendered diff, to its first frame and a scroll frame after it.
+#[gpui::test]
+#[ignore = "bench: prints times"]
+fn bench_changelog_rendered_diff(cx: &mut TestAppContext) {
+    use crate::md::sample::{changelog, long_changelog};
+    let time = |name: &str, f: &mut dyn FnMut()| {
+        let start = Instant::now();
+        f();
+        println!("{name:<52} {:>9.2} ms", ms(start.elapsed()));
+    };
+    for (name, (old, new)) in
+        [("CHANGELOG.md at 1f09c52f", changelog()), ("a 20,000-line changelog", long_changelog(20_000))]
+    {
+        println!("=== {name}: {} lines against {}", old.lines().count(), new.lines().count());
+        let (mut a, mut b) = (None, None);
+        time("parse, old (ast::parse)", &mut || a = Some(crate::md::ast::parse(&old, Flavor::Github, true)));
+        time("parse, new", &mut || b = Some(crate::md::ast::parse(&new, Flavor::Github, true)));
+        let mut result = None;
+        time("blocks matched (diff_trees)", &mut || {
+            result = Some(crate::md::diff::diff_trees(a.as_ref().unwrap(), b.as_ref().unwrap(), Duration::from_secs(5)))
+        });
+        let result = result.unwrap();
+        let mut dom = Vec::new();
+        time("to_dom", &mut || dom = safe::to_dom(&result.root));
+        time("boxes::build", &mut || {
+            boxes::build(&dom, Params { font_px: 13., line_height: 1.55, editor_code: true }, None);
+        });
+        let prep = Prep {
+            flavor: Flavor::Github,
+            frontmatter: true,
+            max_bytes: DEFAULT_MAX_BYTES,
+            params: Params { font_px: 13., line_height: 1.55, editor_code: true },
+            base: None,
+        };
+        let content = Content::Diff { old: old.as_str().into(), new: new.as_str().into(), split: false };
+        time("prepare, all of it (off the UI thread)", &mut || {
+            prepare(&content, &prep).ok();
+        });
+        with_text_system(cx, |cx| {
+            for split in [false, true] {
+                work();
+                let start = Instant::now();
+                let content = Content::Diff { old: old.as_str().into(), new: new.as_str().into(), split };
+                let (view, mut cx, _rt) = pane(cx, content, true);
+                let first = work();
+                println!(
+                    "{} first frame (prepare, adopt, layout) {:>9.2} ms ({} blocks laid out in {:.2} ms, paint {:.2} ms)",
+                    if split { "split " } else { "inline" },
+                    ms(start.elapsed()),
+                    first.layouts,
+                    ms(first.ensure),
+                    ms(first.paint)
+                );
+                // The view's held on its first change until that's where it stays: a wheel does nothing meanwhile.
+                let mut held = 0;
+                while held < 10_000 && view.read_with(&cx, |v, _| v.state.borrow().reveal_first_change) {
+                    frame(&mut cx);
+                    held += 1;
+                }
+                println!("  held on its first change for {held} more frames");
+                let max = view.read_with(&cx, |v, _| v.state.borrow().max_scroll());
+                scroll_to(&view, 600., &cx);
+                let t = frame(&mut cx);
+                println!("  then a scroll frame {:.2} ms; {max:.0} px to scroll so far", ms(t));
+                let start = Instant::now();
+                let frames = settle(&view, &mut cx);
+                println!("  every height known {:>9.2} ms over {frames} frames", ms(start.elapsed()));
+            }
+        });
+    }
 }

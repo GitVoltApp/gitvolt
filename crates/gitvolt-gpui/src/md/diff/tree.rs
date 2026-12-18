@@ -411,8 +411,36 @@ pub(crate) struct DiffResult {
     pub(crate) gave_up: bool,
 }
 
+/// The same block, wherever it is: its kind, data and children alike, its place in the text aside.
+fn same_node(a: &Node, b: &Node) -> bool {
+    a.kind == b.kind
+        && a.data == b.data
+        && a.children.len() == b.children.len()
+        && a.children.iter().zip(&b.children).all(|(x, y)| same_node(x, y))
+}
+
+/// How many top-level blocks the two documents start with alike, and then end with: they'd line up as they are, so
+/// only those between are matched, and a change near the top of a long file costs what that change does. An HTML block
+/// may open a run the matching takes whole (`flow_units`): the ends stop at one.
+pub(super) fn alike_ends(old: &[Node], neu: &[Node]) -> (usize, usize) {
+    let alike = |a: &Node, b: &Node| !matches!(a.kind, Kind::Html(_)) && same_node(a, b);
+    let head = old.iter().zip(neu).take_while(|(a, b)| alike(a, b)).count();
+    let tail = old[head..].iter().rev().zip(neu[head..].iter().rev()).take_while(|(a, b)| alike(a, b)).count();
+    (head, tail)
+}
+
+/// The blocks both documents have at their ends, as the merged one shows them: footnotes go with the definitions.
+fn kept(nodes: &[Node]) -> impl Iterator<Item = Node> + '_ {
+    nodes.iter().filter(|n| !matches!(n.kind, Kind::FootnoteDefinition { .. })).cloned()
+}
+
 /// The rendered diff's tree.
-pub(super) fn diff_trees(old: &Parsed, neu: &Parsed, timeout: Duration) -> DiffResult {
+pub(crate) fn diff_trees(old: &Parsed, neu: &Parsed, timeout: Duration) -> DiffResult {
+    diff_trees_trimmed(old, neu, timeout, true)
+}
+
+/// `diff_trees`; `trim`: the blocks both start and end with alike are left out of the matching.
+pub(super) fn diff_trees_trimmed(old: &Parsed, neu: &Parsed, timeout: Duration, trim: bool) -> DiffResult {
     let deadline = Instant::now() + timeout;
     let mut refs = HashMap::new();
     for (id, was) in &old.links {
@@ -423,8 +451,13 @@ pub(super) fn diff_trees(old: &Parsed, neu: &Parsed, timeout: Duration) -> DiffR
         }
     }
     let mut c = Ctx { changes: 0, deadline, refs };
+    // A kept block that uses a changed link definition shows the change (`align`): none's kept as it is then.
+    let (head, tail) = if trim && c.refs.is_empty() { alike_ends(&old.root, &neu.root) } else { (0, 0) };
     let run = |c: &mut Ctx| -> Res<Vec<Node>> {
-        let mut merged = diff_flow(&old.root, &neu.root, c)?;
+        let (o, n) = (&old.root[head..old.root.len() - tail], &neu.root[head..neu.root.len() - tail]);
+        let mut merged: Vec<Node> = kept(&neu.root[..head]).collect();
+        merged.extend(diff_flow(o, n, c)?);
+        merged.extend(kept(&neu.root[neu.root.len() - tail..]));
         let notes = diff_definitions(old, neu, &merged, c)?;
         merged.extend(notes);
         Ok(merged)
@@ -437,7 +470,12 @@ pub(super) fn diff_trees(old: &Parsed, neu: &Parsed, timeout: Duration) -> DiffR
 
 /// Both texts parsed, with their front matter (they're files), and diffed.
 pub(crate) fn diff_markdown(old: &str, neu: &str, flavor: Flavor) -> DiffResult {
-    let (a, b) = (parse(old, flavor, true), parse(neu, flavor, true));
+    // Each on a thread: a long file's two parses are most of the time to its first frame.
+    let (a, b) = std::thread::scope(|s| {
+        let a = s.spawn(|| parse(old, flavor, true));
+        let b = parse(neu, flavor, true);
+        (a.join().unwrap_or_else(|e| std::panic::resume_unwind(e)), b)
+    });
     if a.too_large || b.too_large {
         return DiffResult { root: Vec::new(), changes: 0, gave_up: true };
     }

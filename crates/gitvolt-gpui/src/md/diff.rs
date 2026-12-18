@@ -13,6 +13,8 @@ mod words;
 
 pub(crate) use split::split_tree;
 pub(crate) use tree::diff_markdown;
+#[cfg(test)]
+pub(crate) use tree::diff_trees;
 pub(crate) use words::code_lines;
 
 /// How far apart, in one gap of removed and added units, two units may still pair.

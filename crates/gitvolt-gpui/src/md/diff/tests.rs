@@ -1,4 +1,4 @@
-use super::tree::{DiffResult, diff_trees};
+use super::tree::{DiffResult, alike_ends, diff_trees, diff_trees_trimmed};
 use super::*;
 use crate::md::ast::{Flavor, parse};
 use std::prelude::v1::test;
@@ -7,10 +7,31 @@ fn soon() -> Instant {
     Instant::now() + Duration::from_secs(30)
 }
 
+/// The diff of two texts; every test's is the same with the documents' alike ends left out of the matching as without.
 fn diff(old: &str, new: &str) -> DiffResult {
-    let r = diff_trees(&parse(old, Flavor::Github, true), &parse(new, Flavor::Github, true), Duration::from_secs(30));
+    let (a, b) = (parse(old, Flavor::Github, true), parse(new, Flavor::Github, true));
+    let r = diff_trees(&a, &b, Duration::from_secs(30));
     assert!(!r.gave_up);
+    let whole = diff_trees_trimmed(&a, &b, Duration::from_secs(30), false);
+    assert!(r.root == whole.root && r.changes == whole.changes, "the alike ends change nothing");
     r
+}
+
+/// A long changelog with only its top rewritten: the blocks matched are the few around the change, and the merged
+/// document is the one matching them all makes. The long reference, its sections inserted all through, the same.
+#[test]
+fn a_change_near_the_top_matches_only_the_blocks_around_it() {
+    let (old, new) = crate::md::sample::changelog();
+    let (a, b) = (parse(&old, Flavor::Github, true), parse(&new, Flavor::Github, true));
+    let (head, tail) = alike_ends(&a.root, &b.root);
+    let between = b.root.len() - head - tail;
+    assert!(head >= 2 && between <= 12 && b.root.len() > 200, "{head} + {between} + {tail} of {}", b.root.len());
+    diff(&old, &new);
+    let (old, new) = crate::md::sample::long_changelog(2_000);
+    diff(&old, &new);
+    let (old, new) =
+        (crate::md::sample::reference(12, |i| i % 2 == 0, false), crate::md::sample::reference(12, |_| true, true));
+    diff(&old, &new);
 }
 
 fn shape(nodes: &[Node]) -> String {

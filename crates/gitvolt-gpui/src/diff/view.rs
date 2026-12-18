@@ -19,6 +19,8 @@ mod actions;
 mod bands;
 mod caret;
 #[cfg(test)]
+mod changelog_tests;
+#[cfg(test)]
 mod cursor_tests;
 mod data;
 #[cfg(test)]
