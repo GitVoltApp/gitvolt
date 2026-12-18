@@ -1008,3 +1008,35 @@ fn remote_repositories_are_marked_experimental(cx: &mut TestAppContext) {
     let (_window, mut cx, _rt, _, _) = off_tab(cx, Release::default(), None, scratch.path());
     assert!(drawn(&mut cx, "remote-enable"), "the explanation, under its caption, is drawn");
 }
+
+/// The caption's (?) is there off and on: the keyboard reaches it, and focused it shows the explanation; Esc hides it.
+#[gpui::test]
+fn the_help_icon_shows_the_explanation_on_focus(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    assert!(drawn(&mut cx, "remote-help"), "on: the (?) is drawn");
+    let shown = |cx: &mut VisualTestContext| cx.update(|_, cx| crate::ui::tooltip::shown_from_code(cx));
+    assert_eq!(shown(&mut cx), None);
+    window
+        .update(&mut cx, |v, window, cx| {
+            let f = v.remote_form_mut(id).unwrap();
+            let h = f.stop("help", cx);
+            assert!(h.tab_stop, "Tab reaches it");
+            h.focus(window, cx);
+        })
+        .unwrap();
+    cx.simulate_keystrokes("shift");
+    cx.run_until_parked();
+    assert_eq!(shown(&mut cx).as_deref(), Some("remote-help"), "focused from the keyboard: the card shows");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(shown(&mut cx), None, "Esc hides it");
+}
+
+/// Off, the (?) is there too, beside the explanation.
+#[gpui::test]
+fn the_help_icon_is_there_while_it_is_off(cx: &mut TestAppContext) {
+    let scratch = Scratch::new("help-off");
+    let (_window, mut cx, _rt, _, _) = off_tab(cx, Release::default(), None, scratch.path());
+    assert!(drawn(&mut cx, "remote-help"));
+}

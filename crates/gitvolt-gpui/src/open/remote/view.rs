@@ -58,10 +58,11 @@ fn suggested(all: &[String], typed: &str) -> Vec<String> {
 /// that turns them on.
 pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
     if !this.remote_enabled() {
-        return super::optin::explanation(this, id, cx);
+        return super::optin::explanation(this, id, window, cx);
     }
     let profile = this.profile.clone();
     let weak = cx.weak_entity();
+    let help = super::optin::help(this, id, window, cx);
     let Some(f) = this.remote_form_mut(id) else { return div().into_any_element() };
     let fields = f.fields(cx);
     let busy = f.busy.clone();
@@ -427,7 +428,7 @@ pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &
 
     section_box("open-box-remote")
         .flex_none()
-        .child(heading(super::optin::CAPTION))
+        .child(heading(super::optin::CAPTION).child(help))
         .child(div().flex().flex_none().mb(px(10.)).child(segmented(kinds)))
         .child(target)
         .child(path_row)

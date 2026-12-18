@@ -92,6 +92,24 @@ describe('OpenRepoScreen', () => {
     expect(how[2]).toContain('Forge accounts and tokens stay on this computer');
   });
 
+  it('the (?) after the remote caption shows the explanation on hover and focus, and Esc hides it', () => {
+    render(<OpenRepoScreen tab={tab} />);
+    const help = screen.getByRole('button', { name: 'About remote repositories' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.mouseEnter(help.parentElement!);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Experimental: remote repositories are new and may change.');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('no port is opened');
+    fireEvent.mouseLeave(help.parentElement!);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    act(() => help.focus());
+    expect(help).toHaveAccessibleDescription(/^Experimental: remote repositories are new/);
+    fireEvent.keyDown(help, { key: 'Escape' });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    act(() => help.blur());
+    expect(help).toBeInstanceOf(HTMLButtonElement);
+    expect(help.tabIndex).toBe(0);
+  });
+
   it('remote repositories are marked experimental: the caption, the first line and the command\'s tooltip', () => {
     expect(REMOTE_EXPERIMENTAL).toBe(true);
     expect(REMOTE_CAPTION).toBe('Remote · Experimental');

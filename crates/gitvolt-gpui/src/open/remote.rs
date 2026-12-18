@@ -99,6 +99,10 @@ pub(crate) struct RemoteForm {
     /// The running containers, by engine: `Err` when its CLI couldn't list them.
     pub(crate) containers: HashMap<RemoteTransport, Result<Vec<String>, String>>,
     pub(crate) focus: HashMap<String, FocusHandle>,
+    /// Esc hid the (?)'s card while the keyboard was on it: it stays hidden until the focus leaves.
+    pub(crate) help_dismissed: bool,
+    /// The (?)'s card is up from the keyboard.
+    pub(crate) help_up: bool,
 }
 
 impl RemoteForm {
@@ -148,6 +152,8 @@ impl RemoteForm {
             hosts: Vec::new(),
             containers: HashMap::new(),
             focus: HashMap::new(),
+            help_dismissed: false,
+            help_up: false,
         }
     }
 

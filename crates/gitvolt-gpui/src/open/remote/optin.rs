@@ -12,6 +12,7 @@ use gitvolt_core::updates::agent::AgentArch;
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::json;
+use std::rc::Rc;
 
 /// Remote repositories are experimental for now: the Remote box's caption, the explanation's first line, Settings › Remote
 /// repositories' summary and "Open remote repository…"'s tooltip say so. `false` takes every mark out (and the web UI's
@@ -222,9 +223,86 @@ impl GitVolt {
 
 /// The Remote box while remote repositories are off: what they are, what they imply, and "Download and enable", whose
 /// progress takes the button's row (Cancel in its place), so nothing moves.
-pub(crate) fn explanation(this: &mut GitVolt, id: u32, cx: &mut Context<GitVolt>) -> AnyElement {
+/// The Remote box's (?), after its caption in both states: the explanation as a card, on hover and on keyboard focus
+/// (Esc hides it). Off, the box shows the same text itself; on, this is the only place.
+pub(crate) fn help(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
+    use crate::ui::tooltip::{self, Anchor, Placement};
+    const KEY: &str = "remote-help";
+    let Some(f) = this.remote_form_mut(id) else { return div().into_any_element() };
+    let focus = f.stop("help", cx);
+    let keyed = focus.is_focused(window) && window.last_input_was_keyboard();
+    let up = tooltip::shown_from_code(cx).is_some_and(|t| t.as_ref() == KEY);
+    // Esc hides a shown tooltip (the key router): a card that went away under the keyboard stays away until it leaves.
+    if !keyed {
+        f.help_dismissed = false;
+        f.help_up = false;
+    } else if f.help_up && !up {
+        f.help_dismissed = true;
+        f.help_up = false;
+    }
+    let want = keyed && !f.help_dismissed;
+    if want && !up {
+        if let Some(b) = crate::ui::Ui::get(cx).anchor(KEY) {
+            tooltip::show_card_at(KEY, Rc::new(|_, _| card()), b, Placement::Below, cx);
+            f.help_up = true;
+        }
+    } else if !want && up {
+        tooltip::hide(cx);
+    }
+    let button = div()
+        .id("remote-help")
+        .role(Role::Button)
+        .aria_label("About remote repositories")
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(18.))
+        .rounded(px(9.))
+        .cursor_pointer()
+        .track_focus(&focus)
+        .focus(|s| s.bg(theme::hover_row()))
+        .group("remote-help")
+        .child(
+            crate::app::icon("circle-help", 14., theme::text_secondary())
+                .group_hover("remote-help", |s| s.text_color(theme::text_selected())),
+        );
+    crate::ui::anchor(KEY, Anchor::new(button).card(KEY, |_, _| card())).into_any_element()
+}
+
+/// The explanation, as the (?)'s card: the box's own lines.
+fn card() -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(420.))
+        .gap(px(6.))
+        .p(px(10.))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(theme::section_border())
+        .bg(theme::panel_bg1())
+        .text_size(px(12.))
+        .text_color(theme::text_secondary())
+        .shadow(crate::ui::shadow(theme::shadow_tooltip(), 2., 8.))
+        .when(EXPERIMENTAL, |d| d.child(div().text_color(theme::text_selected()).child(EXPERIMENTAL_NOTE)))
+        .child(div().text_color(theme::text_selected()).child(WHAT))
+        .children(HOW.iter().map(|line| {
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(6.))
+                .child(div().flex_none().child("•"))
+                .child(div().flex_1().min_w_0().child(*line))
+        }))
+        .into_any_element()
+}
+
+pub(crate) fn explanation(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
     let weak = cx.weak_entity();
     let (busy, error) = (this.remote_optin.busy.clone(), this.remote_optin.error.clone());
+    let help = help(this, id, window, cx);
     let Some(f) = this.remote_form_mut(id) else { return div().into_any_element() };
     let focus = f.stop("enable", cx);
     let bullets = HOW.iter().map(|line| {
@@ -256,7 +334,7 @@ pub(crate) fn explanation(this: &mut GitVolt, id: u32, cx: &mut Context<GitVolt>
     });
     section_box("open-box-remote")
         .flex_none()
-        .child(heading(CAPTION))
+        .child(heading(CAPTION).child(help))
         .when(EXPERIMENTAL, |d| {
             d.child(div().flex_none().mb(px(4.)).text_color(theme::text_selected()).child(EXPERIMENTAL_NOTE))
         })
