@@ -1391,6 +1391,42 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_tab_from_the_strips_empty_space_opens_at_the_far_right_and_ctrl_o_after_the_active(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let ids = three_tabs(v, cx);
+                v.tab_new_group(ids[1].clone(), cx);
+                let g = v.groups()[0]["id"].as_str().unwrap().to_string();
+                v.tab_add_to_group(ids[2].clone(), g, cx);
+                // Open repository, Clone and Open remote in the empty-space menu, and the double click and the button.
+                let ends: [fn(&mut GitVolt, &mut Context<GitVolt>); 3] = [
+                    |v, cx| {
+                        v.open_blank_tab_at(v.tabs.len(), cx);
+                    },
+                    |v, cx| v.open_clone_tab(Some(v.tabs.len()), cx),
+                    |v, cx| v.open_remote_form_tab(Some(v.tabs.len()), cx),
+                ];
+                for open in ends {
+                    v.active = 0;
+                    let n = v.tabs.len();
+                    open(v, cx);
+                    assert_eq!((v.tabs.len(), v.active), (n + 1, n));
+                    assert!(v.tabs[n].is_open_tab());
+                }
+                assert!(v.groups()[0]["tabs"].as_array().unwrap().len() == 2, "outside the group");
+                // Ctrl+O, the menu and Ctrl+P keep to the active tab's right.
+                v.active = 0;
+                let n = v.tabs.len();
+                v.open_blank_tab(cx);
+                assert_eq!((v.tabs.len(), v.active), (n + 1, 1));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
     fn down_on_a_chip_opens_its_list_whose_keys_wrap_and_switch(cx: &mut gpui::TestAppContext) {
         let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
         window

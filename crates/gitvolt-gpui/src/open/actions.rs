@@ -108,6 +108,14 @@ impl GitVolt {
         self.open_blank_tab_at(at, cx)
     }
 
+    /// After the active tab, or at `at` (the strip's empty space asks for the end).
+    fn open_blank_tab_or_at(&mut self, at: Option<usize>, cx: &mut Context<Self>) -> u32 {
+        match at {
+            Some(at) => self.open_blank_tab_at(at, cx),
+            None => self.open_blank_tab(cx),
+        }
+    }
+
     /// An Open tab at `at` in the strip, made the active one.
     pub(crate) fn open_blank_tab_at(&mut self, at: usize, cx: &mut Context<Self>) -> u32 {
         let id = self.next_open_id();
@@ -123,16 +131,16 @@ impl GitVolt {
     }
 
     /// `file.clone`: a new Open tab with the keyboard in its URL.
-    pub(crate) fn open_clone_tab(&mut self, cx: &mut Context<Self>) {
-        let id = self.open_blank_tab(cx);
+    pub(crate) fn open_clone_tab(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
+        let id = self.open_blank_tab_or_at(at, cx);
         if let Some(handle) = self.open_tab(id).map(|s| s.url.read(cx).focus.clone()) {
             self.focus_next_frame = Some(handle);
         }
     }
 
     /// `file.openRemote`: a new Open tab with the keyboard in its remote form's SSH host.
-    pub(crate) fn open_remote_form_tab(&mut self, cx: &mut Context<Self>) {
-        let id = self.open_blank_tab(cx);
+    pub(crate) fn open_remote_form_tab(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
+        let id = self.open_blank_tab_or_at(at, cx);
         if let Some(handle) = self.open_tab(id).map(|s| s.remote.host.read(cx).focus.clone()) {
             self.focus_next_frame = Some(handle);
         }

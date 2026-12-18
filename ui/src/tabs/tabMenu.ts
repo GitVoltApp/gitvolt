@@ -8,8 +8,7 @@ import { confirmAction } from '../ui/ConfirmDialog';
 import { colorLabel, groupLabel } from './groupUi';
 import type { TabState } from '../api/gen/TabState';
 import { copyText } from '../api/transport';
-import { runAction } from '../app/actions';
-import { openRepoFolder, reopenLastClosed } from '../app/coreActions';
+import { openFromStrip, openRepoFolder, reopenLastClosed } from '../app/coreActions';
 import { useRuntime, worktreeOf } from '../app/runtime';
 import { useAppState } from '../app/state';
 import { guardTabClose } from '../diff/workingCopy';
@@ -149,8 +148,8 @@ registerMenu<null, TabBarEnv>({
 registerMenu<null, TabBarEnv>({
   id: 'tabbar.open', kind: 'tabbar', group: 'open', order: 0,
   rows: () => [
-    row('tabbar.openRepo', 'Open repository…', ICONS.openRepo, 'Open the Open Repository screen in a new tab', () => runAction('file.openRepo'), { shortcut: resolveChord('Mod+O') }),
-    row('tabbar.clone', 'Clone repository…', ICONS.clone, 'Clone a repository into a new tab', () => runAction('file.clone')),
-    row('tabbar.openRemote', 'Open remote repository…', ICONS.openRemote, 'Open a repository over SSH or in a Docker or Podman container', () => runAction('file.openRemote')),
+    row('tabbar.openRepo', 'Open repository…', ICONS.openRepo, 'Open the Open Repository screen in a new tab', () => openFromStrip(), { shortcut: resolveChord('Mod+O') }),
+    row('tabbar.clone', 'Clone repository…', ICONS.clone, 'Clone a repository into a new tab', () => openFromStrip('clone')),
+    row('tabbar.openRemote', 'Open remote repository…', ICONS.openRemote, 'Open a repository over SSH or in a Docker or Podman container', () => openFromStrip('remote')),
   ],
 });

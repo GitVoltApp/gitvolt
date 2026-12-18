@@ -1275,7 +1275,7 @@ impl GitVolt {
                     "Open the Open Repository screen in a new tab",
                     move |_, cx| {
                         b.update(cx, |v, cx| {
-                            v.open_blank_tab(cx);
+                            v.open_blank_tab_at(v.tabs.len(), cx);
                         })
                         .ok();
                     },
@@ -1287,7 +1287,7 @@ impl GitVolt {
                     "copy-plus",
                     "Clone a repository into a new tab",
                     move |_, cx| {
-                        c.update(cx, |v, cx| v.open_clone_tab(cx)).ok();
+                        c.update(cx, |v, cx| v.open_clone_tab(Some(v.tabs.len()), cx)).ok();
                     },
                 ),
                 MenuRow::action(
@@ -1296,7 +1296,7 @@ impl GitVolt {
                     "server",
                     "Open a repository over SSH or in a Docker or Podman container",
                     move |_, cx| {
-                        d.update(cx, |v, cx| v.open_remote_form_tab(cx)).ok();
+                        d.update(cx, |v, cx| v.open_remote_form_tab(Some(v.tabs.len()), cx)).ok();
                     },
                 ),
             ],

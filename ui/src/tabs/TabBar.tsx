@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } 
 import type { Profile } from '../api/gen/Profile';
 import type { TabState } from '../api/gen/TabState';
 import { runAction } from '../app/actions';
+import { openFromStrip } from '../app/coreActions';
 import { useRuntime } from '../app/runtime';
 import { useAppState } from '../app/state';
 import { useShallow } from 'zustand/react/shallow';
@@ -253,7 +254,7 @@ export function TabBar() {
       )}
       {(!customTitleBar || compact) && <HamburgerMenu />}
       <HoverTooltip content={`Open repository (${displayChord('Mod+O')})`}>
-        <button type="button" className="tab-bar-btn" aria-label="Open repository" onMouseDown={buttonDrag.onMouseDown} onClick={(e) => { if (!buttonDrag.guardClick(e)) runAction('file.openRepo'); }}>
+        <button type="button" className="tab-bar-btn" aria-label="Open repository" onMouseDown={buttonDrag.onMouseDown} onClick={(e) => { if (!buttonDrag.guardClick(e)) openFromStrip(); }}>
           <FolderPlus size={16} aria-hidden />
         </button>
       </HoverTooltip>
@@ -267,7 +268,7 @@ export function TabBar() {
         onDoubleClick={(e) => {
           if (e.target !== e.currentTarget) return;
           if (compact) void runTitleBarAction(useWindowChrome.getState().info?.doubleClick ?? 'toggle-maximize');
-          else runAction('file.openRepo');
+          else openFromStrip();
         }}
         // Empty space only, under GitVolt's own title bar: dragging it moves the window.
         onMouseDown={customTitleBar ? (e) => { if (e.target === e.currentTarget) beginWindowDrag(e); } : undefined}

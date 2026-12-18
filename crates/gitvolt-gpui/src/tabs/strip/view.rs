@@ -544,7 +544,7 @@ pub(crate) fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Gi
                     if this.chrome.compact {
                         crate::chrome::title_double_click(e.position, window);
                     } else {
-                        this.open_blank_tab(cx);
+                        this.open_blank_tab_at(this.tabs.len(), cx);
                     }
                 } else {
                     this.window_press(e);

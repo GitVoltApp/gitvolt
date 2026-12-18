@@ -51,6 +51,14 @@ export function openRepoInEditor(repoId: number, worktree: string): void {
   }, (e: unknown) => toast(`Couldn't list editors: ${errorMessage(e)}`));
 }
 
+/** What the tab bar's empty space starts (its "Open" button, double click and menu): the same as
+ * the `file.*` actions, but the tab goes to the far right of the strip, not after the active one. */
+export function openFromStrip(kind: 'open' | 'clone' | 'remote' = 'open'): void {
+  const { profile, tabId } = openBlankTab(useAppState.getState().profile, undefined, true);
+  useAppState.getState().setProfile(profile);
+  if (kind === 'clone') useOpenUi.getState().requestClone(tabId);
+}
+
 const off = registerActions([
   {
     id: 'file.openRepo', label: 'Open repository…', group: 'File', icon: FolderPlus, tooltip: 'Open the Open Repository screen in a new tab', shortcuts: ['Mod+O'],

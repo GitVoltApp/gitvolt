@@ -55,8 +55,12 @@ export function tabForPath(p: Profile, path: string, id = newTabId()): { profile
   return openRepoTab(p, path, null, id);
 }
 
-export function openBlankTab(p: Profile, id = newTabId()): { profile: Profile; tabId: string } {
-  return { profile: insertAfterActive(p, { id, kind: 'open', path: null, alias: null, worktree: null }), tabId: id };
+/** A new Open tab, after the active one, or with `atEnd` (from the tab bar's empty space, as a
+ * browser's new tab) at the far right, outside any group. */
+export function openBlankTab(p: Profile, id = newTabId(), atEnd = false): { profile: Profile; tabId: string } {
+  const tab: TabState = { id, kind: 'open', path: null, alias: null, worktree: null };
+  if (atEnd) return { profile: { ...p, tabs: [...p.tabs, tab], activeTab: id }, tabId: id };
+  return { profile: insertAfterActive(p, tab), tabId: id };
 }
 
 /** Points a tab at a repo and worktree (Open screen → repo, or canonicalizing a path: a tab

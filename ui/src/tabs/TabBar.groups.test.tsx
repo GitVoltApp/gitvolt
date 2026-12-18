@@ -430,4 +430,30 @@ describe('the tab bar\'s empty space', () => {
     expect(profile().tabs.map((t) => t.kind)).toEqual(['repo', 'open']);
     expect(profile().activeTab).toBe(profile().tabs[1].id);
   });
+
+  it('a new tab from the empty space (double click, menu rows, the Open button) goes to the far right; Ctrl+O still goes after the active tab', async () => {
+    const { runAction } = await import('../app/actions');
+    const { buildMenu } = await import('../menu/registry');
+    const rows = () => buildMenu('tabbar', null, { lastClosed: null, savedGroups: [] }).filter((r) => r.kind === 'action' && r.id.startsWith('tabbar.open'));
+    render(<TabBar />);
+    const kinds = () => profile().tabs.map((t) => t.kind).join(',');
+    const reset = () => setTabs(['a', 'b', 'c'], 'a', [group('g1', ['b', 'c'])]);
+    reset();
+    fireEvent.doubleClick(screen.getByRole('tablist'));
+    expect(kinds()).toBe('repo,repo,repo,open');
+    expect(profile().activeTab).toBe(profile().tabs[3].id);
+    expect(profile().tabGroups[0].tabs).toEqual(['b', 'c']);
+    reset();
+    fireEvent.click(screen.getByRole('button', { name: 'Open repository' }));
+    expect(kinds()).toBe('repo,repo,repo,open');
+    for (const row of [...rows(), ...rows().slice(0, 1)]) {
+      reset();
+      act(() => (row as { run: () => void }).run());
+      expect(kinds()).toBe('repo,repo,repo,open');
+      expect(profile().activeTab).toBe(profile().tabs[3].id);
+    }
+    reset();
+    act(() => runAction('file.openRepo'));
+    expect(kinds()).toBe('repo,open,repo,repo');
+  });
 });

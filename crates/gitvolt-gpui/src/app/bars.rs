@@ -111,7 +111,7 @@ pub(super) fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
     let open = crate::chrome::drag_or_click(
         bar_button("open", "Open repository", "folder-plus"),
         |this, _, cx| {
-            this.open_blank_tab(cx);
+            this.open_blank_tab_at(this.tabs.len(), cx);
         },
         cx,
     );
