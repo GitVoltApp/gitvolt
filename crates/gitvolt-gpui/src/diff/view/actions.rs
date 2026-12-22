@@ -80,6 +80,10 @@ impl GitVolt {
             if let Some(files) = tab.files.as_mut() {
                 files.cursor = None;
             }
+            // Over the rebase editor: it shows again, with the keyboard.
+            if let Some(focus) = tab.rebase_focus() {
+                self.focus_next_frame = Some(focus);
+            }
             cx.notify();
         }
     }

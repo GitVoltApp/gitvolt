@@ -748,6 +748,10 @@ impl Render for GitVolt {
         self.shown_tab_side_reads(cx);
         self.background_infos(cx);
         self.mr_focus_frame(window, cx);
+        // A file opened over the rebase editor takes the keyboard from it: Esc closes the file.
+        if self.tabs.get(self.active).is_some_and(|t| t.rebase_covered_with_keyboard(window, cx)) {
+            window.focus(&self.focus, cx);
+        }
         if let Some(handle) = self.focus_next_frame.take() {
             window.focus(&handle, cx);
         }
@@ -804,7 +808,7 @@ impl Render for GitVolt {
         let folded = folded || self.sidebar_narrow;
         // The rebase editor takes the sidebar's place too.
         let open_id = tab.filter(|t| t.is_open_tab()).map(|t| t.id);
-        let no_sidebar = tab.is_some_and(|t| t.rebase_shown().is_some()) || open_id.is_some();
+        let no_sidebar = tab.is_some_and(Tab::rebase_open) || open_id.is_some();
         let left = if no_sidebar {
             0.
         } else if folded {

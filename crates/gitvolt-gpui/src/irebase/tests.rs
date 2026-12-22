@@ -103,6 +103,43 @@ fn open_plan(window: &WindowHandle<GitVolt>, vcx: &mut VisualTestContext) {
     vcx.run_until_parked();
 }
 
+/// The later of the editor and a file is on top, as the web's `centerViewOnTop`: at a stop reached with the plan still
+/// open, a file's diff was drawn under it.
+#[gpui::test]
+fn a_file_opened_over_the_editor_shows_and_closing_it_brings_the_editor_back(cx: &mut TestAppContext) {
+    let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+    open_plan(&window, &mut vcx);
+    let editor_drawn = |vcx: &mut VisualTestContext| {
+        window.update(vcx, |_, _, cx| cx.notify()).unwrap();
+        vcx.run_until_parked();
+        vcx.update(|_, cx| crate::ui::Ui::get(cx).drawn("rebase-cancel"))
+    };
+    assert!(editor_drawn(&mut vcx));
+    window
+        .update(&mut vcx, |v, _, cx| {
+            let file = crate::details::file_in_worktree("a.txt", "/w");
+            v.tabs[0].files = Some(crate::details::Files::new(vec![file], 0, 0));
+            v.open_file(0, cx);
+        })
+        .unwrap();
+    assert!(!editor_drawn(&mut vcx), "the file's on top");
+    vcx.simulate_keystrokes("escape");
+    window
+        .read_with(&vcx, |v, _| {
+            assert!(v.tabs[0].diff.is_none(), "Esc closes the file");
+            assert!(v.tabs[0].rebase.is_some(), "not the plan under it");
+        })
+        .unwrap();
+    assert!(editor_drawn(&mut vcx), "the editor's back");
+    vcx.simulate_keystrokes("down d");
+    window
+        .read_with(&vcx, |v, _| {
+            let rows = &v.tabs[0].rebase.as_ref().unwrap().state.rows;
+            assert_eq!(rows[0].action, RowAction::Drop, "with the keyboard");
+        })
+        .unwrap();
+}
+
 #[gpui::test]
 fn the_keys_walk_the_rows_set_their_actions_and_esc_cancels(cx: &mut TestAppContext) {
     let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);

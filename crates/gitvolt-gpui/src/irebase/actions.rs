@@ -101,7 +101,7 @@ impl GitVolt {
                 return;
             }
             if dirty(&open.state) {
-                open.view_open = true;
+                self.focus_next_frame = tab.raise_rebase();
                 if !same {
                     self.show_toast(format!("Finish or cancel the interactive rebase of {was} first"), cx);
                 }
@@ -322,11 +322,11 @@ impl GitVolt {
                     return;
                 }
                 // Nothing was written: back to the editor, the plan as it was.
-                if let Some(s) = this.rebase_tab(repo).and_then(|t| t.rebase.as_mut()) {
+                if let Some(tab) = this.rebase_tab(repo)
+                    && let Some(s) = tab.rebase.as_mut()
+                {
                     s.running = false;
-                    s.view_open = true;
-                    let focus = s.focus.clone();
-                    this.focus_next_frame = Some(focus);
+                    this.focus_next_frame = tab.raise_rebase();
                 }
                 cx.notify();
             });

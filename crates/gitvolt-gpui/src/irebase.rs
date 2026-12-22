@@ -179,13 +179,43 @@ fn flatten_warning(n: u32) -> String {
 }
 
 impl Tab {
-    /// The editor, while it's on screen.
+    /// The editor's open, on screen or under a file: the sidebar's away, and there's no graph to go back to.
+    pub(crate) fn rebase_open(&self) -> bool {
+        self.rebase.as_ref().is_some_and(|s| s.view_open)
+    }
+
+    /// The editor, while it's on screen. Opening it closes the open file, so a file or File History there is now came
+    /// later and is on top (`centerViewOnTop`); the editor's back when that closes.
     pub(crate) fn rebase_shown(&self) -> Option<&RebaseSession> {
-        self.rebase.as_ref().filter(|s| s.view_open)
+        self.rebase.as_ref().filter(|s| s.view_open && self.diff.is_none() && self.history.is_none())
     }
 
     fn rebase_shown_mut(&mut self) -> Option<&mut RebaseSession> {
-        self.rebase.as_mut().filter(|s| s.view_open)
+        let covered = self.diff.is_some() || self.history.is_some();
+        self.rebase.as_mut().filter(|s| s.view_open && !covered)
+    }
+
+    /// The keyboard's still in the editor, now under a file.
+    pub(crate) fn rebase_covered_with_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.rebase_open()
+            && self.rebase_shown().is_none()
+            && self.rebase.as_ref().is_some_and(|s| s.focus.contains_focused(window, cx))
+    }
+
+    /// The editor's keyboard focus, while it's on screen.
+    pub(crate) fn rebase_focus(&self) -> Option<FocusHandle> {
+        self.rebase_shown().map(|s| s.focus.clone())
+    }
+
+    /// Brings the editor back on top, closing the file over it; one with unsaved edits stays until it's closed.
+    fn raise_rebase(&mut self) -> Option<FocusHandle> {
+        self.rebase.as_mut()?.view_open = true;
+        if !self.merge_dirty() && !self.diff.as_ref().is_some_and(|d| d.editing_dirty()) {
+            self.diff = None;
+            self.put_merge(None);
+            self.history = None;
+        }
+        self.rebase_focus()
     }
 
     /// HEAD's branch once queued writes ran, and its upstream (`origin/main`). `None` on a detached HEAD.
