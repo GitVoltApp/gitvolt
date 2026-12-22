@@ -2,7 +2,8 @@
 //! connection through the system's own `ssh` (or `docker exec -i`, `podman exec -i`) runs a short
 //! POSIX `sh` script ([`script`], `bootstrap.sh`), which checks the platform and the agent's
 //! folder, asks for the agent if this version isn't there, and then runs it in its place: the
-//! connection's stdin and stdout become the pipe [`AgentClient`] speaks.
+//! connection's stdin and stdout become the pipe [`AgentClient`] speaks. On a Windows machine the
+//! same ssh command starts Windows PowerShell instead ([`LOADER`]), and `bootstrap.ps1` does the same.
 //!
 //! - [`Transport`]: the command (`ssh <host> sh -c '<script>'`). GitVolt has no SSH code: ssh's
 //!   config, agent, `known_hosts`, jump hosts and ControlMaster work as in a terminal.
@@ -16,7 +17,7 @@ use crate::client::{AgentClient, CallHandler, KeptStderr, keep_stderr, stderr_ta
 use crate::proto::AgentSettings;
 use futures_util::future::BoxFuture;
 use gitvolt_core::error::{GbError, GbErrorKind};
-use gitvolt_core::updates::agent::{AgentArch, AgentDownloads, AgentFile, AgentFormat, KEY_LEN};
+use gitvolt_core::updates::agent::{AgentDownloads, AgentFile, AgentFormat, AgentTarget, KEY_LEN};
 use gitvolt_core::updates::release::sha256_file;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,26 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 const SCRIPT: &str = include_str!("bootstrap.sh");
+const WINDOWS_SCRIPT: &str = include_str!("bootstrap.ps1");
+/// What the ssh command has Windows PowerShell run: it says `GITVOLT-BOOT WINDOWS`, reads `bootstrap.ps1` (its size on a
+/// line, then its bytes) from the connection, and runs it, `$i` the connection's stdin. cmd's command line (8,191
+/// characters) has no room for the script itself.
+///
+/// - It's quoted by cmd (`"`), by sh and by PowerShell (`'`), so it has neither, nor `%`, `\` or `!`: `echo` makes its
+///   strings.
+/// - .NET's own stdin stream waits on the handle before it reads, which never ends on the overlapped pipes OpenSSH for
+///   Windows gives its programs; a pipe stream over the same handle (the field `_handle`) reads at once.
+/// - A machine whose policy keeps PowerShell in its constrained language says so: nothing of this runs there.
+const LOADER: &str = "if($ExecutionContext.SessionState.LanguageMode -ne 0){echo GITVOLT-BOOT` FAIL` language;exit 3};\
+    $h=[Console]::OpenStandardInput();$h=$h.GetType().GetField((echo _handle),36).GetValue($h).DangerousGetHandle();\
+    $i=New-Object IO.Pipes.AnonymousPipeClientStream([IO.Pipes.PipeDirection]1,\
+    (New-Object Microsoft.Win32.SafeHandles.SafePipeHandle($h,$false)));\
+    [Console]::Out.Write((echo GITVOLT-BOOT` WINDOWS`n));$n=0;while(($c=$i.ReadByte()) -gt 47){$n=$n*10+$c-48};\
+    $b=New-Object byte[] $n;$k=0;while($k -lt $n){$r=$i.Read($b,$k,$n-$k);if($r -lt 1){exit 4};$k+=$r};\
+    .([scriptblock]::Create([Text.Encoding]::UTF8.GetString($b)))";
+/// How the ssh command starts it: no profile (a user's could print, or read stdin), and PowerShell's own host leaves
+/// stdin alone.
+const POWERSHELL: &str = "powershell -NoProfile -NonInteractive -InputFormat None -Command";
 /// Each of the bootstrap's lines starts with it; anything else before READY is a login script's noise.
 const MARK: &str = "GITVOLT-BOOT ";
 /// A line of the bootstrap's at most, and the noise before it.
@@ -36,13 +57,14 @@ const EXIT_WAIT: Duration = Duration::from_secs(5);
 /// A development build's agent: a `gitvolt-agent` built for the remote, sent as it is.
 pub const LOCAL_AGENT_VAR: &str = "GITVOLT_AGENT_BINARY";
 
-/// Remotes are Linux for now: what a Windows path in the form, and a Windows host at the end of ssh, are told.
+/// What a Windows path in the form, and a Windows machine at the end of ssh, are told while the agent this app pins has
+/// no Windows build ([`has_windows`]).
 pub const WINDOWS_HOST: &str = "Windows machines aren't supported as remotes yet: the remote must be Linux";
 
 /// How the app reaches the remote: the bootstrap and then the agent run at the end of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Transport {
-    /// `ssh [-p <port>] <options> -- <destination> "sh -c '<script>'"`.
+    /// `ssh [-p <port>] <options> -- <destination> "<the script, for any login shell>"` ([`login_line`]).
     Ssh { destination: String, port: Option<u16>, options: Vec<String> },
     /// `docker exec -i [-u <user>] <container> sh -c <script>`.
     Docker { container: String, user: Option<String> },
@@ -153,8 +175,7 @@ impl Transport {
                 // A host whose key ssh doesn't know (or that changed) fails rather than asks: see `BootError::HostKey`.
                 // After the caller's options, so a test's own choice wins (ssh keeps an option's first value).
                 c.args(["-o", "StrictHostKeyChecking=yes"]);
-                // ssh hands the remote login shell one line: the script has no single quote in it.
-                c.arg("--").arg(destination).arg(format!("sh -c '{script}'"));
+                c.arg("--").arg(destination).arg(login_line(script));
                 c
             }
             Transport::Docker { container, user } | Transport::Podman { container, user } => {
@@ -178,6 +199,18 @@ impl Transport {
     }
 }
 
+/// The one line ssh hands the remote's login shell, which starts `sh` with the script on Linux, and Windows PowerShell
+/// with [`LOADER`] on a Windows machine, whatever shell its sshd has there: `true '<cmd's>'; exec sh -c '<script>' sh
+/// '<loader>'; <PowerShell's>`. The script has no single quote in it.
+///
+/// - A Unix shell (csh and fish too) sees `true` with an argument it ignores, then becomes `sh`: nothing after runs.
+/// - cmd knows no single quotes: it can't find `true`, starts PowerShell after the `&`, and skips the rest as a `rem`.
+/// - PowerShell finds neither `true` nor `exec`, and runs what comes after.
+/// - Git for Windows' (MSYS2's, Cygwin's) sh is a Unix shell: the script itself starts PowerShell with the loader.
+fn login_line(script: &str) -> String {
+    format!("true ' & {POWERSHELL} \"{LOADER}\" & rem '; exec sh -c '{script}' sh '{LOADER}'; {POWERSHELL} '{LOADER}'")
+}
+
 fn container_and_user(container: &str, user: Option<&str>) -> Result<(String, Option<String>), BootError> {
     let fine = |s: &str| {
         !s.is_empty() && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-:/@".contains(&b))
@@ -196,10 +229,11 @@ fn container_and_user(container: &str, user: Option<&str>) -> Result<(String, Op
 /// to when the temp folder is `noexec`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum AgentFolder {
-    /// `/tmp/gitvolt-<uid>`: kept across logouts until a reboot.
+    /// `/tmp/gitvolt-<uid>`: kept across logouts until a reboot. `%LOCALAPPDATA%\Temp\gitvolt-agent` on Windows.
     #[default]
     Tmp,
-    /// `$XDG_RUNTIME_DIR/gitvolt` (`/tmp/gitvolt-<uid>` without one): in memory, cleared at logout.
+    /// `$XDG_RUNTIME_DIR/gitvolt` (`/tmp/gitvolt-<uid>` without one): in memory, cleared at logout. Windows has none:
+    /// its temp folder.
     Runtime,
     /// `~/.cache/gitvolt-agent`: only with the user's OK, when the temp folder is `noexec`.
     Cache,
@@ -224,7 +258,11 @@ impl Default for BootOptions {
 /// comments out and its lines joined. `version`: what the agent's `--version` must answer (`None`:
 /// any, for a local build); `keys`: each architecture's folder key, for those the app has an
 /// agent for.
-pub fn script(version: Option<&str>, keys: &[(AgentArch, String)], options: &BootOptions) -> Result<String, BootError> {
+pub fn script(
+    version: Option<&str>,
+    keys: &[(AgentTarget, String)],
+    options: &BootOptions,
+) -> Result<String, BootError> {
     script_for(version, keys, options, None)
 }
 
@@ -232,10 +270,85 @@ pub fn script(version: Option<&str>, keys: &[(AgentArch, String)], options: &Boo
 /// session still running there (a link that dropped without the remote noticing) is stopped by the new one.
 pub fn script_for(
     version: Option<&str>,
-    keys: &[(AgentArch, String)],
+    keys: &[(AgentTarget, String)],
     options: &BootOptions,
     session: Option<&str>,
 ) -> Result<String, BootError> {
+    let session = checked_values(version, keys, session)?;
+    let version = version.unwrap_or("");
+    let key = |target| keys.iter().find(|(a, _)| *a == target).map_or("", |(_, k)| k.as_str());
+    let folder = match &options.folder {
+        AgentFolder::Tmp => "tmp",
+        AgentFolder::Runtime => "runtime",
+        AgentFolder::Cache => "cache",
+        // A Windows machine's: it's told in its own script, and this one refuses it.
+        AgentFolder::Named(p) if windows_folder(p).is_some() => "",
+        AgentFolder::Named(p) => {
+            let fine = p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._/@+- ".contains(&b));
+            if !p.starts_with('/') || !fine || p.trim_end_matches('/').is_empty() {
+                return Err(not_a_folder(p));
+            }
+            p.trim_end_matches('/')
+        }
+    };
+    let values = format!(
+        "V=\"{version}\"; KX=\"{}\"; KA=\"{}\"; W=\"{folder}\"; KEEP={}; SID=\"{session}\";",
+        key(AgentTarget::LinuxX86_64),
+        key(AgentTarget::LinuxAarch64),
+        u8::from(options.keep)
+    );
+    let body = SCRIPT.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect::<Vec<_>>();
+    Ok(format!("{values} {}", body.join(" ")))
+}
+
+/// [`script_for`]'s counterpart on a Windows machine: `bootstrap.ps1` without its comments, the app's values first, as
+/// the loader reads it.
+pub fn windows_script(
+    version: Option<&str>,
+    keys: &[(AgentTarget, String)],
+    options: &BootOptions,
+    session: Option<&str>,
+) -> Result<String, BootError> {
+    let session = checked_values(version, keys, session)?;
+    let key = |target| keys.iter().find(|(a, _)| *a == target).map_or("", |(_, k)| k.as_str());
+    let folder = match &options.folder {
+        AgentFolder::Tmp | AgentFolder::Runtime => "tmp",
+        AgentFolder::Cache => "cache",
+        AgentFolder::Named(p) => windows_folder(p).ok_or_else(|| not_a_folder(p))?,
+    };
+    // Each value is letters, digits and a few signs, none a quote (PowerShell takes typographic ones too).
+    let values = format!(
+        "$Version='{}'\n$KeyX='{}'\n$KeyA='{}'\n$Where='{folder}'\n$Keep=${}\n$Session='{session}'\n",
+        version.unwrap_or(""),
+        key(AgentTarget::WindowsX86_64),
+        key(AgentTarget::WindowsAarch64),
+        options.keep
+    );
+    let body = WINDOWS_SCRIPT.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+    Ok(values + &body.collect::<Vec<_>>().join("\n"))
+}
+
+/// A folder on a Windows machine the agent may use, as typed: a drive, then names of letters, digits, spaces and
+/// `._~@+-()`; without its last separator.
+pub fn windows_folder(p: &str) -> Option<&str> {
+    let rest = p.strip_prefix(|c: char| c.is_ascii_alphabetic())?.strip_prefix(':')?;
+    let fine = rest.starts_with(['\\', '/']) && rest.chars().all(|c| c.is_alphanumeric() || "\\/._~@+-() ".contains(c));
+    let named = !rest.trim_matches(['\\', '/', ' ', '.']).is_empty();
+    (fine && named).then(|| p.trim_end_matches(['\\', '/']))
+}
+
+fn not_a_folder(p: &str) -> BootError {
+    BootError::Invalid {
+        message: format!("\"{p}\" can't be the agent's folder: an absolute path of letters, digits, spaces and ._/@+-"),
+    }
+}
+
+/// The session (`""`: none), once it, the version and the keys are what goes into a script: nothing its shell reads.
+fn checked_values<'a>(
+    version: Option<&str>,
+    keys: &[(AgentTarget, String)],
+    session: Option<&'a str>,
+) -> Result<&'a str, BootError> {
     let invalid = |message: String| Err(BootError::Invalid { message });
     let session = session.unwrap_or("");
     if !session.bytes().all(|b| b.is_ascii_hexdigit()) || session.len() > 32 {
@@ -248,47 +361,26 @@ pub fn script_for(
     if let Some((_, k)) = keys.iter().find(|(_, k)| k.is_empty() || !k.bytes().all(|b| b.is_ascii_hexdigit())) {
         return invalid(format!("\"{k}\" isn't an agent key"));
     }
-    let key = |arch| keys.iter().find(|(a, _)| *a == arch).map_or("", |(_, k)| k.as_str());
-    let folder = match &options.folder {
-        AgentFolder::Tmp => "tmp",
-        AgentFolder::Runtime => "runtime",
-        AgentFolder::Cache => "cache",
-        AgentFolder::Named(p) => {
-            let fine = p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._/@+- ".contains(&b));
-            if !p.starts_with('/') || !fine || p.trim_end_matches('/').is_empty() {
-                return invalid(format!(
-                    "\"{p}\" can't be the agent's folder: an absolute path of letters, digits, spaces and ._/@+-"
-                ));
-            }
-            p.trim_end_matches('/')
-        }
-    };
-    let values = format!(
-        "V=\"{version}\"; KX=\"{}\"; KA=\"{}\"; W=\"{folder}\"; KEEP={}; SID=\"{session}\";",
-        key(AgentArch::X86_64),
-        key(AgentArch::Aarch64),
-        u8::from(options.keep)
-    );
-    let body = SCRIPT.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect::<Vec<_>>();
-    Ok(format!("{values} {}", body.join(" ")))
+    Ok(session)
 }
 
 /// Where the agent comes from.
 pub trait AgentSource: Send + Sync {
     /// What its `--version` must answer; `None`: any (a local build, keyed by its digest).
     fn version(&self) -> Option<String>;
-    /// Its folder key on the remote for `arch`; `None` when there's no agent for `arch` here.
-    fn key(&self, arch: AgentArch) -> Option<String>;
-    /// Why there's none for `arch`.
-    fn missing(&self, arch: AgentArch) -> GbError {
-        GbError::new(GbErrorKind::InvalidInput, format!("GitVolt has no remote agent for {} machines", arch.name()))
+    /// Its folder key on the remote for `target`; `None` when there's no agent for `target` here.
+    fn key(&self, target: AgentTarget) -> Option<String>;
+    /// Why there's none for `target`.
+    fn missing(&self, target: AgentTarget) -> GbError {
+        GbError::new(GbErrorKind::InvalidInput, format!("GitVolt has no remote agent for {} machines", target.name()))
     }
-    /// Whether `file` has the agent for `arch` at hand, or must download it first (progress says which).
-    fn cached(&self, _arch: AgentArch, _formats: &[AgentFormat]) -> bool {
+    /// Whether `file` has the agent for `target` at hand, or must download it first (progress says which).
+    fn cached(&self, _target: AgentTarget, _formats: &[AgentFormat]) -> bool {
         true
     }
-    /// The agent for `arch` in one of `formats` (the remote's, best first), ready to send.
-    fn file<'a>(&'a self, arch: AgentArch, formats: &'a [AgentFormat]) -> BoxFuture<'a, Result<AgentFile, GbError>>;
+    /// The agent for `target` in one of `formats` (the remote's, best first), ready to send.
+    fn file<'a>(&'a self, target: AgentTarget, formats: &'a [AgentFormat])
+    -> BoxFuture<'a, Result<AgentFile, GbError>>;
 }
 
 impl AgentSource for AgentDownloads {
@@ -296,19 +388,23 @@ impl AgentSource for AgentDownloads {
         Some(AgentDownloads::version(self).to_string())
     }
 
-    fn key(&self, arch: AgentArch) -> Option<String> {
-        AgentDownloads::key(self, arch)
+    fn key(&self, target: AgentTarget) -> Option<String> {
+        AgentDownloads::key(self, target)
     }
 
-    fn missing(&self, arch: AgentArch) -> GbError {
-        AgentDownloads::missing(self, arch)
+    fn missing(&self, target: AgentTarget) -> GbError {
+        AgentDownloads::missing(self, target)
     }
 
-    fn cached(&self, arch: AgentArch, formats: &[AgentFormat]) -> bool {
-        formats.iter().find(|f| **f != AgentFormat::Raw).is_some_and(|f| AgentDownloads::cached(self, arch, *f))
+    fn cached(&self, target: AgentTarget, formats: &[AgentFormat]) -> bool {
+        formats.iter().find(|f| **f != AgentFormat::Raw).is_some_and(|f| AgentDownloads::cached(self, target, *f))
     }
 
-    fn file<'a>(&'a self, arch: AgentArch, formats: &'a [AgentFormat]) -> BoxFuture<'a, Result<AgentFile, GbError>> {
+    fn file<'a>(
+        &'a self,
+        target: AgentTarget,
+        formats: &'a [AgentFormat],
+    ) -> BoxFuture<'a, Result<AgentFile, GbError>> {
         Box::pin(async move {
             // The release has xz and gzip; the remote lists what it can unpack, best first.
             let Some(format) = formats.iter().copied().find(|f| *f != AgentFormat::Raw) else {
@@ -317,13 +413,13 @@ impl AgentSource for AgentDownloads {
                     "The remote has neither xz nor gzip to unpack GitVolt's agent with",
                 ));
             };
-            self.get(arch, format).await
+            self.get(target, format).await
         })
     }
 }
 
 /// A local `gitvolt-agent` (`cargo build -p gitvolt-agent`), sent as it is: for development and
-/// tests. Its architecture comes from its ELF header, its key from its digest.
+/// tests. Its system and architecture come from its header (ELF or PE), its key from its digest.
 pub struct LocalAgent {
     file: AgentFile,
 }
@@ -332,17 +428,17 @@ impl LocalAgent {
     pub fn open(path: &Path) -> Result<LocalAgent, GbError> {
         use std::io::Read;
         let io = |e: std::io::Error| GbError::new(GbErrorKind::Io, format!("{}: {e}", path.display()));
-        let mut head = [0u8; 20];
-        std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).map_err(io)?;
-        let arch = elf_arch(&head).ok_or_else(|| {
+        let mut head = Vec::new();
+        std::fs::File::open(path).and_then(|f| f.take(4096).read_to_end(&mut head)).map_err(io)?;
+        let target = program_target(&head).ok_or_else(|| {
             GbError::new(
                 GbErrorKind::InvalidInput,
-                format!("{} isn't a 64-bit Linux program for x86_64 or aarch64", path.display()),
+                format!("{} isn't a 64-bit Linux or Windows program for x86_64 or aarch64", path.display()),
             )
         })?;
         let size = std::fs::metadata(path).map_err(io)?.len();
         let sha256 = sha256_file(path).map_err(io)?;
-        Ok(LocalAgent { file: AgentFile { arch, format: AgentFormat::Raw, path: path.to_path_buf(), size, sha256 } })
+        Ok(LocalAgent { file: AgentFile { target, format: AgentFormat::Raw, path: path.to_path_buf(), size, sha256 } })
     }
 
     /// The agent `GITVOLT_AGENT_BINARY` names, if it's set.
@@ -350,19 +446,29 @@ impl LocalAgent {
         std::env::var_os(LOCAL_AGENT_VAR).filter(|p| !p.is_empty()).map(|p| LocalAgent::open(Path::new(&p)))
     }
 
-    pub fn arch(&self) -> AgentArch {
-        self.file.arch
+    pub fn target(&self) -> AgentTarget {
+        self.file.target
     }
 }
 
-/// A little-endian 64-bit ELF's machine: 62 is x86_64, 183 aarch64.
-fn elf_arch(head: &[u8; 20]) -> Option<AgentArch> {
-    if &head[..4] != b"\x7fELF" || head[4] != 2 || head[5] != 1 {
+/// What a program's first 4 KB say it runs on: a little-endian 64-bit ELF's machine (62 is x86_64, 183 aarch64), or a
+/// PE's (0x8664 and 0xAA64), whose header the DOS one's offset at 60 finds.
+fn program_target(head: &[u8]) -> Option<AgentTarget> {
+    let u16_at = |at: usize| Some(u16::from_le_bytes(head.get(at..at + 2)?.try_into().ok()?));
+    if head.starts_with(b"\x7fELF\x02\x01") {
+        return match u16_at(18)? {
+            62 => Some(AgentTarget::LinuxX86_64),
+            183 => Some(AgentTarget::LinuxAarch64),
+            _ => None,
+        };
+    }
+    let pe = u32::from_le_bytes(head.get(60..64)?.try_into().ok()?) as usize;
+    if !head.starts_with(b"MZ") || !head.get(pe..)?.starts_with(b"PE\0\0") {
         return None;
     }
-    match u16::from_le_bytes([head[18], head[19]]) {
-        62 => Some(AgentArch::X86_64),
-        183 => Some(AgentArch::Aarch64),
+    match u16_at(pe + 4)? {
+        0x8664 => Some(AgentTarget::WindowsX86_64),
+        0xAA64 => Some(AgentTarget::WindowsAarch64),
         _ => None,
     }
 }
@@ -372,24 +478,24 @@ impl AgentSource for LocalAgent {
         None
     }
 
-    fn key(&self, arch: AgentArch) -> Option<String> {
-        (arch == self.file.arch).then(|| self.file.sha256[..KEY_LEN].to_string())
+    fn key(&self, target: AgentTarget) -> Option<String> {
+        (target == self.file.target).then(|| self.file.sha256[..KEY_LEN].to_string())
     }
 
-    fn missing(&self, arch: AgentArch) -> GbError {
+    fn missing(&self, target: AgentTarget) -> GbError {
         GbError::new(
             GbErrorKind::InvalidInput,
             format!(
                 "{} is GitVolt's agent for {}, and the remote is {}",
                 self.file.path.display(),
-                self.file.arch.name(),
-                arch.name()
+                self.file.target.name(),
+                target.name()
             ),
         )
     }
 
-    fn file<'a>(&'a self, arch: AgentArch, _: &'a [AgentFormat]) -> BoxFuture<'a, Result<AgentFile, GbError>> {
-        let file = (arch == self.file.arch).then(|| self.file.clone()).ok_or_else(|| self.missing(arch));
+    fn file<'a>(&'a self, target: AgentTarget, _: &'a [AgentFormat]) -> BoxFuture<'a, Result<AgentFile, GbError>> {
+        let file = (target == self.file.target).then(|| self.file.clone()).ok_or_else(|| self.missing(target));
         Box::pin(async move { file })
     }
 }
@@ -410,10 +516,16 @@ pub enum BootError {
     NoShell { message: String },
     /// A program the bootstrap needs isn't there.
     MissingTool { tool: String },
-    /// A Windows host: what its shell said to the bootstrap, or the `uname` of the Unix tools it has.
-    Windows { said: String },
-    /// Not 64-bit Linux: `uname -sm`'s answer.
-    Unsupported { uname: String },
+    /// A Windows machine, and this app's agent has no Windows build (0.1.0).
+    Windows,
+    /// A Windows machine whose shell didn't start Windows PowerShell: what it said.
+    NoPowerShell { said: String },
+    /// A Windows machine whose policy (AppLocker, App Control) limits what PowerShell may do.
+    PowerShellLimited,
+    /// Windows didn't let the agent run: a policy, or its virus protection. Its own words.
+    Blocked { folder: String, message: String },
+    /// Not a 64-bit machine there's an agent for: `uname -sm`'s answer. `windows`: whether this app has Windows agents.
+    Unsupported { uname: String, windows: bool },
     /// This app has no agent for the remote's architecture.
     NoAgent { arch: String, message: String },
     /// The folder couldn't be made (its parent is missing, or not writable).
@@ -458,9 +570,20 @@ impl fmt::Display for BootError {
             BootError::MissingTool { tool } => {
                 write!(f, "The remote has no {tool}, which GitVolt needs to start its agent")
             }
-            BootError::Windows { .. } => f.write_str(WINDOWS_HOST),
-            BootError::Unsupported { uname } => {
-                write!(f, "GitVolt's agent runs on 64-bit Linux (x86_64 or arm64); this machine is {uname}")
+            BootError::Windows => f.write_str(WINDOWS_HOST),
+            BootError::NoPowerShell { .. } => f.write_str(
+                "This is a Windows machine, and Windows PowerShell, which GitVolt starts its agent with, didn't run there",
+            ),
+            BootError::PowerShellLimited => f.write_str(
+                "A policy on this Windows machine limits what PowerShell may run (constrained language mode), so GitVolt \
+                 can't start its agent there",
+            ),
+            BootError::Blocked { folder, message } => {
+                write!(f, "Windows on the remote didn't let GitVolt's agent run from {folder}: {message}")
+            }
+            BootError::Unsupported { uname, windows } => {
+                let systems = if *windows { "64-bit Linux and Windows" } else { "64-bit Linux" };
+                write!(f, "GitVolt's agent runs on {systems} (x86_64 or arm64); this machine is {uname}")
             }
             BootError::NoAgent { message, .. } => f.write_str(message),
             BootError::NoFolder { folder } => write!(f, "Couldn't make {folder} on the remote"),
@@ -510,7 +633,7 @@ impl From<BootError> for GbError {
             BootError::Ssh { message }
             | BootError::HostKey { message }
             | BootError::NoShell { message }
-            | BootError::Windows { said: message } => Some(message.clone()),
+            | BootError::NoPowerShell { said: message } => Some(message.clone()),
             BootError::Failed { stderr, .. } => Some(stderr.clone()),
             _ => None,
         };
@@ -526,11 +649,12 @@ impl BootError {
         let detail = detail.to_string();
         match reason {
             "tool" => BootError::MissingTool { tool: detail },
-            // Git for Windows' sh, MSYS2's or Cygwin's as the login shell.
-            "platform" if ["MINGW", "MSYS", "CYGWIN"].iter().any(|s| detail.starts_with(s)) => {
-                BootError::Windows { said: detail }
+            "platform" => BootError::Unsupported { uname: detail, windows: false },
+            "language" => BootError::PowerShellLimited,
+            "blocked" => {
+                let (folder, message) = detail.split_once('|').unwrap_or((&detail, ""));
+                BootError::Blocked { folder: folder.into(), message: message.into() }
             }
-            "platform" => BootError::Unsupported { uname: detail },
             "nofolder" => BootError::NoFolder { folder: detail },
             "folder" => BootError::NotPrivate { folder: detail },
             "acl" => BootError::HasAcl { folder: detail },
@@ -549,7 +673,7 @@ pub struct Booted {
     /// What the remote could unpack, when it asked for the agent.
     pub offered: Vec<AgentFormat>,
     /// The agent sent, and how; `None` when this version was already there.
-    pub sent: Option<(AgentArch, AgentFormat)>,
+    pub sent: Option<(AgentTarget, AgentFormat)>,
     /// What the remote printed that wasn't the bootstrap's (a login script's), in order.
     pub noise: Vec<String>,
 }
@@ -559,10 +683,10 @@ pub struct Booted {
 pub enum BootStep {
     /// ssh (or `docker exec`) connects, and the bootstrap checks the remote.
     Connecting,
-    /// This version's agent for the remote's architecture is being downloaded: once per version.
-    Downloading { arch: AgentArch },
+    /// This version's agent for the remote's system and architecture is being downloaded: once per version.
+    Downloading { target: AgentTarget },
     /// The agent is being sent over the connection: the first time on that machine, or after an update.
-    Uploading { arch: AgentArch, size: u64 },
+    Uploading { target: AgentTarget, size: u64 },
     /// The agent is there: it starts, and says hello.
     Starting,
 }
@@ -590,9 +714,28 @@ pub async fn start(
     start_command(command(transport, options, source)?, source, settings, calls).await
 }
 
+/// A start's command, and what a Windows machine at its end is told: its own script, for the loader that answers there.
+pub struct BootCommand {
+    /// The caller adds the environment (askpass, for ssh's prompts).
+    pub cmd: Command,
+    /// `None`: this app has no agent for Windows. `Err`: what was asked for can't be done there.
+    windows: Option<Result<String, BootError>>,
+}
+
+/// A command already made (`transport.command(&script(…))`), for a Linux remote.
+impl From<Command> for BootCommand {
+    fn from(cmd: Command) -> Self {
+        BootCommand { cmd, windows: None }
+    }
+}
+
 /// The command [`start`] runs: the bootstrap for `source`'s agent with `options`, at the end of `transport`. The
 /// caller adds the environment (askpass, for ssh's prompts) and gives it to [`start_command_with`].
-pub fn command(transport: &Transport, options: &BootOptions, source: &dyn AgentSource) -> Result<Command, BootError> {
+pub fn command(
+    transport: &Transport,
+    options: &BootOptions,
+    source: &dyn AgentSource,
+) -> Result<BootCommand, BootError> {
     command_for(transport, options, source, None)
 }
 
@@ -602,15 +745,23 @@ pub fn command_for(
     options: &BootOptions,
     source: &dyn AgentSource,
     session: Option<&str>,
-) -> Result<Command, BootError> {
-    let keys = AgentArch::ALL.iter().filter_map(|a| source.key(*a).map(|k| (*a, k))).collect::<Vec<_>>();
-    Ok(transport.command(&script_for(source.version().as_deref(), &keys, options, session)?))
+) -> Result<BootCommand, BootError> {
+    let keys = AgentTarget::ALL.iter().filter_map(|a| source.key(*a).map(|k| (*a, k))).collect::<Vec<_>>();
+    let version = source.version();
+    Ok(BootCommand {
+        cmd: transport.command(&script_for(version.as_deref(), &keys, options, session)?),
+        windows: has_windows(source).then(|| windows_script(version.as_deref(), &keys, options, session)),
+    })
 }
 
-/// [`start`] over a command already made: `transport.command(&script(…))`, with the caller's
-/// environment added.
+/// Whether `source` has an agent for Windows machines.
+pub fn has_windows(source: &dyn AgentSource) -> bool {
+    AgentTarget::WINDOWS.iter().any(|t| source.key(*t).is_some())
+}
+
+/// [`start`] over a command already made, with the caller's environment added.
 pub async fn start_command(
-    cmd: Command,
+    cmd: impl Into<BootCommand>,
     source: &dyn AgentSource,
     settings: AgentSettings,
     calls: CallHandler,
@@ -620,7 +771,7 @@ pub async fn start_command(
 
 /// [`start_command`], telling `progress` each step.
 pub async fn start_command_with(
-    cmd: Command,
+    cmd: impl Into<BootCommand>,
     source: &dyn AgentSource,
     settings: AgentSettings,
     calls: CallHandler,
@@ -645,10 +796,11 @@ pub(crate) struct Started {
 type Upload = tokio::task::JoinHandle<std::io::Result<ChildStdin>>;
 
 pub(crate) async fn boot(
-    mut cmd: Command,
+    cmd: impl Into<BootCommand>,
     source: &dyn AgentSource,
     progress: &Progress,
 ) -> Result<Started, BootError> {
+    let BootCommand { mut cmd, mut windows } = cmd.into();
     let program = cmd.as_std().get_program().to_string_lossy().into_owned();
     progress(BootStep::Connecting);
     let mut child = cmd
@@ -701,23 +853,36 @@ pub(crate) async fn boot(
         spoke = true;
         let (word, rest) = said.split_once(' ').unwrap_or((said, ""));
         match word {
+            // Windows PowerShell's loader: the script it waits for.
+            "WINDOWS" => {
+                let script = windows.take().ok_or(BootError::Windows)??;
+                let Some(stdin) = writer.as_mut() else { return Err(protocol(said)) };
+                let sent = async {
+                    stdin.write_all(format!("{}\n{script}", script.len()).as_bytes()).await?;
+                    stdin.flush().await
+                };
+                sent.await.map_err(|e| BootError::Failed {
+                    message: format!("The connection to the remote broke: {e}"),
+                    stderr: String::new(),
+                })?;
+            }
             "NEED" => {
                 let Some(stdin) = writer.take() else { return Err(protocol(said)) };
                 let mut words = rest.split(' ');
-                let arch = words.next().and_then(AgentArch::parse).ok_or_else(|| protocol(said))?;
+                let target = words.next().and_then(AgentTarget::parse).ok_or_else(|| protocol(said))?;
                 booted.offered = words.filter_map(AgentFormat::parse).collect();
-                if !source.cached(arch, &booted.offered) {
-                    progress(BootStep::Downloading { arch });
+                if !source.cached(target, &booted.offered) {
+                    progress(BootStep::Downloading { target });
                 }
-                let file = source.file(arch, &booted.offered).await.map_err(|e| BootError::Source(Box::new(e)))?;
+                let file = source.file(target, &booted.offered).await.map_err(|e| BootError::Source(Box::new(e)))?;
                 if !booted.offered.contains(&file.format) {
                     return Err(BootError::Source(Box::new(GbError::new(
                         GbErrorKind::InvalidInput,
                         format!("The remote can't unpack GitVolt's agent ({})", file.format.name()),
                     ))));
                 }
-                booted.sent = Some((arch, file.format));
-                progress(BootStep::Uploading { arch, size: file.size });
+                booted.sent = Some((target, file.format));
+                progress(BootStep::Uploading { target, size: file.size });
                 upload = Some(tokio::spawn(send(file, stdin)));
             }
             "READY" => {
@@ -738,11 +903,14 @@ pub(crate) async fn boot(
                 }
                 return Err(match rest.split_once(' ') {
                     Some(("noagent", arch)) => {
-                        let message = AgentArch::parse(arch).map_or_else(
+                        let message = AgentTarget::parse(arch).map_or_else(
                             || format!("GitVolt has no remote agent for {arch} machines"),
                             |a| source.missing(a).message,
                         );
                         BootError::NoAgent { arch: arch.to_string(), message }
+                    }
+                    Some(("platform", uname)) => {
+                        BootError::Unsupported { uname: uname.into(), windows: has_windows(source) }
                     }
                     _ => BootError::from_fail(rest),
                 });
@@ -770,14 +938,11 @@ fn host_key_failed(stderr: &str) -> bool {
     stderr.contains("Host key verification failed") || stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
 }
 
-/// A Windows host's shell given the bootstrap, in any language Windows speaks: cmd reads its `||` and looks for a
-/// program `fail` (and ends with 255, as ssh's own failures do), PowerShell looks for `sh`; with a `sh` on the PATH,
-/// Windows PowerShell hands it the script without its double quotes. A Unix shell without a `sh` ends with 126 or 127.
+/// A Windows machine's shell that couldn't start PowerShell, in any language Windows speaks: cmd and PowerShell look
+/// for a program `true` first ([`login_line`]). A Unix shell without a `sh` ends with 126 or 127.
 fn windows_host(code: Option<i32>, stderr: &str) -> bool {
     !matches!(code, Some(126 | 127))
-        && ["'fail'", "\"fail\"", "'sh'", "\"sh\"", "CommandNotFoundException", "syntax error: unexpected end of file"]
-            .iter()
-            .any(|s| stderr.contains(s))
+        && ["'true'", "\"true\"", "CommandNotFoundException"].iter().any(|s| stderr.contains(s))
 }
 
 /// The remote end closed before READY: why, from its exit status and stderr.
@@ -787,7 +952,7 @@ async fn ended(child: &mut Child, stderr: &KeptStderr, spoke: bool, program: &st
     let or = |fallback: String| if said.trim().is_empty() { fallback } else { said.trim().to_string() };
     let ssh = program.ends_with("ssh") || program.ends_with("ssh.exe");
     match (code, spoke) {
-        (_, false) if ssh && windows_host(code, &said) => BootError::Windows { said: said.trim().to_string() },
+        (_, false) if ssh && windows_host(code, &said) => BootError::NoPowerShell { said: said.trim().to_string() },
         (Some(255), false) if ssh => {
             if host_key_failed(&said) {
                 return BootError::HostKey { message: said.trim().to_string() };

@@ -921,7 +921,12 @@ fn hover_card(
                     .join(" · ");
             shell
                 .child(name(&item.name))
-                .child(summary(tilde(path)))
+                // A remote tab's path is under that machine's home, if any, not this one's.
+                .child(summary(if crate::app::core_repo(tab) >= crate::backend::REMOTE_REPOS {
+                    path.clone()
+                } else {
+                    tilde(path)
+                }))
                 .child(meta(match (branch, head) {
                     (Some(b), _) => format!("Branch: {b}"),
                     (None, Some(h)) => format!("Detached at {}", short(h)),

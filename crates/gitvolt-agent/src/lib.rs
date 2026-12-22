@@ -80,7 +80,18 @@ where
     let hello = Hello { protocol: PROTOCOL, agent_version: version().into(), facts };
     outbox.send(Kind::Hello, 0, json(&hello));
     let mut inbox = Inbox::default();
-    let welcome = read_welcome(&mut reader, &mut inbox).await.and_then(|w| match w.protocol == PROTOCOL {
+    let mut stop = std::pin::pin!(stop);
+    let welcome = tokio::select! {
+        w = read_welcome(&mut reader, &mut inbox) => w,
+        // The link froze before the app answered.
+        () = &mut stop => {
+            tracing::info!("stopped before the welcome: a newer agent of this connection took over");
+            outbox.close();
+            let _ = tokio::time::timeout(SHUTDOWN_WAIT, writing).await;
+            return Ok(());
+        }
+    };
+    let welcome = welcome.and_then(|w| match w.protocol == PROTOCOL {
         true => Ok(w),
         false => Err(GbError::new(
             GbErrorKind::InvalidInput,
@@ -120,7 +131,6 @@ where
     }
     let events = tokio::spawn(forward_events(api.clone(), api.subscribe(), outbox.clone()));
     let tasks = TaskTracker::new();
-    let mut stop = std::pin::pin!(stop);
     let end = loop {
         let frame = tokio::select! {
             f = read_frame(&mut reader) => f,

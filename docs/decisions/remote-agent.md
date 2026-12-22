@@ -36,7 +36,13 @@ These are the maintainer's decisions; the rest of this file works them out.
   stdin/stdout. The app starts it with `ssh <host> <agent> --stdio` through the system's own ssh, so
   `~/.ssh/config`, ssh-agent, `known_hosts`, jump hosts and ControlMaster work as in a terminal. GitVolt
   has no SSH code of its own. For containers, `docker exec -i <container> …` or `podman exec -i …`.
-- **Remote side: Linux only.** Static musl builds for x86_64 and aarch64. No APE/Cosmopolitan.
+- **Remote side: Linux, and Windows over SSH** (Windows since agent 0.2.0, December 2026). Static musl
+  builds for Linux, static-CRT ones for Windows, x86_64 and aarch64 each. No APE/Cosmopolitan. It was
+  Linux only at first: containers and servers were the need, and whether a binary could be uploaded and
+  run through Windows' sshd on one connection was unknown. A user asked for Windows (#41), and a second
+  spike showed it holds ([Windows machines](#windows-machines)). The app offers Windows only while the
+  agent it pins has Windows builds: with 0.1.0 it says "Windows machines aren't supported as remotes
+  yet". macOS is still out.
 - **The agent is an optional download, not bundled** (decided after the spike measured it at 3.8 MB
   with xz per architecture, [Size](#size)). It's published in its own GitHub releases, and the
   app downloads the one for the remote's architecture when the user first sets up a remote, checked
@@ -185,7 +191,8 @@ Two additions the spike's numbers ask for (below):
 
 ### Starting the agent: upload, exec, cleanup
 
-One ssh connection does everything; its stdin and stdout become the pipe. The app runs
+One ssh connection does everything; its stdin and stdout become the pipe. (This is Linux's side; over
+ssh the line has a few words more, for [Windows machines](#windows-machines).) The app runs
 `ssh <host> sh -c '<bootstrap>'` (`docker exec -i <c> sh -c '…'`), with a short POSIX `sh` script as
 the argument (`crates/gitvolt-remote/src/bootstrap.sh`). ssh hands the remote login shell one line,
 so the script travels as one, with no single quote, backslash or `!` in it: bash, dash, csh and fish
@@ -194,7 +201,8 @@ them (a login script's greeting) is logged and skipped. The script:
 
 1. **Checks the platform.** `uname -s` must be `Linux`; `uname -m` picks the build: `x86_64`, or
    `aarch64`/`arm64`. Anything else (armv7l, riscv64, a BSD, macOS) ends with "GitVolt's agent runs
-   on 64-bit Linux (x86_64 or arm64); this machine is <uname -sm>".
+   on 64-bit Linux (x86_64 or arm64); this machine is <uname -sm>" ("Linux and Windows" once the app
+   has a Windows agent).
 2. **Picks the folder,** as the user chose: `/tmp/gitvolt-<uid>` (`id -u`), `$XDG_RUNTIME_DIR/gitvolt`
    (`/tmp/gitvolt-<uid>` without one), `~/.cache/gitvolt-agent` (the `noexec` fallback, only with the
    user's OK) or a folder they named. It's created with `umask 077` and `mkdir`, then checked: a
@@ -245,6 +253,71 @@ The agent's own state follows the same rule. Its data dir (the journal, temp ind
 (the hello's answer carries what the core reads from the settings store: Prune and Push follow
 tags, the profile's emails that say which branches are yours, `me.rs`, and its extra git config). Log lines go to stderr, which ssh carries back; the app writes
 them to its own log with the host's name.
+
+### Windows machines
+
+The same one ssh connection, the same words (`NEED`, `READY`, `FAIL`), the same checks; PowerShell in
+`sh`'s place (`bootstrap.ps1`). What a spike against Windows 11's OpenSSH 9.5 found (December 2026), and
+what follows from it:
+
+- **Which system it is, from the first command, without a round trip for Linux.** sshd there hands the
+  line to cmd (its default), Windows PowerShell, PowerShell 7 or Git Bash, as the machine is set up.
+  One line suits them all (`login_line`): `true '<cmd's>'; exec sh -c '<bootstrap.sh>' sh '<loader>';
+  <PowerShell's>`. A Unix login shell ignores `true`'s argument and becomes `sh`. cmd has no single
+  quotes: it runs what's after the `&` inside them and skips the rest as a `rem`. PowerShell finds no
+  `true` or `exec`, and runs the end. Git Bash's `sh` runs the script, whose `uname` says MINGW, and
+  which starts PowerShell itself.
+- **The script goes through stdin.** cmd's line holds 8,191 characters, and `bootstrap.sh` is already in
+  it. So the line only has a loader (`LOADER`, 0.6 KB, three times): it says `GITVOLT-BOOT WINDOWS`, and
+  the app answers with `bootstrap.ps1`'s size and bytes.
+- **stdin is read raw, and not by .NET's console stream.** That one waits on the pipe's handle before it
+  reads, and OpenSSH for Windows gives its programs overlapped pipes, whose handle is signalled only by a
+  finished read: most reads hung for good. A pipe stream over the same handle (`AnonymousPipeClientStream`;
+  the handle comes from the console stream's private `_handle`, there's no public way in PowerShell 5)
+  had none in 600 round trips. `-InputFormat None` keeps PowerShell's own host off stdin.
+- **Whatever runs there must keep reading stdin.** sshd writes a program's stdin and reads its stdout on one
+  thread, and the write waits: a program blocked on its stdout while input waits is a deadlock, and it
+  outlives the connection. The agent reads without waiting on its writes (`serve_until`, the outbox); the
+  bootstrap reads all the app sent before it says anything, a failed upload's rest included.
+- **PowerShell stays, as the agent's parent.** Windows has no `exec`. sshd ends everything it started
+  when the shell ends, so PowerShell waits (some 90 MB while connected), its own stdin and stdout the
+  agent's. That solves removal too: a running program can't remove its own file, so PowerShell does once
+  the agent ended, on a dropped link as well (sshd closes stdin, and lets them finish). If both were
+  killed, the next agent's start removes it (`.remove`).
+- **The folder** is `%LOCALAPPDATA%\Temp\gitvolt-agent` (both choices of the form: there's no
+  `$XDG_RUNTIME_DIR`), with an ACL of its own: the user, the administrators and the system. The
+  temp folder's can't be relied on: the machine tested let another local group write there. One that exists must be a
+  folder, not a link or a junction, owned by the user or the administrators (who own what an
+  administrator's ssh session makes), with no one else let in; it's refused otherwise, never repaired, by
+  the bootstrap and again by the agent.
+- **Locks** are open handles: the bootstrap and the agent hold `.lock` open without sharing deletion,
+  and whoever removes a subfolder opens it for itself alone first. No `flock`, no marks.
+- **A second agent of the same connection** asks the first to stop through a named event
+  (`Global\gitvolt-agent-<session>-<pid>`), which only that agent has.
+- **Format:** gzip or raw; .NET unpacks gzip, and nothing there unpacks xz. Its SHA-256 is always checked.
+- **What didn't get in the way:** the execution policy (it governs script files, not `-Command`), SmartScreen (the
+  file has no Mark of the Web), Defender's real-time protection. What may: AppLocker or App Control, which
+  limits PowerShell's language (`FAIL language`) or blocks the agent (`FAIL blocked`, with Windows' own
+  words). GitVolt changes none of these.
+- **Measured** on a local network: about 1 s to `READY` with the gzipped agent (4.9 MB, 11.5 MB unpacked)
+  sent, about 0.5 s with it there, most of that ssh and PowerShell starting; a small native program's
+  round trip is 0.5 ms.
+
+| Failure | How it shows | What the app says |
+|---|---|---|
+| The app's agent has no Windows build | the loader answered | "Windows machines aren't supported as remotes yet: the remote must be Linux" |
+| PowerShell didn't start | cmd's or PowerShell's words about `true`, and no loader | "This is a Windows machine, and Windows PowerShell … didn't run there" |
+| Constrained language mode | the loader's `FAIL language` | that a policy there limits PowerShell |
+| The agent blocked | `Process.Start`'s error: 5, 225, 226, 1260, 4551 | "Windows on the remote didn't let GitVolt's agent run from <folder>", and why |
+
+**Paths** there are Windows', whatever the app runs on, so a remote tab's path never goes through
+`std::path`, which reads by the rules of the machine it runs on: `os_path.rs` goes by how the path is
+written (a tab's label, `../x` in the worktree menu, the title's worktree, a pasted path). `~/x` is joined to the home
+folder the agent names, with that machine's separator. The folder browser goes up from `C:\` to the
+machine's drives (`listFolders` of `/`).
+
+**Agent 0.1.0** serves Linux as before: the pipe's `PROTOCOL` is unchanged, and it never sees any of
+this.
 
 ### The environment on the remote
 
@@ -343,7 +416,7 @@ form that opens one, with its connections' lifecycle ([The connection form](#the
   coalesced), `proto` (the hello, the welcome, the settings, controls, calls) and `client`
   (`AgentClient`). A crate of its own so the app links the client without the agent's serve loop,
   folder and askpass relay, and so it builds on every platform the app does; the agent is
-  Linux-only in what ships. Its core dependency is without the `desktop` feature: it needs only
+  Linux and Windows in what ships. Its core dependency is without the `desktop` feature: it needs only
   `Request`, `AppEvent` and `GbError` (now `Deserialize` too, for errors coming back).
 - **`gitvolt-agent`**: the binary (`src/main.rs`), the serve loop (`src/lib.rs`, `serve` over any
   `AsyncRead`/`AsyncWrite`) and the folder (`src/folder.rs`). It builds the core with
@@ -364,7 +437,7 @@ form that opens one, with its connections' lifecycle ([The connection form](#the
   keep), all checked against a small character set before they go in; `AgentSource` is where the
   agent comes from: `AgentDownloads` or `LocalAgent`; `start` runs it and connects the client;
   `BootError` is the failure table.
-- **`gitvolt-core::updates::agent`**: `AgentDownloads`, the release's agents (`AgentArch`,
+- **`gitvolt-core::updates::agent`**: `AgentDownloads`, the release's agents (`AgentTarget`,
   `AgentFormat`, `asset_name`), downloaded through the update code's `UpdateSource` (the forge's
   `GitHubReleases`: the Network settings' proxy and trust, the release download URL and GitHub's
   asset hosts only, no token) from `releases/download/agent/v<version>/`, checked against
@@ -378,7 +451,7 @@ form that opens one, with its connections' lifecycle ([The connection form](#the
   the published `SHA256SUMS` (each asset also checked against GitHub's own digest): the agent isn't
   built reproducibly across machines, so only the bytes published can be pinned. The app's release
   (`release.yml`) builds no agent: each app job checks that `packaging/agent.json` has real digests
-  (placeholders fail a release) and that the binary carries all four (`scripts/check-agent-pins.sh`;
+  (placeholders fail a release) and that the binary carries them all (`scripts/check-agent-pins.sh`;
   the Windows job's own lines).
 
 ### The pipe as built
@@ -575,9 +648,11 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   folder's first 20,000 entries. Any folder the user can read, as a local folder dialog. "Use this
   folder" fills the path.
 - **The path** is absolute, or `~/…`: the app asks the agent where home is (`listFolders` of `~`, which
-  agent 0.1.0 serves) and opens the absolute path, so both spellings are one repository. A Windows path,
-  and a Windows host (`BootError::Windows`, told by what its shell answers to the bootstrap), say that
-  Windows isn't supported as a remote yet.
+  agent 0.1.0 serves) and opens the absolute path, so both spellings are one repository. A Windows path
+  (`C:\…`, `C:/…`, `\\server\share\…`, `~\…`) is taken for an SSH host once the app's agent has a Windows build
+  (`Backends::windows_remotes`); until then it, and a Windows host (`BootError::Windows`), say that Windows
+  isn't supported as a remote yet. The explanation and the SSH host's label follow the same switch, and the
+  web UI's `REMOTE_WINDOWS` with it (a test compares it with the pins).
 - **Connections** (`backend.rs`): a `Connector` is an `Fn` now, kept to start the agent again. A dropped
   pipe (`AgentClient::disconnected`) makes the connection `Reconnecting`: up to five tries, 1, 2, 4, 8 and
   16 s apart, each reopening its repositories under the same app ids (the agent's may differ:
@@ -733,6 +808,11 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   ends without a word (no `sh`, a failed exit); shellcheck on `bootstrap.sh`.
 - `crates/gitvolt-agent/tests/bootstrap.rs`: the built agent through the bootstrap over a local
   `sh`, a fictional repository opened through it, kept, then removed on exit.
+- `crates/gitvolt-agent/tests/bootstrap_windows.rs` (on Windows): the line ssh hands sshd, given to cmd,
+  Windows PowerShell, and PowerShell 7 and Git Bash when they're there, in the arguments OpenSSH for
+  Windows gives them: the upload, a repository, kept and removed; gzip, a damaged upload, folders that
+  aren't private, a program that doesn't start, two connections sharing an agent, a session taken over.
+  `tests/pipe.rs` runs on Windows too.
 - `crates/gitvolt-agent/tests/container.rs` (`just test-remote-containers`, Docker, ignored by
   default): an Ubuntu 26.04 container running sshd, reached through the system's `ssh` with a key
   made for the test and through `docker exec -u`; the agent uploaded, a repository opened, the next
@@ -791,6 +871,11 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   ran on Windows 11 with OpenSSH for Windows 9.5 (2026-12-18). On Windows it must run outside an OpenSSH
   server's session: `ssh.exe` started inside one never completes a read or write on a pipe (a terminal's own
   `ssh … cat` hangs there too), and the win-check slots are such a session, so the run went through WMI.
+  A Windows machine as the remote has its own (`the_form_works_against_a_windows_machine`,
+  `GITVOLT_REMOTE_TEST_WINDOWS_HOST`), reached with the user's own ssh setup and changing nothing there but
+  a repository and the agent's folder: a `~\` path, the graph, the drives, a diff, stage and commit, the
+  agent killed, closed with removal. It ran from Linux against Windows 11's OpenSSH 9.5, whose shell is cmd
+  (2026-12-22).
 - The bootstrap's own: the steps told in order (the download only when the source hasn't the agent, the
   upload only when the remote hasn't it), a host key ssh refuses as `HostKey`, and the ssh command's
   `StrictHostKeyChecking=yes` after the caller's options. The core: `listFolders` on a fictional home (a
@@ -1049,5 +1134,6 @@ Each step ships on its own; nothing is user-visible before the SSH UI (the third
 - **One agent per host or per window.** Several tabs on one host share one connection and one
   agent (one watcher set, one write queue per repository, as locally). Two GitVolt windows (two
   config dirs) would start two agents; that's fine, as two local instances are today.
-- **Windows hosts and macOS hosts** as remotes: out of scope (Linux only, decided); WSL counts as
+- **macOS hosts** as remotes: out of scope (decided; Windows was too, until
+  [agent 0.2.0](#windows-machines)); WSL counts as
   Linux through `wsl.exe -d <distro> --exec`, which is a cheap later transport like `docker exec`.

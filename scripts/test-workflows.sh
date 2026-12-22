@@ -60,6 +60,11 @@ grep -qF 'crates/gitvolt-agent/Cargo.toml' "$agent" || fail "agent-release.yml: 
 grep -qF 'case $v in 0.*) pre=true ;; esac' "$agent" || fail "agent-release.yml: an agent below 1.0 isn't a pre-release"
 [ "$(grep -c -- '--latest=false' "$agent")" = 2 ] || fail "agent-release.yml: an agent release could become the latest release"
 grep -qF 'title="GitVolt remote agent $VERSION"' "$agent" || fail "agent-release.yml: the release isn't named for the agent"
+for target in unknown-linux-musl pc-windows-msvc; do
+  grep -qF "TARGET: \${{ matrix.arch }}-$target" "$agent" || fail "agent-release.yml: builds no $target agent"
+done
+grep -qF 'needs: [plan, agent, agent-windows]' "$agent" || fail "agent-release.yml: could publish without an agent built"
+grep -qF 'RUSTFLAGS: -C target-feature=+crt-static' "$agent" || fail "agent-release.yml: the Windows agents need the Visual C++ runtime"
 if grep -qE 'GitVolt_|\.dmg|\.msi|packaging/app.json' "$agent"; then fail "agent-release.yml: touches the app's packages"; fi
 
 if command -v actionlint >/dev/null 2>&1; then

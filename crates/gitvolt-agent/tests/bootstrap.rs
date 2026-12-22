@@ -5,7 +5,7 @@
 #![cfg(unix)]
 
 use gitvolt_core::testing::{TestRepo, fixtures, isolated_git_env};
-use gitvolt_core::updates::agent::{AgentArch, AgentFormat};
+use gitvolt_core::updates::agent::{AgentFormat, AgentTarget};
 use gitvolt_remote::bootstrap::{AgentFolder, BootOptions, LocalAgent, Transport, start};
 use gitvolt_remote::{AgentSettings, refuse_calls};
 use serde_json::json;
@@ -38,12 +38,12 @@ async fn the_bootstrap_uploads_and_starts_the_agent_then_keeps_or_removes_it() {
     let folder = home.path().join("agents");
     let options = |keep| BootOptions { folder: AgentFolder::Named(folder.to_str().unwrap().into()), keep };
     let transport = local(home.path());
-    let arch = agent.arch();
+    let target = agent.target();
 
     let remote = start(&transport, &options(true), &agent, AgentSettings::default(), refuse_calls()).await.unwrap();
-    assert_eq!(remote.booted.sent, Some((arch, AgentFormat::Raw)));
+    assert_eq!(remote.booted.sent, Some((target, AgentFormat::Raw)));
     assert_eq!(remote.client.hello().facts.folder.as_deref(), folder.to_str());
-    assert_eq!(AgentArch::parse(&remote.client.hello().facts.arch), Some(arch));
+    assert_eq!(AgentTarget::parse(&remote.client.hello().facts.arch), Some(target));
     let opened = remote.client.dispatch(&json!({"method": "openRepo", "params": {"path": r.path()}})).await.unwrap();
     let repo = opened["id"].as_u64().unwrap();
     let graph = json!({"method": "graph", "params": {"repo": repo, "limit": 100, "since": 0}});

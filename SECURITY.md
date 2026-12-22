@@ -280,6 +280,14 @@ container's, or the user named for it), opens no port and makes no connection of
   bootstrap creates or checks (a directory, not a link, owned by the user, mode 0700) and refuses
   otherwise, never repairing it; the agent checks it again. `~/.cache/gitvolt-agent/` is used only
   once you've said so, when the temp folder can't run programs.
+- **A Windows machine** (over ssh, from agent 0.2.0) gets the same: the folder is
+  `%LOCALAPPDATA%\Temp\gitvolt-agent`, made with an ACL of its own (you, the administrators and the
+  system, nothing inherited), or refused if it's a link or a junction, owned by another account, or
+  open to one. The agent's SHA-256 is checked there before it runs. The bootstrap is a PowerShell script sent over the
+  connection, run without a profile and never written to disk; the few values the app puts in it (the
+  version, the keys, a folder) are letters, digits and a few signs, never a quote. GitVolt changes no
+  execution policy, Defender setting or anything else there: a machine whose policy blocks the script or
+  the agent says so.
 - **Repository config and hooks run there,** as `git status` in an ssh shell on that machine would.
   Previews of the repository's files are parsed here, by the same workers as a local repository's.
 - **The app doesn't trust the agent.** Whoever controls that machine controls what its agent says,
@@ -316,12 +324,13 @@ container's, or the user named for it), opens no port and makes no connection of
   has `flock`) and leaves a mark, so an agent that ends without being kept never removes the folder
   from under it; an agent killed before removing itself is removed at the next start. A new
   agent of the same connection (the link dropped without the remote noticing, or the app was
-  restarted meanwhile) stops the old one, only if that one's command line names the same connection.
+  restarted meanwhile) stops the old one, only if that one's command line names the same connection (on Windows, through an
+  event named by the connection and the agent's process, which only your account and the administrators may set).
 - **`GITVOLT_AGENT_BINARY`** (a local build sent instead of the release's agent) is honoured only by
   a build without the agent's SHA-256s, a build from source; a release ignores it. The agent has its
   own release line (`agent/v<version>`); the app pins one published version in
   `packaging/agent.json`, written from that release's `SHA256SUMS` (`just pin-agent`), and the app's
-  release workflow refuses placeholder pins and checks that each app binary carries the four digests.
+  release workflow refuses placeholder pins and checks that each app binary carries its digests.
 
 ### Git hooks and repository config
 

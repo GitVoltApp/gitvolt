@@ -408,7 +408,7 @@ jobs:
           $env:CARGO_BUILD_JOBS = "$env:NUMBER_OF_PROCESSORS"
           just package-windows
 
-      # As on Linux (scripts/check-agent-pins.sh): packaging/agent.json has real digests, four of them (placeholders
+      # As on Linux (scripts/check-agent-pins.sh): packaging/agent.json has real digests, four or six of them (placeholders
       # only warn in a dry run, which skips the binary), and the app carries each.
       - name: Check the app carries the remote agent's pins
         env:
@@ -416,8 +416,8 @@ jobs:
         run: |
           $pins = @((Get-Content -Raw packaging/agent.json | ConvertFrom-Json).sha256.PSObject.Properties)
           $bad = @($pins | Where-Object { $_.Value -cnotmatch '^[0-9a-f]{64}$' })
-          if ($pins.Count -ne 4 -or $bad.Count -gt 0) {
-            $msg = "packaging/agent.json has placeholder digests (or not four): publish the agent, then run 'just pin-agent <version>'"
+          if ($pins.Count -notin 4, 6 -or $bad.Count -gt 0) {
+            $msg = "packaging/agent.json has placeholder digests (or not four or six): publish the agent, then run 'just pin-agent <version>'"
             if (-not $env:TAG) { "::warning::$msg (fine for a dry run, refused for a release)"; exit 0 }
             throw $msg
           }
@@ -425,7 +425,7 @@ jobs:
           foreach ($p in $pins) {
             if (-not $bin.Contains($p.Value)) { throw "gitvolt-gpui.exe doesn't carry the SHA-256 of $($p.Name) ($($p.Value))" }
           }
-          "gitvolt-gpui.exe carries the 4 agents' SHA-256s"
+          "gitvolt-gpui.exe carries the $($pins.Count) agents' SHA-256s"
 
       - name: Save the packaging tools
         if: steps.tools.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'

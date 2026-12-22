@@ -11,11 +11,11 @@ export type FolderListing = {
  */
 path: string, 
 /**
- * Its parent; `None` at `/`.
+ * Its parent; `None` at `/`. A Windows drive's is `/`, which lists the drives.
  */
 parent: string | null, 
 /**
- * By name, hidden ones (`.name`) left out.
+ * By name, hidden ones (`.name`, on Windows those with the attribute) left out.
  */
 folders: Array<FolderEntry>, 
 /**

@@ -62,7 +62,7 @@ impl HeadWatch {
 /// `None` when neither is known (a repository not open yet).
 pub(crate) fn worktree_label(repo_name: &str, worktree: &str, repo_path: &str) -> Option<String> {
     if !worktree.is_empty() && worktree != repo_path {
-        return std::path::Path::new(worktree).file_name().map(|f| f.to_string_lossy().into_owned());
+        return Some(crate::os_path::basename(worktree).to_string());
     }
     (!repo_name.is_empty()).then(|| repo_name.to_string())
 }

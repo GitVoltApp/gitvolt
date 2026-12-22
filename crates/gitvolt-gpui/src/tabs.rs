@@ -319,8 +319,7 @@ impl GitVolt {
             Some(Err(error)) => {
                 let path = path.unwrap_or_default();
                 self.open_blank_tab_at(at, cx);
-                let name =
-                    std::path::Path::new(&path).file_name().map_or(path.clone(), |n| n.to_string_lossy().into_owned());
+                let name = crate::os_path::basename(&path).to_string();
                 let tab = &mut self.tabs[at];
                 tab.state_id = state_id;
                 tab.name = alias.clone().unwrap_or(name).into();

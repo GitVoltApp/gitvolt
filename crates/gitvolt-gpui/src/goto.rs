@@ -342,13 +342,14 @@ impl GitVolt {
         };
         let tab = &self.tabs[i];
         let (repo, name, api) = (tab.id, tab.name.clone(), self.api.clone());
+        let caseless = ignores_case(&worktree);
         let tip = if absolute { None } else { ref_name.as_ref().and_then(|r| self.ref_tip(r)) };
         let (at, query, has_tip, seq) = (rel.clone(), worktree.clone(), tip.is_some(), self.paste_seq);
         let found = self.rt.spawn(async move {
             let core = crate::app::core_repo(repo);
             let files = api.dispatch(Request::WorktreeFiles { repo: core, worktree: query.clone() }).await;
             let files: Option<Vec<String>> = files.ok().and_then(|v| serde_json::from_value(v).ok());
-            if let Some(hit) = files.as_deref().and_then(|f| tracked(f, &at, CASELESS)) {
+            if let Some(hit) = files.as_deref().and_then(|f| tracked(f, &at, caseless)) {
                 return hit;
             }
             if has_tip {
@@ -466,6 +467,11 @@ impl GitVolt {
 /// Paths compare without case where the file system ignores it.
 const CASELESS: bool = cfg!(any(windows, target_os = "macos"));
 
+/// Whether the machine `path` is on ignores case in it: this one's rule, or a Windows path's, a remote tab's too.
+fn ignores_case(path: &str) -> bool {
+    CASELESS || crate::os_path::is_win(path)
+}
+
 /// What a pasted path is in its worktree.
 #[derive(Debug, PartialEq)]
 enum Found {
@@ -521,7 +527,7 @@ fn path_key(p: &str) -> String {
         s[..1].make_ascii_uppercase();
     }
     let s = s.trim_end_matches('/').to_string();
-    if cfg!(any(windows, target_os = "macos")) { s.to_lowercase() } else { s }
+    if ignores_case(p) { s.to_lowercase() } else { s }
 }
 
 #[cfg(test)]
@@ -662,6 +668,10 @@ mod tests {
         assert_eq!(tracked(&files, "readme.md", true), Some(Found::File("README.md".into())));
         assert_eq!(tracked(&files, "DOCS", true), Some(Found::Folder("docs".into())));
         assert_eq!(tracked(&files, "build", true), None);
+
+        // A Windows remote's worktree, whatever this machine is.
+        assert!(ignores_case("C:\\repos\\shop"));
+        assert_eq!(path_key("c:/Repos/shop/"), path_key("C:\\repos\\shop"));
     }
 
     #[test]

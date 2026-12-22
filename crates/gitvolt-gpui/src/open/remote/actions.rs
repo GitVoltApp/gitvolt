@@ -35,8 +35,9 @@ impl GitVolt {
     /// Browse…: connects, then lists the path's folders (the home folder's, with no path).
     pub(crate) fn browse_remote(&mut self, id: u32, cx: &mut Context<Self>) {
         let browsing = self.remote_form_mut(id).and_then(|f| f.browser.as_ref().map(|b| b.key.clone()));
+        let windows = self.api.windows_remotes();
         let Some(f) = self.remote_form_mut(id) else { return };
-        let fields = f.fields(cx);
+        let fields = f.fields(windows, cx);
         if fields.problem().is_some() {
             return;
         }
@@ -56,8 +57,9 @@ impl GitVolt {
         if !self.remote_enabled() {
             return;
         }
+        let windows = self.api.windows_remotes();
         let Some(f) = self.remote_form_mut(id) else { return };
-        let fields = f.fields(cx);
+        let fields = f.fields(windows, cx);
         if f.busy.is_some() || !fields.has_target() || (!browse && !fields.ready()) {
             return;
         }
@@ -260,7 +262,8 @@ impl GitVolt {
     /// "Use this folder": the browser's folder becomes the path.
     pub(crate) fn pick_remote_folder(&mut self, id: u32, cx: &mut Context<Self>) {
         let Some(f) = self.remote_form_mut(id) else { return };
-        let Some(path) = f.browser.as_ref().and_then(|b| b.listing.as_ref()).map(|l| l.path.clone()) else { return };
+        let listing = f.browser.as_ref().and_then(|b| b.listing.as_ref()).filter(|l| !l.drives());
+        let Some(path) = listing.map(|l| l.path.clone()) else { return };
         let input = f.path.clone();
         f.browser = None;
         input.update(cx, |i, cx| i.set_text(&path, cx));

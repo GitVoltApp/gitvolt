@@ -13,6 +13,16 @@
 //! The bootstrap holds the same shared lock while it checks and sends the agent (when the remote
 //! has `flock`), and leaves a `.boot-<pid>` mark meanwhile: an agent ending never removes a folder
 //! another connection is starting from.
+//!
+//! On Windows (`%LOCALAPPDATA%\Temp\gitvolt-agent`, an ACL of the user, the administrators and the
+//! system) the open handle is the lock: an agent and its bootstrap hold `.lock` open without sharing
+//! deletion, and whoever removes a subfolder first opens it for itself alone. A running program
+//! can't remove its own file there, so the bootstrap, which waits for the agent, removes it.
+
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+pub use win::Stop;
 
 use std::fs::File;
 use std::io;
@@ -54,8 +64,7 @@ impl Folder {
         let own = own.filter(|o| o.parent().and_then(|p| p.canonicalize().ok()) == Some(real)).map(Path::to_path_buf);
         let lock = match &own {
             Some(own) => {
-                let f = File::options().create(true).truncate(false).write(true).open(own.join(LOCK))?;
-                f.lock_shared()?;
+                let f = hold(&own.join(LOCK))?;
                 f.set_modified(SystemTime::now())?;
                 match remove {
                     true => drop(File::create(own.join(REMOVE))),
@@ -79,13 +88,17 @@ impl Folder {
 
     /// Removes this agent's own subfolder, the binary in it included, unless another agent runs
     /// from it too (its shared lock): `--remove-on-exit`, the "don't keep the agent" setting. The
-    /// folder's data stays.
+    /// folder's data stays. Not on Windows, where a running program's file can't go: the bootstrap removes it once
+    /// the agent ended, or else the next agent's start (`.remove`).
     pub fn remove_own(mut self) -> bool {
         let Some(own) = self.own.take() else { return false };
         drop(self._lock.take());
-        let Ok(lock) = File::options().write(true).open(own.join(LOCK)) else { return false };
+        if cfg!(windows) {
+            return false;
+        }
         // Exclusive, kept until it's gone: a bootstrap's shared lock waits, and finds the folder gone.
-        lock.try_lock().is_ok() && !booting(&own) && std::fs::remove_dir_all(&own).is_ok()
+        let Held::Alone(_lock) = hold_alone(&own.join(LOCK)) else { return false };
+        !booting(&own) && std::fs::remove_dir_all(&own).is_ok()
     }
 
     pub fn root(&self) -> &Path {
@@ -131,10 +144,18 @@ impl Folder {
         let stopped = old
             .filter(|p| *p != me && *p > 1 && is_agent(*p) && runs_session(*p, session))
             .filter(|p| kill(Pid::from_raw(*p), Signal::SIGTERM).is_ok());
-        let next = file.with_extension(format!("pid.{me}"));
-        if std::fs::write(&next, me.to_string()).is_ok() && std::fs::rename(&next, &file).is_err() {
-            let _ = std::fs::remove_file(&next);
-        }
+        note_session(&file);
+        stopped
+    }
+
+    /// As on Unix, but asked through the event the noted agent waits on ([`Stop`]), whose name has the session and its
+    /// pid: no other program has one.
+    #[cfg(windows)]
+    pub fn take_session(&self, session: &str) -> Option<u32> {
+        let file = self.session_file(session)?;
+        let old = std::fs::read_to_string(&file).ok().and_then(|s| s.trim().parse::<u32>().ok());
+        let stopped = old.filter(|p| *p != std::process::id() && win::ask_to_stop(session, *p));
+        note_session(&file);
         stopped
     }
 
@@ -171,13 +192,11 @@ impl Folder {
                 continue;
             }
             let lock = path.join(LOCK);
-            let held = match File::options().write(true).open(&lock) {
-                Ok(f) => match f.try_lock() {
-                    // Kept until the folder is gone, so no agent starts in it meanwhile.
-                    Ok(()) => Some(f),
-                    Err(_) => continue,
-                },
-                Err(_) => None,
+            let held = match hold_alone(&lock) {
+                // Kept until the folder is gone, so no agent starts in it meanwhile.
+                Held::Alone(f) => Some(f),
+                Held::InUse => continue,
+                Held::NoLock => None,
             };
             let used = std::fs::metadata(if held.is_some() { &lock } else { &path }).and_then(|m| m.modified());
             let stale = used.is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= older_than));
@@ -190,6 +209,42 @@ impl Folder {
         removed
     }
 }
+
+/// This agent is its session's now.
+fn note_session(file: &Path) {
+    let me = std::process::id();
+    let next = file.with_extension(format!("pid.{me}"));
+    if std::fs::write(&next, me.to_string()).is_ok() && std::fs::rename(&next, file).is_err() {
+        let _ = std::fs::remove_file(&next);
+    }
+}
+
+/// An agent subfolder's `.lock`, asked for alone.
+enum Held {
+    Alone(File),
+    InUse,
+    NoLock,
+}
+
+/// Holds `lock` with the others that run or start from its folder.
+#[cfg(unix)]
+fn hold(lock: &Path) -> io::Result<File> {
+    let f = File::options().create(true).truncate(false).write(true).open(lock)?;
+    f.lock_shared()?;
+    Ok(f)
+}
+
+#[cfg(unix)]
+fn hold_alone(lock: &Path) -> Held {
+    match File::options().write(true).open(lock) {
+        Ok(f) if f.try_lock().is_ok() => Held::Alone(f),
+        Ok(_) => Held::InUse,
+        Err(_) => Held::NoLock,
+    }
+}
+
+#[cfg(windows)]
+use win::{check_private, hold, hold_alone};
 
 /// Whether `pid` is this user's GitVolt agent (another user's isn't readable).
 #[cfg(unix)]
@@ -226,14 +281,6 @@ fn check_private(root: &Path) -> io::Result<()> {
             io::ErrorKind::PermissionDenied,
             format!("{} isn't this user's private folder (a directory of theirs, mode 0700)", root.display()),
         )),
-    }
-}
-
-#[cfg(not(unix))]
-fn check_private(root: &Path) -> io::Result<()> {
-    match std::fs::symlink_metadata(root)?.file_type().is_dir() {
-        true => Ok(()),
-        false => Err(io::Error::new(io::ErrorKind::NotADirectory, format!("{} isn't a folder", root.display()))),
     }
 }
 

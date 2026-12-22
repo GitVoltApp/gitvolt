@@ -449,10 +449,11 @@ fn main_worktree(tab: &Tab) -> Option<String> {
 /// How a worktree is named in messages (`worktreeDisplay`): `../shop-feature-x` beside the main worktree, else its
 /// absolute path.
 fn worktree_display(main: &str, path: &str) -> String {
-    let (m, p) = (std::path::Path::new(main), std::path::Path::new(path));
-    match (m.parent(), p.parent(), p.file_name()) {
-        (Some(a), Some(b), Some(name)) if a == b && main != path => format!("../{}", name.to_string_lossy()),
-        _ => path.to_string(),
+    let folder = crate::os_path::dirname;
+    if !main.is_empty() && main != path && folder(main) == folder(path) {
+        format!("../{}", crate::os_path::basename(path))
+    } else {
+        path.to_string()
     }
 }
 
@@ -632,12 +633,9 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
     };
     let repo_name = tab.map(|t| t.name.clone()).unwrap_or_default();
     // The active worktree's folder after the name, when it isn't the main one.
-    let repo_sub: Option<SharedString> = tab.filter(|t| main_worktree(t).is_some_and(|m| m != t.worktree)).map(|t| {
-        std::path::Path::new(&t.worktree)
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-            .into()
-    });
+    let repo_sub: Option<SharedString> = tab
+        .filter(|t| main_worktree(t).is_some_and(|m| m != t.worktree))
+        .map(|t| crate::os_path::basename(&t.worktree).to_string().into());
     let changes = tab
         .and_then(|t| t.graph.as_ref())
         .and_then(|g| g.rows.first())

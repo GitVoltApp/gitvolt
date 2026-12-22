@@ -3,13 +3,15 @@
 //! (docs/decisions/remote-agent.md). Its log goes to stderr, which ssh carries back to the app; a
 //! crash leaves one line there for the app to show (`gitvolt_remote::client::CRASH_PREFIX`).
 //!
-//! - `--root`: the agent's folder (the bootstrap's `/tmp/gitvolt-<uid>`): its data and askpass
+//! - `--root`: the agent's folder (the bootstrap's `/tmp/gitvolt-<uid>`, on Windows
+//!   `%LOCALAPPDATA%\Temp\gitvolt-agent`): its data and askpass
 //!   socket go there, and other versions' stale subfolders are removed. Without it, a private temp
 //!   folder, gone when the agent exits.
 //! - `--remove-on-exit`: removes its own subfolder of `--root` when it ends, unless another agent
-//!   runs from it (the bootstrap's "don't keep the agent"); the folder's data stays.
+//!   runs from it (the bootstrap's "don't keep the agent"); the folder's data stays. On Windows the bootstrap
+//!   removes it, as a running program can't.
 //! - `--session`: the app's connection. An agent of the same one still running in `--root` (a link that dropped
-//!   without the remote noticing) is asked to stop (SIGTERM, which ends an agent as a closed stdin does).
+//!   without the remote noticing) is asked to stop (SIGTERM, on Windows an event; it ends as a closed stdin ends it).
 //! - `--boot-lock <fd>`: the bootstrap's lock on the agent's subfolder, let go once the agent holds its own.
 //! - `--no-login-shell`: git runs with the agent's own environment, not the login shell's.
 //!
@@ -133,13 +135,18 @@ async fn run(args: Args) -> Result<(), GbError> {
         None => None,
     };
     #[cfg(unix)]
-    {
-        if let (Some(f), Some(fd)) = (&folder, args.boot_lock) {
-            f.release_boot_lock(fd);
-        }
-        if let Some(stopped) = folder.as_ref().zip(args.session.as_deref()).and_then(|(f, s)| f.take_session(s)) {
-            tracing::info!("stopped this connection's earlier agent ({stopped})");
-        }
+    if let (Some(f), Some(fd)) = (&folder, args.boot_lock) {
+        f.release_boot_lock(fd);
+    }
+    // Before the session's note names this agent: the next one asks through it.
+    #[cfg(windows)]
+    let stop = args.session.as_deref().and_then(|s| {
+        gitvolt_agent::folder::Stop::new(s)
+            .inspect_err(|e| tracing::warn!("a next agent of this connection can't stop this one: {e}"))
+            .ok()
+    });
+    if let Some(stopped) = folder.as_ref().zip(args.session.as_deref()).and_then(|(f, s)| f.take_session(s)) {
+        tracing::info!("stopped this connection's earlier agent ({stopped})");
     }
     let mut cli = GitCli::new(Arc::new(CommandLog::new(1000)));
     if args.login_shell {
@@ -171,8 +178,12 @@ async fn run(args: Args) -> Result<(), GbError> {
         }
     }
     let facts = facts(folder.as_ref().map(Folder::root));
+    #[cfg(unix)]
+    let stopped = stopped();
+    #[cfg(windows)]
+    let stopped = stopped(stop);
     let served =
-        serve_until(api, tokio::io::stdin(), Writer::Blocking(Box::new(std::io::stdout())), facts, stopped()).await;
+        serve_until(api, tokio::io::stdin(), Writer::Blocking(Box::new(std::io::stdout())), facts, stopped).await;
     if let (Some(f), Some(s)) = (&folder, &args.session) {
         f.end_session(s);
     }
@@ -184,13 +195,20 @@ async fn run(args: Args) -> Result<(), GbError> {
 
 /// SIGTERM: a newer agent of this connection took over (`--session`), or the system shuts down. It ends the agent as
 /// a closed stdin does.
+#[cfg(unix)]
 async fn stopped() {
-    #[cfg(unix)]
-    {
-        if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            term.recv().await;
-            return;
-        }
+    if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        term.recv().await;
+        return;
     }
     std::future::pending::<()>().await
+}
+
+/// A newer agent of this connection took over (`--session`).
+#[cfg(windows)]
+async fn stopped(stop: Option<gitvolt_agent::folder::Stop>) {
+    match stop {
+        Some(stop) => stop.asked().await,
+        None => std::future::pending().await,
+    }
 }

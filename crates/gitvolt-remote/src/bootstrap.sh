@@ -4,7 +4,7 @@
 #   V     the agent's version, which `--version` must answer ("" for any: a local build);
 #   KX KA the folder keys of the x86_64 and aarch64 agents ("" when the app has none);
 #   W     the folder: tmp (/tmp/gitvolt-<uid>), runtime ($XDG_RUNTIME_DIR/gitvolt), cache
-#         (~/.cache/gitvolt-agent, only with the user's OK) or an absolute path the user named;
+#         (~/.cache/gitvolt-agent, only with the user's OK) or an absolute path the user named ("" for a Windows one);
 #   KEEP  1 keeps the agent after the connection ends, 0 removes it;
 #   SID   the app's connection, in hex ("" for none): an agent of the same one still running there is stopped.
 #
@@ -12,6 +12,9 @@
 # the agent does once it runs, so an agent of the same version ending without being kept never removes the folder from
 # under it: the agent takes that lock over (`--boot-lock 9`). Its `.boot-<pid>` mark says the same where there's no
 # flock, and the agent removes it.
+#
+# `$1`, over ssh, is the Windows loader (`bootstrap::LOADER`): Git for Windows' sh, MSYS2's or Cygwin's as the login shell
+# starts Windows PowerShell with it, as cmd and PowerShell do by themselves.
 #
 # It speaks in lines starting GITVOLT-BOOT, which the app reads until READY; then the agent takes
 # its place and the pipe is the agent's:
@@ -38,6 +41,7 @@ os=$(uname -s); m=$(uname -m);
 case "$os $m" in
   "Linux x86_64"|"Linux amd64") a=x86_64; k=$KX ;;
   "Linux aarch64"|"Linux arm64") a=aarch64; k=$KA ;;
+  "MINGW"*|"MSYS"*|"CYGWIN"*) [ -n "${1:-}" ] || fail platform "$os $m"; exec powershell -NoProfile -NonInteractive -InputFormat None -Command "$1" ;;
   *) fail platform "$os $m" ;;
 esac;
 [ -n "$k" ] || fail noagent "$a";
@@ -45,6 +49,7 @@ case "$W" in
   tmp) b="/tmp/gitvolt-$(id -u)" ;;
   runtime) if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then b="$XDG_RUNTIME_DIR/gitvolt"; else b="/tmp/gitvolt-$(id -u)"; fi ;;
   cache) [ -n "${HOME:-}" ] || fail nofolder "~/.cache/gitvolt-agent"; mkdir -p "$HOME/.cache" 2>/dev/null; b="$HOME/.cache/gitvolt-agent" ;;
+  "") fail nofolder "a Windows folder" ;;
   *) b="$W" ;;
 esac;
 full() { df -Pk "$b" 2>/dev/null | { read -r _; read -r _ _ _ f _; [ "${f:-99999999}" -lt 20480 ]; }; };

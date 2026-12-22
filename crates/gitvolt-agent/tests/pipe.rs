@@ -2,7 +2,6 @@
 //! what the app will do through `ssh host gitvolt-agent --stdio`, on a local pipe. The tests live
 //! here, not in the harness, because only this package's tests get the agent binary built for them
 //! (`CARGO_BIN_EXE_gitvolt-agent`).
-#![cfg(unix)]
 
 use gitvolt_core::error::{ErrorDetail, GbErrorKind};
 use gitvolt_core::events::AppEvent;
@@ -30,9 +29,25 @@ const WAIT: Duration = Duration::from_secs(30);
 
 /// The agent's folder, private as the bootstrap makes it.
 fn folder() -> tempfile::TempDir {
-    use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
-    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    // The temp folder may let other accounts in, and hands that down: only this user, then.
+    #[cfg(windows)]
+    {
+        // Not %USERDOMAIN%: under sshd it's the workgroup's name.
+        let whoami = std::process::Command::new("whoami").output().unwrap();
+        let user = format!("{}:(OI)(CI)F", String::from_utf8_lossy(&whoami.stdout).trim());
+        let icacls = std::process::Command::new("icacls")
+            .arg(root.path())
+            .args(["/inheritance:r", "/grant:r", &user])
+            .output()
+            .unwrap();
+        assert!(icacls.status.success(), "{icacls:?}");
+    }
     root
 }
 
@@ -384,7 +399,7 @@ async fn a_big_answer_goes_in_chunks_while_a_small_one_completes() {
 
     let mut raw = Raw::start();
     let hello = raw.hello().await;
-    assert_eq!((hello.protocol, hello.facts.os.as_str()), (PROTOCOL, "linux"));
+    assert_eq!((hello.protocol, hello.facts.os.as_str()), (PROTOCOL, std::env::consts::OS));
     assert!(hello.facts.folder_writable && hello.facts.folder_exec, "{hello:?}");
     assert!(hello.facts.git_version.as_deref().is_some_and(|v| v.starts_with("git version")), "{hello:?}");
     let welcome = Welcome { protocol: PROTOCOL, settings: AgentSettings::default() };

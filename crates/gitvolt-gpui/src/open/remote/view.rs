@@ -5,7 +5,7 @@
 use super::super::view::{
     actions_row, dim, error_text, field, heading, hint, icon_btn, open_btn, section_box, stop_of,
 };
-use super::{FolderPick, MAX_SUGGESTIONS, RemoteForm, connections_shown};
+use super::{FolderPick, Listing, MAX_SUGGESTIONS, RemoteForm, connections_shown};
 use crate::app::{GitVolt, icon};
 use crate::details::{segment, segmented};
 use crate::theme;
@@ -14,6 +14,8 @@ use gitvolt_core::settings::RemoteTransport;
 use gpui::prelude::*;
 use gpui::*;
 
+/// After the folder's note, once Windows machines can be remotes: neither choice names a folder there.
+const WINDOWS_FOLDER: &str = ". On Windows it's %LOCALAPPDATA%\\Temp\\gitvolt-agent, kept across restarts";
 pub(crate) const TMP_TIP: &str = "Kept across logouts, until the remote restarts";
 pub(crate) const RUNTIME_TIP: &str = "In memory, cleared when you log out: a kept agent is sent again after that";
 
@@ -63,8 +65,10 @@ pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &
     let profile = this.profile.clone();
     let weak = cx.weak_entity();
     let help = super::optin::help(this, id, window, cx);
+    let windows = this.api.windows_remotes();
     let Some(f) = this.remote_form_mut(id) else { return div().into_any_element() };
-    let fields = f.fields(cx);
+    let fields = f.fields(windows, cx);
+    let ssh = fields.transport == RemoteTransport::Ssh;
     let busy = f.busy.clone();
     let idle = busy.is_none();
 
@@ -125,7 +129,10 @@ pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &
             .flex()
             .flex_col()
             .flex_none()
-            .child(crate::ui::anchor("remote-host", field("SSH host (Linux)", &f.host, window, cx)))
+            .child(crate::ui::anchor(
+                "remote-host",
+                field(if windows { "SSH host" } else { "SSH host (Linux)" }, &f.host, window, cx),
+            ))
             .children(suggestions),
         _ => div()
             .flex()
@@ -208,8 +215,11 @@ pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &
     let folder_note = match f.fallback.as_deref() {
         Some("cache") => "In ~/.cache/gitvolt-agent: the temp folder there doesn't allow running programs".to_string(),
         Some(p) => format!("In {p}: the temp folder there doesn't allow running programs"),
-        None if fields.folder == FolderPick::Runtime => RUNTIME_TIP.to_string(),
-        None => TMP_TIP.to_string(),
+        None => {
+            let note = if fields.folder == FolderPick::Runtime { RUNTIME_TIP } else { TMP_TIP };
+            let there = if windows && ssh { WINDOWS_FOLDER } else { "" };
+            format!("{note}{there}")
+        }
     };
     let keep_focus = f.stop("keep", cx);
     let keep = f.keep;
@@ -503,7 +513,13 @@ fn browser_panel(this: &mut GitVolt, id: u32, cx: &mut Context<GitVolt>) -> Opti
         .as_ref()
         .is_some_and(|l| l.more)
         .then(|| small(format!("Only the first {} folders are listed.", gitvolt_core::scan::MAX_LISTED)).px(px(6.)));
-    let shown_path = listing.as_ref().map_or_else(|| "…".to_string(), |l| l.path.clone());
+    let drives = listing.as_ref().is_some_and(Listing::drives);
+    let usable = listing.is_some() && !drives;
+    let shown_path = match &listing {
+        None => "…".to_string(),
+        Some(_) if drives => "drives".to_string(),
+        Some(l) => l.path.clone(),
+    };
     Some(
         div()
             .id("remote-browser")
@@ -553,7 +569,7 @@ fn browser_panel(this: &mut GitVolt, id: u32, cx: &mut Context<GitVolt>) -> Opti
                 div().flex().flex_none().justify_end().mt(px(4.)).child(crate::ui::anchor(
                     "remote-use-folder",
                     stop_of(
-                        open_btn("remote-use-folder", false, listing.is_some())
+                        open_btn("remote-use-folder", false, usable)
                             .child("Use this folder")
                             .on_click(cx.listener(move |this, _, _, cx| this.pick_remote_folder(id, cx))),
                         &use_focus,

@@ -152,7 +152,7 @@ async fn the_bootstrap_through_sshd_and_docker_exec() {
             other => break other.unwrap(),
         }
     };
-    assert_eq!(remote.booted.sent, Some((agent.arch(), AgentFormat::Raw)));
+    assert_eq!(remote.booted.sent, Some((agent.target(), AgentFormat::Raw)));
     let folder = format!("/tmp/gitvolt-{uid}");
     assert_eq!(remote.client.hello().facts.folder.as_deref(), Some(folder.as_str()));
     assert_eq!(graph_rows(&remote).await, 1);
@@ -206,7 +206,7 @@ async fn the_bootstrap_through_sshd_and_docker_exec() {
         options.extend(["-J".into(), via]);
     }
     let mut cmd = gitvolt_remote::bootstrap::command(&jump, &kept, &agent).unwrap();
-    cmd.envs(env.iter().map(|(k, v)| (k, v)));
+    cmd.cmd.envs(env.iter().map(|(k, v)| (k, v)));
     let jumped = gitvolt_remote::bootstrap::start_command(cmd, &agent, AgentSettings::default(), refuse_calls());
     let e = tokio::time::timeout(Duration::from_secs(30), jumped).await.expect("never left waiting").err().unwrap();
     assert!(matches!(e, BootError::HostKey { .. }), "{e:?}");

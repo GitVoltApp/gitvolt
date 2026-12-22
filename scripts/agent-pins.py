@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Usage: scripts/agent-pins.py check [file] | sums [file] | write <version> <SHA256SUMS> [file]
 
-The remote agent the app pins (packaging/agent.json, docs/releasing.md): one agent version and its four
-release assets' SHA-256s, which a packaged build carries (gitvolt-core's updates/agent.rs).
+The remote agent the app pins (packaging/agent.json, docs/releasing.md): one agent version and its
+release assets' SHA-256s, which a packaged build carries (gitvolt-core's updates/agent.rs): four for
+Linux, and from 0.2.0 two for Windows (both or neither: 0.1.0 has none, and the app then offers no
+Windows remotes).
 
-- check: the file is pinned: a plain version and a 64-digit hex digest for each of the four assets,
+- check: the file is pinned: a plain version and a 64-digit hex digest for each of its assets,
   nothing else. Placeholder digests fail it, saying how to pin; the release workflow runs it.
 - sums: the pins as sha256sum lines, for scripts/check-agent-pins.sh.
 - write: the file from the published release's SHA256SUMS (`just pin-agent <version>`); it must list
-  exactly the four assets of <version>.
+  exactly the assets of <version>. It says when remoteExperimental.ts's REMOTE_WINDOWS must follow.
 Errors exit with status 1 before anything is written.
 """
 import json
@@ -30,8 +32,16 @@ class Fail(Exception):
     pass
 
 
-def assets(version):
+def linux(version):
     return sorted(f"gitvolt-agent-{version}-linux-{arch}.{ext}" for arch in ("x86_64", "aarch64") for ext in ("xz", "gz"))
+
+
+def all_assets(version):
+    return sorted(linux(version) + [f"gitvolt-agent-{version}-windows-{arch}.gz" for arch in ("x86_64", "aarch64")])
+
+
+def complete(names, version):
+    return sorted(names) in (linux(version), all_assets(version))
 
 
 def check_version(version):
@@ -54,8 +64,8 @@ def load(path):
         raise Fail(f"{shown(path)}: expected {{\"version\": ..., \"sha256\": {{...}}}}")
     version = data.get("version")
     check_version(version)
-    if sorted(data["sha256"]) != assets(version):
-        raise Fail(f"{shown(path)} names {sorted(data['sha256'])}, not agent {version}'s four assets")
+    if not complete(data["sha256"], version):
+        raise Fail(f"{shown(path)} names {sorted(data['sha256'])}, not agent {version}'s assets")
     if not all(isinstance(h, str) and DIGEST.fullmatch(h) for h in data["sha256"].values()):
         raise Fail(f"{shown(path)} has placeholder digests: publish agent/v{version}, then run `just pin-agent {version}` "
                    "and commit it")
@@ -76,8 +86,8 @@ def write(version, sums_path, path):
         if len(parts) != 2 or not DIGEST.fullmatch(parts[0].lower()):
             raise Fail(f"{sums_path}: not a sha256sum line: {line!r}")
         sums[parts[1].strip().lstrip("*")] = parts[0].lower()
-    if sorted(sums) != assets(version):
-        raise Fail(f"{sums_path} lists {sorted(sums)}, not agent {version}'s four assets")
+    if not complete(sums, version):
+        raise Fail(f"{sums_path} lists {sorted(sums)}, not agent {version}'s assets")
     text = json.dumps({"comment": COMMENT, "version": version, "sha256": dict(sorted(sums.items()))}, indent=2) + "\n"
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -85,6 +95,8 @@ def write(version, sums_path, path):
     os.replace(tmp, path)
     load(path)
     print(f"agent-pins: {shown(path)} pins agent {version}")
+    if sorted(sums) == all_assets(version):
+        print("agent-pins: it has Windows agents: set REMOTE_WINDOWS to true in ui/src/open/remoteExperimental.ts")
 
 
 def main(argv):

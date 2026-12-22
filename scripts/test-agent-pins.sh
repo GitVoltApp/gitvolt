@@ -36,6 +36,22 @@ head -3 "$work/SHA256SUMS" > "$work/three"
 fails write 0.2.0 "$work/three"
 cmp -s "$work/agent.json" "$work/before.json" || fail "a refused write changed the file"
 
+# From 0.2.0 both Windows agents too, or neither.
+cp "$work/SHA256SUMS" "$work/six"
+echo "$(h 5)  gitvolt-agent-0.2.0-windows-x86_64.gz" >> "$work/six"
+fails write 0.2.0 "$work/six"
+echo "$(h 6)  gitvolt-agent-0.2.0-windows-aarch64.gz" >> "$work/six"
+python3 "$here/agent-pins.py" write 0.2.0 "$work/six" "$work/six.json" | grep -qF REMOTE_WINDOWS ||
+  fail "pinning Windows agents doesn't say the web UI's constant must follow"
+eq six "$(python3 "$here/agent-pins.py" sums "$work/six.json" | grep -c .)" 6
+printf 'an app %s %s %s %s %s\n' "$(h 1)" "$(h 2)" "$(h 3)" "$(h 4)" "$(h 5)" > "$work/five"
+if GITVOLT_AGENT_PINS=$work/six.json "$here/check-agent-pins.sh" "$work/five" > /dev/null; then
+  fail "check-agent-pins.sh accepted a binary without a Windows agent's pin"
+fi
+printf '%s\n' "$(h 6)" >> "$work/five"
+GITVOLT_AGENT_PINS=$work/six.json "$here/check-agent-pins.sh" "$work/five" > /dev/null ||
+  fail "check-agent-pins.sh refused a binary carrying all six"
+
 # The release's check: the binary carries each digest; placeholders fail, but only warn in a dry run.
 printf 'an app %s %s %s %s\n' "$(h 1)" "$(h 2)" "$(h 3)" "$(h 4)" > "$work/app"
 "$here/check-agent-pins.sh" "$work/app" > /dev/null || fail "check-agent-pins.sh refused a binary carrying the pins"

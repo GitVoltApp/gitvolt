@@ -21,5 +21,6 @@ while read -r hash name; do
   grep -qaF "$hash" "$bin" || { echo "::error::$bin doesn't carry the SHA-256 of $name ($hash)"; exit 1; }
   n=$((n + 1))
 done <<<"$sums"
-[ "$n" = 4 ] || { echo "::error::packaging/agent.json names $n agents, not 4"; exit 1; }
+# Four for Linux, and two for Windows from 0.2.0 (agent-pins.py checked which).
+[ "$n" = 4 ] || [ "$n" = 6 ] || { echo "::error::packaging/agent.json names $n agents, not 4 or 6"; exit 1; }
 echo "$bin carries the $n agents' SHA-256s"

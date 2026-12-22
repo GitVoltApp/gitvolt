@@ -1,7 +1,7 @@
 use super::*;
 use crate::backend::{ConnState, ConnectSpec, Connector, ConnectorFactory, REMOTE_REPOS};
 use gitvolt_core::error::GbError;
-use gitvolt_core::updates::agent::{AgentArch, AgentDownloads, AgentPins};
+use gitvolt_core::updates::agent::{AgentDownloads, AgentPins, AgentTarget};
 use gitvolt_remote::bootstrap::{AgentFolder, Progress};
 use gitvolt_remote::frame::{Inbox, Kind, put_frame, read_frame};
 use gitvolt_remote::{AgentClient, Hello, PROTOCOL, RemoteFacts};
@@ -79,8 +79,10 @@ fn the_fields_are_checked_for_their_transport() {
 #[test]
 fn the_steps_and_failures_say_what_to_do() {
     assert_eq!(step_text(&BootStep::Connecting), "Connecting…");
-    assert!(step_text(&BootStep::Downloading { arch: AgentArch::X86_64 }).contains("for x86_64 machines"));
-    assert!(step_text(&BootStep::Uploading { arch: AgentArch::Aarch64, size: 4_000_000 }).contains("(3.8 MB,"));
+    assert!(step_text(&BootStep::Downloading { target: AgentTarget::LinuxX86_64 }).contains("for x86_64 machines"));
+    assert!(
+        step_text(&BootStep::Uploading { target: AgentTarget::LinuxAarch64, size: 4_000_000 }).contains("(3.8 MB,")
+    );
     let spawn = BootError::Spawn { program: "ssh".into(), message: "No such file or directory".into() };
     assert_eq!(
         boot_error_text(&spawn, RemoteTransport::Ssh),
@@ -377,21 +379,61 @@ fn connecting_opens_the_repository_in_the_open_tab_and_remembers_it(cx: &mut Tes
 #[test]
 fn the_path_is_absolute_or_in_the_home_folder() {
     for ok in ["", "/srv/shop", "~", "~/", " ~/repos/shop "] {
-        assert_eq!(path_problem(ok), None, "{ok:?}");
+        assert_eq!(path_problem(ok, false), None, "{ok:?}");
     }
     for windows in ["C:\\Users\\ada\\shop", "c:/repos/shop", "D:", "\\\\server\\share"] {
         assert_eq!(
-            path_problem(windows),
+            path_problem(windows, false),
             Some("Windows machines aren't supported as remotes yet: the remote must be Linux"),
             "{windows:?}"
         );
     }
     for relative in ["repos/shop", "~bob/shop", "C:shop"] {
-        assert_eq!(path_problem(relative), Some("The path on the remote must be absolute (/… or ~/…)"), "{relative:?}");
+        assert_eq!(
+            path_problem(relative, false),
+            Some("The path on the remote must be absolute (/… or ~/…)"),
+            "{relative:?}"
+        );
     }
     assert_eq!(in_home("~", "/home/ada"), "/home/ada");
     assert_eq!(in_home("~/repos/shop/", "/home/ada"), "/home/ada/repos/shop");
     assert_eq!(in_home("~/shop", "/"), "/shop");
+}
+
+/// Once the agent this app sends has a Windows build, a Windows machine's paths too, whatever this machine is: the home
+/// folder's in its own way of writing them. A container is still Linux.
+#[test]
+fn a_windows_machines_paths_are_taken_once_its_agent_is_there() {
+    let taken = [
+        "C:\\Users\\ada\\shop",
+        "c:/repos/shop",
+        "C:\\",
+        "\\\\server\\share\\shop",
+        "~\\repos\\shop",
+        "~/shop",
+        "/srv/shop",
+    ];
+    for ok in taken {
+        assert_eq!(path_problem(ok, true), None, "{ok:?}");
+    }
+    for relative in ["repos\\shop", "~bob\\shop", "C:shop", "D:"] {
+        let said = path_problem(relative, true);
+        assert_eq!(said, Some("The path on the remote must be absolute (/…, ~/… or C:\\…)"), "{relative:?}");
+    }
+    assert_eq!(in_home("~/repos/shop", "C:\\Users\\ada"), "C:\\Users\\ada\\repos\\shop");
+    assert_eq!(in_home("~\\shop\\", "C:\\Users\\ada"), "C:\\Users\\ada\\shop");
+    assert_eq!(in_home("~", "C:\\Users\\ada"), "C:\\Users\\ada");
+
+    let on = |transport| Fields { windows: true, ..fields(transport, "devbox", "C:\\repos\\shop") };
+    assert!(on(RemoteTransport::Ssh).ready());
+    assert_eq!(on(RemoteTransport::Docker).problem().as_deref(), Some(WINDOWS_HOST));
+
+    // Its tab is named by the worktree's folder, and its drives are only a way to its folders.
+    let label = crate::app::worktree_label("shop", "C:\\repos\\shop-fix", "C:\\repos\\shop");
+    assert_eq!(label.as_deref(), Some("shop-fix"));
+    let listed = |path: &str| json!({"name": "x", "path": path, "repo": false});
+    assert!(listing_of(&json!({"path": "/", "folders": [listed("C:\\")]})).drives());
+    assert!(!listing_of(&json!({"path": "/", "folders": [listed("/srv")]})).drives());
 }
 
 /// `~/…` is the remote user's home, as its agent says it: the repository opens and is remembered by its absolute path,
@@ -950,8 +992,8 @@ fn drawn(cx: &mut VisualTestContext, key: &str) -> bool {
 #[test]
 fn the_download_says_how_far_it_is_and_why_it_failed() {
     use gitvolt_core::error::GbErrorKind;
-    assert_eq!(optin::fetch_text(AgentArch::X86_64, 0), "Downloading the x86_64 agent…");
-    assert_eq!(optin::fetch_text(AgentArch::Aarch64, 2_000_000), "Downloading the ARM64 agent (1.9 MB)…");
+    assert_eq!(optin::fetch_text(AgentTarget::LinuxX86_64, 0), "Downloading the x86_64 agent…");
+    assert_eq!(optin::fetch_text(AgentTarget::LinuxAarch64, 2_000_000), "Downloading the ARM64 agent (1.9 MB)…");
     let offline = GbError::new(GbErrorKind::Network, "Couldn't download GitVolt's remote agent: no route to host.");
     assert_eq!(
         optin::fetch_error_text(&offline),
@@ -1047,7 +1089,7 @@ fn the_command_opens_the_remote_box_while_it_is_off(cx: &mut TestAppContext) {
 #[test]
 fn the_web_uis_remote_box_says_the_same() {
     let web = include_str!("../../../../../ui/src/open/OpenRepoScreen.tsx");
-    for line in [optin::WHAT, optin::HOW[0], optin::HOW[1], optin::HOW[2]] {
+    for line in [optin::WHAT, optin::WHAT_WINDOWS, optin::HOW[0], optin::HOW_WINDOWS, optin::HOW[1], optin::HOW[2]] {
         assert!(web.contains(line), "the web UI lacks: {line}");
     }
     let marks = include_str!("../../../../../ui/src/open/remoteExperimental.ts");
@@ -1055,6 +1097,9 @@ fn the_web_uis_remote_box_says_the_same() {
         assert!(marks.contains(line), "the web UI lacks: {line}");
     }
     assert_eq!(marks.contains("REMOTE_EXPERIMENTAL = true"), optin::EXPERIMENTAL, "both UIs mark it, or neither");
+    // The web UI names Windows once the pinned agent has a build for it, as this one does by itself.
+    let windows = gitvolt_core::updates::agent::PINS_JSON.contains("-windows-");
+    assert_eq!(marks.contains("REMOTE_WINDOWS = true"), windows, "set REMOTE_WINDOWS in remoteExperimental.ts");
 }
 
 /// Experimental for now: the caption, the explanation's first line and the command's tooltip say so (Settings' summary:

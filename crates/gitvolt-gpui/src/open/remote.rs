@@ -53,6 +53,13 @@ pub(crate) struct Listing {
     pub(crate) more: bool,
 }
 
+impl Listing {
+    /// A Windows machine's drives (its agent lists them at `/`): a place to go through, not a folder to use.
+    pub(crate) fn drives(&self) -> bool {
+        self.path == "/" && self.folders.iter().any(|f| crate::os_path::is_win(&f.path))
+    }
+}
+
 /// The folder browser: the machine's folders through its agent, once connected.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Browser {
@@ -162,8 +169,10 @@ impl RemoteForm {
     }
 
     /// The fields as they are now.
-    pub(crate) fn fields(&self, cx: &App) -> Fields {
+    /// `windows`: whether the agent this app sends runs on Windows machines too (`Backends::windows_remotes`).
+    pub(crate) fn fields(&self, windows: bool, cx: &App) -> Fields {
         Fields {
+            windows,
             transport: self.transport,
             host: self.host.read(cx).text().trim().to_string(),
             container: self.container.read(cx).text().trim().to_string(),
@@ -187,6 +196,8 @@ pub(crate) struct Fields {
     pub(crate) folder: FolderPick,
     pub(crate) keep: bool,
     pub(crate) fallback: Option<String>,
+    /// Windows machines can be remotes.
+    pub(crate) windows: bool,
 }
 
 impl Fields {
@@ -227,7 +238,8 @@ impl Fields {
         {
             return Some(e);
         }
-        path_problem(&self.path).map(str::to_string)
+        // A container is Linux.
+        path_problem(&self.path, self.windows && self.transport == RemoteTransport::Ssh).map(str::to_string)
     }
 
     /// Everything Connect needs, and nothing wrong with it.
@@ -257,8 +269,9 @@ impl Fields {
     }
 }
 
-/// The repository's path there: absolute, or in the remote user's home folder (`~`, `~/…`: [`in_home`]).
-pub(crate) fn path_problem(path: &str) -> Option<&'static str> {
+/// The repository's path there: absolute, or in the remote user's home folder (`~`, `~/…`: [`in_home`]). `windows`: the
+/// machine may be a Windows one.
+pub(crate) fn path_problem(path: &str, windows: bool) -> Option<&'static str> {
     let p = path.trim();
     if p.is_empty() || p.starts_with('/') || p == "~" || p.starts_with("~/") {
         return None;
@@ -267,19 +280,25 @@ pub(crate) fn path_problem(path: &str) -> Option<&'static str> {
     let drive = p.split_once(':').is_some_and(|(d, rest)| {
         d.len() == 1 && d.as_bytes()[0].is_ascii_alphabetic() && (rest.is_empty() || rest.starts_with(['\\', '/']))
     });
-    Some(if drive || p.starts_with("\\\\") {
-        WINDOWS_HOST
-    } else {
-        "The path on the remote must be absolute (/… or ~/…)"
-    })
+    let there = drive || p.starts_with("\\\\");
+    match windows {
+        // `D:` alone is the folder that drive is at, not its root.
+        true if (there && !p.ends_with(':')) || p.starts_with("~\\") => None,
+        true => Some("The path on the remote must be absolute (/…, ~/… or C:\\…)"),
+        false if there => Some(WINDOWS_HOST),
+        false => Some("The path on the remote must be absolute (/… or ~/…)"),
+    }
 }
 
-/// `path` (`~` or `~/…`) under `home`, the remote user's home folder as its agent says it.
+/// `path` (`~` or `~/…`) under `home`, the remote user's home folder as its agent says it, in that machine's own way of
+/// writing paths.
 pub(crate) fn in_home(path: &str, home: &str) -> String {
-    match path.trim_start_matches('~').trim_matches('/') {
-        "" => home.to_string(),
-        rest => format!("{}/{rest}", home.trim_end_matches('/')),
-    }
+    let rest = path.trim_start_matches('~');
+    let rest = match crate::os_path::is_win(home) {
+        true => rest.trim_matches(['/', '\\']),
+        false => rest.trim_matches('/'),
+    };
+    if rest.is_empty() { home.to_string() } else { crate::os_path::join_path(home, rest) }
 }
 
 pub(crate) fn transport_name(t: RemoteTransport) -> &'static str {
@@ -343,8 +362,8 @@ pub(crate) fn container_names(out: &str) -> Vec<String> {
 pub(crate) fn step_text(step: &BootStep) -> String {
     match step {
         BootStep::Connecting => "Connecting…".into(),
-        BootStep::Downloading { arch } => {
-            format!("Downloading GitVolt's agent for {} machines (once per version)…", arch.name())
+        BootStep::Downloading { target } => {
+            format!("Downloading GitVolt's agent for {} machines (once per version)…", target.name())
         }
         BootStep::Uploading { size, .. } => format!(
             "Sending GitVolt's agent to the remote ({}, the first time or after an update)…",
@@ -366,6 +385,9 @@ pub(crate) fn boot_error_text(e: &BootError, transport: RemoteTransport) -> Stri
         BootError::Spawn { .. } => format!("{what}. Install {program}, or check that it's on the PATH."),
         BootError::NoShell { .. } => format!("{what}. Use a container whose image has a shell."),
         BootError::MissingTool { .. } => format!("{what}. Install it there, and connect again."),
+        BootError::Blocked { .. } => {
+            format!("{}. A policy or the virus protection there decides that.", what.trim_end_matches('.'))
+        }
         BootError::NoFolder { .. } => format!("{what}. Check that its parent folder exists, or pick the other folder."),
         BootError::NotPrivate { .. } => format!("{what}. Pick the other folder."),
         BootError::NoSpace { .. } => format!("{what}. Free some space there, or pick the other folder."),

@@ -14,7 +14,7 @@ import { CloneForm } from './CloneForm';
 import { useOpenColumns } from './columns';
 import { folderLabels, folderOf } from './folderLabels';
 import { useOpenUi } from './openUi';
-import { REMOTE_CAPTION, REMOTE_EXPERIMENTAL, REMOTE_EXPERIMENTAL_NOTE } from './remoteExperimental';
+import { REMOTE_CAPTION, REMOTE_EXPERIMENTAL, REMOTE_EXPERIMENTAL_NOTE, REMOTE_WINDOWS } from './remoteExperimental';
 import './open.css';
 
 function ReposFolderBanner() {
@@ -176,14 +176,19 @@ function YourRepos({ folders, onOpen }: { folders: string[]; onOpen(path: string
   );
 }
 
+const WHAT = 'Open a repository on another Linux machine over SSH, or inside a Docker or Podman container, from this app.';
+const WHAT_WINDOWS = 'Open a repository on another Linux or Windows machine over SSH, or inside a Docker or Podman container, from this app.';
+const HOW = 'GitVolt downloads a small helper program, gitvolt-agent (about 4 MB for each of Linux x86_64 and ARM64), from its GitHub release, and keeps it only if it matches the checksums built into the app.';
+const HOW_WINDOWS = 'GitVolt downloads a small helper program, gitvolt-agent (about 4 MB for each of Linux x86_64 and ARM64, and 5 MB for Windows when you first connect to a Windows machine), from its GitHub release, and keeps it only if it matches the checksums built into the app.';
+
 /** The Remote box's explanation: the box shows it, and the (?) after its caption shows it again on hover and focus. */
 function RemoteExplainer() {
   return (
     <>
       {REMOTE_EXPERIMENTAL && <p className="open-remote-what open-remote-experimental">{REMOTE_EXPERIMENTAL_NOTE}</p>}
-      <p className="open-remote-what">Open a repository on another Linux machine over SSH, or inside a Docker or Podman container, from this app.</p>
+      <p className="open-remote-what">{REMOTE_WINDOWS ? WHAT_WINDOWS : WHAT}</p>
       <ul className="open-remote-how">
-        <li>GitVolt downloads a small helper program, gitvolt-agent (about 4 MB for each of Linux x86_64 and ARM64), from its GitHub release, and keeps it only if it matches the checksums built into the app.</li>
+        <li>{REMOTE_WINDOWS ? HOW_WINDOWS : HOW}</li>
         <li>When you connect, it's copied to the machine's temporary folder and runs there as your user, over your SSH connection (or docker exec, podman exec): no port is opened. It's removed when you disconnect, unless you keep it.</li>
         <li>Your repository's files and git commands stay on that machine. Forge accounts and tokens stay on this computer, and are used for a remote repository only after you allow it.</li>
       </ul>

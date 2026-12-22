@@ -126,17 +126,17 @@ agent's own release in GitVolt's repository, `agent/v<version>`
 
 - **When:** only once you've turned remote repositories on. They're off until you press "Download
   and enable" (the Open screen's Remote box) or turn on Settings › Remote repositories: that
-  downloads the agents for both architectures (x86_64 and arm64) at once. After that, the first
-  time you connect to a machine that needs the `.gz` one, and after an update that pins a newer
+  downloads the Linux agents for both architectures (x86_64 and arm64) at once. After that, the first
+  time you connect to a machine that needs the `.gz` one (every Windows machine does), and after an update that pins a newer
   agent version, for what the previous one had fetched. Off, GitVolt downloads no agent, not even
   after an update. Never on its own otherwise.
 - **Turn off:** Settings › Remote repositories, or **Remove downloaded agents** there, which also
   deletes them.
 - **Sends:** `GET https://github.com/GitVoltApp/gitvolt/releases/download/agent/v<version>/gitvolt-agent-<version>-linux-<arch>.xz`
-  (or `.gz`, for a machine without `xz`), the agent version your GitVolt pins, following GitHub's
+  (or `.gz`, for a machine without `xz`; `-windows-<arch>.gz` for a Windows one), the agent version your GitVolt pins, following GitHub's
   redirect to its asset storage as the update download does, over https, without a token, through Settings ›
   Network's proxy. GitHub sees your IP address, `User-Agent: GitVolt/<version>`, and which
-  architecture you connect to.
+  system and architecture you connect to.
 - **Kept** only if its SHA-256 is the one this GitVolt was built with (each release build carries
   the pinned agent's, `packaging/agent.json`); otherwise it's deleted. GitVolt never runs it on
   your computer: it sends it to the machine you connect to, through your own `ssh`, `docker` or

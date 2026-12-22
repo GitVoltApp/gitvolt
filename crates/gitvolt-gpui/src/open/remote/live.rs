@@ -9,6 +9,14 @@
 //! - `GITVOLT_REMOTE_TEST_CONTAINER` (optional): `user@container` for `docker exec` here;
 //! - `GITVOLT_REMOTE_TEST_ASKPASS` (optional): the askpass program (the app's own binary), else the harness's.
 //!
+//! A Windows machine ([`the_form_works_against_a_windows_machine`]) is reached as the user's own ssh does, their config,
+//! key and `known_hosts` read and left alone; nothing there is changed but a repository and the agent's folder, both
+//! under its temp folder, both removed at the end:
+//!
+//! - `GITVOLT_REMOTE_TEST_WINDOWS_HOST`: `user@host`, with Windows' sshd and `git`;
+//! - `GITVOLT_REMOTE_TEST_WINDOWS_OPTIONS` (optional): ssh's `-o` values, separated by spaces;
+//! - `GITVOLT_AGENT_BINARY`: a Windows agent.
+//!
 //! ssh runs with the test's options first (ssh keeps an option's first value): its key, its `known_hosts`, no config,
 //! no agent, so neither the user's keys nor their files are used. A key with a passphrase it adds to the machine's
 //! `authorized_keys` for the askpass step is removed at the end; so is the repository it makes there.
@@ -164,6 +172,47 @@ fn until<T>(
     panic!("never: {what}");
 }
 
+/// Remote repositories on, `agent` the one sent, ssh given `options` first: a new Open tab's form.
+fn open_form(
+    window: &WindowHandle<GitVolt>,
+    cx: &mut VisualTestContext,
+    agent: &Path,
+    options: Arc<Mutex<Vec<String>>>,
+) -> (u32, Arc<crate::backend::Backends>) {
+    let source: Arc<dyn gitvolt_remote::bootstrap::AgentSource> = Arc::new(LocalAgent::open(agent).unwrap());
+    window
+        .update(cx, |v, _, cx| {
+            v.profile = json!({ "id": "p", "recent": [] });
+            v.settings = json!({ "remoteRepositories": true });
+            v.api.set_agent_source(source.clone());
+            let local = v.api.local().clone();
+            v.api.set_connector_factory(Arc::new(
+                move |mut spec: ConnectSpec, progress: Progress, failed: BootFailure| {
+                    if let Transport::Ssh { options: o, .. } = &mut spec.transport {
+                        o.splice(0..0, options.lock().unwrap().iter().cloned());
+                    }
+                    boot_connector(Some(source.clone()), local.clone(), spec, progress, failed)
+                },
+            ));
+            (v.open_blank_tab(cx), v.api.clone())
+        })
+        .unwrap()
+}
+
+/// `notes.txt` among the unstaged changes, once the agent there has seen it.
+fn changed_notes(rt: &tokio::runtime::Runtime, api: &crate::backend::Backends, worktree: &str) -> Value {
+    minute(rt, async {
+        loop {
+            let wip = gitvolt_core::diff::DiffSpec::Wip { worktree: worktree.to_string(), staged: false };
+            let list = api.dispatch(gitvolt_core::api::Request::FileList { repo: REMOTE_REPOS, spec: wip }).await;
+            if let Some(f) = list.unwrap()["files"].as_array().unwrap().iter().find(|f| f["path"] == "notes.txt") {
+                return f.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+}
+
 /// Unknown host key, then known: connect, upload, the graph, a diff, stage and commit; the agent killed and the
 /// connection dropped, each reconnected; Close connection removing the agent; a key's passphrase through askpass to
 /// the app's credential prompt; and `docker exec` when there's a container.
@@ -199,28 +248,11 @@ pub(super) fn run(cx: &mut TestAppContext, target: &Target) {
 
     let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 0);
     let options = Arc::new(Mutex::new(ssh_options(&target.key, &unknown, true)));
-    let source: Arc<dyn gitvolt_remote::bootstrap::AgentSource> = Arc::new(LocalAgent::open(&target.agent).unwrap());
     let askpass = match std::env::var_os("GITVOLT_REMOTE_TEST_ASKPASS").filter(|a| !a.is_empty()) {
         Some(a) => PathBuf::from(a),
         None => crate::backend::tests::built("gitvolt-harness"),
     };
-    let (id, api) = window
-        .update(&mut cx, |v, _, cx| {
-            v.profile = json!({ "id": "p", "recent": [] });
-            v.settings = json!({ "remoteRepositories": true });
-            v.api.set_agent_source(source.clone());
-            let (options, source, local) = (options.clone(), source.clone(), v.api.local().clone());
-            v.api.set_connector_factory(Arc::new(
-                move |mut spec: ConnectSpec, progress: Progress, failed: BootFailure| {
-                    if let Transport::Ssh { options: o, .. } = &mut spec.transport {
-                        o.splice(0..0, options.lock().unwrap().iter().cloned());
-                    }
-                    boot_connector(Some(source.clone()), local.clone(), spec, progress, failed)
-                },
-            ));
-            (v.open_blank_tab(cx), v.api.clone())
-        })
-        .unwrap();
+    let (id, api) = open_form(&window, &mut cx, &target.agent, options.clone());
     let runtime_dir = Scratch::new("askpass");
     rt.block_on(api.local().start_askpass(runtime_dir.path(), askpass)).unwrap();
     let set = |cx: &mut VisualTestContext, id: u32, pick: fn(&RemoteForm) -> &Entity<TextInput>, text: &str| {
@@ -271,16 +303,7 @@ pub(super) fn run(cx: &mut TestAppContext, target: &Target) {
     // A change there: its diff comes as the remote has it (LF), and it's staged and committed through the agent.
     on_remote(target, &plain, &format!("cd ~/{REPO} && printf 'more\\n' >> notes.txt"));
     let worktree = window.read_with(&cx, |v, _| v.tabs[v.active].worktree.clone()).unwrap();
-    let changed = minute(&rt, async {
-        loop {
-            let wip = gitvolt_core::diff::DiffSpec::Wip { worktree: worktree.clone(), staged: false };
-            let list = api.dispatch(gitvolt_core::api::Request::FileList { repo: REMOTE_REPOS, spec: wip }).await;
-            if let Some(f) = list.unwrap()["files"].as_array().unwrap().iter().find(|f| f["path"] == "notes.txt") {
-                return f.clone();
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    });
+    let changed = changed_notes(&rt, &api, &worktree);
     let side = |v: &Value| serde_json::from_value(v.clone()).unwrap();
     let diff = minute(
         &rt,
@@ -433,4 +456,136 @@ pub(super) fn run(cx: &mut TestAppContext, target: &Target) {
              rm {ak}.gitvolt-test"
         ),
     );
+}
+
+/// A Windows machine: connect by a `~` path, the graph, a diff, stage and commit; its drives and folders browsed; the
+/// agent killed, reconnected; Close connection removing the agent.
+#[gpui::test]
+#[ignore = "needs a Windows machine: GITVOLT_REMOTE_TEST_WINDOWS_HOST and GITVOLT_AGENT_BINARY (see live.rs)"]
+fn the_form_works_against_a_windows_machine(cx: &mut TestAppContext) {
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} isn't set"));
+    let host = var("GITVOLT_REMOTE_TEST_WINDOWS_HOST");
+    let agent = PathBuf::from(var(gitvolt_remote::bootstrap::LOCAL_AGENT_VAR));
+    let mut options = vec!["-o".to_string(), "BatchMode=yes".into()];
+    for o in std::env::var("GITVOLT_REMOTE_TEST_WINDOWS_OPTIONS").unwrap_or_default().split_whitespace() {
+        options.extend(["-o".to_string(), o.to_string()]);
+    }
+    // PowerShell there, whatever its sshd's shell: the script in base64, as it takes one.
+    let there = |script: &str| {
+        let utf16: Vec<u8> = format!("$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='Stop'; {script}")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, utf16);
+        eprintln!("on the machine: {script}");
+        let mut c = Command::new("ssh");
+        c.args(&options).arg("--").arg(&host);
+        c.arg(format!("powershell -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand {encoded}"));
+        let out = c.stdin(Stdio::null()).output().unwrap();
+        assert!(out.status.success(), "{script}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().replace('\r', "")
+    };
+    let temp = "$t = Join-Path $env:LOCALAPPDATA 'Temp';";
+    let repo = format!("{temp} $r = Join-Path $t '{REPO}';");
+    let agents =
+        format!("{temp} @(Get-ChildItem \"$t\\gitvolt-agent\" -Filter 'agent-*' -ErrorAction SilentlyContinue).Count");
+    assert_eq!(
+        there(&format!("{repo} (Test-Path $r) -or (Test-Path \"$t\\gitvolt-agent\")")),
+        "False",
+        "a clean start"
+    );
+    there(&format!(
+        "{repo} git init -q $r; Set-Location $r; git config user.name 'Ada Example'; git config user.email \
+         ada@example.com; git config core.autocrlf false; [IO.File]::WriteAllText(\"$r\\notes.txt\", \"notes`n\"); \
+         git add notes.txt; git commit -qm 'First commit'"
+    ));
+    let home = there("$HOME");
+
+    let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 0);
+    let (id, api) = open_form(&window, &mut cx, &agent, Arc::new(Mutex::new(options.clone())));
+    let in_home = there(&format!("{repo} $r.Substring($HOME.Length)"));
+    window
+        .update(&mut cx, |v, _, cx| {
+            assert!(v.api.windows_remotes());
+            let f = v.remote_form_mut(id).unwrap();
+            f.keep = false;
+            let (h, p) = (f.host.clone(), f.path.clone());
+            h.update(cx, |i, cx| i.set_text(&host, cx));
+            p.update(cx, |i, cx| i.set_text(&format!("~{in_home}"), cx));
+            v.connect_remote(id, cx);
+        })
+        .unwrap();
+    until(&window, &mut cx, &rt, "the remote tab", |v| {
+        let form = v.remote_form_mut(id).map(|f| f.error.clone());
+        assert!(!matches!(form, Some(Some(_))), "{form:?}");
+        (v.tabs[v.active].id == REMOTE_REPOS).then_some(())
+    });
+    until(&window, &mut cx, &rt, "the graph", |v| v.tabs[v.active].graph.is_some().then_some(()));
+    assert_eq!(rows(&window, &mut cx), ["First commit"]);
+    assert_eq!(there(&agents), "1", "the agent there");
+    let (name, worktree, saved) = window
+        .read_with(&cx, |v, _| {
+            let t = &v.tabs[v.active];
+            (t.name.to_string(), t.worktree.clone(), v.profile["remoteConnections"][0]["path"].clone())
+        })
+        .unwrap();
+    assert_eq!((name.as_str(), worktree.as_str()), (REPO, format!("{home}{in_home}").as_str()));
+    assert_eq!(saved, json!(worktree), "remembered by its absolute path");
+
+    // The folder browser: the home folder, up to the drive, and from it to the drives.
+    let key = Transport::ssh(&host).unwrap().key();
+    let conn = api.connection(&key).unwrap();
+    let list = |path: &str| listing_of(&minute(&rt, api.list_folders(&conn, path.into())).unwrap());
+    assert_eq!(list("~").path, home);
+    let drive = list(&home[..3]);
+    assert_eq!(drive.parent.as_deref(), Some("/"));
+    assert!(drive.folders.iter().any(|f| f.name == "Users"), "{drive:?}");
+    let drives = list("/");
+    assert!(drives.drives() && drives.folders.iter().any(|f| f.path == home[..3]), "{drives:?}");
+
+    there(&format!("{repo} [IO.File]::AppendAllText(\"$r\\notes.txt\", \"more`n\")"));
+    let changed = changed_notes(&rt, &api, &worktree);
+    let side = |v: &Value| serde_json::from_value(v.clone()).unwrap();
+    let (old, new) = (side(&changed["old"]), side(&changed["new"]));
+    let read = crate::diff::read_contents(&api, REMOTE_REPOS, "notes.txt".into(), old, new, false, None, false);
+    let diff = minute(&rt, read).unwrap();
+    let texts = (diff.v["old"]["text"].as_str(), diff.v["new"]["text"].as_str());
+    assert_eq!(texts, (Some("notes\n"), Some("notes\nmore\n")));
+    for body in [
+        json!({"method": "stage", "params": {"repo": REMOTE_REPOS, "worktree": worktree, "paths": ["notes.txt"]}}),
+        json!({"method": "commit", "params": {"repo": REMOTE_REPOS, "worktree": worktree, "summary": "Remote commit"}}),
+    ] {
+        minute(&rt, api.dispatch(crate::write::request_of(body).unwrap())).unwrap();
+    }
+    assert_eq!(there(&format!("{repo} git -C $r log -1 --format=%s")), "Remote commit");
+
+    // The agent killed (this folder's alone): it starts again, the same tab on its graph.
+    let mut changes = api.state_changes();
+    there(&format!(
+        "{temp} Get-Process gitvolt-agent | Where-Object {{ $_.Path -like \"$t\\gitvolt-agent\\*\" }} | Stop-Process -Force"
+    ));
+    let dropped = rt.block_on(async { tokio::time::timeout(Duration::from_secs(30), changes.recv()).await });
+    assert!(matches!(dropped, Ok(Ok(()))), "the connection dropped");
+    until(&window, &mut cx, &rt, "reconnected", |v| {
+        let s = v.api.state(&key)?;
+        assert!(!matches!(s, ConnState::Lost { .. }), "{s:?}");
+        (s == ConnState::Connected).then_some(())
+    });
+    window.update(&mut cx, |v, _, cx| v.reload(REMOTE_REPOS, cx)).unwrap();
+    until(&window, &mut cx, &rt, "the graph again", |v| {
+        (v.tabs[v.active].graph.as_ref()?.rows.len() == 2).then_some(())
+    });
+    assert_eq!(rows(&window, &mut cx), ["Remote commit", "First commit"]);
+
+    window.update(&mut cx, |v, _, cx| v.close_connection(key.clone(), cx)).unwrap();
+    cx.run_until_parked();
+    let mut left = String::new();
+    for _ in 0..25 {
+        left = there(&agents);
+        if left == "0" {
+            break;
+        }
+    }
+    assert_eq!(left, "0", "removed when the connection closed");
+    there(&format!("{repo} Remove-Item -Recurse -Force $r, \"$t\\gitvolt-agent\""));
 }

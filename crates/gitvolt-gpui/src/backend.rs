@@ -297,6 +297,11 @@ impl Backends {
         let _ = self.agent_source.set(source);
     }
 
+    /// Whether Windows machines can be remotes: the agent this app sends (the pinned one) has a Windows build.
+    pub(crate) fn windows_remotes(&self) -> bool {
+        self.agent_source.get().is_some_and(|s| gitvolt_remote::bootstrap::has_windows(&**s))
+    }
+
     /// The release's agents (and `GITVOLT_AGENT_BINARY`'s build, in a build from source): set once, at startup.
     pub(crate) fn set_agents(&self, agents: Agents) {
         let _ = self.agents.set(agents);
@@ -763,7 +768,7 @@ pub(crate) fn boot_connector(
             let prompts =
                 matches!(spec.transport, Transport::Ssh { .. }).then(|| local.connect_prompts(asked)).flatten();
             if let Some((_, env)) = &prompts {
-                cmd.envs(env.iter().map(|(k, v)| (k, v)));
+                cmd.cmd.envs(env.iter().map(|(k, v)| (k, v)));
             }
             let started = gitvolt_remote::bootstrap::start_command_with(cmd, &*source, settings, calls, progress).await;
             let denied = prompts.as_ref().is_some_and(|(op, _)| op.auth_denied());

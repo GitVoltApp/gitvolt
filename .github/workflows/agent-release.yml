@@ -1,7 +1,8 @@
 # Agent release: the remote agent (crates/gitvolt-agent, docs/decisions/remote-agent.md) has its own release line,
 # apart from the app's: its own version (crates/gitvolt-agent/Cargo.toml) and `agent/v<version>` tags. Pushing such a
-# tag builds the static musl agents (x86_64 and aarch64, each on a runner of its architecture, so each is checked by
-# running it), xz'd and gzipped, with SHA256SUMS, and publishes them as the GitHub release "GitVolt remote agent
+# tag builds the static musl agents for Linux and the static-CRT ones for Windows (x86_64 and aarch64, each on a runner
+# of its system and architecture, so each is checked by running it), xz'd (Linux) and gzipped, with SHA256SUMS, and
+# publishes them as the GitHub release "GitVolt remote agent
 # <version>": a pre-release while the agent is below 1.0, and never the repository's latest release (that's the app's).
 # The app pins one published agent version: `just pin-agent <version>` writes packaging/agent.json from this release's
 # SHA256SUMS, and the app's release (release.yml) refuses to build without real pins. "Run workflow"
@@ -87,7 +88,7 @@ jobs:
   # Static musl builds with the `agent` size profile. zstd-sys is C: Ubuntu's musl-tools compiles it (musl-gcc), signed
   # by the archive like every apt package. Each is published xz'd, and gzipped for remotes without xz.
   agent:
-    name: Build the remote agent (${{ matrix.arch }})
+    name: Build the remote agent (Linux ${{ matrix.arch }})
     needs: plan
     strategy:
       matrix:
@@ -156,9 +157,78 @@ jobs:
           compression-level: 0
           overwrite: true
 
+  # The C runtime linked in (crt-static): a machine without Visual C++'s redistributable runs it. Windows unpacks gzip
+  # by itself (.NET, in the bootstrap) and has no xz, so that's the one format. Unsigned, as the app's installers are.
+  agent-windows:
+    name: Build the remote agent (Windows ${{ matrix.arch }})
+    needs: plan
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-2025
+          - arch: aarch64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.arch }}-pc-windows-msvc
+      VERSION: ${{ needs.plan.outputs.version }}
+      RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.arch }}-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          key: release-agent-windows-${{ matrix.arch }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the agent
+        run: cargo build --locked -p gitvolt-agent --profile agent --target "$TARGET"
+
+      - name: Check, compress and checksum the agent
+        run: |
+          bin=target/$TARGET/agent/gitvolt-agent.exe
+          # A DLL's name is in the import table as it is.
+          if grep -qaiE 'vcruntime[0-9]+\.dll|msvcp[0-9]+\.dll|api-ms-win-crt' "$bin"; then
+            echo "::error::$bin needs the Visual C++ runtime"; exit 1
+          fi
+          got=$("$bin" --version | tr -d '\r')
+          [ "$got" = "gitvolt-agent $VERSION" ] || { echo "::error::$bin --version says '$got', not 'gitvolt-agent $VERSION'"; exit 1; }
+          name=gitvolt-agent-$VERSION-windows-$ARCH
+          mkdir -p dist-agent
+          gzip -9 -n -c "$bin" > "dist-agent/$name.gz"
+          # Text mode's "*" before the name isn't in the Linux jobs' lines.
+          (cd dist-agent && sha256sum -- "$name.gz" | sed 's/ \*/  /' > "$name.sha256" && cat "$name.sha256")
+          ls -l "$bin" dist-agent
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gitvolt-agent-${{ needs.plan.outputs.version }}-windows-${{ matrix.arch }}
+          path: dist-agent/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+
   release:
     name: Publish the agent release
-    needs: [plan, agent]
+    needs: [plan, agent, agent-windows]
     if: needs.plan.outputs.tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -182,7 +252,7 @@ jobs:
           cat dist/*.sha256 > dist/SHA256SUMS
           rm dist/*.sha256
           (cd dist && sha256sum -c SHA256SUMS && cat SHA256SUMS)
-          [ "$(grep -c . dist/SHA256SUMS)" -eq 4 ] || { echo "::error::Expected 4 agent assets: $(cat dist/SHA256SUMS)"; exit 1; }
+          [ "$(grep -c . dist/SHA256SUMS)" -eq 6 ] || { echo "::error::Expected 6 agent assets: $(cat dist/SHA256SUMS)"; exit 1; }
 
       # As release.yml: attestations need a public repository, or the GITVOLT_ATTEST variable.
       - name: Build provenance
@@ -201,10 +271,10 @@ jobs:
           cat > notes.md <<EOF
           The remote agent GitVolt sends to the machines you open repositories on over SSH, or in Docker or Podman
           containers (experimental). You don't install it yourself: GitVolt downloads the build for the remote's
-          architecture when remote repositories are turned on, and keeps it only if it has the SHA-256 the app carries
+          system and architecture when remote repositories are turned on, and keeps it only if it has the SHA-256 the app carries
           (packaging/agent.json).
 
-          Static Linux builds for x86_64 and aarch64, xz'd and gzipped; SHA256SUMS lists their digests. A pre-release
+          Static Linux builds for x86_64 and aarch64, xz'd and gzipped, and Windows ones, gzipped; SHA256SUMS lists their digests. A pre-release
           while the agent is below 1.0.
           EOF
           assets=(dist/gitvolt-agent-*.xz dist/gitvolt-agent-*.gz dist/SHA256SUMS)

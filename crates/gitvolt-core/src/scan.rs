@@ -137,9 +137,9 @@ pub struct FolderEntry {
 pub struct FolderListing {
     /// The folder listed, absolute and with its links resolved.
     pub path: String,
-    /// Its parent; `None` at `/`.
+    /// Its parent; `None` at `/`. A Windows drive's is `/`, which lists the drives.
     pub parent: Option<String>,
-    /// By name, hidden ones (`.name`) left out.
+    /// By name, hidden ones (`.name`, on Windows those with the attribute) left out.
     pub folders: Vec<FolderEntry>,
     /// More folders than a listing holds ([`MAX_LISTED`]): the rest aren't in `folders`.
     pub more: bool,
@@ -154,14 +154,48 @@ fn bare_repo(dir: &Path) -> bool {
     dir.join("HEAD").is_file() && dir.join("objects").is_dir() && dir.join("refs").is_dir()
 }
 
-/// The subfolders of `path`: `~` or nothing is the home folder, `~/x` under it; anything else must be absolute. Any
-/// folder the user can read, as a folder dialog shows.
+/// What the user doesn't see in a folder dialog: `.name`, and on Windows a folder with the hidden attribute.
+fn hidden(entry: &std::fs::DirEntry, name: &str) -> bool {
+    #[cfg(windows)]
+    if entry.metadata().is_ok_and(|m| {
+        use std::os::windows::fs::MetadataExt;
+        m.file_attributes() & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN != 0
+    }) {
+        return true;
+    }
+    #[cfg(not(windows))]
+    let _ = entry;
+    name.starts_with('.')
+}
+
+/// Windows' drives, as `/` lists them there: `C:\`, `D:\`…
+#[cfg(windows)]
+fn drives() -> FolderListing {
+    // SAFETY: no arguments; a bit per letter.
+    let there = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
+    let folders = (b'A'..=b'Z').enumerate().filter(|(i, _)| there & (1 << i) != 0);
+    let folder = |(_, d): (usize, u8)| FolderEntry {
+        name: format!("{}:", d as char),
+        path: format!("{}:\\", d as char),
+        repo: false,
+    };
+    FolderListing { path: "/".into(), parent: None, folders: folders.map(folder).collect(), more: false }
+}
+
+/// The subfolders of `path`: `~` or nothing is the home folder, `~/x` under it; anything else must be absolute (on
+/// Windows, `/` is the list of drives). Any folder the user can read, as a folder dialog shows.
 pub fn list_folders(path: &str, home: Option<&Path>) -> Result<FolderListing, GbError> {
     let p = path.trim();
+    #[cfg(windows)]
+    if p == "/" {
+        return Ok(drives());
+    }
     let no_home = || GbError::new(GbErrorKind::NotFound, "This machine's home folder isn't known");
     let asked = match p.strip_prefix('~') {
         Some("") => home.ok_or_else(no_home)?.to_path_buf(),
-        Some(rest) if rest.starts_with('/') => home.ok_or_else(no_home)?.join(rest.trim_start_matches('/')),
+        Some(rest) if rest.starts_with(std::path::is_separator) => {
+            home.ok_or_else(no_home)?.join(rest.trim_start_matches(std::path::is_separator))
+        }
         _ if p.is_empty() => home.ok_or_else(no_home)?.to_path_buf(),
         _ if Path::new(p).is_absolute() => PathBuf::from(p),
         _ => return Err(GbError::new(GbErrorKind::InvalidInput, format!("{p} isn't an absolute path"))),
@@ -170,13 +204,13 @@ pub fn list_folders(path: &str, home: Option<&Path>) -> Result<FolderListing, Gb
         let kind = if e.kind() == std::io::ErrorKind::NotFound { GbErrorKind::NotFound } else { GbErrorKind::Io };
         GbError::new(kind, format!("Couldn't list {}: {e}", asked.display()))
     };
-    let dir = std::fs::canonicalize(&asked).map_err(io)?;
+    let dir = crate::platform::fs::canonicalize(&asked).map_err(io)?;
     let mut folders = Vec::new();
     let mut more = false;
     for entry in std::fs::read_dir(&dir).map_err(io)?.flatten().take(MAX_READ) {
         let name = entry.file_name().to_string_lossy().into_owned();
         // A link to a folder is one, as a folder dialog shows it.
-        if name.starts_with('.') || !entry.path().is_dir() {
+        if hidden(&entry, &name) || !entry.path().is_dir() {
             continue;
         }
         if folders.len() == MAX_LISTED {
@@ -190,7 +224,10 @@ pub fn list_folders(path: &str, home: Option<&Path>) -> Result<FolderListing, Gb
     folders.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name)));
     Ok(FolderListing {
         path: dir.display().to_string(),
-        parent: dir.parent().map(|p| p.display().to_string()),
+        parent: match dir.parent() {
+            Some(p) => Some(p.display().to_string()),
+            None => cfg!(windows).then(|| "/".to_string()),
+        },
         folders,
         more,
     })
@@ -295,13 +332,25 @@ mod tests {
         assert_eq!(names, ["mirror.git", "Notes", "shop"], "by name, no hidden folder, no file");
         assert!(top.folders[0].repo, "a bare repository");
         assert!(!top.folders[1].repo);
-        assert_eq!(top.path, std::fs::canonicalize(h).unwrap().display().to_string());
+        assert_eq!(top.path, crate::platform::fs::canonicalize(h).unwrap().display().to_string());
         assert!(top.parent.is_some() && !top.more);
         let shop = list_folders("~/shop", Some(h)).unwrap();
         assert!(shop.folders.iter().any(|f| f.name == "repo" && f.repo), "{shop:?}");
         assert_eq!(list_folders("", Some(h)).unwrap().path, top.path);
         #[cfg(unix)]
         assert_eq!(list_folders("/", Some(h)).unwrap().parent, None);
+        // Up from a drive, its machine's drives; a hidden folder isn't listed, and `\\?\\` never shows.
+        #[cfg(windows)]
+        {
+            assert!(!top.path.starts_with(r"\\?"), "{}", top.path);
+            assert_eq!(list_folders(r"~\shop", Some(h)).unwrap().path, shop.path);
+            let drive = list_folders(&top.path[..3], Some(h)).unwrap();
+            assert_eq!(drive.parent.as_deref(), Some("/"));
+            assert!(!drive.folders.iter().any(|f| f.name == "ProgramData"), "hidden: {drive:?}");
+            let all = list_folders("/", Some(h)).unwrap();
+            assert_eq!((all.path.as_str(), all.parent), ("/", None));
+            assert!(all.folders.iter().any(|f| f.path == top.path[..3]), "{:?}", all.folders);
+        }
         assert_eq!(list_folders("relative/x", Some(h)).unwrap_err().kind, GbErrorKind::InvalidInput);
         assert_eq!(list_folders("~/missing", Some(h)).unwrap_err().kind, GbErrorKind::NotFound);
         assert_eq!(list_folders("~", None).unwrap_err().kind, GbErrorKind::NotFound);

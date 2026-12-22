@@ -1,23 +1,26 @@
-//! The remote agent's download (docs/decisions/remote-agent.md): the static musl `gitvolt-agent`
-//! for the remote's architecture, from the agent's own GitHub release (`agent/v<version>`, its own
-//! release line, apart from the app's `v<version>`), kept only if its SHA-256 is the one this build
-//! carries for it.
+//! The remote agent's download (docs/decisions/remote-agent.md): the `gitvolt-agent` for the
+//! remote's system and architecture (static musl on Linux, static CRT on Windows), from the agent's
+//! own GitHub release (`agent/v<version>`, its own release line, apart from the app's `v<version>`),
+//! kept only if its SHA-256 is the one this build carries for it.
 //!
-//! - **The pins.** `packaging/agent.json` names the one agent version the app sends and the four
+//! - **The pins.** `packaging/agent.json` names the one agent version the app sends and its
 //!   assets' SHA-256s (`just pin-agent <version>` writes it from the published release's
 //!   `SHA256SUMS`, so the pins come from the bytes actually published). A packaged build carries it
 //!   ([`PINS_JSON`], read at compile time), so a release asset swapped after it's pinned is refused.
 //!   A build from source carries none and downloads nothing; it can point at a local agent instead
 //!   (`gitvolt_remote::bootstrap::LocalAgent`).
 //! - **The assets.** `gitvolt-agent-<version>-linux-<arch>.xz`, and `.gz` for a remote without
-//!   `xz` (busybox has it, most distributions' container images don't). The app never runs or
+//!   `xz` (busybox has it, most distributions' container images don't); from 0.2.0 also
+//!   `gitvolt-agent-<version>-windows-<arch>.gz` (Windows unpacks gzip by itself, not xz). A pinned
+//!   version without the Windows ones (0.1.0) serves Linux remotes only. The app never runs or
 //!   unpacks them: the remote does.
 //! - **The cache.** `<dir>/<agent version>/`, one file per asset, checked again before each use. An
 //!   app update that pins another agent version gets its own folder: `refresh` fetches what the
 //!   previous one had fetched and removes the old folders.
 //! - **Opt-in.** Nothing is downloaded until the user turns remote repositories on (`set_enabled`,
-//!   from the app's `remoteRepositories` setting): "Download and enable" fetches both
-//!   architectures' agents (`fetch`), and only then does a connection or an update download one.
+//!   from the app's `remoteRepositories` setting): "Download and enable" fetches both Linux
+//!   agents (`fetch`), and only then does a connection (the first to a Windows machine) or an update
+//!   download one.
 //!
 //! Core speaks no HTTP: the `UpdateSource` (gitvolt-forge's `GitHubReleases`) downloads, with the
 //! Network settings' proxy and trust, and only from the release download URLs.
@@ -60,8 +63,9 @@ struct PinsFile {
 }
 
 impl AgentPins {
-    /// `packaging/agent.json`, strictly: a plain version, and a 64-digit hex SHA-256 for each of its four assets (both
-    /// architectures, `.xz` and `.gz`) and nothing else. A placeholder digest is refused, saying how to pin.
+    /// `packaging/agent.json`, strictly: a plain version, and a 64-digit hex SHA-256 for each of its assets and nothing
+    /// else: the four Linux ones (both architectures, `.xz` and `.gz`), and from 0.2.0 both Windows ones (`.gz`; all or
+    /// none). A placeholder digest is refused, saying how to pin.
     pub fn parse(json: &str) -> Result<AgentPins, String> {
         let file: PinsFile =
             serde_json::from_str(json).map_err(|e| format!("packaging/agent.json isn't the agent's pins: {e}"))?;
@@ -70,15 +74,16 @@ impl AgentPins {
             Some(v) if !version.starts_with('v') && v.without_build() == version => {}
             _ => return Err(format!("packaging/agent.json: \"{version}\" isn't a plain agent version")),
         }
-        let mut want: Vec<String> = AgentArch::ALL
-            .iter()
-            .flat_map(|a| [AgentFormat::Xz, AgentFormat::Gzip].map(|f| asset_name(&version, *a, f)))
-            .flatten()
-            .collect();
-        want.sort();
+        let assets = |targets: &[AgentTarget]| {
+            let mut names: Vec<String> =
+                targets.iter().flat_map(|t| t.formats().iter().filter_map(|f| asset_name(&version, *t, *f))).collect();
+            names.sort();
+            names
+        };
         let mut got: Vec<String> = file.sha256.keys().cloned().collect();
         got.sort();
-        if got != want {
+        let want = assets(&AgentTarget::ALL);
+        if got != want && got != assets(&AgentTarget::LINUX) {
             return Err(format!("packaging/agent.json names {got:?}, not agent {version}'s assets {want:?}"));
         }
         if file.sha256.values().any(|h| !is_digest(h)) {
@@ -101,29 +106,56 @@ fn is_digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// The remote's architecture: what the release builds.
+/// The remote's system and architecture: what the release builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AgentArch {
-    X86_64,
-    Aarch64,
+pub enum AgentTarget {
+    LinuxX86_64,
+    LinuxAarch64,
+    WindowsX86_64,
+    WindowsAarch64,
 }
 
-impl AgentArch {
-    pub const ALL: [AgentArch; 2] = [AgentArch::X86_64, AgentArch::Aarch64];
+impl AgentTarget {
+    pub const LINUX: [AgentTarget; 2] = [AgentTarget::LinuxX86_64, AgentTarget::LinuxAarch64];
+    pub const WINDOWS: [AgentTarget; 2] = [AgentTarget::WindowsX86_64, AgentTarget::WindowsAarch64];
+    pub const ALL: [AgentTarget; 4] =
+        [AgentTarget::LinuxX86_64, AgentTarget::LinuxAarch64, AgentTarget::WindowsX86_64, AgentTarget::WindowsAarch64];
 
+    /// As messages name it: Linux by its architecture alone.
     pub fn name(self) -> &'static str {
         match self {
-            AgentArch::X86_64 => "x86_64",
-            AgentArch::Aarch64 => "aarch64",
+            AgentTarget::LinuxX86_64 => "x86_64",
+            AgentTarget::LinuxAarch64 => "aarch64",
+            AgentTarget::WindowsX86_64 => "Windows x86_64",
+            AgentTarget::WindowsAarch64 => "Windows aarch64",
         }
     }
 
-    /// `uname -m`'s answer, or the bootstrap's name for it.
-    pub fn parse(s: &str) -> Option<AgentArch> {
-        match s {
-            "x86_64" | "amd64" => Some(AgentArch::X86_64),
-            "aarch64" | "arm64" => Some(AgentArch::Aarch64),
-            _ => None,
+    pub fn is_windows(self) -> bool {
+        AgentTarget::WINDOWS.contains(&self)
+    }
+
+    /// As the release's assets and the bootstraps name it: `linux-x86_64`.
+    fn slug(self) -> &'static str {
+        match self {
+            AgentTarget::LinuxX86_64 => "linux-x86_64",
+            AgentTarget::LinuxAarch64 => "linux-aarch64",
+            AgentTarget::WindowsX86_64 => "windows-x86_64",
+            AgentTarget::WindowsAarch64 => "windows-aarch64",
+        }
+    }
+
+    /// The bootstraps' word for it: `x86_64` or `aarch64` on Linux, `windows-x86_64`, `windows-aarch64`.
+    pub fn parse(s: &str) -> Option<AgentTarget> {
+        AgentTarget::ALL.into_iter().find(|t| t.slug().strip_prefix("linux-").unwrap_or(t.slug()) == s)
+    }
+
+    /// The formats the release has it in, the one its folder key comes from first. Windows unpacks gzip by itself
+    /// (.NET), and has no xz.
+    pub fn formats(self) -> &'static [AgentFormat] {
+        match self.is_windows() {
+            false => &[AgentFormat::Xz, AgentFormat::Gzip],
+            true => &[AgentFormat::Gzip],
         }
     }
 }
@@ -167,22 +199,22 @@ impl AgentFormat {
 
 /// The release asset's name: `gitvolt-agent-2.1.0-linux-x86_64.xz`. `None` for `Raw`, which no
 /// release has.
-pub fn asset_name(version: &str, arch: AgentArch, format: AgentFormat) -> Option<String> {
-    Some(format!("gitvolt-agent-{version}-linux-{}.{}", arch.name(), format.extension()?))
+pub fn asset_name(version: &str, target: AgentTarget, format: AgentFormat) -> Option<String> {
+    Some(format!("gitvolt-agent-{version}-{}.{}", target.slug(), format.extension()?))
 }
 
 /// An agent ready to send: the file, its size and SHA-256, as the bootstrap checks them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentFile {
-    pub arch: AgentArch,
+    pub target: AgentTarget,
     pub format: AgentFormat,
     pub path: PathBuf,
     pub size: u64,
     pub sha256: String,
 }
 
-/// How far `fetch` has got: the architecture it's downloading, and the bytes received so far.
-pub type FetchProgress = Arc<dyn Fn(AgentArch, u64) + Send + Sync>;
+/// How far `fetch` has got: the agent it's downloading, and the bytes received so far.
+pub type FetchProgress = Arc<dyn Fn(AgentTarget, u64) + Send + Sync>;
 
 /// The pinned agent version's agents, downloaded when the user turns remote repositories on, or when a remote first
 /// needs one in a format not fetched then, and kept.
@@ -266,22 +298,22 @@ impl AgentDownloads {
     }
 
     /// The SHA-256 this build carries for the asset; `None` when it has none (a build from source).
-    pub fn pinned(&self, arch: AgentArch, format: AgentFormat) -> Option<&str> {
-        self.pins.get(&asset_name(&self.version, arch, format)?).map(String::as_str)
+    pub fn pinned(&self, target: AgentTarget, format: AgentFormat) -> Option<&str> {
+        self.pins.get(&asset_name(&self.version, target, format)?).map(String::as_str)
     }
 
-    /// The agent's folder key on the remote: [`KEY_LEN`] digits of the `.xz` asset's pin.
-    pub fn key(&self, arch: AgentArch) -> Option<String> {
-        self.pinned(arch, AgentFormat::Xz).and_then(|p| p.get(..KEY_LEN)).map(str::to_string)
+    /// The agent's folder key on the remote: [`KEY_LEN`] digits of the `.xz` asset's pin (Windows': the `.gz` one's).
+    pub fn key(&self, target: AgentTarget) -> Option<String> {
+        self.pinned(target, target.formats()[0]).and_then(|p| p.get(..KEY_LEN)).map(str::to_string)
     }
 
-    /// Why there's no agent for `arch`: a build without pins isn't a release.
-    pub fn missing(&self, arch: AgentArch) -> GbError {
+    /// Why there's no agent for `target`: a build without pins isn't a release.
+    pub fn missing(&self, target: AgentTarget) -> GbError {
         match self.pins.is_empty() {
             true => no_download(),
             false => GbError::new(
                 GbErrorKind::InvalidInput,
-                format!("GitVolt's remote agent {} has no build for {} machines", self.version, arch.name()),
+                format!("GitVolt's remote agent {} has no build for {} machines", self.version, target.name()),
             ),
         }
     }
@@ -292,32 +324,31 @@ impl AgentDownloads {
         format!("{}/{RELEASES_REPO}/releases/download/{TAG_PREFIX}{}/{asset}", self.web, self.version)
     }
 
-    /// Whether the agent for `arch` in `format` is here already: what `get` gives at once, without the network.
-    pub fn cached(&self, arch: AgentArch, format: AgentFormat) -> bool {
-        let (Some(name), Some(pin)) = (asset_name(&self.version, arch, format), self.pinned(arch, format)) else {
+    /// Whether the agent for `target` in `format` is here already: what `get` gives at once, without the network.
+    pub fn cached(&self, target: AgentTarget, format: AgentFormat) -> bool {
+        let (Some(name), Some(pin)) = (asset_name(&self.version, target, format), self.pinned(target, format)) else {
             return false;
         };
-        checked(&self.version_dir().join(name), arch, format, pin).is_some()
+        checked(&self.version_dir().join(name), target, format, pin).is_some()
     }
 
-    /// The agent for `arch` in `format`: the cached file if it still has its pinned digest, else
+    /// The agent for `target` in `format`: the cached file if it still has its pinned digest, else
     /// downloaded, checked and cached, while remote repositories are on.
-    pub async fn get(&self, arch: AgentArch, format: AgentFormat) -> Result<AgentFile, GbError> {
-        self.obtain(arch, format, false, Arc::new(|_| {})).await
+    pub async fn get(&self, target: AgentTarget, format: AgentFormat) -> Result<AgentFile, GbError> {
+        self.obtain(target, format, false, Arc::new(|_| {})).await
     }
 
-    /// "Download and enable": both architectures' `.xz` agents, downloaded now (whether or not remote
-    /// repositories are on yet), checked and cached. A remote without `xz` gets its `.gz` one when it
-    /// first connects.
+    /// "Download and enable": both Linux agents (`.xz`), downloaded now (whether or not remote repositories are on
+    /// yet), checked and cached. A remote without `xz`, or a Windows one, gets its `.gz` agent when it first connects.
     pub async fn fetch(&self, progress: FetchProgress) -> Result<Vec<AgentFile>, GbError> {
         if self.pins.is_empty() {
             return Err(no_download());
         }
         let mut got = Vec::new();
-        for arch in AgentArch::ALL {
+        for target in AgentTarget::LINUX {
             let progress = progress.clone();
-            progress(arch, 0);
-            got.push(self.obtain(arch, AgentFormat::Xz, true, Arc::new(move |n| progress(arch, n))).await?);
+            progress(target, 0);
+            got.push(self.obtain(target, AgentFormat::Xz, true, Arc::new(move |n| progress(target, n))).await?);
         }
         Ok(got)
     }
@@ -325,19 +356,19 @@ impl AgentDownloads {
     /// `asked`: the user asked for this download, so it runs even while remote repositories are off.
     async fn obtain(
         &self,
-        arch: AgentArch,
+        target: AgentTarget,
         format: AgentFormat,
         asked: bool,
         progress: DownloadProgress,
     ) -> Result<AgentFile, GbError> {
-        let (Some(name), Some(pin)) = (asset_name(&self.version, arch, format), self.pinned(arch, format)) else {
+        let (Some(name), Some(pin)) = (asset_name(&self.version, target, format), self.pinned(target, format)) else {
             return Err(no_download());
         };
         let pin = pin.to_string();
         let _one = self.busy.lock().await;
         let dir = self.version_dir();
         let path = dir.join(&name);
-        if let Some(file) = checked(&path, arch, format, &pin) {
+        if let Some(file) = checked(&path, target, format, &pin) {
             return Ok(file);
         }
         if !asked && !self.enabled() {
@@ -361,13 +392,13 @@ impl AgentDownloads {
                     format!(
                         "GitVolt's remote agent {} has no release asset for {} ({name})",
                         self.version,
-                        arch.name()
+                        target.name()
                     ),
                 ),
                 kind => GbError::new(kind, format!("Couldn't download GitVolt's remote agent: {}", e.message)),
             });
         }
-        let Some(file) = checked(&part, arch, format, &pin) else {
+        let Some(file) = checked(&part, target, format, &pin) else {
             let _ = std::fs::remove_file(&part);
             return Err(GbError::other(format!(
                 "The downloaded remote agent ({name}) doesn't have the SHA-256 this GitVolt carries for it, so \
@@ -394,12 +425,12 @@ impl AgentDownloads {
             }
             for file in std::fs::read_dir(entry.path()).into_iter().flatten().flatten() {
                 let file = file.file_name().to_string_lossy().into_owned();
-                for arch in AgentArch::ALL {
-                    for format in [AgentFormat::Xz, AgentFormat::Gzip] {
-                        if asset_name(&name, arch, format).as_deref() == Some(file.as_str())
-                            && !wanted.contains(&(arch, format))
+                for target in AgentTarget::ALL {
+                    for &format in target.formats() {
+                        if asset_name(&name, target, format).as_deref() == Some(file.as_str())
+                            && !wanted.contains(&(target, format))
                         {
-                            wanted.push((arch, format));
+                            wanted.push((target, format));
                         }
                     }
                 }
@@ -408,8 +439,9 @@ impl AgentDownloads {
         }
         let mut got = Vec::new();
         if !self.pins.is_empty() && self.enabled() {
-            for (arch, format) in wanted {
-                got.push(self.get(arch, format).await?);
+            // A version pinned without the Windows agents has none to fetch.
+            for (target, format) in wanted.into_iter().filter(|(t, f)| self.pinned(*t, *f).is_some()) {
+                got.push(self.get(target, format).await?);
             }
         }
         for dir in old {
@@ -428,10 +460,10 @@ fn no_download() -> GbError {
 }
 
 /// The file at `path` if its digest is `pin`.
-fn checked(path: &Path, arch: AgentArch, format: AgentFormat, pin: &str) -> Option<AgentFile> {
+fn checked(path: &Path, target: AgentTarget, format: AgentFormat, pin: &str) -> Option<AgentFile> {
     let size = std::fs::metadata(path).ok().filter(|m| m.is_file())?.len();
     let sha256 = sha256_file(path).ok().filter(|s| s.eq_ignore_ascii_case(pin))?;
-    Some(AgentFile { arch, format, path: path.to_path_buf(), size, sha256 })
+    Some(AgentFile { target, format, path: path.to_path_buf(), size, sha256 })
 }
 
 fn prepare(dir: &Path) -> std::io::Result<()> {
@@ -524,10 +556,10 @@ mod tests {
         let files = served("2.1.0");
         let short = "abc  gitvolt-agent-2.1.0-linux-x86_64.xz\nnot a line\n\n  gitvolt-agent-2.1.0-linux-aarch64.xz\n";
         let d = downloads(&files, "2.1.0", Some(short), dir.path());
-        assert_eq!((d.key(AgentArch::X86_64), d.key(AgentArch::Aarch64)), (None, None));
+        assert_eq!((d.key(AgentTarget::LinuxX86_64), d.key(AgentTarget::LinuxAarch64)), (None, None));
         let mixed = format!("{short}{}", pins("2.1.0"));
         let d = downloads(&files, "2.1.0", Some(&mixed), dir.path());
-        assert_eq!(d.key(AgentArch::X86_64), Some(sha(XZ)[..KEY_LEN].to_string()));
+        assert_eq!(d.key(AgentTarget::LinuxX86_64), Some(sha(XZ)[..KEY_LEN].to_string()));
     }
 
     #[tokio::test]
@@ -536,21 +568,21 @@ mod tests {
         let files = served("2.1.0");
         let d = downloads(&files, "2.1.0", Some(&pins("2.1.0")), dir.path());
         assert_eq!(d.version(), "2.1.0");
-        assert_eq!(d.key(AgentArch::X86_64), Some(sha(XZ)[..KEY_LEN].to_string()));
-        assert_eq!(d.key(AgentArch::Aarch64), None, "no pin, no agent");
-        assert!(!d.cached(AgentArch::X86_64, AgentFormat::Xz), "not downloaded yet");
+        assert_eq!(d.key(AgentTarget::LinuxX86_64), Some(sha(XZ)[..KEY_LEN].to_string()));
+        assert_eq!(d.key(AgentTarget::LinuxAarch64), None, "no pin, no agent");
+        assert!(!d.cached(AgentTarget::LinuxX86_64, AgentFormat::Xz), "not downloaded yet");
 
-        let f = d.get(AgentArch::X86_64, AgentFormat::Xz).await.unwrap();
-        assert!(d.cached(AgentArch::X86_64, AgentFormat::Xz));
+        let f = d.get(AgentTarget::LinuxX86_64, AgentFormat::Xz).await.unwrap();
+        assert!(d.cached(AgentTarget::LinuxX86_64, AgentFormat::Xz));
         assert_eq!(f.path, dir.path().join("2.1.0").join("gitvolt-agent-2.1.0-linux-x86_64.xz"));
         assert_eq!((f.size, f.sha256.as_str()), (XZ.len() as u64, sha(XZ).as_str()));
         assert_eq!(std::fs::read(&f.path).unwrap(), XZ);
         // Kept: asked again, it isn't downloaded again.
-        assert_eq!(d.get(AgentArch::X86_64, AgentFormat::Xz).await.unwrap(), f);
+        assert_eq!(d.get(AgentTarget::LinuxX86_64, AgentFormat::Xz).await.unwrap(), f);
         assert_eq!(files.asked.lock().unwrap().len(), 1);
         // A cached file that changed is fetched again.
         std::fs::write(&f.path, b"tampered").unwrap();
-        assert_eq!(d.get(AgentArch::X86_64, AgentFormat::Xz).await.unwrap(), f);
+        assert_eq!(d.get(AgentTarget::LinuxX86_64, AgentFormat::Xz).await.unwrap(), f);
         assert_eq!(files.asked.lock().unwrap().len(), 2);
     }
 
@@ -560,22 +592,22 @@ mod tests {
         let files = served("2.1.0");
         let wrong = pins("2.1.0").replace(&sha(GZ), &sha(b"another build"));
         let d = downloads(&files, "2.1.0", Some(&wrong), dir.path());
-        let e = d.get(AgentArch::X86_64, AgentFormat::Gzip).await.unwrap_err();
+        let e = d.get(AgentTarget::LinuxX86_64, AgentFormat::Gzip).await.unwrap_err();
         assert!(e.message.contains("doesn't have the SHA-256 this GitVolt carries"), "{}", e.message);
         let left: Vec<_> = std::fs::read_dir(dir.path().join("2.1.0")).unwrap().collect();
         assert!(left.is_empty(), "nothing kept: {left:?}");
 
         files.files.lock().unwrap().clear();
-        let e = d.get(AgentArch::X86_64, AgentFormat::Xz).await.unwrap_err();
+        let e = d.get(AgentTarget::LinuxX86_64, AgentFormat::Xz).await.unwrap_err();
         assert_eq!(e.kind, GbErrorKind::NotFound);
         assert!(e.message.contains("agent 2.1.0 has no release asset for x86_64"), "{}", e.message);
 
         let dev = downloads(&files, "2.1.0", None, dir.path());
-        assert_eq!(dev.key(AgentArch::X86_64), None);
-        let e = dev.get(AgentArch::X86_64, AgentFormat::Xz).await.unwrap_err();
+        assert_eq!(dev.key(AgentTarget::LinuxX86_64), None);
+        let e = dev.get(AgentTarget::LinuxX86_64, AgentFormat::Xz).await.unwrap_err();
         assert!(e.message.contains("GITVOLT_AGENT_BINARY"), "{}", e.message);
         assert_eq!(files.asked.lock().unwrap().len(), 2, "a build without pins asks nothing");
-        assert_eq!(dev.get(AgentArch::X86_64, AgentFormat::Raw).await.unwrap_err().message, e.message);
+        assert_eq!(dev.get(AgentTarget::LinuxX86_64, AgentFormat::Raw).await.unwrap_err().message, e.message);
     }
 
     #[tokio::test]
@@ -583,14 +615,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let old = served("2.0.9");
         let before = downloads(&old, "2.0.9", Some(&pins("2.0.9")), dir.path());
-        before.get(AgentArch::X86_64, AgentFormat::Gzip).await.unwrap();
+        before.get(AgentTarget::LinuxX86_64, AgentFormat::Gzip).await.unwrap();
 
         let files = served("2.1.0");
         let after = downloads(&files, "2.1.0", Some(&pins("2.1.0")), dir.path());
         let got = after.refresh().await.unwrap();
         assert_eq!(
-            got.iter().map(|f| (f.arch, f.format)).collect::<Vec<_>>(),
-            [(AgentArch::X86_64, AgentFormat::Gzip)]
+            got.iter().map(|f| (f.target, f.format)).collect::<Vec<_>>(),
+            [(AgentTarget::LinuxX86_64, AgentFormat::Gzip)]
         );
         assert!(!dir.path().join("2.0.9").exists());
         assert!(dir.path().join("2.1.0").join("gitvolt-agent-2.1.0-linux-x86_64.gz").is_file());
@@ -612,7 +644,7 @@ mod tests {
         let pinned = Some(AgentPins::from_sums("2.1.0", &both));
         let d = AgentDownloads::new(files.clone(), "https://github.example/", pinned, dir.path().into());
         assert!(!d.enabled() && d.has_pins());
-        let e = d.get(AgentArch::X86_64, AgentFormat::Xz).await.unwrap_err();
+        let e = d.get(AgentTarget::LinuxX86_64, AgentFormat::Xz).await.unwrap_err();
         assert!(e.message.contains("Remote repositories are off"), "{}", e.message);
         std::fs::create_dir_all(dir.path().join("2.0.9")).unwrap();
         std::fs::write(dir.path().join("2.0.9").join("gitvolt-agent-2.0.9-linux-x86_64.xz"), XZ).unwrap();
@@ -623,9 +655,9 @@ mod tests {
 
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s = seen.clone();
-        let got = d.fetch(Arc::new(move |arch, _| s.lock().unwrap().push(arch))).await.unwrap();
-        assert_eq!(got.iter().map(|f| f.arch).collect::<Vec<_>>(), AgentArch::ALL);
-        assert!(seen.lock().unwrap().contains(&AgentArch::Aarch64));
+        let got = d.fetch(Arc::new(move |target, _| s.lock().unwrap().push(target))).await.unwrap();
+        assert_eq!(got.iter().map(|f| f.target).collect::<Vec<_>>(), AgentTarget::LINUX);
+        assert!(seen.lock().unwrap().contains(&AgentTarget::LinuxAarch64));
         assert_eq!(
             d.downloaded(),
             [
@@ -634,8 +666,8 @@ mod tests {
             ]
         );
         // Kept, it's used while off; another format isn't downloaded.
-        assert!(d.get(AgentArch::X86_64, AgentFormat::Xz).await.is_ok());
-        assert!(d.get(AgentArch::X86_64, AgentFormat::Gzip).await.is_err());
+        assert!(d.get(AgentTarget::LinuxX86_64, AgentFormat::Xz).await.is_ok());
+        assert!(d.get(AgentTarget::LinuxX86_64, AgentFormat::Gzip).await.is_err());
         assert_eq!(files.asked.lock().unwrap().len(), 2);
 
         d.remove_all().await.unwrap();
@@ -672,6 +704,38 @@ mod tests {
             assert!(e.contains("isn't a plain agent version"), "{version}: {e}");
         }
         assert!(AgentPins::parse("not json").unwrap_err().contains("isn't the agent's pins"));
+    }
+
+    /// From 0.2.0 both Windows agents too (`.gz`), or neither: Windows is offered only when they're pinned.
+    #[test]
+    fn the_windows_agents_are_pinned_together_or_not_at_all() {
+        let linux = pins_json("0.2.0", &sha(XZ));
+        let with = |names: &[&str]| {
+            let more = names.iter().map(|n| format!(", \"gitvolt-agent-0.2.0-windows-{n}\": \"{}\"", sha(GZ)));
+            linux.replacen("}}", &format!("{}}}}}", more.collect::<String>()), 1)
+        };
+        let both = AgentPins::parse(&with(&["x86_64.gz", "aarch64.gz"])).unwrap();
+        assert_eq!(both.sha256.len(), 6);
+        for some in [&["x86_64.gz"][..], &["x86_64.gz", "aarch64.xz"], &["x86_64.gz", "aarch64.gz", "x86_64.xz"]] {
+            assert!(AgentPins::parse(&with(some)).is_err(), "{some:?}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let new = |pins| AgentDownloads::new(served("0.2.0"), "https://github.example/", Some(pins), dir.path().into());
+        let keys = |d: &AgentDownloads| AgentTarget::WINDOWS.map(|t| d.key(t));
+        assert_eq!(keys(&new(both)), [(); 2].map(|_| Some(sha(GZ)[..KEY_LEN].to_string())), "keyed by the .gz");
+        assert_eq!(keys(&new(AgentPins::parse(&linux).unwrap())), [None, None]);
+    }
+
+    #[test]
+    fn a_target_is_named_as_the_bootstraps_and_the_assets_say() {
+        assert_eq!(AgentTarget::parse("x86_64"), Some(AgentTarget::LinuxX86_64));
+        assert_eq!(AgentTarget::parse("windows-aarch64"), Some(AgentTarget::WindowsAarch64));
+        assert_eq!(AgentTarget::parse("linux-x86_64"), None);
+        assert_eq!(AgentTarget::parse("riscv64"), None);
+        assert_eq!(
+            asset_name("0.2.0", AgentTarget::WindowsX86_64, AgentFormat::Gzip).unwrap(),
+            "gitvolt-agent-0.2.0-windows-x86_64.gz"
+        );
     }
 
     /// The committed file is the pins' shape: real digests, or the placeholders a release refuses.

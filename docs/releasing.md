@@ -38,8 +38,9 @@ commit → app release.**
 2. **agent-release.yml** checks the tag against the crate's version (a mismatch fails first), builds
    `gitvolt-agent` with the `agent` profile for `x86_64-` and `aarch64-unknown-linux-musl`, each on a
    runner of its architecture (`ubuntu-24.04`, `ubuntu-24.04-arm`, cached as `release-agent-<arch>`),
-   its C (zstd) compiled by Ubuntu's `musl-tools`; checks that each is static and that `--version`
-   says the tag's version, then `xz -9e` and `gzip -9` them, writes `SHA256SUMS`, attests them (as
+   its C (zstd) compiled by Ubuntu's `musl-tools`, and for `x86_64-` and `aarch64-pc-windows-msvc`
+   (`windows-2025`, `windows-11-arm`), the C runtime linked in; checks that each is static and that `--version`
+   says the tag's version, then `xz -9e` (Linux's) and `gzip -9` them, writes `SHA256SUMS`, attests them (as
    [Build provenance](#build-provenance)), and **publishes** the release "GitVolt remote agent 0.1.0":
    no draft to review, since the app uses none of it until it's pinned. Below 1.0 (or with a
    pre-release version) it's a pre-release, and it's never marked the repository's latest release. Run
@@ -47,12 +48,14 @@ commit → app release.**
    workflow artifact, 7 days). A re-run for an unpublished draft finishes it; a published one is left alone.
 3. **Pin it in the app:** `just pin-agent 0.1.0` reads the published release's `SHA256SUMS` with `gh`,
    checks each asset against the digest GitHub computed for it, and writes `packaging/agent.json`
-   (`scripts/agent-pins.py`): the version and the four assets' SHA-256s. The pins come from the bytes
+   (`scripts/agent-pins.py`): the version and its assets' SHA-256s (four for Linux, two for Windows; 0.1.0 has
+   Linux's alone, and the app then offers no Windows remotes). The first pin with Windows agents also needs
+   `REMOTE_WINDOWS = true` in `ui/src/open/remoteExperimental.ts`, which a test compares. The pins come from the bytes
    actually published, never from a local build (the agent isn't built reproducibly across machines).
    Commit it.
 4. **Release the app** as below. Its builds embed `packaging/agent.json` (a packaged build only: a build
    from source downloads no agent, and honours `GITVOLT_AGENT_BINARY` instead), and each checks that
-   the binary carries the four digests (`scripts/check-agent-pins.sh`; the Windows job's own lines).
+   the binary carries their digests (`scripts/check-agent-pins.sh`; the Windows job's own lines).
    Placeholder digests (the file's state until the first `just pin-agent`) fail the release, and
    `just release` before it; a dry run only warns.
 
@@ -140,7 +143,7 @@ whose package `SHA256SUMS` doesn't list is never installed. The website's downlo
 | Windows (NSIS) | `GitVolt_<version>_x64-setup.exe` |
 | Windows (MSI) | `GitVolt_<version>_x64.msi` |
 | macOS | `GitVolt_<version>_aarch64.dmg` (Apple Silicon; an Intel Mac takes `GitVolt_<version>_x64.dmg`, which no release has yet). The image holds `GitVolt.app` at its top level |
-| Remote agent (downloaded by the app, never by hand), in the `agent/v<version>` release | `gitvolt-agent-<version>-linux-x86_64.xz` and `-linux-aarch64.xz`, and the same `.gz` (`crates/gitvolt-core/src/updates/agent.rs`), from `releases/download/agent/v<version>/`. The app checks each against the SHA-256 its own build carries (`packaging/agent.json`), not `SHA256SUMS` |
+| Remote agent (downloaded by the app, never by hand), in the `agent/v<version>` release | `gitvolt-agent-<version>-linux-x86_64.xz` and `-linux-aarch64.xz`, the same `.gz`, and `-windows-x86_64.gz` and `-windows-aarch64.gz` (`crates/gitvolt-core/src/updates/agent.rs`), from `releases/download/agent/v<version>/`. The app checks each against the SHA-256 its own build carries (`packaging/agent.json`), not `SHA256SUMS` |
 | all | `SHA256SUMS` (`sha256sum` output listing each package, or each agent) |
 
 The tag stays `v<version>`, and the release's body (the CHANGELOG section) is what the update

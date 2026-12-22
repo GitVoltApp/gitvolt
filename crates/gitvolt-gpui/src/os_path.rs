@@ -1,8 +1,10 @@
 //! Folder paths from the OS (repo, worktree, clone paths), not repository-relative ones (git always gives those with
-//! `/`), as the web's `app/osPath.ts`. A path is Windows-style only with a drive letter or `\\server`; elsewhere `\`
+//! `/`), as the web's `app/osPath.ts`. `std::path` reads a path by this machine's rules, and a remote tab's may be of
+//! the other kind (a Windows remote from Linux, and the other way round): use these for any path a tab may hold. A path is Windows-style only with a drive letter or `\\server`; elsewhere `\`
 //! is an ordinary character in a name.
 
-fn is_win(p: &str) -> bool {
+/// A Windows path, whichever machine reads it: a remote's isn't always this one's kind.
+pub(crate) fn is_win(p: &str) -> bool {
     let b = p.as_bytes();
     (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':') || p.starts_with("\\\\")
 }
@@ -64,5 +66,8 @@ mod tests {
         assert_eq!(dirname(r"\\server\share\project"), r"\\server\share");
         assert_eq!(dirname(r"/home/you/a\b"), "/home/you");
         assert_eq!(dirname("project"), "");
+        assert_eq!(basename(r"C:\Users\you\repos\project"), "project");
+        assert_eq!(basename("C:/repos/project/"), "project");
+        assert_eq!(basename(r"/home/you/a\b"), r"a\b");
     }
 }

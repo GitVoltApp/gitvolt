@@ -8,7 +8,7 @@ use super::super::view::{actions_row, error_text, heading, hint, open_btn, secti
 use crate::app::GitVolt;
 use crate::theme;
 use gitvolt_core::error::{GbError, GbErrorKind};
-use gitvolt_core::updates::agent::AgentArch;
+use gitvolt_core::updates::agent::AgentTarget;
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::json;
@@ -32,6 +32,8 @@ pub(crate) const OPEN_TOOLTIP: &str = if EXPERIMENTAL {
 /// What the feature is: the explanation's first line after [`EXPERIMENTAL_NOTE`].
 pub(crate) const WHAT: &str =
     "Open a repository on another Linux machine over SSH, or inside a Docker or Podman container, from this app.";
+/// [`WHAT`], once the agent this app sends has a Windows build (`Backends::windows_remotes`).
+pub(crate) const WHAT_WINDOWS: &str = "Open a repository on another Linux or Windows machine over SSH, or inside a Docker or Podman container, from this app.";
 /// How it works and what it implies, short and factual (PRIVACY.md and SECURITY.md say it at length).
 pub(crate) const HOW: [&str; 5] = [
     "GitVolt downloads a small helper program, gitvolt-agent (about 4 MB for each of Linux x86_64 and ARM64), from \
@@ -43,6 +45,21 @@ pub(crate) const HOW: [&str; 5] = [
     "Actions that need local files, like Open in editor and the file manager, aren't available in remote tabs.",
     "The machine's SSH host key must already be known: connect once with ssh in a terminal.",
 ];
+/// The first of [`HOW`], with Windows agents: they're downloaded only when one is needed.
+pub(crate) const HOW_WINDOWS: &str = "GitVolt downloads a small helper program, gitvolt-agent (about 4 MB for each of Linux x86_64 and ARM64, and 5 MB for Windows when you first connect to a Windows machine), from its GitHub release, and keeps it only if it matches the checksums built into the app.";
+
+/// [`WHAT`] and [`HOW`], as this app's agent has it.
+pub(crate) fn words(windows: bool) -> (&'static str, [&'static str; 5]) {
+    match windows {
+        false => (WHAT, HOW),
+        true => {
+            let mut how = HOW;
+            how[0] = HOW_WINDOWS;
+            (WHAT_WINDOWS, how)
+        }
+    }
+}
+
 pub(crate) const ENABLE: &str = "Download and enable";
 /// A build without the agents' SHA-256s (from source) has nothing to download.
 pub(crate) const FROM_SOURCE: &str = "Builds from source don't include remote agents: set GITVOLT_AGENT_BINARY to a \
@@ -61,10 +78,10 @@ pub(crate) struct OptIn {
 }
 
 /// The download's step, as the box says it: the architecture, and what's come so far.
-pub(crate) fn fetch_text(arch: AgentArch, received: u64) -> String {
-    let name = match arch {
-        AgentArch::X86_64 => "x86_64",
-        AgentArch::Aarch64 => "ARM64",
+pub(crate) fn fetch_text(target: AgentTarget, received: u64) -> String {
+    let name = match target {
+        AgentTarget::LinuxAarch64 => "ARM64",
+        other => other.name(),
     };
     match received {
         0 => format!("Downloading the {name} agent…"),
@@ -118,12 +135,12 @@ impl GitVolt {
         let o = &mut self.remote_optin;
         o.attempt += 1;
         let attempt = o.attempt;
-        o.busy = Some(fetch_text(AgentArch::X86_64, 0));
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(AgentArch, u64)>();
+        o.busy = Some(fetch_text(AgentTarget::LinuxX86_64, 0));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(AgentTarget, u64)>();
         let job = self.rt.spawn(async move {
             downloads
-                .fetch(std::sync::Arc::new(move |arch, n| {
-                    let _ = tx.send((arch, n));
+                .fetch(std::sync::Arc::new(move |target, n| {
+                    let _ = tx.send((target, n));
                 }))
                 .await
         });
@@ -151,10 +168,15 @@ impl GitVolt {
         .detach();
     }
 
-    pub(crate) fn remote_fetch_progress(&mut self, attempt: u64, (arch, n): (AgentArch, u64), cx: &mut Context<Self>) {
+    pub(crate) fn remote_fetch_progress(
+        &mut self,
+        attempt: u64,
+        (target, n): (AgentTarget, u64),
+        cx: &mut Context<Self>,
+    ) {
         let o = &mut self.remote_optin;
         if o.attempt == attempt && o.busy.is_some() {
-            o.busy = Some(fetch_text(arch, n));
+            o.busy = Some(fetch_text(target, n));
             cx.notify();
         }
     }
@@ -228,6 +250,7 @@ impl GitVolt {
 pub(crate) fn help(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
     use crate::ui::tooltip::{self, Anchor, Placement};
     const KEY: &str = "remote-help";
+    let windows = this.api.windows_remotes();
     let Some(f) = this.remote_form_mut(id) else { return div().into_any_element() };
     let focus = f.stop("help", cx);
     let keyed = focus.is_focused(window) && window.last_input_was_keyboard();
@@ -243,7 +266,7 @@ pub(crate) fn help(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Contex
     let want = keyed && !f.help_dismissed;
     if want && !up {
         if let Some(b) = crate::ui::Ui::get(cx).anchor(KEY) {
-            tooltip::show_card_at(KEY, Rc::new(|_, _| card()), b, Placement::Below, cx);
+            tooltip::show_card_at(KEY, Rc::new(move |_, _| card(windows)), b, Placement::Below, cx);
             f.help_up = true;
         }
     } else if !want && up {
@@ -267,11 +290,12 @@ pub(crate) fn help(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Contex
             crate::app::icon("circle-help", 14., theme::text_secondary())
                 .group_hover("remote-help", |s| s.text_color(theme::text_selected())),
         );
-    crate::ui::anchor(KEY, Anchor::new(button).card(KEY, |_, _| card())).into_any_element()
+    crate::ui::anchor(KEY, Anchor::new(button).card(KEY, move |_, _| card(windows))).into_any_element()
 }
 
 /// The explanation, as the (?)'s card: the box's own lines.
-fn card() -> AnyElement {
+fn card(windows: bool) -> AnyElement {
+    let (what, how) = words(windows);
     div()
         .flex()
         .flex_col()
@@ -287,14 +311,14 @@ fn card() -> AnyElement {
         .text_color(theme::text_secondary())
         .shadow(crate::ui::shadow(theme::shadow_tooltip(), 2., 8.))
         .when(EXPERIMENTAL, |d| d.child(div().text_color(theme::text_selected()).child(EXPERIMENTAL_NOTE)))
-        .child(div().text_color(theme::text_selected()).child(WHAT))
-        .children(HOW.iter().map(|line| {
+        .child(div().text_color(theme::text_selected()).child(what))
+        .children(how.into_iter().map(|line| {
             div()
                 .flex()
                 .flex_none()
                 .gap(px(6.))
                 .child(div().flex_none().child("•"))
-                .child(div().flex_1().min_w_0().child(*line))
+                .child(div().flex_1().min_w_0().child(line))
         }))
         .into_any_element()
 }
@@ -303,10 +327,11 @@ pub(crate) fn explanation(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
     let weak = cx.weak_entity();
     let (busy, error) = (this.remote_optin.busy.clone(), this.remote_optin.error.clone());
     let help = help(this, id, window, cx);
+    let (what, how) = words(this.api.windows_remotes());
     let Some(f) = this.remote_form_mut(id) else { return div().into_any_element() };
     let focus = f.stop("enable", cx);
-    let bullets = HOW.iter().map(|line| {
-        div().flex().flex_none().gap(px(6.)).child(hint("•").flex_none()).child(hint(*line).flex_1().min_w_0())
+    let bullets = how.into_iter().map(|line| {
+        div().flex().flex_none().gap(px(6.)).child(hint("•").flex_none()).child(hint(line).flex_1().min_w_0())
     });
     let w = weak.clone();
     let idle = busy.is_none();
@@ -338,7 +363,7 @@ pub(crate) fn explanation(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
         .when(EXPERIMENTAL, |d| {
             d.child(div().flex_none().mb(px(4.)).text_color(theme::text_selected()).child(EXPERIMENTAL_NOTE))
         })
-        .child(div().flex_none().mb(px(8.)).text_color(theme::text_selected()).child(WHAT))
+        .child(div().flex_none().mb(px(8.)).text_color(theme::text_selected()).child(what))
         .child(div().flex().flex_col().flex_none().gap(px(4.)).mb(px(8.)).children(bullets))
         .children(error.map(error_text))
         .child(actions_row(

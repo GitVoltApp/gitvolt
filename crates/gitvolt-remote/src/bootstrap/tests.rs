@@ -69,9 +69,10 @@ fn the_commands_run_the_script_through_ssh_docker_and_podman() {
             "StrictHostKeyChecking=yes",
             "--",
             "ada@build.example",
-            "sh -c 'echo hi'"
+            &login_line("echo hi")
         ]
     );
+    assert!(login_line("echo hi").contains("; exec sh -c 'echo hi' sh '"), "the login shell becomes sh");
     let d = Transport::docker("dev-env", Some("1000")).unwrap();
     assert_eq!(args(&d.command("echo hi")), ["docker", "exec", "-i", "-u", "1000", "dev-env", "sh", "-c", "echo hi"]);
     let p = Transport::podman("3f2a9c", None).unwrap();
@@ -103,7 +104,7 @@ const KEY: &str = "0123456789abcdef";
 
 #[test]
 fn the_script_is_one_line_any_login_shell_passes_on() {
-    let s = script(Some("2.1.0"), &[(AgentArch::X86_64, KEY.into())], &BootOptions::default()).unwrap();
+    let s = script(Some("2.1.0"), &[(AgentTarget::LinuxX86_64, KEY.into())], &BootOptions::default()).unwrap();
     assert!(s.starts_with(&format!("V=\"2.1.0\"; KX=\"{KEY}\"; KA=\"\"; W=\"tmp\"; KEEP=1; SID=\"\"; set -f;")), "{s}");
     let s = script_for(None, &[], &BootOptions::default(), Some("ab12cd")).unwrap();
     assert!(s.contains("SID=\"ab12cd\";"), "{s}");
@@ -116,31 +117,111 @@ fn the_script_is_one_line_any_login_shell_passes_on() {
     let s = script(None, &[], &named).unwrap();
     assert!(s.starts_with("V=\"\"; KX=\"\"; KA=\"\"; W=\"/srv/agents/ada\"; KEEP=0;"), "{s}");
 
-    let refused = |v: Option<&str>, keys: &[(AgentArch, String)], folder: &str| {
+    let refused = |v: Option<&str>, keys: &[(AgentTarget, String)], folder: &str| {
         let o = BootOptions { folder: AgentFolder::Named(folder.into()), keep: true };
         assert!(matches!(script(v, keys, &o), Err(BootError::Invalid { .. })), "{v:?} {keys:?} {folder:?}");
     };
     refused(Some("2.1.0\"; rm -rf ~"), &[], "/srv");
-    refused(None, &[(AgentArch::X86_64, "xyz".into())], "/srv");
+    refused(None, &[(AgentTarget::LinuxX86_64, "xyz".into())], "/srv");
     refused(None, &[], "relative/path");
     refused(None, &[], "/srv/$HOME");
     refused(None, &[], "/srv/\"quoted\"");
     refused(None, &[], "/");
 }
 
+/// What a Windows machine is sent: the app's values, none of which PowerShell could read as more than a string, and no
+/// comments. Its folder is a Windows path, which a Linux one's script refuses, and the other way round.
 #[test]
-fn an_elf_header_says_the_architecture() {
-    let mut head = [0u8; 20];
-    head[..6].copy_from_slice(b"\x7fELF\x02\x01");
-    head[18] = 62;
-    assert_eq!(elf_arch(&head), Some(AgentArch::X86_64));
-    head[18] = 183;
-    assert_eq!(elf_arch(&head), Some(AgentArch::Aarch64));
-    head[18] = 40; // 32-bit ARM
-    assert_eq!(elf_arch(&head), None);
-    head[18] = 62;
-    head[4] = 1; // 32-bit
-    assert_eq!(elf_arch(&head), None);
+fn the_windows_script_takes_only_plain_values() {
+    let keys = [(AgentTarget::WindowsX86_64, KEY.to_string()), (AgentTarget::LinuxX86_64, "ff".into())];
+    let named = |f: &str| BootOptions { folder: AgentFolder::Named(f.into()), keep: false };
+    let s = windows_script(Some("0.2.0"), &keys, &named(r"C:\Users\Zoë\my agents\"), Some("ab12")).unwrap();
+    let folder = r"C:\Users\Zoë\my agents";
+    let values =
+        format!("$Version='0.2.0'\n$KeyX='{KEY}'\n$KeyA=''\n$Where='{folder}'\n$Keep=$false\n$Session='ab12'\n");
+    assert!(s.starts_with(&values), "{s}");
+    assert!(!s.lines().any(|l| l.starts_with('#')) && !s.contains('\r'));
+    let s = windows_script(None, &[], &BootOptions::default(), None).unwrap();
+    assert!(s.starts_with("$Version=''\n$KeyX=''\n$KeyA=''\n$Where='tmp'\n$Keep=$true\n$Session=''\n"), "{s}");
+
+    let quotes = ["C:\\a'; calc; '", "C:\\a\u{2019}; calc", "C:\\$env:TEMP", "C:\\a\"b", "C:\\a`b", "C:\\a\nb"];
+    let paths = ["C:\\a:b", "C:agents", "C:\\", "\\\\server\\share\\agents", "agents", "/srv/agents"];
+    for bad in quotes.into_iter().chain(paths) {
+        let e = windows_script(None, &[], &named(bad), None);
+        assert!(matches!(e, Err(BootError::Invalid { .. })), "{bad:?}: {e:?}");
+    }
+    let o = BootOptions::default();
+    assert!(windows_script(Some("0.2'"), &[], &o, None).is_err());
+    assert!(windows_script(None, &[(AgentTarget::WindowsX86_64, "x'".into())], &o, None).is_err());
+    assert!(windows_script(None, &[], &o, Some("ab'")).is_err());
+
+    let linux = script(None, &[], &named("C:\\agents")).unwrap();
+    assert!(linux.starts_with("V=\"\"; KX=\"\"; KA=\"\"; W=\"\"; KEEP=0;"), "{linux}");
+}
+
+/// Windows is offered, and its script made, only when the app's agent has a build for it: the pinned 0.1.0 has none. A
+/// folder of the other system is that machine's to refuse, not the start's.
+#[test]
+fn windows_is_offered_only_with_an_agent_for_it() {
+    let agent = |target| LocalAgent {
+        file: AgentFile { target, format: AgentFormat::Raw, path: "agent".into(), size: 1, sha256: "ab".repeat(32) },
+    };
+    let ssh = Transport::ssh("devbox").unwrap();
+    let linux = agent(AgentTarget::LinuxX86_64);
+    assert!(!has_windows(&linux));
+    assert!(command(&ssh, &BootOptions::default(), &linux).unwrap().windows.is_none());
+
+    let windows = agent(AgentTarget::WindowsX86_64);
+    assert!(has_windows(&windows));
+    let made = |folder: &str| {
+        let o = BootOptions { folder: AgentFolder::Named(folder.into()), keep: true };
+        command(&ssh, &o, &windows).unwrap().windows.unwrap()
+    };
+    assert!(made("C:\\agents").unwrap().contains(&format!("$KeyX='{}'", "ab".repeat(8))));
+    assert!(matches!(made("/srv/agents"), Err(BootError::Invalid { .. })));
+}
+
+/// The ssh command's line goes through sh, cmd and PowerShell alike: the loader has nothing any of them quotes with or
+/// expands, and with the longest values it fits cmd's 8,191 characters.
+#[test]
+fn the_login_line_suits_every_shell_and_cmds_limit() {
+    for c in ['\'', '"', '%', '\\', '!', '\n'] {
+        assert!(!LOADER.contains(c), "{c:?} in the loader");
+    }
+    let keys = [(AgentTarget::LinuxX86_64, KEY.to_string()), (AgentTarget::LinuxAarch64, KEY.to_string())];
+    let o = BootOptions { folder: AgentFolder::Named(format!("/{}", "a".repeat(255))), keep: true };
+    let line = login_line(&script_for(Some("10.20.30-rc.1"), &keys, &o, Some(&"a".repeat(32))).unwrap());
+    assert!(line.len() < 7500, "{}", line.len());
+    assert!(!line.contains('\n') && !line.contains('%'));
+    assert!(WINDOWS_SCRIPT.is_ascii());
+}
+
+#[test]
+fn a_programs_header_says_the_system_and_architecture() {
+    let mut elf = vec![0u8; 64];
+    elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    let with = |head: &[u8], at: usize, machine: u16| {
+        let mut head = head.to_vec();
+        head[at..at + 2].copy_from_slice(&machine.to_le_bytes());
+        program_target(&head)
+    };
+    assert_eq!(with(&elf, 18, 62), Some(AgentTarget::LinuxX86_64));
+    assert_eq!(with(&elf, 18, 183), Some(AgentTarget::LinuxAarch64));
+    assert_eq!(with(&elf, 18, 40), None, "32-bit ARM");
+    elf[4] = 1;
+    assert_eq!(with(&elf, 18, 62), None, "32-bit");
+
+    let mut pe = vec![0u8; 256];
+    pe[..2].copy_from_slice(b"MZ");
+    pe[60] = 128;
+    pe[128..132].copy_from_slice(b"PE\0\0");
+    assert_eq!(with(&pe, 132, 0x8664), Some(AgentTarget::WindowsX86_64));
+    assert_eq!(with(&pe, 132, 0xAA64), Some(AgentTarget::WindowsAarch64));
+    assert_eq!(with(&pe, 132, 0x14C), None, "32-bit");
+    pe[60] = 255;
+    assert_eq!(program_target(&pe), None, "the header is past the file's end");
+    assert_eq!(program_target(b"MZ"), None);
+    assert_eq!(program_target(b"#!/bin/sh"), None);
 }
 
 #[test]
@@ -149,14 +230,20 @@ fn the_failures_are_typed_and_worded() {
         BootError::from_fail("noexec /tmp/gitvolt-1000"),
         BootError::NoExec { folder: "/tmp/gitvolt-1000".into() }
     );
-    assert_eq!(BootError::from_fail("platform Linux armv7l"), BootError::Unsupported { uname: "Linux armv7l".into() });
+    let armv7 = BootError::Unsupported { uname: "Linux armv7l".into(), windows: false };
+    assert_eq!(BootError::from_fail("platform Linux armv7l"), armv7);
     assert_eq!(BootError::from_fail("tool head"), BootError::MissingTool { tool: "head".into() });
     let acl = BootError::from_fail("acl /tmp/gitvolt-1000");
     assert_eq!(acl, BootError::HasAcl { folder: "/tmp/gitvolt-1000".into() });
     assert!(acl.to_string().contains("has an ACL"), "{acl}");
     assert!(matches!(BootError::from_fail("something new"), BootError::Failed { .. }));
-    let e = BootError::Unsupported { uname: "Linux riscv64".into() };
-    assert_eq!(e.to_string(), "GitVolt's agent runs on 64-bit Linux (x86_64 or arm64); this machine is Linux riscv64");
+    let e = |windows| BootError::Unsupported { uname: "Linux riscv64".into(), windows }.to_string();
+    assert_eq!(e(false), "GitVolt's agent runs on 64-bit Linux (x86_64 or arm64); this machine is Linux riscv64");
+    assert!(e(true).starts_with("GitVolt's agent runs on 64-bit Linux and Windows (x86_64 or arm64);"), "{}", e(true));
+    let blocked = BootError::from_fail(r"blocked C:\Users\Ada E\agents|This program is blocked by group policy.");
+    let (folder, message) = (r"C:\Users\Ada E\agents".into(), "This program is blocked by group policy.".into());
+    assert_eq!(blocked, BootError::Blocked { folder, message });
+    assert_eq!(BootError::from_fail("language"), BootError::PowerShellLimited);
     let e = GbError::from(BootError::Ssh { message: "ada@build.example: Permission denied (publickey).".into() });
     assert_eq!(
         (e.kind, e.message.as_str()),
@@ -169,54 +256,24 @@ fn the_failures_are_typed_and_worded() {
     assert_eq!(e.message, "Not enough space in /tmp/gitvolt-1000 (needs about 17 MB)");
 }
 
-/// A Windows host's answers to the bootstrap, as its shells give them, are told from a Unix host's failures and ssh's.
+/// A Windows machine whose shell couldn't start PowerShell is told from a Unix host's failures and ssh's.
 #[test]
 fn a_windows_host_is_told_from_other_failures() {
-    let cmd =
-        "The system cannot find the path specified.\n'fail' is not recognized as an internal or external command,";
+    let cmd = "'true' is not recognized as an internal or external command,\noperable program or batch file.";
     assert!(windows_host(Some(255), cmd));
-    assert!(windows_host(Some(255), "Der Befehl \"fail\" ist entweder falsch geschrieben oder"));
-    assert!(windows_host(Some(1), "sh: The term 'sh' is not recognized as a name of a cmdlet, function, script file"));
+    assert!(windows_host(Some(255), "Der Befehl \"true\" ist entweder falsch geschrieben oder"));
+    assert!(windows_host(
+        Some(1),
+        "true: The term 'true' is not recognized as a name of a cmdlet, function, script file"
+    ));
     assert!(!windows_host(Some(127), "exec: \"sh\": executable file not found in $PATH"));
     assert!(!windows_host(Some(255), "ada@build.example: Permission denied (publickey)."));
     assert!(!windows_host(Some(1), "This account is currently not available."));
 
-    let e = BootError::from_fail("platform MINGW64_NT-10.0-26100 x86_64");
-    assert_eq!(e, BootError::Windows { said: "MINGW64_NT-10.0-26100 x86_64".into() });
-    assert_eq!(e.to_string(), "Windows machines aren't supported as remotes yet: the remote must be Linux");
-    let e = GbError::from(BootError::Windows { said: cmd.into() });
+    let unsupported = "Windows machines aren't supported as remotes yet: the remote must be Linux";
+    assert_eq!(BootError::Windows.to_string(), unsupported);
+    let e = GbError::from(BootError::NoPowerShell { said: cmd.into() });
     assert_eq!((e.kind, e.stderr.as_deref()), (GbErrorKind::InvalidInput, Some(cmd)));
-}
-
-/// The shells OpenSSH for Windows may start, given the line ssh hands them: each answer says it's a Windows host.
-#[cfg(windows)]
-#[test]
-fn the_shells_of_windows_give_it_away() {
-    use std::os::windows::process::CommandExt;
-    let t = Transport::ssh("devbox").unwrap();
-    let s = script(Some("0.1.0"), &[(AgentArch::X86_64, KEY.into())], &BootOptions::default()).unwrap();
-    let line = args(&t.command(&s)).pop().unwrap();
-    let system = std::env::var("SystemRoot").unwrap();
-    let bare = format!("{system}\\System32;{system};{system}\\System32\\WindowsPowerShell\\v1.0");
-    // With and without Git for Windows' `sh` on the PATH.
-    let git = std::process::Command::new("where").arg("git").output().unwrap();
-    let git = String::from_utf8_lossy(&git.stdout).lines().next().map(PathBuf::from).unwrap_or_default();
-    let tools = git.ancestors().map(|p| p.join("usr").join("bin")).find(|p| p.join("sh.exe").is_file());
-    let mut paths = vec![bare.clone()];
-    paths.extend(tools.map(|t| format!("{bare};{}", t.display())));
-    for path in paths {
-        for shell in ["cmd", "powershell"] {
-            let dir = tempfile::tempdir().unwrap();
-            let mut c = std::process::Command::new(shell);
-            match shell {
-                "cmd" => c.raw_arg(format!("/c \"{line}\"")),
-                _ => c.args(["-NoProfile", "-c"]).arg(&line),
-            };
-            let out = c.env("PATH", &path).current_dir(dir.path()).stdin(Stdio::null()).output().unwrap();
-            let said = String::from_utf8_lossy(&out.stderr);
-            assert!(windows_host(out.status.code(), &said), "{shell}, {path}: {:?} {said}", out.status);
-        }
-    }
 }
 
 /// The bootstrap run by a local shell, with a fake agent: a script that answers `--version`, then
@@ -275,7 +332,7 @@ mod local {
                     }
                 };
                 let file = AgentFile {
-                    arch: AgentArch::X86_64,
+                    target: AgentTarget::LinuxX86_64,
                     format: f,
                     size: std::fs::metadata(&path).unwrap().len(),
                     sha256: sha256_file(&path).unwrap(),
@@ -291,15 +348,15 @@ mod local {
         fn version(&self) -> Option<String> {
             self.version.clone()
         }
-        fn key(&self, _: AgentArch) -> Option<String> {
+        fn key(&self, _: AgentTarget) -> Option<String> {
             Some(KEY.into())
         }
         fn file<'a>(
             &'a self,
-            arch: AgentArch,
+            target: AgentTarget,
             formats: &'a [AgentFormat],
         ) -> BoxFuture<'a, Result<AgentFile, GbError>> {
-            let file = AgentFile { arch, ..self.files[&self.format].clone() };
+            let file = AgentFile { target, ..self.files[&self.format].clone() };
             let offered = formats.contains(&self.format);
             Box::pin(async move { if offered { Ok(file) } else { Err(GbError::other("not offered")) } })
         }
@@ -339,7 +396,7 @@ mod local {
         }
 
         fn command(&self, shell: &[&str], source: &dyn AgentSource, options: &BootOptions) -> Command {
-            let keys = [(AgentArch::X86_64, KEY.to_string()), (AgentArch::Aarch64, KEY.to_string())];
+            let keys = [(AgentTarget::LinuxX86_64, KEY.to_string()), (AgentTarget::LinuxAarch64, KEY.to_string())];
             self.command_with(shell, script(source.version().as_deref(), &keys, options).unwrap())
         }
 
@@ -391,7 +448,7 @@ mod local {
                 let Some(source) = Fake::new(format) else { continue };
                 let r = Remote::new();
                 let (booted, said) = r.boot(&shell, &source, &r.options(true)).await;
-                assert_eq!(booted.sent, Some((AgentArch::X86_64, format)), "{shell:?}");
+                assert_eq!(booted.sent, Some((AgentTarget::LinuxX86_64, format)), "{shell:?}");
                 assert_eq!(booted.offered.last(), Some(&AgentFormat::Raw), "{shell:?}: raw is always offered");
                 assert_eq!(booted.noise, ["Welcome to a fictional host"], "{shell:?}");
                 assert_eq!(said, format!("FAKE-AGENT --stdio --root {}{}", r.folder(), lock_arg()), "{shell:?}");
@@ -420,7 +477,7 @@ mod local {
         assert!(!r.agent_dir("9.9.8").exists(), "nothing left behind");
         source.version = None;
         let (booted, _) = r.boot(&["sh"], &source, &r.options(true)).await;
-        assert_eq!(booted.sent, Some((AgentArch::X86_64, AgentFormat::Raw)), "a local build has its own folder");
+        assert_eq!(booted.sent, Some((AgentTarget::LinuxX86_64, AgentFormat::Raw)), "a local build has its own folder");
         assert!(r.agent_dir("dev").join("gitvolt-agent").is_file());
     }
 
@@ -446,8 +503,8 @@ mod local {
     async fn another_platform_or_a_missing_build_is_refused() {
         let source = Fake::new(AgentFormat::Raw).unwrap();
         for (os, m, want) in [
-            ("Linux", "armv7l", BootError::Unsupported { uname: "Linux armv7l".into() }),
-            ("Darwin", "arm64", BootError::Unsupported { uname: "Darwin arm64".into() }),
+            ("Linux", "armv7l", BootError::Unsupported { uname: "Linux armv7l".into(), windows: true }),
+            ("Darwin", "arm64", BootError::Unsupported { uname: "Darwin arm64".into(), windows: true }),
         ] {
             let mut r = Remote::new();
             r.uname = Some((os.into(), m.into()));
@@ -457,11 +514,11 @@ mod local {
         let mut r = Remote::new();
         r.uname = Some(("Linux".into(), "arm64".into()));
         let (booted, _) = r.boot(&["sh"], &source, &r.options(true)).await;
-        assert_eq!(booted.sent, Some((AgentArch::Aarch64, AgentFormat::Raw)));
+        assert_eq!(booted.sent, Some((AgentTarget::LinuxAarch64, AgentFormat::Raw)));
 
         // No key for the remote's architecture: the source says why.
         let local = LocalAgent { file: source.files[&AgentFormat::Raw].clone() };
-        let s = script(None, &[(AgentArch::X86_64, KEY.into())], &r.options(true)).unwrap();
+        let s = script(None, &[(AgentTarget::LinuxX86_64, KEY.into())], &r.options(true)).unwrap();
         match boot(r.command_with(&["sh"], s), &local, &quiet()).await.err().unwrap() {
             BootError::NoAgent { arch, message } => {
                 assert_eq!(arch, "aarch64");
@@ -525,7 +582,7 @@ mod local {
     async fn the_session_goes_to_the_agent() {
         let source = Fake::new(AgentFormat::Raw).unwrap();
         let r = Remote::new();
-        let keys = [(AgentArch::X86_64, KEY.to_string())];
+        let keys = [(AgentTarget::LinuxX86_64, KEY.to_string())];
         let s = script_for(source.version().as_deref(), &keys, &r.options(true), Some("ab12")).unwrap();
         let mut b = boot(r.command_with(&["sh"], s), &source, &quiet()).await.unwrap();
         let mut said = String::new();
@@ -561,18 +618,18 @@ mod local {
             fn version(&self) -> Option<String> {
                 self.0.version()
             }
-            fn key(&self, arch: AgentArch) -> Option<String> {
-                self.0.key(arch)
+            fn key(&self, target: AgentTarget) -> Option<String> {
+                self.0.key(target)
             }
-            fn cached(&self, _: AgentArch, _: &[AgentFormat]) -> bool {
+            fn cached(&self, _: AgentTarget, _: &[AgentFormat]) -> bool {
                 false
             }
             fn file<'a>(
                 &'a self,
-                arch: AgentArch,
+                target: AgentTarget,
                 formats: &'a [AgentFormat],
             ) -> BoxFuture<'a, Result<AgentFile, GbError>> {
-                self.0.file(arch, formats)
+                self.0.file(target, formats)
             }
         }
         let source = Uncached(Fake::new(AgentFormat::Raw).unwrap());
@@ -588,8 +645,8 @@ mod local {
             std::mem::take(&mut *steps.lock().unwrap()),
             [
                 BootStep::Connecting,
-                BootStep::Downloading { arch: AgentArch::X86_64 },
-                BootStep::Uploading { arch: AgentArch::X86_64, size },
+                BootStep::Downloading { target: AgentTarget::LinuxX86_64 },
+                BootStep::Uploading { target: AgentTarget::LinuxX86_64, size },
                 BootStep::Starting
             ]
         );
@@ -616,21 +673,89 @@ mod local {
         }
     }
 
-    /// cmd on a Windows host ends with 255, as ssh does when it can't connect: it's told as a Windows host all the same.
+    /// A Windows machine at the end of ssh: its loader answers. Without a Windows agent (0.1.0) it isn't supported yet;
+    /// with one, it's sent its script. One whose shell can't start PowerShell says that, though cmd may end with 255, as
+    /// ssh does when it can't connect.
     #[tokio::test]
-    async fn a_windows_host_says_it_isnt_supported() {
+    async fn a_windows_machine_is_told_by_its_loader() {
         let source = Fake::new(AgentFormat::Raw).unwrap();
         let bin = tempfile::tempdir().unwrap();
         let ssh = bin.path().join("ssh");
+        let there = |script: &str| {
+            let cmd = "echo \"'true' is not recognized as an internal or external command,\" >&2";
+            std::fs::write(&ssh, format!("#!/bin/sh\n{cmd}\n{script}\n")).unwrap();
+            std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        there("echo GITVOLT-BOOT WINDOWS; cat > /dev/null");
+        let e = boot(Command::new(&ssh), &source, &quiet()).await.err().unwrap();
+        assert_eq!(e, BootError::Windows);
+
+        let with = |windows| BootCommand { cmd: Command::new(&ssh), windows: Some(windows) };
+        there("echo GITVOLT-BOOT WINDOWS; read -r n; [ \"$(head -c $n)\" = 'its script' ] && echo GITVOLT-BOOT READY");
+        assert!(boot(with(Ok("its script".into())), &source, &quiet()).await.is_ok());
+        let refused = BootError::Invalid { message: "a Linux folder".into() };
+        assert_eq!(boot(with(Err(refused.clone())), &source, &quiet()).await.err().unwrap(), refused);
+
+        there("exit 255");
+        let e = boot(Command::new(&ssh), &source, &quiet()).await.err().unwrap();
+        assert!(matches!(e, BootError::NoPowerShell { .. }), "{e:?}");
+    }
+
+    /// The whole line ssh hands the login shell, through each shell here: `sh` takes over with the script, and what's for
+    /// Windows' shells never runs (the `powershell` on this PATH would leave a mark).
+    #[tokio::test]
+    async fn the_login_line_starts_sh_whatever_the_login_shell() {
+        let source = Fake::new(AgentFormat::Raw).unwrap();
+        let mut shells = shells();
+        for s in ["zsh", "tcsh", "csh", "fish", "ksh"] {
+            if std::process::Command::new(s).arg("-c").arg("exit").output().is_ok() {
+                shells.push(vec![s]);
+            }
+        }
+        for shell in shells {
+            let r = Remote::new();
+            let ran = r.bin.path().join("ran");
+            let trap = r.bin.path().join("powershell");
+            std::fs::write(&trap, format!("#!/bin/sh\n: > {}\n", ran.display())).unwrap();
+            std::fs::set_permissions(&trap, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let keys = [(AgentTarget::LinuxX86_64, KEY.to_string()), (AgentTarget::LinuxAarch64, KEY.to_string())];
+            let line = login_line(&script(Some("9.9.9"), &keys, &r.options(true)).unwrap());
+            let mut c = Command::new(shell[0]);
+            c.args(&shell[1..]).arg("-c").arg(line).env("HOME", r.home.path());
+            c.env("PATH", format!("{}:{}", r.bin.path().display(), std::env::var("PATH").unwrap()));
+            let mut b = boot(c, &source, &quiet()).await.unwrap_or_else(|e| panic!("{shell:?}: {e:?}"));
+            assert!(b.booted.noise.is_empty(), "{shell:?}: {:?}", b.booted.noise);
+            let mut said = String::new();
+            b.reader.read_line(&mut said).await.unwrap();
+            assert!(said.starts_with("FAKE-AGENT --stdio"), "{shell:?}: {said}");
+            assert!(b.child.wait().await.unwrap().success());
+            assert!(!ran.exists(), "{shell:?} ran PowerShell");
+        }
+    }
+
+    /// Git for Windows' sh, MSYS2's or Cygwin's as the login shell: the script starts PowerShell with the loader.
+    #[tokio::test]
+    async fn a_windows_machines_unix_shell_starts_powershell() {
+        let source = Fake::new(AgentFormat::Raw).unwrap();
+        let mut r = Remote::new();
+        r.uname = Some(("MINGW64_NT-10.0-26100".into(), "x86_64".into()));
+        let keys = [(AgentTarget::LinuxX86_64, KEY.to_string())];
+        let s = script(None, &keys, &r.options(true)).unwrap();
+        let e = boot(r.command_with(&["sh"], s.clone()), &source, &quiet()).await.err().unwrap();
+        let uname = "MINGW64_NT-10.0-26100 x86_64".to_string();
+        assert_eq!(e, BootError::Unsupported { uname, windows: true }, "not over ssh: no loader");
+
+        let fake = r.bin.path().join("powershell");
         std::fs::write(
-            &ssh,
-            "#!/bin/sh\necho \"'fail' is not recognized as an internal or external command,\" >&2\nexit 255\n",
+            &fake,
+            "#!/bin/sh\nfor a; do :; done; printf %s \"$a\" > \"$0.said\"; echo GITVOLT-BOOT WINDOWS\n",
         )
         .unwrap();
-        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let e = boot(Command::new(&ssh), &source, &quiet()).await.err().unwrap();
-        assert!(matches!(e, BootError::Windows { .. }), "{e:?}");
-        assert_eq!(e.to_string(), WINDOWS_HOST);
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut c = r.command_with(&["sh"], login_line(&s));
+        c.stdin(Stdio::piped());
+        assert_eq!(boot(c, &source, &quiet()).await.err().unwrap(), BootError::Windows);
+        assert_eq!(std::fs::read_to_string(r.bin.path().join("powershell.said")).unwrap(), LOADER);
     }
 
     #[test]

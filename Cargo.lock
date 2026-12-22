@@ -2470,9 +2470,10 @@ checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
 
 [[package]]
 name = "gitvolt-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ctor",
+ "flate2",
  "futures-util",
  "gitvolt-core",
  "gitvolt-remote",
@@ -2486,6 +2487,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

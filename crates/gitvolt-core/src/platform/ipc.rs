@@ -161,6 +161,12 @@ mod imp {
     }
 }
 
+/// The SID of the user this process runs as, as bytes.
+#[cfg(windows)]
+pub fn own_sid() -> std::io::Result<Vec<u8>> {
+    imp::own_sid()
+}
+
 #[cfg(windows)]
 mod imp {
     use std::ffi::OsStr;
@@ -238,7 +244,7 @@ mod imp {
         Ok(unsafe { std::slice::from_raw_parts(sid.cast::<u8>(), n) }.to_vec())
     }
 
-    fn own_sid() -> io::Result<Vec<u8>> {
+    pub fn own_sid() -> io::Result<Vec<u8>> {
         // SAFETY: the pseudo handle needs no closing.
         user_sid(unsafe { GetCurrentProcess() })
     }
