@@ -118,15 +118,53 @@ pub fn pipeline(v: &Value) -> Option<ForgePipeline> {
     Some(ForgePipeline { status: pipeline_status(v["status"].as_str()?)?, web_url: text(&v["web_url"]) })
 }
 
-/// `/pipelines` (newest first) → each commit's newest pipeline.
-pub fn pipelines_by_sha(v: &Value) -> HashMap<String, ForgePipeline> {
-    let mut out = HashMap::new();
+/// What starts a pipeline that says nothing of its commit's CI: a scan or a policy run beside it, a Web IDE terminal,
+/// a child of another one. GitLab leaves these out of a commit's status too (`Ci::Pipeline.ci_sources`).
+const DANGLING: [&str; 6] = [
+    "parent_pipeline",
+    "webide",
+    "ondemand_dast_scan",
+    "ondemand_dast_validation",
+    "security_orchestration_policy",
+    "container_registry_push",
+];
+
+/// `/pipelines` → each commit's pipeline: with several (its branch's, its MR's, a tag's), the last one made, as the
+/// commit's own page has it. An older one that changed since (a retry, a manual job) doesn't take its place.
+pub fn pipelines_by_sha(v: &Value) -> HashMap<String, CommitPipeline> {
+    let mut out: HashMap<String, (u64, CommitPipeline)> = HashMap::new();
     for p in v.as_array().into_iter().flatten() {
-        if let (Some(sha), Some(pl)) = (p["sha"].as_str(), pipeline(p)) {
-            out.entry(sha.to_string()).or_insert(pl);
+        let source = p["source"].as_str();
+        if source.is_some_and(|s| DANGLING.contains(&s)) {
+            continue;
         }
+        let (Some(sha), Some(pl)) = (p["sha"].as_str(), pipeline(p)) else { continue };
+        let id = p["id"].as_u64().unwrap_or(0);
+        if out.get(sha).is_some_and(|(had, _)| *had >= id) {
+            continue;
+        }
+        let pl = CommitPipeline {
+            name: text(&p["name"]),
+            source: source.map(|s| s.trim_end_matches("_event").replace('_', " ")),
+            at: p["updated_at"].as_str().and_then(parse_rfc3339),
+            ..pl.into()
+        };
+        out.insert(sha.to_string(), (id, pl));
     }
-    out
+    out.into_iter().map(|(sha, (_, p))| (sha, p)).collect()
+}
+
+/// One of `checks::older_query`'s answers, a commit's last pipeline: `None`, it has none.
+pub fn older_pipeline(v: &Value, project_url: &str) -> Option<CommitPipeline> {
+    let p = &v["nodes"][0];
+    let status = pipeline_status(&p["status"].as_str()?.to_ascii_lowercase())?;
+    // `gid://gitlab/Ci::Pipeline/123`.
+    let id: Option<u64> = p["id"].as_str().and_then(|g| g.rsplit('/').next()).and_then(|n| n.parse().ok());
+    let web_url = id.map(|id| format!("{project_url}/-/pipelines/{id}"));
+    Some(CommitPipeline {
+        at: p["updatedAt"].as_str().and_then(parse_rfc3339),
+        ..ForgePipeline { status, web_url }.into()
+    })
 }
 
 pub fn users(v: &Value) -> Vec<ForgeUser> {

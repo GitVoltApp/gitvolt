@@ -1,6 +1,6 @@
 import {
   AppWindow, ArrowRightToLine, Check, CircleAlert, Clock, Flag, Code, Columns3, Copy, Download, ExternalLink, Eye, EyeOff, FileCode, FileDiff, FileText, FolderGit2, FolderOpen, FolderPlus, CopyPlus, Globe, MousePointerClick,
-  GitBranch, GitCommitHorizontal, GitCompare, GitGraph, GitPullRequest, Hash, LoaderCircle, MessageSquare, Pencil, RotateCcw, Server, Settings, SquareArrowOutUpRight, SquareX, Tag, X,
+  GitBranch, GitCommitHorizontal, GitCompare, GitGraph, GitPullRequest, Hash, LoaderCircle, MessageSquare, Pencil, RotateCcw, Server, Settings, SquareArrowOutUpRight, SquareX, Tag, Workflow, X,
 } from 'lucide-react';
 
 /** One icon per action type, shared by every menu, so the same action always
@@ -21,6 +21,8 @@ export const ICONS = {
   commit: GitCommitHorizontal,
   tag: Tag,
   mr: GitPullRequest,
+  /** A commit's pipeline or checks. */
+  pipeline: Workflow,
   compare: GitCompare,
   /** Select a commit in the graph. */
   graph: GitGraph,

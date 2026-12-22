@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { allocateColumns, autoGraphWidth, COLUMN_MAX, columnMax, handleRange, handleShown, hiddenColumnsPersistence, isCollapsed, lanesWidth, SHA_MAX, columnPrefsPersistence, COLUMN_MIN, DEFAULT_COLUMN_PREFS, SHA_W, useColumnPrefs, type ColumnWidths, type ResizableColumn } from './columns';
+import { allocateColumns, autoGraphWidth, COLUMN_MAX, columnMax, handleRange, handleShown, hiddenColumnsPersistence, isCollapsed, lanesWidth, SHA_MAX, columnPrefsPersistence, COLUMN_MIN, PIPELINE_W, DEFAULT_COLUMN_PREFS, SHA_W, useColumnPrefs, type ColumnWidths, type ResizableColumn } from './columns';
 
 // labels 200, graph 64, author 160, date 170, sha SHA_W: everything but Message sums to 594 + SHA_W.
 const prefs = { labels: 200, graph: 64, author: 160, date: 170 };
@@ -9,7 +9,7 @@ const sum = (w: ColumnWidths) => w.labels + w.graph + w.message + w.author + w.d
 describe('allocateColumns', () => {
   it('gives Message all the space left over once it is at or above its minimum', () => {
     const w = allocateColumns(prefs, 1400);
-    expect(w).toEqual({ labels: 200, graph: 64, message: 1400 - fixed, author: 160, date: 170, sha: SHA_W, total: 1400 });
+    expect(w).toEqual({ labels: 200, graph: 64, pipeline: 0, message: 1400 - fixed, author: 160, date: 170, sha: SHA_W, total: 1400 });
     // Widening only ever grows Message.
     const wider = allocateColumns(prefs, 1600);
     expect(wider.message - w.message).toBe(200);
@@ -48,7 +48,7 @@ describe('allocateColumns', () => {
 
   it('floors every column at its minimum and overflows (the table scrolls) below the sum of minimums', () => {
     const w = allocateColumns(prefs, 300);
-    expect(w).toEqual({ labels: 200, graph: 64, message: COLUMN_MIN.message, author: COLUMN_MIN.author, date: COLUMN_MIN.date, sha: SHA_W, total: 200 + 64 + COLUMN_MIN.message + COLUMN_MIN.author + COLUMN_MIN.date + SHA_W });
+    expect(w).toEqual({ labels: 200, graph: 64, pipeline: 0, message: COLUMN_MIN.message, author: COLUMN_MIN.author, date: COLUMN_MIN.date, sha: SHA_W, total: 200 + 64 + COLUMN_MIN.message + COLUMN_MIN.author + COLUMN_MIN.date + SHA_W });
     expect(w.total).toBeGreaterThan(300);
     expect(allocateColumns(prefs, 0)).toEqual(w);
   });
@@ -428,22 +428,28 @@ describe('hidden and collapsed columns (T16a)', () => {
 
   it('hidden columns take no width and give it to Message', () => {
     const all = allocateColumns(prefs, 1200);
-    const some = allocateColumns(prefs, 1200, new Set(['author', 'sha'] as const));
+    const some = allocateColumns(prefs, 1200, new Set(['author', 'sha', 'pipeline'] as const));
     expect(some.author).toBe(0);
     expect(some.sha).toBe(0);
     expect(some.message).toBe(all.message + all.author + all.sha);
     expect(some.total).toBe(1200);
-    expect(allocateColumns(prefs, 1200, new Set(['labels'] as const)).labels).toBe(0);
-    expect(allocateColumns({ ...prefs, sha: 200 }, 1200, new Set(['date'] as const))).toMatchObject({ date: 0, sha: 200 });
+    expect(allocateColumns(prefs, 1200, new Set(['labels', 'pipeline'] as const)).labels).toBe(0);
+    expect(allocateColumns({ ...prefs, sha: 200 }, 1200, new Set(['date', 'pipeline'] as const))).toMatchObject({ date: 0, sha: 200 });
+  });
+
+  it("Pipeline status takes its icon's room from Message", () => {
+    const without = allocateColumns(prefs, 1200);
+    const shown = allocateColumns(prefs, 1200, new Set());
+    expect(shown).toEqual({ ...without, pipeline: PIPELINE_W, message: without.message - PIPELINE_W });
   });
 
   it('squeezing takes room only from the visible one of Author and Date', () => {
     // Message at its minimum needs 60 px more than there is: Author is hidden, so all of it comes out of Date.
     const tight = prefs.labels + prefs.graph + prefs.date + SHA_W + COLUMN_MIN.message - 60;
-    const w = allocateColumns(prefs, tight, new Set(['author'] as const));
+    const w = allocateColumns(prefs, tight, new Set(['author', 'pipeline'] as const));
     expect(w).toMatchObject({ author: 0, date: prefs.date - 60, message: COLUMN_MIN.message, total: tight });
     // Far too narrow: Date stops at its minimum, Author stays hidden (0, not its minimum).
-    expect(allocateColumns(prefs, 300, new Set(['author'] as const))).toMatchObject({ author: 0, date: COLUMN_MIN.date });
+    expect(allocateColumns(prefs, 300, new Set(['author', 'pipeline'] as const))).toMatchObject({ author: 0, date: COLUMN_MIN.date });
   });
 
   it('a column at its minimum is collapsed', () => {

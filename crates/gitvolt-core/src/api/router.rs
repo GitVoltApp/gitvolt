@@ -12,7 +12,7 @@ use crate::forge::accounts::ForgeAccountView;
 use crate::forge::create::CreateContext;
 use crate::forge::hub::RepoProjects;
 use crate::forge::image::ForgeImage;
-use crate::forge::mrs::{BranchMrs, CachedMrs, MrList};
+use crate::forge::mrs::{BranchMrs, CachedMrs, CommitPipelines, MrList};
 use crate::forge::stack::{StackSync, StackView};
 use crate::forge::types::{
     CreateOutcome, ForgeDiscussion, ForgeLabel, ForgeMr, ForgeMrDetail, ForgeNote, ForgeProject, ForgeProjectSettings,
@@ -248,6 +248,8 @@ routes! { self, req;
     ForgeMrList { repo, filter } -> MrList => self.forge_mr_list(repo, filter).await,
     #[cfg(feature = "desktop")]
     ForgeBranchMrs { repo, refs } -> BranchMrs => self.forge_branch_mrs(repo, refs).await,
+    #[cfg(feature = "desktop")]
+    ForgeCommitPipelines { repo, shas, ask } -> CommitPipelines => self.forge_commit_pipelines(repo, shas, ask).await,
     #[cfg(feature = "desktop")]
     ForgeCachedMrs { repo, refs, filter } -> Option<CachedMrs> => self.forge_cached_mrs(repo, refs, filter).await,
     #[cfg(feature = "desktop")]

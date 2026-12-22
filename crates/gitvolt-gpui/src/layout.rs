@@ -29,6 +29,7 @@ fn col_key(c: Col) -> &'static str {
     match c {
         Col::Labels => "labels",
         Col::Graph => "graph",
+        Col::Pipeline => "pipeline",
         Col::Message => "message",
         Col::Author => "author",
         Col::Date => "date",

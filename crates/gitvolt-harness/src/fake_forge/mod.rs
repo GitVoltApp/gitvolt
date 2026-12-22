@@ -110,6 +110,9 @@ pub struct GitLabSeed {
     // --- merge request seed fields go here ---
     /// Merge requests of the seed's projects (`gitlab_mrs.rs`).
     pub merge_requests: Vec<gitlab_mrs::FakeMergeRequest>,
+    /// Pipelines beside the merge requests' own: a branch's, a tag's, older commits'.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pipelines: Vec<gitlab_mrs::FakePipeline>,
     /// Users who appear in merge requests without a token of their own.
     pub users: Vec<FakeUser>,
     /// `/members/all`: who can review or be assigned.
@@ -144,6 +147,8 @@ pub struct GitHubSeed {
     // --- pull request seed fields go here ---
     /// Pull requests of the seed's repositories (`github_pulls.rs`).
     pub pulls: Vec<github_pulls::FakePull>,
+    /// Checks of commits that are no pull request's head.
+    pub commits: Vec<github_pulls::FakeCommit>,
     /// Users who appear in pull requests without a token of their own.
     pub users: Vec<FakeUser>,
     /// `/assignees`: who can be assigned or asked to review.
@@ -445,6 +450,7 @@ pub fn default_seed(base: &str) -> ForgeSeed {
                 ("grace@example.com".to_string(), "https://secure.gravatar.com/avatar/0123".to_string()),
             ]),
             merge_requests: gitlab_mrs::default_mrs(),
+            pipelines: Vec::new(),
             users: gitlab_mrs::default_users(),
             members: create::seed_gitlab_members(base),
             labels: create::seed_gitlab_labels(),
@@ -484,6 +490,7 @@ pub fn default_seed(base: &str) -> ForgeSeed {
                 project(502, "octocat/widget", Some("octo-org/widget"), "2026-10-02"),
             ],
             pulls: github_pulls::default_pulls(),
+            commits: Vec::new(),
             users: github_pulls::default_users(),
             assignees: create::seed_github_assignees(base),
             labels: create::seed_github_labels(),

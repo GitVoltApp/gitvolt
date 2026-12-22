@@ -1,13 +1,16 @@
-import { GitPullRequest } from 'lucide-react';
+import { GitPullRequest, Workflow } from 'lucide-react';
 import type { ForgeMr } from '../api/gen/ForgeMr';
 import { activeTab, registerActions } from '../app/actions';
 import { useRuntime } from '../app/runtime';
+import { tabStore } from '../app/tabStores';
 import type { BranchRef, CommitTarget, MenuEnv } from '../menu/menuEnv';
 import { registerMenu } from '../menu/registry';
 import type { MenuRow } from '../menu/types';
 import { mrName, mrNoun, mrRef } from './labels';
 import { forgeOf, mrForLabel, mrForUpstream, type TabForge } from './mrStore';
+import { pipelineUrl } from './pipelines';
 import { openMrView } from './poll';
+import { visit } from './visit';
 
 /** The MRs/PRs of some branches, once each. */
 export function mrsForBranches(f: TabForge, branches: BranchRef[]): ForgeMr[] {
@@ -46,6 +49,28 @@ const offMenu = registerMenu<CommitTarget, MenuEnv>({
   },
 });
 
+const OPEN_PIPELINE_TIP = "Open the commit's pipeline or checks on its forge in the browser";
+
+/** "Open pipeline": a commit whose Pipeline status shows, after the MR/PR rows and the message's. */
+const offPipeline = registerMenu<CommitTarget, MenuEnv>({
+  id: 'commit.forge.openPipeline',
+  kind: 'commit',
+  group: 'forge',
+  order: 0.5,
+  when: (t) => !t.isWip && !t.isStash,
+  rows: (t, env) => {
+    const url = env.write?.tabId ? pipelineUrl(env.write.tabId, t.sha) : null;
+    return url ? [{ kind: 'action', id: 'commit.openPipeline', label: 'Open pipeline', icon: Workflow, tooltip: OPEN_PIPELINE_TIP, run: () => env.act.openUrl(url) }] : [];
+  },
+});
+
+/** The selected commit's pipeline's page. */
+function selectedPipelineUrl(): string | null {
+  const tab = activeTab();
+  const sel = tab && tabStore(tab.id)?.getState().selection;
+  return tab && sel?.kind === 'commit' ? pipelineUrl(tab.id, sel.id) : null;
+}
+
 /** The active tab's checked-out branch's MR/PR, if it has one. */
 export function currentBranchMr(): { tabId: string; mr: ForgeMr } | null {
   const tab = activeTab();
@@ -69,9 +94,22 @@ const offActions = registerActions([
       if (c) openMrView(c.tabId, c.mr.number);
     },
   },
+  {
+    id: 'commit.openPipeline',
+    label: 'Open pipeline',
+    group: 'Repository',
+    icon: Workflow,
+    tooltip: OPEN_PIPELINE_TIP,
+    when: () => selectedPipelineUrl() !== null,
+    run: () => {
+      const url = selectedPipelineUrl();
+      if (url) visit(url);
+    },
+  },
 ]);
 
 import.meta.hot?.dispose(() => {
   offMenu();
+  offPipeline();
   offActions();
 });

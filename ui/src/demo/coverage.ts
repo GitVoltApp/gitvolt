@@ -180,6 +180,7 @@ export const COVERAGE = {
   forgeForks: 'real',
   forgeMrList: 'real',
   forgeBranchMrs: 'real',
+  forgeCommitPipelines: 'real',
   forgeCachedMrs: 'real',
   forgeRefresh: 'real',
   forgeMrDetail: 'real',

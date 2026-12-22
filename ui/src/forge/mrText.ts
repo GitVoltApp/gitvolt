@@ -1,9 +1,11 @@
+import type { CommitPipeline } from '../api/gen/CommitPipeline';
 import type { ForgeKind } from '../api/gen/ForgeKind';
 import type { ForgeMr } from '../api/gen/ForgeMr';
 import type { ForgePipeline } from '../api/gen/ForgePipeline';
 import type { MrState } from '../api/gen/MrState';
 import type { PipelineStatus } from '../api/gen/PipelineStatus';
 import type { ReviewSummary } from '../api/gen/ReviewSummary';
+import { relativeTime } from '../format/relative';
 import { mrName, mrRef, pipelineNoun } from './labels';
 
 /** What an MR/PR's badge, hover card and view say. Forge words come from
@@ -57,6 +59,11 @@ export function branchesParts(mr: ForgeMr): [string, string] {
   const fork = mr.sourceProject !== '' && mr.sourceProject !== mr.targetProject;
   return [`${fork ? `${ownerOf(mr.sourceProject)}:` : ''}${mr.sourceBranch}`, mr.targetBranch];
 }
+
+/** "Pipeline passed · Nightly · schedule · 5 minutes ago", "Checks failed · 3 of 5 passed": the graph's
+ * tooltip. */
+export const commitPipelineText = (k: ForgeKind, p: CommitPipeline, now = Date.now() / 1000): string =>
+  [pipelineText(k, p), p.name, p.source, p.checks && `${p.checks.passed} of ${p.checks.total} passed`, p.at !== null && relativeTime(p.at, now)].filter(Boolean).join(' · ');
 
 /** A pipeline's one-word state for the header's fact tile: "Passed", "Failed", "None". */
 export const pipelineWord = (p: ForgePipeline | null): string => (p ? PIPELINE_WORDS[p.status].replace(/^./, (c) => c.toUpperCase()) : 'None');

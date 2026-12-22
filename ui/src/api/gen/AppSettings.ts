@@ -6,6 +6,7 @@ import type { CustomTheme } from "./CustomTheme";
 import type { DateColumnTime } from "./DateColumnTime";
 import type { DateFormat } from "./DateFormat";
 import type { EditorWhitespace } from "./EditorWhitespace";
+import type { PipelineColumn } from "./PipelineColumn";
 import type { PresetSlot } from "./PresetSlot";
 import type { SyncButtonMode } from "./SyncButtonMode";
 
@@ -101,7 +102,7 @@ relativeDates: boolean,
 /**
  * The graph's Date column: the commit time or the author time.
  */
-dateColumnTime: DateColumnTime, gravatar: boolean, 
+dateColumnTime: DateColumnTime, pipelineColumn: PipelineColumn, gravatar: boolean, 
 /**
  * Writes `debug`-level lines to the log file.
  */

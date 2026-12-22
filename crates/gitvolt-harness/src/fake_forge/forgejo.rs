@@ -14,6 +14,7 @@
 use super::{FakeLabel, FakeProject, FakeRequest, FakeToken, FakeUser, ForgeState, Reply};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 pub const FORGEJO_HOST: &str = "forgejo.example.com";
 pub const FORGEJO_TOKEN: &str = "forgejo-FAKE-e2e-ada";
@@ -31,6 +32,8 @@ pub struct ForgejoSeed {
     pub users: Vec<FakeUser>,
     pub labels: Vec<FakeLabel>,
     pub pulls: Vec<FakePull>,
+    /// Commit → its combined status, for those that are no pull request's head.
+    pub statuses: BTreeMap<String, String>,
     /// The next id a comment, review or code comment made through the API gets.
     pub next_id: u64,
     /// A Forgejo without `POST pulls/comments/{id}/resolve` (before forgejo/forgejo#14873): 404.
@@ -211,6 +214,7 @@ pub fn default_seed(base: &str) -> ForgejoSeed {
             FakeLabel { name: "docs".into(), color: "a2eeef".into(), description: Some("Words".into()) },
         ],
         pulls: vec![dev, draft],
+        statuses: BTreeMap::new(),
         next_id: 100,
         no_resolve_api: false,
     }
@@ -417,7 +421,7 @@ fn repo_route(st: &mut ForgejoSeed, r: &FakeRequest, me: &str, repo: &FakeProjec
         ("GET", ["contents"]) => Reply::json(json!([])),
         ("GET", ["contents", ..]) => not_found(),
         ("GET", ["commits", sha, "status"]) => {
-            let status = st.pulls.iter().find(|p| p.head_sha == *sha).map(|p| p.status.clone()).unwrap_or_default();
+            let status = st.pulls.iter().find(|p| p.head_sha == *sha).map(|p| p.status.clone()).or_else(|| st.statuses.get(*sha).cloned()).unwrap_or_default();
             let statuses = if status.is_empty() { json!([]) } else { json!([{ "status": status, "context": "ci", "target_url": format!("{base}/forgejo/{}/actions", repo.path) }]) };
             Reply::json(json!({ "state": status, "statuses": statuses }))
         }

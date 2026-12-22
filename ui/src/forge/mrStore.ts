@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { CommitPipeline } from '../api/gen/CommitPipeline';
 import type { DiffRefs } from '../api/gen/DiffRefs';
 import type { ForgeDiscussion } from '../api/gen/ForgeDiscussion';
 import type { ForgeKind } from '../api/gen/ForgeKind';
@@ -98,13 +99,16 @@ export interface TabForge {
   failures: number;
   /** The tab's review session, if one is open. */
   review: ReviewSession | null;
+  /** The graph's Pipeline status column: commit → its pipeline, for the project `of`
+   * (`pipelines.ts`). */
+  pipelines: { of: string | null; known: Record<string, CommitPipeline> };
   /** What a refresh button is fetching now: `list`, or an MR/PR's number (`refreshMrNow`, `refreshListNow`). */
   refreshing: ReadonlyArray<'list' | number>;
 }
 
 export const EMPTY_FORGE: TabForge = {
   kind: null, remote: null, project: null, mapped: [], target: null, targetChosen: false, remoteErrors: {}, ownerAvatars: {}, me: null, accountId: null, byRef: {}, history: {}, upstreams: {}, filter: 'all', list: null,
-  details: {}, detailErrors: {}, discussions: {}, openMr: null, updatedAt: null, error: null, badgesError: null, limitedUntil: null, cachedAt: null, failures: 0, review: null, refreshing: [],
+  details: {}, detailErrors: {}, discussions: {}, openMr: null, updatedAt: null, error: null, badgesError: null, limitedUntil: null, cachedAt: null, failures: 0, review: null, pipelines: { of: null, known: {} }, refreshing: [],
 };
 
 export const useForge = create<{ byTab: Record<string, TabForge> }>(() => ({ byTab: {} }));

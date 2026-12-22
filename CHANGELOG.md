@@ -5,6 +5,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Added
+
+- **Pipeline status in the graph** (#47): a column with the CI status of branch tips, or of every visible commit
+  (Settings › Graph, or right-click the graph's header). A click opens the pipeline on its forge.
+
 ### Changed
 
 - **Remote repositories:** Windows machines over SSH too, and paths can start with `~/` (#41).

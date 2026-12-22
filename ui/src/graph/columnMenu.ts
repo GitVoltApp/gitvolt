@@ -2,17 +2,26 @@ import { ICONS } from '../menu/icons';
 import { registerMenu } from '../menu/registry';
 import type { MenuRow } from '../menu/types';
 import type { DateColumnTime } from '../api/gen/DateColumnTime';
+import type { PipelineColumn } from '../api/gen/PipelineColumn';
 import type { HideableColumn } from './columns';
 
-/** The `column` menu's target: the repo's hidden columns and how to toggle one, and which time
- * the Date column shows (an app setting). */
-export interface ColumnTarget { hidden: ReadonlySet<HideableColumn>; toggle(col: HideableColumn): void; dateTime: DateColumnTime; setDateTime(t: DateColumnTime): void }
+/** The `column` menu's target: the repo's hidden columns and how to toggle one, which time the Date
+ * column shows, and which commits' pipelines the Pipeline status column does (app settings;
+ * `pipelines` null: a repository without a forge has no such column). */
+export interface ColumnTarget { hidden: ReadonlySet<HideableColumn>; toggle(col: HideableColumn): void; dateTime: DateColumnTime; setDateTime(t: DateColumnTime): void; pipelines: PipelineColumn | null; setPipelines(p: PipelineColumn): void }
 
 /** The Date column's name, by the time it shows. */
 export const dateColumnName = (t: DateColumnTime) => (t === 'author' ? 'Author date / time' : 'Commit date / time');
 
 /** The hideable columns, in table order, by the name the menu shows. */
-export const columnNames = (t: DateColumnTime): ReadonlyArray<readonly [HideableColumn, string]> => [['labels', 'Branch / Tag'], ['author', 'Author'], ['date', dateColumnName(t)], ['sha', 'SHA']];
+export const columnNames = (t: DateColumnTime): ReadonlyArray<readonly [HideableColumn, string]> => [['labels', 'Branch / Tag'], ['pipeline', 'Pipeline status'], ['author', 'Author'], ['date', dateColumnName(t)], ['sha', 'SHA']];
+
+/** Which commits have a pipeline status, by the menu's label and tooltip. */
+const PIPELINE_MODES: ReadonlyArray<readonly [PipelineColumn, string, string]> = [
+  ['off', 'No pipeline status', 'Hide the Pipeline status column everywhere and never ask the forge for it'],
+  ['branchTips', 'Pipeline status of branch tips', 'Ask the forge about the pushed branch tips on screen'],
+  ['all', 'Pipeline status of all visible commits', 'Ask the forge about every pushed commit on screen (on Forgejo, branch tips only)'],
+];
 
 /** The Date column's two times, by the menu's label and tooltip. */
 const DATE_TIMES: ReadonlyArray<readonly [DateColumnTime, string, string]> = [
@@ -27,7 +36,8 @@ registerMenu<ColumnTarget, object>({
   kind: 'column',
   group: 'columns',
   order: 0,
-  rows: (t) => columnNames(t.dateTime).map(([col, name]): MenuRow => {
+  // Without a forge, or switched off, there's no Pipeline status column to hide.
+  rows: (t) => columnNames(t.dateTime).filter(([col]) => col !== 'pipeline' || (t.pipelines !== null && t.pipelines !== 'off')).map(([col, name]): MenuRow => {
     const hidden = t.hidden.has(col);
     return {
       kind: 'action',
@@ -53,5 +63,26 @@ registerMenu<ColumnTarget, object>({
     icon: t.dateTime === time ? ICONS.check : ICONS.time,
     tooltip,
     run: () => t.setDateTime(time),
+  })),
+});
+
+// Which commits' pipelines the Pipeline status column shows, the chosen one checked. Choosing what to
+// show shows a hidden column too.
+registerMenu<ColumnTarget, object>({
+  id: 'column.pipelines',
+  kind: 'column',
+  group: 'pipelines',
+  order: 0,
+  when: (t) => t.pipelines !== null,
+  rows: (t) => PIPELINE_MODES.map(([mode, label, tooltip]): MenuRow => ({
+    kind: 'action',
+    id: `column.pipeline.${mode}`,
+    label,
+    icon: t.pipelines === mode ? ICONS.check : ICONS.pipeline,
+    tooltip,
+    run: () => {
+      if (mode !== 'off' && t.hidden.has('pipeline')) t.toggle('pipeline');
+      t.setPipelines(mode);
+    },
   })),
 });

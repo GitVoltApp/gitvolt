@@ -209,9 +209,21 @@ fn rank(s: PipelineStatus) -> u8 {
     }
 }
 
+/// These checks as one pipeline, the worst of them, and how many passed.
+fn worst_of(all: Vec<PipelineStatus>, web_url: &str) -> Option<CommitPipeline> {
+    let count = |s: PipelineStatus| all.iter().filter(|x| **x == s).count() as u32;
+    let (passed, skipped) = (count(PipelineStatus::Success), count(PipelineStatus::Skipped));
+    let total = all.len() as u32 - skipped;
+    let status = all.into_iter().max_by_key(|s| rank(*s))?;
+    Some(CommitPipeline {
+        checks: (total > 0).then_some(CheckCount { passed, total }),
+        ..ForgePipeline { status, web_url: Some(web_url.to_string()) }.into()
+    })
+}
+
 /// GraphQL's `statusCheckRollup.contexts` (check runs and statuses) as one pipeline, the
 /// worst of them, as `checks` reads REST's. `None`: it has neither.
-pub fn rollup(contexts: &Value, web_url: &str) -> Option<ForgePipeline> {
+pub fn rollup(contexts: &Value, web_url: &str) -> Option<CommitPipeline> {
     let mut all: Vec<PipelineStatus> = Vec::new();
     for c in contexts.as_array().into_iter().flatten() {
         all.push(
@@ -229,12 +241,12 @@ pub fn rollup(contexts: &Value, web_url: &str) -> Option<ForgePipeline> {
             },
         );
     }
-    all.into_iter().max_by_key(|s| rank(*s)).map(|status| ForgePipeline { status, web_url: Some(web_url.to_string()) })
+    worst_of(all, web_url)
 }
 
 /// A commit's check runs (`/check-runs`) and statuses (`/status`) as one pipeline: the
 /// worst of them. `None`: it has neither.
-pub fn checks(runs: &Value, statuses: &Value, web_url: &str) -> Option<ForgePipeline> {
+pub fn checks(runs: &Value, statuses: &Value, web_url: &str) -> Option<CommitPipeline> {
     let mut all: Vec<PipelineStatus> = Vec::new();
     for r in runs["check_runs"].as_array().into_iter().flatten() {
         all.push(match (r["status"].as_str(), r["conclusion"].as_str()) {
@@ -254,7 +266,7 @@ pub fn checks(runs: &Value, statuses: &Value, web_url: &str) -> Option<ForgePipe
             _ => PipelineStatus::Failed,
         });
     }
-    all.into_iter().max_by_key(|s| rank(*s)).map(|status| ForgePipeline { status, web_url: Some(web_url.to_string()) })
+    worst_of(all, web_url)
 }
 
 /// The latest decisive review per user (a comment doesn't undo an approval; a dismissal

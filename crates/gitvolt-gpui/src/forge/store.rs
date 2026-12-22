@@ -191,6 +191,8 @@ pub(crate) struct TabForge {
     /// A note's `file:line` asked to open once the compare's files are read.
     pub(crate) note_after_compare: Option<NoteAt>,
     pub(crate) review_ui: super::review::zones::ReviewUi,
+    /// The graph's Pipeline status column.
+    pub(crate) pipelines: super::pipelines::Pipelines,
     pub(crate) lent_merge: Option<u64>,
     pub(crate) lent_update: Option<u64>,
 }
@@ -248,6 +250,7 @@ impl Default for TabForge {
             react_queues: HashMap::new(),
             note_after_compare: None,
             review_ui: Default::default(),
+            pipelines: Default::default(),
             lent_merge: None,
             lent_update: None,
         }

@@ -9,6 +9,7 @@ pub(crate) mod goto;
 mod keys;
 mod menu;
 pub(crate) mod mrview;
+pub(crate) mod pipelines;
 pub(crate) mod poll;
 pub(crate) mod review;
 mod search;

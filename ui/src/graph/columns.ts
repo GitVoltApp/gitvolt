@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { SHORT_SHA_LEN } from '../format/sha';
 import type { Metrics } from './geometry';
 
-/** The graph table's columns, left to right: Branch/Tag · Graph · Message · Author · Date · SHA.
+/** The graph table's columns, left to right: Branch/Tag · Graph · Pipeline status (an icon, `PIPELINE_W`, never resized) · Message · Author · Date · SHA.
  * Every column but the last has a drag handle on its RIGHT edge; SHA's right edge is
  * the table's end. */
 export type ResizableColumn = 'labels' | 'graph' | 'message' | 'author' | 'date' | 'sha';
@@ -29,6 +29,9 @@ export const SHA_MAX = Math.ceil(40 * SHA_CH + SHA_PAD);
  * (Branch/Tag and Graph have columnMax): a table wider than the window scrolls horizontally. */
 export const COLUMN_MAX = { message: 4000, author: 800, date: 800 } as const;
 
+/** The Pipeline status column's width: its icon's. */
+export const PIPELINE_W = 26;
+
 /** The user's preferred widths. `graph: null` means "fit the lanes" (autoGraphWidth). */
 export interface ColumnPrefs { labels: number; graph: number | null; author: number; date: number; sha: number;
   /** The Message width the user dragged it to; `null` = it fills the table (until dragged once).
@@ -36,7 +39,7 @@ export interface ColumnPrefs { labels: number; graph: number | null; author: num
   message: number | null }
 export const DEFAULT_COLUMN_PREFS: ColumnPrefs = { labels: 200, graph: null, author: 160, date: 170, sha: SHA_W, message: null };
 
-export interface ColumnWidths { labels: number; graph: number; message: number; author: number; date: number; sha: number; total: number }
+export interface ColumnWidths { labels: number; graph: number; pipeline: number; message: number; author: number; date: number; sha: number; total: number }
 
 /** The width every lane of the graph needs, node padding included. Below it the graph is cut off
  * (the overflow strip shows). */
@@ -59,9 +62,11 @@ export const columnMax = (col: 'labels' | 'graph', available: number) =>
   Math.max(COLUMN_MIN[col], available - (MIN_TOTAL - COLUMN_MIN[col]));
 
 /** The columns that can be hidden, per repo (every one but Graph and Message). */
-export type HideableColumn = 'labels' | 'author' | 'date' | 'sha';
-export const HIDEABLE_COLUMNS: readonly HideableColumn[] = ['labels', 'author', 'date', 'sha'];
+export type HideableColumn = 'labels' | 'pipeline' | 'author' | 'date' | 'sha';
+export const HIDEABLE_COLUMNS: readonly HideableColumn[] = ['labels', 'pipeline', 'author', 'date', 'sha'];
 const NONE_HIDDEN: ReadonlySet<HideableColumn> = new Set();
+/** The columns of a repository without a forge: none hidden but Pipeline status. */
+const NO_PIPELINES: ReadonlySet<HideableColumn> = new Set(['pipeline'] as const);
 
 /** A column shrunk to its minimum shows an icon instead of its header text (and its
  * cells collapse: icon-only chips, the avatar only). SHA is a preference column: never collapsed. */
@@ -77,7 +82,7 @@ export const handleShown = (col: ResizableColumn, hidden: ReadonlySet<HideableCo
 /**
  * Smart fit: turns preferred widths into the widths actually rendered for a table
  * `available` px wide. Pure, whole pixels in and out.
- * 1. Branch/Tag, Graph and SHA always get their width (clamped to their minimums; SHA also to
+ * 1. Branch/Tag, Graph, Pipeline status and SHA always get their width (clamped to their minimums; SHA also to
  *    SHA_MAX).
  * 2. A hand-set Message (`prefs.message` a number) gets exactly that width, and Author and Date
  *    their preferences: nothing is squeezed. A wider window leaves empty space past the last
@@ -90,9 +95,10 @@ export const handleShown = (col: ResizableColumn, hidden: ReadonlySet<HideableCo
  * `hidden` columns get width 0, give their space to Message and have no room to give
  * when squeezing.
  */
-export function allocateColumns(prefs: { labels: number; graph: number; author: number; date: number; sha?: number; message?: number | null }, available: number, hidden: ReadonlySet<HideableColumn> = NONE_HIDDEN): ColumnWidths {
+export function allocateColumns(prefs: { labels: number; graph: number; author: number; date: number; sha?: number; message?: number | null }, available: number, hidden: ReadonlySet<HideableColumn> = NO_PIPELINES): ColumnWidths {
   const labels = hidden.has('labels') ? 0 : Math.max(COLUMN_MIN.labels, prefs.labels);
   const graph = Math.max(COLUMN_MIN.graph, prefs.graph);
+  const pipeline = hidden.has('pipeline') ? 0 : PIPELINE_W;
   const sha = hidden.has('sha') ? 0 : Math.min(SHA_MAX, Math.max(COLUMN_MIN.sha, prefs.sha ?? SHA_W));
   const hideA = hidden.has('author');
   const hideD = hidden.has('date');
@@ -102,11 +108,11 @@ export function allocateColumns(prefs: { labels: number; graph: number; author: 
     // The user's Message width (S.1): never shrunk to fit, and it squeezes no other column. Only
     // the empty space past the last column comes and goes with the window; then the table scrolls.
     const message = Math.max(COLUMN_MIN.message, prefs.message);
-    return { labels, graph, message, author, date, sha, total: labels + graph + message + author + date + sha };
+    return { labels, graph, pipeline, message, author, date, sha, total: labels + graph + pipeline + message + author + date + sha };
   }
-  const leftover = available - (labels + graph + author + date + sha);
+  const leftover = available - (labels + graph + pipeline + author + date + sha);
   if (leftover >= COLUMN_MIN.message) {
-    return { labels, graph, message: leftover, author, date, sha, total: available };
+    return { labels, graph, pipeline, message: leftover, author, date, sha, total: available };
   }
   const deficit = COLUMN_MIN.message - leftover;
   const roomA = hideA ? 0 : author - COLUMN_MIN.author;
@@ -120,7 +126,7 @@ export function allocateColumns(prefs: { labels: number; graph: number; author: 
     date -= deficit - fromA;
   }
   const message = COLUMN_MIN.message;
-  return { labels, graph, message, author, date, sha, total: labels + graph + message + author + date + sha };
+  return { labels, graph, pipeline, message, author, date, sha, total: labels + graph + pipeline + message + author + date + sha };
 }
 
 type PrefsPatch = Partial<Record<PrefColumn, number>> & { message?: number | null };

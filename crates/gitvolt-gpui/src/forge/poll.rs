@@ -6,7 +6,7 @@ use super::store::{self, BranchMrs, CachedMrs, Fresh, MrList, Refreshing, RepoPr
 use crate::app::{GitVolt, core_repo};
 use gitvolt_core::api::Request;
 use gitvolt_core::forge::types::{
-    ForgeDiscussion, ForgeMr, ForgeMrDetail, MrFilter, MrState, PipelineStatus, RateLimitState,
+    ForgeDiscussion, ForgeMr, ForgeMrDetail, MrFilter, MrState, PipelineAsk, PipelineStatus, RateLimitState,
 };
 use gpui::*;
 use std::rc::Rc;
@@ -119,6 +119,11 @@ pub(crate) fn running_shown(f: &store::TabForge, list_shown: bool) -> Vec<String
     out
 }
 
+/// Whether the sidebar's MR/PR section is expanded.
+fn mrs_listed(t: &crate::app::Tab) -> bool {
+    !t.side.collapsed.contains(&crate::sidebar::section_key(crate::sidebar::SectionKind::Mrs))
+}
+
 /// One tab's poller: `createForgePoller`, its decisions pure so a test can run them without a clock.
 #[derive(Debug, Default)]
 struct PollerState {
@@ -179,6 +184,18 @@ impl PollerState {
         self.queued.take()
     }
 
+    /// The graph read its commits' pipelines between polls, `key` the running ones on screen: whether the next poll is
+    /// worth timing again. Ones no longer on screen leave the timer: its tick finds nothing to ask.
+    fn saw(&mut self, key: Option<String>) -> bool {
+        if self.running || key.is_none() || self.last.as_ref().is_some_and(|l| l.pipeline_key == key) {
+            return false;
+        }
+        let last = self.last.get_or_insert_default();
+        (last.running_pipeline, last.pipeline_key) = (true, key);
+        self.streak = 0;
+        true
+    }
+
     /// The wait until the next timed poll.
     fn delay(&self, fetch_ms: u64, random: f64) -> Option<u64> {
         let base = next_poll_delay(fetch_ms, self.last.as_ref(), self.streak)?;
@@ -210,6 +227,8 @@ pub(crate) struct Poller {
     /// This poller's own number: a poll of one replaced since ends without touching this one's state.
     generation: u64,
     timer: Option<Task<()>>,
+    /// When `timer` runs out, ms.
+    due_at: i64,
     pushes: Vec<Task<()>>,
 }
 
@@ -217,7 +236,7 @@ static POLLERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 
 /// Whether a poller's poll goes on: its tab is still the one shown (shown again since, it goes on, and the new poller's
 /// `activate` leans on it). A refresh button's (`stops` false) always does.
-fn live(this: &WeakEntity<GitVolt>, cx: &mut AsyncApp, tab: u32, stops: bool) -> Option<()> {
+pub(super) fn live(this: &WeakEntity<GitVolt>, cx: &mut AsyncApp, tab: u32, stops: bool) -> Option<()> {
     if !stops {
         return Some(());
     }
@@ -285,8 +304,15 @@ impl GitVolt {
             }
             self.forge_read_filter(tab);
             let generation = POLLERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            self.forge_poller =
-                Some(Poller { tab, fetch_ms, state: PollerState::new(), generation, timer: None, pushes: Vec::new() });
+            self.forge_poller = Some(Poller {
+                tab,
+                fetch_ms,
+                state: PollerState::new(),
+                generation,
+                timer: None,
+                due_at: 0,
+                pushes: Vec::new(),
+            });
             self.forge_run(Reason::Activate, cx);
         }
     }
@@ -361,6 +387,7 @@ impl GitVolt {
             p.timer = None;
             return;
         };
+        p.due_at = now_ms() + delay as i64;
         p.timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(delay)).await;
             this.update(cx, |v, cx| {
@@ -373,6 +400,32 @@ impl GitVolt {
             })
             .ok();
         }));
+    }
+
+    /// The graph's rows were asked about: a running pipeline among them brings the next poll nearer, never further.
+    pub(super) fn forge_saw_pipelines(&mut self, tab: u32, cx: &mut Context<Self>) {
+        let key = self.running_key(tab);
+        let Some(p) = self.forge_poller.as_mut().filter(|p| p.tab == tab) else { return };
+        if !p.state.saw(key) {
+            return;
+        }
+        let sooner =
+            p.state.delay(p.fetch_ms, 0.).is_some_and(|d| p.timer.is_none() || now_ms() + (d as i64) < p.due_at);
+        if sooner {
+            self.forge_schedule(cx);
+        }
+    }
+
+    fn mrs_running(&self, tab: u32) -> bool {
+        self.tabs.iter().find(|t| t.id == tab).is_some_and(|t| !running_shown(&t.forge, mrs_listed(t)).is_empty())
+    }
+
+    /// What runs on the forge and shows in `tab`: MRs/PRs' pipelines (`running_shown`) and the graph's commits'.
+    fn running_key(&self, tab: u32) -> Option<String> {
+        let t = self.tabs.iter().find(|t| t.id == tab)?;
+        let mut running = running_shown(&t.forge, mrs_listed(t));
+        running.extend(t.forge.pipelines.running());
+        (!running.is_empty()).then(|| running.join(" "))
     }
 
     /// The window got the focus back, or lost it.
@@ -799,6 +852,12 @@ async fn poll_once(
                 }
             }
         }
+        // A tick for the graph's pipelines alone asks nothing of the MRs/PRs.
+        if reason == Reason::Fast && !this.update(cx, |v, _| v.mrs_running(tab)).ok()? {
+            let rate = super::pipelines::poll(&this, tab, PipelineAsk::Running, stops, cx).await;
+            let (floor, _) = rate_pacing(rate.as_ref(), now_ms());
+            return Some(Ok(Outcome { server_interval_ms: (floor > 0).then_some(floor), ..Default::default() }));
+        }
         let filter = with(&this, cx, tab, |f| f.filter)?;
         live(&this, cx, tab, stops)?;
         let list = match ask::<MrList>(api.clone(), rt.clone(), Request::ForgeMrList { repo, filter }).await {
@@ -818,8 +877,20 @@ async fn poll_once(
             live(&this, cx, tab, stops)?;
             refresh_mr(&this, tab, open, cx).await;
         }
+        // The list first: what it just read of the forge answers for the graph's commits too.
+        let ask = match reason {
+            Reason::Activate => PipelineAsk::Due,
+            // GitVolt's own write, a push above all.
+            Reason::Write if stops => PipelineAsk::Pushed,
+            Reason::Write => PipelineAsk::Refresh,
+            Reason::Timer | Reason::Focus | Reason::Fast => PipelineAsk::Running,
+        };
+        let graph_rate = super::pipelines::poll(&this, tab, ask, stops, cx).await;
+        let (graph_floor, _) = rate_pacing(graph_rate.as_ref(), now_ms());
         let (floor, limited) = rate_pacing(rate.as_ref(), now_ms());
-        let floor = floor.max(u64::from(server_secs) * 1000);
+        // A budget of the graph's own (GitHub's GraphQL) slows the fast polls, not the MRs'/PRs'.
+        let graph_floor = graph_floor.min(MIN_POLL_MS);
+        let floor = floor.max(graph_floor).max(u64::from(server_secs) * 1000);
         // The list is fresh: `updated_at` is its time, and `error` is the poll's alone. Badges that failed say so in
         // `badges_error`, no backoff: the next poll asks them.
         with(&this, cx, tab, |f| f.polled(now_ms(), limited))?;
@@ -855,23 +926,8 @@ async fn poll_once(
 }
 
 fn outcome(this: &WeakEntity<GitVolt>, tab: u32, server: Option<u64>, cx: &mut AsyncApp) -> Outcome {
-    let running = this
-        .update(cx, |v, _| {
-            let Some(t) = v.tabs.iter().find(|t| t.id == tab) else { return Vec::new() };
-            let shown = !t.side.collapsed.contains(&crate::sidebar::section_key(crate::sidebar::SectionKind::Mrs));
-            running_shown(&t.forge, shown)
-        })
-        .unwrap_or_default();
-    if running.is_empty() {
-        Outcome { server_interval_ms: server, ..Default::default() }
-    } else {
-        Outcome {
-            running_pipeline: true,
-            server_interval_ms: server,
-            pipeline_key: Some(running.join(" ")),
-            failed: false,
-        }
-    }
+    let key = this.update(cx, |v, _| v.running_key(tab)).ok().flatten();
+    Outcome { running_pipeline: key.is_some(), server_interval_ms: server, pipeline_key: key, failed: false }
 }
 
 async fn show_cached(this: &WeakEntity<GitVolt>, tab: u32, cx: &mut AsyncApp) {
@@ -989,6 +1045,27 @@ mod tests {
         assert_eq!(p.delay(600_000, 0.), Some(40_000));
         run(&mut p, Reason::Fast, 0, Some(Outcome { pipeline_key: Some("1:b".into()), ..a }));
         assert_eq!(p.delay(600_000, 0.), Some(20_000));
+    }
+
+    /// The graph found a running pipeline between polls: the next one comes in 20 s, once; one scrolled away changes nothing.
+    #[test]
+    fn a_running_pipeline_the_graph_shows_brings_the_next_poll_nearer() {
+        let mut p = PollerState::new();
+        assert!(p.begin(Reason::Activate, 0));
+        assert!(!p.saw(Some("c:a".into())), "the poll under way will see it");
+        p.finished(Some(Outcome::default()));
+        assert_eq!(p.delay(600_000, 0.), Some(600_000));
+        assert!(p.saw(Some("c:a".into())));
+        assert_eq!(p.delay(600_000, 0.), Some(20_000));
+        assert!(!p.saw(Some("c:a".into())) && !p.saw(None));
+        // Its ticks then wait longer, up to the interval.
+        let same = Outcome { running_pipeline: true, pipeline_key: Some("c:a".into()), ..Default::default() };
+        run(&mut p, Reason::Fast, 0, Some(same.clone()));
+        assert_eq!((p.delay(600_000, 0.), p.delay(30_000, 0.)), (Some(40_000), Some(40_000)));
+        run(&mut p, Reason::Fast, 0, Some(same));
+        assert_eq!((p.delay(600_000, 0.), p.delay(30_000, 0.)), (Some(80_000), Some(60_000)));
+        run(&mut p, Reason::Fast, 0, Some(Outcome::default()));
+        assert_eq!(p.delay(600_000, 0.), Some(600_000), "it ended");
     }
 
     #[test]

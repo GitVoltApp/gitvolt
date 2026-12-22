@@ -754,6 +754,7 @@ impl Render for GitVolt {
         self.reread_shown_contents(cx);
         self.older_viewport(cx);
         self.forge_sync_poller(cx);
+        self.pipelines_rows();
         self.measure_editor_font(window);
         self.window = Some(window.window_handle());
         if let (Some(hook), Some(tab)) = (self.frame_hook.as_mut(), self.tabs.get_mut(self.active)) {
@@ -1172,7 +1173,6 @@ pub(crate) mod tests {
     use gitvolt_core::git::GitCli;
     use gitvolt_core::log::CommandLog;
     use gitvolt_graph::NodeKind;
-    use std::collections::HashMap;
     // `gpui::*` above brings its own `test`, which `#[gpui::test]`'s `#[test]` would then expand to.
     use std::prelude::v1::test;
 
@@ -1232,6 +1232,27 @@ pub(crate) mod tests {
         d
     }
 
+    /// A graph of these rows, in one lane.
+    pub(crate) fn graph_of(rows: Vec<RowView>) -> GraphView {
+        GraphView {
+            reword: Default::default(),
+            by_sha: rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect(),
+            rows,
+            max_lanes: 1,
+            head_row: None,
+            head_branch: "main".into(),
+            truncated: false,
+            head_sha: None,
+            worktrees: Vec::new(),
+            in_progress: Default::default(),
+            membership: Vec::new(),
+            pinned_refs: Vec::new(),
+            open_worktree: None,
+            view: None,
+            fork: None,
+        }
+    }
+
     pub(crate) fn with_rows(
         cx: &mut TestAppContext,
         count: usize,
@@ -1250,26 +1271,8 @@ pub(crate) mod tests {
                         cx.new(|cx| {
                             let mut v = GitVolt::new(api, handle, "Noto Sans".into(), cx);
                             let rows: Vec<RowView> = (0..count).map(row).collect();
-                            let by_sha: HashMap<String, usize> =
-                                rows.iter().enumerate().map(|(i, r)| (r.id.to_string(), i)).collect();
                             let mut tab = Tab::new(1, "fixture".into(), cx);
-                            tab.graph = Some(Rc::new(GraphView {
-                                reword: Default::default(),
-                                rows,
-                                max_lanes: 1,
-                                head_row: None,
-                                head_branch: "main".into(),
-                                truncated: false,
-                                by_sha,
-                                head_sha: None,
-                                worktrees: Vec::new(),
-                                in_progress: Default::default(),
-                                membership: Vec::new(),
-                                pinned_refs: Vec::new(),
-                                open_worktree: None,
-                                view: None,
-                                fork: None,
-                            }));
+                            tab.graph = Some(Rc::new(graph_of(rows)));
                             v.tabs.push(tab);
                             window.focus(&v.focus, cx);
                             v

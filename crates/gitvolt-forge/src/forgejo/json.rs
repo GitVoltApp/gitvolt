@@ -157,10 +157,12 @@ pub fn pr(v: &Value) -> Option<ForgeMr> {
 
 /// A commit's combined status (`/commits/{sha}/status`) as its pipeline: Forgejo's state is
 /// already the worst of its statuses. `None`: it has none.
-pub fn status(v: &Value, web_url: &str) -> Option<ForgePipeline> {
-    if v["statuses"].as_array().is_none_or(|a| a.is_empty()) {
-        return None;
-    }
+pub fn status(v: &Value, web_url: &str) -> Option<CommitPipeline> {
+    let all = v["statuses"].as_array().filter(|a| !a.is_empty())?;
+    let count = |states: &[&str]| {
+        all.iter().filter(|s| s["status"].as_str().is_some_and(|x| states.contains(&x))).count() as u32
+    };
+    let total = all.len() as u32 - count(&["skipped"]);
     let status = match v["state"].as_str() {
         Some("success") => PipelineStatus::Success,
         // Finished, with warnings: not a failure.
@@ -169,7 +171,10 @@ pub fn status(v: &Value, web_url: &str) -> Option<ForgePipeline> {
         Some("skipped") => PipelineStatus::Skipped,
         _ => PipelineStatus::Failed,
     };
-    Some(ForgePipeline { status, web_url: Some(web_url.to_string()) })
+    Some(CommitPipeline {
+        checks: (total > 0).then(|| CheckCount { passed: count(&["success", "warning"]), total }),
+        ..ForgePipeline { status, web_url: Some(web_url.to_string()) }.into()
+    })
 }
 
 /// Each user's review as Forgejo counts it: of their reviews that aren't dismissed, the latest

@@ -12,6 +12,7 @@ import type { ForgeReaction } from '../../api/gen/ForgeReaction';
 import type { ForgeDiscussion } from '../../api/gen/ForgeDiscussion';
 import type { ForgeMr } from '../../api/gen/ForgeMr';
 import type { ForgeMrDetail } from '../../api/gen/ForgeMrDetail';
+import type { CommitPipeline } from '../../api/gen/CommitPipeline';
 import type { ForgePipeline } from '../../api/gen/ForgePipeline';
 import type { ForgeProject } from '../../api/gen/ForgeProject';
 import type { ForgeProjectSettings } from '../../api/gen/ForgeProjectSettings';
@@ -209,8 +210,14 @@ export class DemoGitLab {
   openMrs(p: ForgeProject, filter: MrFilter, withPipelines: boolean): ForgeMr[] {
     const q: MrQuery = { state: 'opened', ...(filter === 'mine' ? { scope: 'created_by_me' as const } : filter === 'reviewRequested' ? { reviewerId: this.me().id } : {}) };
     const list = ask(() => this.fake.listMrs(this.fake.project(p.id).path, q)).slice(0, MR_PER_PAGE * (withPipelines ? 1 : OPEN_PAGES));
-    const pipelines = withPipelines && list.some((v) => typeof v.sha === 'string') ? j.pipelinesBySha(this.fake.pipelinesJson(p.path)) : new Map<string, ForgePipeline>();
+    const found = withPipelines && list.some((v) => typeof v.sha === 'string') ? this.pipelinesBySha(p) : new Map<string, CommitPipeline>();
+    const pipelines = new Map([...found].map(([sha, { status, webUrl }]): [string, ForgePipeline] => [sha, { status, webUrl }]));
     return this.mrsOf(p, list, pipelines);
+  }
+
+  /** The project's pipelines by commit. */
+  pipelinesBySha(p: ForgeProject): Map<string, CommitPipeline> {
+    return j.pipelinesBySha(this.fake.pipelinesJson(p.path));
   }
 
   /** `open_mrs_targeting`: one page of 100. */

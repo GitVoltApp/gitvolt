@@ -605,6 +605,7 @@ impl GitVolt {
             let chips: Vec<Chip> = branch.map_or_else(|| row.chips.clone(), |b| vec![b.clone()]);
             let mut rows = if stash { Vec::new() } else { self.commit_mr_rows(&chips, this) };
             rows.extend(self.commit_ref_rows(&row.mr_refs, this));
+            rows.extend(self.pipeline_row(&sha, this));
             if !stash {
                 rows.extend(self.create_mr_rows(branch, this));
             }

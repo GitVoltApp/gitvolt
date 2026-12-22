@@ -655,6 +655,22 @@ fn build_defs() -> Vec<Def> {
             app("dateColumnTime", || json!("commit")),
         ),
         d(
+            "pipelineColumn",
+            "Pipeline status",
+            "graph",
+            "Columns",
+            "ci checks pipeline status column graph commits branch forge github gitlab forgejo requests",
+            "The graph's column of pipelines and checks, for a repository on a forge you have an account on. Only pushed commits on screen are asked about, and only running ones again and again. On Forgejo, always branch tips: it takes a request per commit. Also in the graph header's right-click menu.",
+            Ctl::Select(|_| {
+                vec![
+                    (json!("off"), "Off".into()),
+                    (json!("branchTips"), "Branch tips".into()),
+                    (json!("all"), "All visible commits".into()),
+                ]
+            }),
+            app("pipelineColumn", || json!("branchTips")),
+        ),
+        d(
             "gravatar",
             "From Gravatar",
             "graph",

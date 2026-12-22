@@ -64,7 +64,7 @@ function PreviewGraph() {
     return () => ro.disconnect();
   }, []);
   const graph = autoGraphWidth(2, metrics);
-  const cols: ColumnWidths = { labels: LABELS_W, graph, message: Math.max(0, width - LABELS_W - graph), author: 0, date: 0, sha: 0, total: width };
+  const cols: ColumnWidths = { labels: LABELS_W, graph, pipeline: 0, message: Math.max(0, width - LABELS_W - graph), author: 0, date: 0, sha: 0, total: width };
   const rows = PREVIEW_ROWS as RowPayload[];
   return (
     <div ref={box} className="theme-preview-graph" style={{ height: rows.length * metrics.rowH }} inert>

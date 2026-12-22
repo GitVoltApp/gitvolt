@@ -408,7 +408,7 @@ impl GitLabProvider {
         if with_pipelines {
             self.refresh_pipelines(project, &list).await;
             for sha in list.iter().filter_map(|v| v["sha"].as_str()) {
-                if let Some(p) = self.pipelines.get(sha) {
+                if let Some(p) = self.pipelines.get(project.id, sha) {
                     pipelines.insert(sha.to_string(), p);
                 }
             }

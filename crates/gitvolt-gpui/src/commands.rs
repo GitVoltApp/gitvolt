@@ -482,6 +482,11 @@ fn all_on(mac: bool) -> Vec<Command> {
                 v.forge_open_url(url);
             }
         }),
+        Command::new("commit.openPipeline", "Open pipeline", Repository, "workflow", crate::forge::pipelines::OPEN_TIP, &[]).when(|v, _| v.selected_pipeline_url().is_some()).run(|v, _, _| {
+            if let Some(url) = v.selected_pipeline_url() {
+                v.forge_open_url(url);
+            }
+        }),
         Command::new("repo.fetch", "Fetch all", Repository, "download", "Fetch every remote of the current repository", &["Mod+L"]).yields().when(has_repo).run(|v, _, cx| {
             let repo = v.tabs[v.active].id;
             v.run_fetch(repo, false, None, cx);

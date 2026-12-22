@@ -4,6 +4,7 @@ import type { ForgeMr } from '../api/gen/ForgeMr';
 import type { ForgeMrDetail } from '../api/gen/ForgeMrDetail';
 import type { ForgePipeline } from '../api/gen/ForgePipeline';
 import type { GbError } from '../api/gen/GbError';
+import type { PipelineAsk } from '../api/gen/PipelineAsk';
 import type { RateLimitState } from '../api/gen/RateLimitState';
 import type { ReviewDiff } from '../api/gen/ReviewDiff';
 import { useRuntime } from '../app/runtime';
@@ -13,7 +14,8 @@ import { recordPlace } from '../nav/history';
 import { sectionKey } from '../sidebar/model';
 import { openFlyout, shownFlyout } from '../ui/flyout/flyout';
 import { forgeOf, forgeScratch, keepSame, knownMr, sameJson, MR_FLYOUT, patchForge, upstreamRefsOf, writeEpoch, type MrViewArgs, type TabForge } from './mrStore';
-import { backoffMs, type PollOutcome, type PollReason } from './poller';
+import { askPipelines, runningOnScreen } from './pipelines';
+import { backoffMs, MIN_POLL_MS, type PollOutcome, type PollReason } from './poller';
 import { mappedRemotes } from './projects';
 import { patchReview, settleReview } from './review/lifetime';
 import { commentableIndex } from './review/model';
@@ -78,10 +80,20 @@ function mrSectionShown(tabId: string): boolean {
   return !(collapsed ?? []).includes(sectionKey('mrs'));
 }
 
-function outcome(tabId: string, serverIntervalMs: number | null): PollOutcome {
-  const running = runningShown(forgeOf(tabId), mrSectionShown(tabId));
-  return running.length > 0 ? { runningPipeline: true, serverIntervalMs, pipelineKey: running.join(' ') } : { runningPipeline: false, serverIntervalMs };
+/** What runs on the forge and shows in the tab: MRs/PRs' pipelines (`runningShown`) and the graph's
+ * commits' (`runningOnScreen`). Null: nothing. */
+export function runningKey(tabId: string): string | null {
+  return [...runningShown(forgeOf(tabId), mrSectionShown(tabId)), ...runningOnScreen(tabId)].join(' ') || null;
 }
+
+function outcome(tabId: string, serverIntervalMs: number | null): PollOutcome {
+  const key = runningKey(tabId);
+  return key !== null ? { runningPipeline: true, serverIntervalMs, pipelineKey: key } : { runningPipeline: false, serverIntervalMs };
+}
+
+/** What a poll may ask of the graph's commits: only the running ones, but as the tab comes back, or
+ * after GitVolt's own write (a push above all: a commit without a pipeline may have one any moment). */
+const graphAsk = (reason: PollReason): PipelineAsk => (reason === 'activate' ? 'due' : reason === 'write' ? 'pushed' : 'running');
 
 /** Stores a detail; one equal to the stored one leaves the store as it was. (Not by
  * `notModified`: a composite's other parts may change while its first request answers 304.)
@@ -113,7 +125,9 @@ const polling = new Map<string, Promise<PollOutcome>>();
  * One poll of a tab (`createForgePoller` decides when):
  * - except `fast`: the repo's target project (asked of the forges again on `activate`), the
  *   badges (`forgeBranchMrs` with the local branches' upstreams);
- * - always: the sidebar section's list, and the MR/PR open in the flyout;
+ * - always: the sidebar section's list, and the MR/PR open in the flyout (a `fast` one with only the
+ *   graph's commits' pipelines running asks for those alone);
+ * - then the graph's commits' pipelines (`askPipelines`): what the list just read answers them too;
  * - except `fast`: the tab's review session (its MR and drafts, `refreshReview`).
  * Each part fails alone: badges that couldn't refresh keep theirs and say so, and the list is
  * still asked. A failure keeps what's shown, says so (`error`), and waits: the failure backoff,
@@ -197,6 +211,10 @@ async function pollOnce(tabId: string, reason: PollReason): Promise<PollOutcome>
         patchForge(tabId, { badgesError: errorMessage(e) });
       }
     }
+    if (reason === 'fast' && !fastPollWanted(forgeOf(tabId), mrSectionShown(tabId))) {
+      const pace = ratePacing(await askPipelines(tabId, 'running'), Date.now());
+      return gone() ? IDLE : outcome(tabId, pace.floorMs || null);
+    }
     const filter = forgeOf(tabId).filter;
     const list = await api.forgeMrList(repo, filter);
     if (gone()) return IDLE;
@@ -211,12 +229,14 @@ async function pollOnce(tabId: string, reason: PollReason): Promise<PollOutcome>
     const reviewing = reason === 'fast' ? undefined : forgeOf(tabId).review?.number;
     if (reviewing !== undefined && reviewing !== open) await refreshMr(tabId, reviewing).catch(() => {});
     if (reviewing !== undefined) await refreshReview(tabId);
+    // A budget of the graph's own (GitHub's GraphQL) slows the fast polls, not the MRs'/PRs'.
+    const graphFloor = Math.min(MIN_POLL_MS, ratePacing(await askPipelines(tabId, graphAsk(reason)), Date.now()).floorMs);
     if (gone()) return IDLE;
     const pace = ratePacing(list.rateLimit, Date.now());
     // The list is fresh: `updatedAt` is its time, and `error` is the poll's alone. Badges that
     // failed say so in `badgesError`, no backoff: the next poll asks them.
     patchForge(tabId, { updatedAt: Date.now(), error: null, failures: 0, limitedUntil: pace.limitedUntil, cachedAt: null });
-    const out = outcome(tabId, Math.max(serverSecs * 1000, pace.floorMs) || null);
+    const out = outcome(tabId, Math.max(serverSecs * 1000, pace.floorMs, graphFloor) || null);
     return partial !== null ? { ...out, failed: true } : out;
   } catch (e) {
     const failures = forgeOf(tabId).failures + 1;
@@ -370,7 +390,10 @@ export function refreshMrNow(tabId: string, number: number): Promise<void> {
 /** The refresh button of the sidebar's MR/PR section: a full poll now (the badges, the list, the
  * open MR/PR, a review) over answers the forge is asked for again. It follows a poll under way. */
 export function refreshListNow(tabId: string): Promise<void> {
-  return refreshNow(tabId, 'list', async () => { await pollForge(tabId, 'write'); });
+  return refreshNow(tabId, 'list', async () => {
+    await pollForge(tabId, 'write');
+    await askPipelines(tabId, 'refresh');
+  });
 }
 
 /** An MR/PR's detail, unless one younger than `maxAgeMs` is loaded; one request at a time.

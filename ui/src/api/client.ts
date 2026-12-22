@@ -7,6 +7,7 @@ import type { AppEvent } from './gen/AppEvent';
 import type { AppSettings } from './gen/AppSettings';
 import type { FrontendLevel } from './gen/FrontendLevel';
 import type { UiDiagnostics } from './gen/UiDiagnostics';
+import type { PipelineAsk } from './gen/PipelineAsk';
 import type { PinSetting } from './gen/PinSetting';
 import type { ViewSpec } from './gen/ViewSpec';
 import type { Profile } from './gen/Profile';
@@ -459,6 +460,9 @@ export const api = {
   forgeMrList: (repo: number, filter: MrFilter) => call('forgeMrList', { repo, filter }),
   /** The badges: `refs` are the local branches' upstreams, newest tip first. */
   forgeBranchMrs: (repo: number, refs: string[]) => call('forgeBranchMrs', { repo, refs }),
+  /** The graph's Pipeline status column: the pipelines of `shas` (commits on screen that the forge
+   * has); only those `ask` lets through may cost a request. */
+  forgeCommitPipelines: (repo: number, shas: string[], ask: PipelineAsk) => call('forgeCommitPipelines', { repo, shas, ask }),
   /** The list and badges the last session left, without a request (null: none kept). */
   forgeCachedMrs: (repo: number, refs: string[], filter: MrFilter) => call('forgeCachedMrs', { repo, refs, filter }),
   forgeRefresh: (repo: number) => call('forgeRefresh', { repo }),

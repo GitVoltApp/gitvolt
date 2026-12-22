@@ -285,6 +285,71 @@ pub struct ForgePipeline {
     pub web_url: Option<String>,
 }
 
+/// How many of a commit's checks passed (GitHub's, Forgejo's); skipped ones aren't counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CheckCount {
+    pub passed: u32,
+    pub total: u32,
+}
+
+/// A commit's pipeline in the graph: the one the MR list shows, and what its tooltip adds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CommitPipeline {
+    pub status: PipelineStatus,
+    pub web_url: Option<String>,
+    /// GitLab's name for it (`workflow: name`).
+    pub name: Option<String>,
+    /// What started it, in words: "push", "merge request", "schedule" (GitLab).
+    pub source: Option<String>,
+    /// When it last changed, in unix seconds (GitLab).
+    #[ts(type = "number | null")]
+    pub at: Option<i64>,
+    pub checks: Option<CheckCount>,
+}
+
+impl CommitPipeline {
+    /// What an MR/PR's row shows of it.
+    pub fn brief(&self) -> ForgePipeline {
+        ForgePipeline { status: self.status, web_url: self.web_url.clone() }
+    }
+}
+
+impl From<ForgePipeline> for CommitPipeline {
+    fn from(p: ForgePipeline) -> Self {
+        Self { status: p.status, web_url: p.web_url, name: None, source: None, at: None, checks: None }
+    }
+}
+
+/// Which of the commits asked for may cost a request; the others answer with what's kept of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PipelineAsk {
+    /// They came on screen: the ones never asked, running, or due again.
+    Due,
+    /// The poller's tick: the running and pending ones alone.
+    Running,
+    /// A moment after a push: the running ones, and the ones just found without a pipeline (it starts any moment).
+    Pushed,
+    /// The refresh button: every one.
+    Refresh,
+}
+
+/// What a provider answers for some commits (`ForgeProvider::commit_pipelines`).
+#[derive(Debug, Clone, Default)]
+pub struct PipelineReport {
+    /// Commit → its pipeline, for each that has one, as last read.
+    pub found: std::collections::BTreeMap<String, CommitPipeline>,
+    /// Why some couldn't be asked now.
+    pub error: Option<crate::error::GbError>,
+    /// The budget the answer came out of.
+    pub rate_limit: Option<RateLimitState>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

@@ -7,7 +7,7 @@
  * - when the window gets the focus back (`focus`), if the last full poll is FOCUS_GAP_MS old
  *   or a tick was skipped meanwhile;
  * - after any GitVolt forge write (`write`);
- * - while a visible MR/PR's pipeline runs (`fast`): after 20 s, then 40 s, 80 s, at most 2 min
+ * - while a visible MR/PR's pipeline, or a visible commit's in the graph, runs (`fast`): after 20 s, then 40 s, 80 s, at most 2 min
  *   while the same pipeline keeps running; a new one starts again at 20 s.
  * Background tabs never poll. Requests are conditional (ETags), so an unchanged poll is nearly
  * free. A failed poll keeps the data shown, with its "last updated" note.
@@ -47,6 +47,10 @@ export interface ForgePoller {
   stop(): void;
   onFocus(focused: boolean): void;
   afterWrite(): void;
+  /** The graph read its commits' pipelines between polls, `key` what runs on screen now (null:
+   * nothing). A new one brings the next poll nearer; one gone from the screen changes nothing (its
+   * tick finds nothing to ask). */
+  saw(key: string | null): void;
 }
 
 /** The fast poll's wait after `streak` polls that found the same pipelines running: 20 s, 40 s,
@@ -109,6 +113,8 @@ export function createForgePoller(fetchIntervalMs: number, deps: ForgePollDeps):
   let queued: PollReason | null = null;
   let missed = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  /** When `timer` runs out. */
+  let dueAt = Infinity;
   let last: PollOutcome | null = null;
   let lastFullAt = -Infinity;
   let failures = 0;
@@ -121,13 +127,16 @@ export function createForgePoller(fetchIntervalMs: number, deps: ForgePollDeps):
   const clear = () => {
     if (timer !== null) clearTimeout(timer);
     timer = null;
+    dueAt = Infinity;
   };
   const schedule = () => {
     clear();
     const base = nextPollDelay(fetchIntervalMs, last, streak);
     const backoff = failures > 0 || last?.failed === true;
     const delay = base === null ? null : Math.max(base, backoffMs(fetchIntervalMs, failures)) * (backoff ? 1 + JITTER * random() : 1);
-    if (delay !== null) timer = setTimeout(() => { void tick(); }, delay);
+    if (delay === null) return;
+    dueAt = deps.now() + delay;
+    timer = setTimeout(() => { void tick(); }, delay);
   };
   const run = async (reason: PollReason): Promise<void> => {
     if (!started) return;
@@ -205,6 +214,13 @@ export function createForgePoller(fetchIntervalMs: number, deps: ForgePollDeps):
     },
     afterWrite() {
       void run('write');
+    },
+    saw(key) {
+      if (!started || running || key === null || last?.pipelineKey === key) return;
+      last = { serverIntervalMs: null, ...last, runningPipeline: true, pipelineKey: key };
+      streak = 0;
+      const wait = nextPollDelay(fetchIntervalMs, last, streak);
+      if (wait !== null && deps.now() + wait < dueAt) schedule();
     },
   };
 }

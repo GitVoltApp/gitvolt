@@ -125,6 +125,7 @@ pub(crate) fn date_cell(unix_seconds: i64) -> String {
 pub(crate) struct Columns {
     pub(crate) labels: f32,
     pub(crate) graph: f32,
+    pub(crate) pipeline: f32,
     pub(crate) message: f32,
     pub(crate) author: f32,
     pub(crate) date: f32,
@@ -138,14 +139,23 @@ pub(crate) struct Columns {
 pub(crate) enum Col {
     Labels,
     Graph,
+    Pipeline,
     Message,
     Author,
     Date,
     Sha,
 }
 
-pub(crate) const HIDEABLE: [(Col, &str); 4] =
-    [(Col::Labels, "Branch / Tag"), (Col::Author, "Author"), (Col::Date, "Commit date / time"), (Col::Sha, "SHA")];
+pub(crate) const HIDEABLE: [(Col, &str); 5] = [
+    (Col::Labels, "Branch / Tag"),
+    (Col::Pipeline, "Pipeline status"),
+    (Col::Author, "Author"),
+    (Col::Date, "Commit date / time"),
+    (Col::Sha, "SHA"),
+];
+
+/// The Pipeline status column: an icon, never resized.
+pub(crate) const PIPELINE_W: f32 = 26.;
 
 /// The Date column's name and title, by the time it shows.
 pub(crate) fn date_column_name() -> (&'static str, &'static str) {
@@ -166,6 +176,7 @@ fn col_min(col: Col) -> f32 {
     match col {
         Col::Labels => MIN_LABELS,
         Col::Graph => GRAPH_MIN,
+        Col::Pipeline => PIPELINE_W,
         Col::Message => MESSAGE_MIN,
         Col::Author => MIN_AUTHOR,
         Col::Date => MIN_DATE,
@@ -216,6 +227,7 @@ pub(crate) fn allocate_columns(
 ) -> Columns {
     let off = |c: Col| hidden.contains(&c);
     let labels = if off(Col::Labels) { 0. } else { prefs.labels.max(MIN_LABELS) };
+    let pipeline = if off(Col::Pipeline) { 0. } else { PIPELINE_W };
     let sha = if off(Col::Sha) { 0. } else { prefs.sha.clamp(SHA_W, SHA_MAX) };
     let mut author = if off(Col::Author) { 0. } else { prefs.author.max(MIN_AUTHOR) };
     let mut date = if off(Col::Date) { 0. } else { prefs.date.max(MIN_DATE) };
@@ -231,17 +243,18 @@ pub(crate) fn allocate_columns(
         return Columns {
             labels,
             graph,
+            pipeline,
             message,
             author,
             date,
             sha,
-            total: labels + graph + message + author + date + sha,
+            total: labels + graph + pipeline + message + author + date + sha,
             clipped,
         };
     }
-    let leftover = available - (labels + graph + author + date + sha);
+    let leftover = available - (labels + graph + pipeline + author + date + sha);
     if leftover >= MESSAGE_MIN {
-        return Columns { labels, graph, message: leftover, author, date, sha, total: available, clipped };
+        return Columns { labels, graph, pipeline, message: leftover, author, date, sha, total: available, clipped };
     }
     let deficit = MESSAGE_MIN - leftover;
     let room_a = if off(Col::Author) { 0. } else { author - MIN_AUTHOR };
@@ -261,11 +274,12 @@ pub(crate) fn allocate_columns(
     Columns {
         labels,
         graph,
+        pipeline,
         message: MESSAGE_MIN,
         author,
         date,
         sha,
-        total: labels + graph + MESSAGE_MIN + author + date + sha,
+        total: labels + graph + pipeline + MESSAGE_MIN + author + date + sha,
         clipped,
     }
 }
@@ -273,17 +287,24 @@ pub(crate) fn allocate_columns(
 /// The default widths' columns for a table `total` px wide.
 #[cfg(test)]
 fn columns(total: f32, max_lanes: u16) -> Columns {
-    allocate_columns(&ColumnPrefs::default(), total, &std::collections::HashSet::new(), max_lanes)
+    allocate_columns(&ColumnPrefs::default(), total, &no_pipelines(), max_lanes)
+}
+
+/// The columns of a repository without a forge.
+#[cfg(test)]
+pub(crate) fn no_pipelines() -> std::collections::HashSet<Col> {
+    std::iter::once(Col::Pipeline).collect()
 }
 
 /// How far a column's right edge may go (web: `handleRange`).
 fn handle_range(col: Col, w: &Columns, available: f32, graph_max: f32) -> (f32, f32) {
-    let total_min = MIN_LABELS + GRAPH_MIN + MESSAGE_MIN + MIN_AUTHOR + MIN_DATE + SHA_W;
+    let total_min = MIN_LABELS + GRAPH_MIN + w.pipeline + MESSAGE_MIN + MIN_AUTHOR + MIN_DATE + SHA_W;
     match col {
         Col::Labels => (MIN_LABELS, (available - (total_min - MIN_LABELS)).max(MIN_LABELS).max(w.labels)),
         Col::Graph => {
             (GRAPH_MIN, (available - (total_min - GRAPH_MIN)).max(GRAPH_MIN).max(w.graph).min(graph_max.max(GRAPH_MIN)))
         }
+        Col::Pipeline => (PIPELINE_W, PIPELINE_W),
         Col::Message => (MESSAGE_MIN, w.message.max(MESSAGE_MAX)),
         Col::Author => (MIN_AUTHOR, w.author.max(AUTHOR_DATE_MAX)),
         Col::Date => (MIN_DATE, w.date.max(AUTHOR_DATE_MAX)),
@@ -306,6 +327,7 @@ pub(crate) fn resize_column(
     match col {
         Col::Labels => out.labels = width_of(start.labels),
         Col::Graph => out.graph = Some(width_of(start.graph)),
+        Col::Pipeline => {}
         Col::Message => {
             out.author = start.author;
             out.date = start.date;
@@ -862,7 +884,7 @@ mod tests {
     // Web: graph/columnsFit.test.ts and columns.test.ts.
     #[test]
     fn message_fills_then_squeezes_author_and_date_by_their_room() {
-        let none = std::collections::HashSet::new();
+        let none = no_pipelines();
         let c = allocate_columns(&ColumnPrefs { graph: Some(100.), ..ColumnPrefs::default() }, 1000., &none, 8);
         assert_eq!((c.message, c.author, c.date), (310., 160., 170.));
         let tight = allocate_columns(&ColumnPrefs { graph: Some(100.), ..ColumnPrefs::default() }, 700., &none, 8);
@@ -874,7 +896,7 @@ mod tests {
 
     #[test]
     fn a_hidden_column_takes_no_room_and_a_hand_set_message_stays() {
-        let mut hidden = std::collections::HashSet::new();
+        let mut hidden = no_pipelines();
         hidden.insert(Col::Author);
         hidden.insert(Col::Labels);
         let c = allocate_columns(&ColumnPrefs { graph: Some(100.), ..ColumnPrefs::default() }, 1000., &hidden, 8);
@@ -882,7 +904,7 @@ mod tests {
         let set = allocate_columns(
             &ColumnPrefs { message: Some(900.), graph: Some(100.), ..ColumnPrefs::default() },
             800.,
-            &std::collections::HashSet::new(),
+            &no_pipelines(),
             8,
         );
         assert_eq!(set.message, 900.);
@@ -890,8 +912,17 @@ mod tests {
     }
 
     #[test]
+    fn the_pipeline_status_column_takes_its_icons_room_from_the_message() {
+        let without = columns(1400., 2);
+        let with = allocate_columns(&ColumnPrefs::default(), 1400., &std::collections::HashSet::new(), 2);
+        assert_eq!((without.pipeline, with.pipeline, with.total), (0., PIPELINE_W, 1400.));
+        assert_eq!(with.message, without.message - PIPELINE_W);
+        assert_eq!((with.author, with.date, with.sha), (without.author, without.date, without.sha));
+    }
+
+    #[test]
     fn a_drag_stops_at_a_columns_limits() {
-        let none = std::collections::HashSet::new();
+        let none = no_pipelines();
         let prefs = ColumnPrefs::default();
         let c = allocate_columns(&prefs, 1400., &none, 2);
         assert_eq!(resize_column(Col::Labels, &c, &prefs, 40., 1400., 66.).labels, 240.);

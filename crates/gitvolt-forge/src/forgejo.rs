@@ -261,6 +261,15 @@ impl ForgeProvider for ForgejoProvider {
         Self::discussions(self, project, number)
     }
 
+    fn commit_pipelines<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        shas: &'a [String],
+        ask: PipelineAsk,
+    ) -> ForgeFuture<'a, PipelineReport> {
+        Box::pin(async move { Ok(Self::commit_pipelines(self, project, shas, ask).await) })
+    }
+
     fn reply<'a>(&'a self, project: &'a ForgeProject, number: u64, note: &'a NewNote) -> ForgeFuture<'a, ForgeNote> {
         Self::reply(self, project, number, note)
     }

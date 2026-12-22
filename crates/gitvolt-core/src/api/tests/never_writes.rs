@@ -64,6 +64,7 @@ fn read_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
     vec![
         json!({"method": "forgeMrList", "params": {"repo": id, "filter": "all"}}),
         json!({"method": "forgeBranchMrs", "params": {"repo": id, "refs": ["refs/remotes/origin/main"]}}),
+        json!({"method": "forgeCommitPipelines", "params": {"repo": id, "shas": [head], "ask": "due"}}),
         json!({"method": "forgeCachedMrs", "params": {"repo": id, "refs": ["refs/remotes/origin/main"], "filter": "all"}}),
         json!({"method": "forgeMrDetail", "params": {"repo": id, "number": 1}}),
         json!({"method": "forgeMrCard", "params": {"repo": id, "number": 1}}),
@@ -461,6 +462,7 @@ const EXPECTED_FAILURES: &[&str] = &[
     "forgeSubmitReview",
     "forgeDiscardReview",
     "forgeCommentNow",
+    "forgeCommitPipelines",
     "forgeCreateContext",
     "forgeSearchUsers",
     "forgeLabels",

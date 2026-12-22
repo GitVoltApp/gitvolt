@@ -2,6 +2,7 @@ import { GitBranch } from 'lucide-react';
 import type { CollapsePlacement } from '../../api/gen/CollapsePlacement';
 import type { DateColumnTime } from '../../api/gen/DateColumnTime';
 import type { DateFormat } from '../../api/gen/DateFormat';
+import type { PipelineColumn } from '../../api/gen/PipelineColumn';
 import { useRuntime } from '../../app/runtime';
 import { flushSaves, useAppState } from '../../app/state';
 import { resetAvatars } from '../../avatars/avatarStore';
@@ -14,6 +15,7 @@ import { registerSettings, registerSettingsPage, settingDef, type SettingsCtx } 
 const COMMIT_LIMIT_MAX = 50_000;
 const PLACEMENTS: Array<[CollapsePlacement, string]> = [['keepDateOrder', 'Keep date order'], ['pullTogether', 'Pull together']];
 const DATE_TIMES: Array<[DateColumnTime, string]> = [['commit', 'Commit time'], ['author', 'Author time']];
+const PIPELINES: Array<[PipelineColumn, string]> = [['off', 'Off'], ['branchTips', 'Branch tips'], ['all', 'All visible commits']];
 const DATE_CHOICES: Array<[DateFormat, string]> = [['ymd12h', '2026-09-26 @ 3:14 PM'], ['ymd24h', '2026-09-26 15:14'], ['dmy24h', '26/09/2026 15:14'], ['dmydot24h', '26.09.2026 15:14'], ['mdy12h', '09/26/2026 3:14 PM']];
 
 /** The shown tab reloads its graph with the new limit. */
@@ -55,6 +57,12 @@ const offs = [
       keywords: 'author committer commit time date column graph',
       description: "The commit time, or the author time: when the change was first written, kept through rebases and cherry-picks. Also in the graph header's right-click menu.",
       Control: selectControl('dateColumnTime', DATE_TIMES), binding: appSetting('dateColumnTime', 'commit'),
+    },
+    {
+      id: 'pipelineColumn', label: 'Pipeline status', page: 'graph', group: 'Columns',
+      keywords: 'ci checks pipeline status column graph commits branch forge github gitlab forgejo requests',
+      description: "The graph's column of pipelines and checks, for a repository on a forge you have an account on. Only pushed commits on screen are asked about, and only running ones again and again. On Forgejo, always branch tips: it takes a request per commit. Also in the graph header's right-click menu.",
+      Control: selectControl('pipelineColumn', PIPELINES), binding: appSetting('pipelineColumn', 'branchTips'),
     },
     {
       id: 'gravatar', label: 'From Gravatar', page: 'graph', group: 'Avatars',

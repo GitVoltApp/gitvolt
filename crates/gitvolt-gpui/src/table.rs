@@ -29,7 +29,7 @@ pub(crate) use chips::{detached_worktree, tag_tip};
 pub(crate) use float::ChipHover;
 pub(crate) use preview::preview_graph;
 // The graph's tests lay out the preview's history.
-pub(crate) use cells::{author_cell, sha_button, time_cell, with_message_card};
+pub(crate) use cells::{PipelineCells, author_cell, pipeline_cell, sha_button, time_cell, with_message_card};
 use cells::{head_cell, load_older_row, message_cell, sha_cell, wip_cell};
 #[cfg(test)]
 pub(crate) use preview::preview_rows;
@@ -130,8 +130,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     let scrolls = (graph.rows.len() + usize::from(graph.truncated)) as f32 * crate::metrics::row_h() > list_h;
     let gutter = if scrolls { SCROLLBAR_W } else { 0. };
     let available = width - gutter;
-    let cols = allocate_columns(&tab.column_prefs, available, &tab.hidden_columns, graph.max_lanes);
-    let hidden = tab.hidden_columns.clone();
+    let hidden = crate::forge::pipelines::hidden_columns(tab, &this.profile, &this.settings);
+    let cols = allocate_columns(&tab.column_prefs, available, &hidden, graph.max_lanes);
     let head = HeadContext {
         cols,
         available,
@@ -204,6 +204,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     }
     header = header
         .child(head_cell(Col::Graph, cols.graph, "GRAPH", "Graph", "git-graph", &head, cx).children(pin))
+        .when(shown(Col::Pipeline), |d| d.child(cells::pipeline_head()))
         .child(head_cell(Col::Message, cols.message, "COMMIT MESSAGE", "Commit message", "message-square", &head, cx));
     if shown(Col::Author) {
         header = header.child(head_cell(Col::Author, cols.author, "AUTHOR", "Author", "user", &head, cx));
@@ -243,6 +244,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     let batch = crate::app::commit_limit(&this.settings);
     let older = graph.truncated;
     let messages = this.messages.clone();
+    let pipelines = PipelineCells::of(tab);
     let list = uniform_list(
         "graph",
         graph.rows.len() + usize::from(older),
@@ -517,6 +519,17 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                         )
                         .children(labels)
                         .child(div().flex_none().w(px(cols.graph)))
+                        .when(!off(Col::Pipeline), |d| {
+                            let found = pipelines.at(ix, &row.id);
+                            let faint = if filter {
+                                0.35
+                            } else if branch {
+                                0.6
+                            } else {
+                                1.
+                            };
+                            d.child(pipeline_cell(&row.id, found, faint, is_selected, Some(group.clone()), &weak))
+                        })
                         .child(message)
                         .when(!off(Col::Author) && row.wip.is_none(), |d| d.child(author_cell(row, cols.author, cell)))
                         .when(!off(Col::Date) && row.wip.is_none(), |d| d.child(time_cell(row, cols.date, cell)))
@@ -567,12 +580,13 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     .flex_1()
     .min_w_0();
     // Columns wider than the pane scroll sideways, the header with them and a scrollbar along the bottom, as `.graph-scroll`.
-    let total = [Col::Labels, Col::Graph, Col::Message, Col::Author, Col::Date, Col::Sha]
+    let total = [Col::Labels, Col::Graph, Col::Pipeline, Col::Message, Col::Author, Col::Date, Col::Sha]
         .into_iter()
         .filter(|c| *c == Col::Graph || *c == Col::Message || !tab.hidden_columns.contains(c))
         .map(|c| match c {
             Col::Labels => cols.labels,
             Col::Graph => cols.graph,
+            Col::Pipeline => cols.pipeline,
             Col::Message => cols.message,
             Col::Author => cols.author,
             Col::Date => cols.date,
@@ -586,6 +600,16 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     let across = if wide { base_handle.offset().x.as_f32().max(available - total) } else { 0. };
     let find = tab.find.open.then(|| crate::find::find_box(&tab.find, window, cx));
     let thumb = crate::ui::anchor("graph-scrollbar", scrollbar(tab, this.dragging_scrollbar, cx));
+    // After the list: laid out, it has applied a scroll asked for in this frame.
+    let weak = cx.weak_entity();
+    let watch = canvas(
+        |_, _, _| {},
+        move |_, _, _, cx| {
+            weak.update(cx, |v, cx| v.pipelines_watch(cx)).ok();
+        },
+    )
+    .absolute()
+    .size_0();
     let reveal =
         tab.reveal.as_ref().map(|r| crate::presets::reveal_panel(tab, r, cols, list_h, tab.selected_ids(), cx));
     div()
@@ -617,6 +641,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                 .flex_1()
                 .min_h_0()
                 .child(list)
+                .child(watch)
                 .children(float)
                 .when(scrolls, |d| d.child(thumb))
                 .children(reveal),
@@ -943,7 +968,7 @@ mod tests {
             window
                 .update(cx, |v, _, cx| {
                     let prefs = v.tabs[0].column_prefs.clone();
-                    let start = allocate_columns(&prefs, 1000., &Default::default(), 1);
+                    let start = allocate_columns(&prefs, 1000., &no_pipelines(), 1);
                     v.column_drag =
                         Some(ColumnDrag { col: Col::Graph, x: 0., start, prefs, available: 1000., graph_max: 60. });
                     v.tabs[0].column_prefs.graph = Some(width);

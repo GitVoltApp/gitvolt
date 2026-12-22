@@ -49,6 +49,29 @@ describe('createForgePoller', () => {
   beforeEach(() => vi.useFakeTimers({ now: 1_000_000 }));
   afterEach(() => vi.useRealTimers());
 
+  it('a running pipeline the graph shows between polls brings the next one nearer, once', async () => {
+    const h = harness();
+    const p = createForgePoller(600_000, h.deps);
+    p.start();
+    await vi.advanceTimersByTimeAsync(0);
+    p.saw(null);
+    p.saw('c:a');
+    h.state.outcome = { runningPipeline: true, serverIntervalMs: null, pipelineKey: 'c:a' };
+    await vi.advanceTimersByTimeAsync(10_000);
+    p.saw('c:a');
+    p.saw(null); // scrolled away: its tick finds nothing to ask
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(h.reasons).toEqual(['activate', 'fast']);
+    await vi.advanceTimersByTimeAsync(39_000);
+    expect(h.reasons).toHaveLength(2); // the same one: 40 s now
+    h.state.outcome = { runningPipeline: false, serverIntervalMs: null };
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.reasons).toEqual(['activate', 'fast', 'fast']);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(h.reasons).toHaveLength(3);
+    p.stop();
+  });
+
   it('polls at once when started, then on the fetch interval', async () => {
     const h = harness();
     const p = createForgePoller(60_000, h.deps);

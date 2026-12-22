@@ -13,6 +13,7 @@ import type { ForgeLabel } from '../../api/gen/ForgeLabel';
 import type { ForgeMr } from '../../api/gen/ForgeMr';
 import type { ForgeMrDetail } from '../../api/gen/ForgeMrDetail';
 import type { ForgeNote } from '../../api/gen/ForgeNote';
+import type { CommitPipeline } from '../../api/gen/CommitPipeline';
 import type { ForgePipeline } from '../../api/gen/ForgePipeline';
 import type { ForgeProject } from '../../api/gen/ForgeProject';
 import type { ForgeProjectSettings } from '../../api/gen/ForgeProjectSettings';
@@ -182,12 +183,12 @@ export function pipeline(v: unknown): ForgePipeline | null {
 }
 
 /** `/pipelines` (newest first) to each commit's newest pipeline. */
-export function pipelinesBySha(v: unknown): Map<string, ForgePipeline> {
-  const out = new Map<string, ForgePipeline>();
+export function pipelinesBySha(v: unknown): Map<string, CommitPipeline> {
+  const out = new Map<string, CommitPipeline>();
   for (const p of arr(v)) {
     const sha = str(at(p, 'sha'));
     const pl = pipeline(p);
-    if (sha !== null && pl !== null && !out.has(sha)) out.set(sha, pl);
+    if (sha !== null && pl !== null && !out.has(sha)) out.set(sha, { ...pl, name: null, source: null, at: time(at(p, 'updated_at')), checks: null });
   }
   return out;
 }

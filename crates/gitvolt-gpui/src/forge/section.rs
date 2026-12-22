@@ -63,7 +63,7 @@ pub(super) fn state_icon_coloured(s: MrState, size: f32, color: Hsla) -> AnyElem
 
 /// A running pipeline's icon turns: it's something working, not an idle animation. It runs on the forge, so it stands
 /// still while the window is in the background.
-pub(super) fn pipeline_icon(p: &ForgePipeline, size: f32) -> AnyElement {
+pub(crate) fn pipeline_icon(p: &ForgePipeline, size: f32) -> AnyElement {
     let (glyph, color) = match p.status {
         PipelineStatus::Pending => ("circle-dashed", theme::yellow()),
         PipelineStatus::Running => ("loader-circle", theme::blue()),

@@ -628,6 +628,21 @@ fn date_column_time_defaults_to_commit_and_round_trips() {
 }
 
 #[test]
+fn the_pipeline_column_defaults_to_branch_tips_and_round_trips() {
+    let mut v = serde_json::to_value(AppSettings::default()).unwrap();
+    v.as_object_mut().unwrap().remove("pipelineColumn");
+    let s: AppSettings = serde_json::from_value(v).unwrap();
+    assert_eq!(s.pipeline_column, PipelineColumn::BranchTips);
+    for (mode, name) in
+        [(PipelineColumn::Off, "off"), (PipelineColumn::BranchTips, "branchTips"), (PipelineColumn::All, "all")]
+    {
+        let v = serde_json::to_value(AppSettings { pipeline_column: mode, ..AppSettings::default() }).unwrap();
+        assert_eq!(v["pipelineColumn"], name);
+        assert_eq!(serde_json::from_value::<AppSettings>(v).unwrap().pipeline_column, mode);
+    }
+}
+
+#[test]
 fn last_run_version_defaults_to_none_and_round_trips() {
     let mut v = serde_json::to_value(AppSettings::default()).unwrap();
     v.as_object_mut().unwrap().remove("lastRunVersion");

@@ -62,6 +62,17 @@ describe('the demo forge: reads', () => {
     expect((await h.forgeCachedMrs({ repo: id, refs: [], filter: 'all' }, ctx))?.badges?.mrs.length).toBeGreaterThan(0);
   });
 
+  it("the graph's commits: the fixture's pipelines by commit, and nothing for one without", async () => {
+    const { ctx, id, forge } = await labCtx();
+    const mr = forge.fake.mr('orbital/forge-lab', 1);
+    const none = '0'.repeat(40);
+    const a = await h.forgeCommitPipelines({ repo: id, shas: [mr.headSha, none], ask: 'due' }, ctx);
+    expect(Object.keys(a.pipelines)).toEqual([mr.headSha]);
+    expect(a.pipelines[mr.headSha]).toMatchObject({ status: mr.pipeline, webUrl: expect.stringMatching(/\/orbital\/forge-lab\/-\/pipelines\/\d+$/) as string, checks: null });
+    expect(a.pipelines[mr.headSha].at).toBeGreaterThan(0);
+    expect(a.error).toBeNull();
+  });
+
   it('a merged MR badges its ref only while the ref is at its head; the trunk is never looked up', async () => {
     const { t, ctx, id, forge } = await labCtx();
     await git.writeRef({ fs: t.memfs, dir: t.dir, ref: 'refs/remotes/origin/fix/dock-chime', value: await t.rev('main') });

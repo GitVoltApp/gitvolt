@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dateFormat: 'ymd12h',
   relativeDates: false,
   dateColumnTime: 'commit',
+  pipelineColumn: 'branchTips',
   gravatar: true,
   debugLogging: false,
   syncButton: 'fetchAll',

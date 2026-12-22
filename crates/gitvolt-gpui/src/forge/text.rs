@@ -3,7 +3,7 @@
 
 use gitvolt_core::forge::ForgeKind;
 use gitvolt_core::forge::types::{
-    ForgeMr, ForgePipeline, MrState, PipelineStatus, ReviewDecision, ReviewState, ReviewSummary,
+    CommitPipeline, ForgeMr, ForgePipeline, MrState, PipelineStatus, ReviewDecision, ReviewState, ReviewSummary,
 };
 
 pub(crate) fn forge_name(k: ForgeKind) -> &'static str {
@@ -73,6 +73,16 @@ pub(crate) fn pipeline_text(k: ForgeKind, p: Option<&ForgePipeline>) -> String {
         Some(p) => format!("{} {}", pipeline_noun(k), pipeline_word_of(p.status)),
         None => format!("No {}", pipeline_noun(k).to_lowercase()),
     }
+}
+
+/// "Pipeline passed · Nightly · schedule · 5 minutes ago", "Checks failed · 3 of 5 passed": the graph's tooltip.
+pub(crate) fn commit_pipeline_text(k: ForgeKind, p: &CommitPipeline, now: f64) -> String {
+    let mut parts = vec![pipeline_text(k, Some(&p.brief()))];
+    parts.extend(p.name.clone());
+    parts.extend(p.source.clone());
+    parts.extend(p.checks.map(|c| format!("{} of {} passed", c.passed, c.total)));
+    parts.extend(p.at.map(|at| crate::format::relative_time(at, now)));
+    parts.join(" · ")
 }
 
 /// A pipeline's one word for the header's fact tile.
@@ -230,5 +240,21 @@ mod tests {
         assert_eq!(chip_text_is_black("#d73a4a"), Some(false));
         assert_eq!(chip_text_is_black("ededed"), Some(true));
         assert_eq!(chip_text_is_black("nope"), None);
+    }
+
+    #[test]
+    fn a_commits_pipeline_says_its_status_and_what_is_known_of_it() {
+        let p = |v: serde_json::Value| serde_json::from_value::<CommitPipeline>(v).unwrap();
+        let nightly = p(
+            serde_json::json!({ "status": "success", "webUrl": null, "name": "Nightly", "source": "schedule", "at": 1000, "checks": null }),
+        );
+        assert_eq!(
+            commit_pipeline_text(ForgeKind::GitLab, &nightly, 1300.),
+            "Pipeline passed · Nightly · schedule · 5 minutes ago"
+        );
+        let checks = p(
+            serde_json::json!({ "status": "failed", "webUrl": null, "name": null, "source": null, "at": null, "checks": { "passed": 3, "total": 5 } }),
+        );
+        assert_eq!(commit_pipeline_text(ForgeKind::GitHub, &checks, 0.), "Checks failed · 3 of 5 passed");
     }
 }

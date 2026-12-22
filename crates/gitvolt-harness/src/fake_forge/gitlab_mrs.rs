@@ -398,6 +398,40 @@ fn users_json(st: &ForgeState, names: &[String], base: &str) -> Vec<Value> {
     names.iter().map(|u| user_json(&person(st, u), base)).collect()
 }
 
+/// A pipeline of `GitLabSeed.pipelines`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FakePipeline {
+    pub id: u64,
+    pub project: String,
+    pub sha: String,
+    /// `main`, `v1.0`, `refs/merge-requests/7/head`.
+    pub ref_name: String,
+    pub status: String,
+    pub source: String,
+    pub name: Option<String>,
+    pub updated_at: String,
+}
+
+/// The project's pipelines, its MRs' and the seeded ones, as `/pipelines` lists them: children left out; by `updated_at`
+/// when asked, else by id; the newest first.
+fn pipelines_of(st: &ForgeState, project: &str, sha: Option<&str>, by_update: bool, base: &str) -> Vec<Value> {
+    let g = &st.seed.gitlab;
+    let mrs = g.merge_requests.iter().filter(|m| m.project == project);
+    let mut all: Vec<Value> = mrs.filter_map(|m| Some(pipeline_json(m, m.pipeline.as_deref()?, base))).collect();
+    all.extend(g.pipelines.iter().filter(|p| p.project == project && p.source != "parent_pipeline").map(|p| {
+        json!({ "id": p.id, "sha": p.sha, "ref": p.ref_name, "status": p.status, "source": p.source, "name": p.name, "web_url": format!("{base}/gitlab/{project}/-/pipelines/{}", p.id), "updated_at": p.updated_at })
+    }));
+    all.retain(|p| sha.is_none_or(|s| p["sha"] == s));
+    all.sort_by(|a, b| {
+        let at = |p: &Value| {
+            if by_update { p["updated_at"].as_str().unwrap_or_default().to_string() } else { String::new() }
+        };
+        (at(b), b["id"].as_u64()).cmp(&(at(a), a["id"].as_u64()))
+    });
+    all
+}
+
 fn pipeline_json(m: &FakeMergeRequest, status: &str, base: &str) -> Value {
     let id = 50_000 + m.iid;
     json!({ "id": id, "sha": m.head_sha, "ref": m.source_branch, "status": status, "web_url": format!("{base}/gitlab/{}/-/pipelines/{id}", m.project), "updated_at": m.updated_at })
@@ -452,6 +486,22 @@ pub(crate) fn graphql(st: &mut ForgeState, r: &FakeRequest) -> Reply {
     let missing = |field: &str, on: &str| {
         Reply::json(json!({ "errors": [{ "message": format!("Field '{field}' doesn't exist on type '{on}'") }] }))
     };
+    if query.contains("pipelines(sha:") {
+        if st.seed.gitlab.old_graphql {
+            return missing("pipelines", "Project");
+        }
+        let path = vars["path"].as_str().unwrap_or_default();
+        if !st.seed.gitlab.projects.iter().any(|p| p.path == path) {
+            return Reply::json(json!({ "data": { "project": null } }));
+        }
+        let mut found = serde_json::Map::new();
+        for i in 0.. {
+            let Some(sha) = vars[format!("s{i}")].as_str() else { break };
+            let nodes: Vec<Value> = pipelines_of(st, path, Some(sha), false, "").iter().take(1).map(|p| json!({ "id": format!("gid://gitlab/Ci::Pipeline/{}", p["id"]), "status": p["status"].as_str().unwrap_or_default().to_ascii_uppercase(), "updatedAt": p["updated_at"] })).collect();
+            found.insert(format!("p{i}"), json!({ "nodes": nodes }));
+        }
+        return Reply::json(json!({ "data": { "project": found } }));
+    }
     if query.contains("allowsMultipleReviewers") {
         if st.seed.gitlab.old_graphql {
             return missing("allowsMultipleReviewers", "MergeRequest");
@@ -732,9 +782,10 @@ pub(crate) fn route(st: &mut ForgeState, r: &FakeRequest) -> Option<Reply> {
             Reply::page(mrs.iter().map(|m| one(m)).collect(), r, &here)
         }
         ("GET", ["pipelines"]) => {
-            let mut mrs: Vec<&FakeMergeRequest> = st.seed.gitlab.merge_requests.iter().filter(|m| m.project == project && m.pipeline.is_some()).collect();
-            mrs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-            Reply::json(Value::Array(mrs.iter().map(|m| pipeline_json(m, m.pipeline.as_deref().unwrap_or_default(), &base)).collect()))
+            let by_update = r.query.get("order_by").is_some_and(|o| o == "updated_at");
+            let mut list = pipelines_of(st, &project, r.query.get("sha").map(String::as_str), by_update, &base);
+            list.truncate(r.query.get("per_page").and_then(|n| n.parse().ok()).unwrap_or(20));
+            Reply::json(Value::Array(list))
         }
         ("GET", ["merge_requests", iid]) => match index(st, iid) {
             Some(i) => {

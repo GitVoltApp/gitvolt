@@ -1,6 +1,8 @@
 import { stashLabel } from '../sidebar/stashLabel';
 import { memo, type MouseEvent } from 'react';
 import type { CommitMessageCache } from '../api/commitMessages';
+import type { CommitPipeline } from '../api/gen/CommitPipeline';
+import type { ForgeKind } from '../api/gen/ForgeKind';
 import type { CommitMessage } from '../api/gen/CommitMessage';
 import type { RefLabel } from '../api/gen/RefLabel';
 import type { RowPayload } from '../api/gen/RowPayload';
@@ -8,6 +10,7 @@ import { DateText } from '../format/DateText';
 import { useAppState } from '../app/state';
 import { Avatar } from '../avatars/Avatar';
 import type { MenuEventLike } from '../menu/menuStore';
+import { CommitPipelineIcon } from '../forge/PipelineCell';
 import { HoverTooltip, useHoverTooltip } from '../ui/HoverTooltip';
 import { personLabel } from '../details/CoAuthors';
 import { isCollapsed, type ColumnWidths } from './columns';
@@ -118,6 +121,9 @@ interface GraphRowProps {
   labels: RefLabel[];
   /** The branch this commit belongs to, while it's hovered or selected (F7); else null. */
   membership: BranchMembership | null;
+  /** Its commit's pipeline on the forge of that kind, once it's known (`usePipelineColumn`). */
+  pipeline?: CommitPipeline | null;
+  forgeKind?: ForgeKind | null;
   messages?: CommitMessageCache;
   onSelect(index: number, mods: SelectMods): void;
   onHover(id: string, index: number, inside: boolean): void;
@@ -212,7 +218,7 @@ type RowCellsProps = Omit<GraphRowProps, 'index' | 'start' | 'onSelect' | 'onHov
 
 /** A row's cells: everything but where the row is. `selected` and `context` re-render them as
  * before (the row element shows both). */
-const RowCells = memo(function RowCells({ row, repoId, cols, labels, membership, messages, onCopySha, dimmed, onBranchHover, onLabelContextMenu, onLabelDoubleClick, rebasing = null, editor, badges, lineTop, lineH }: RowCellsProps) {
+const RowCells = memo(function RowCells({ row, repoId, cols, labels, membership, pipeline = null, forgeKind = null, messages, onCopySha, dimmed, onBranchHover, onLabelContextMenu, onLabelDoubleClick, rebasing = null, editor, badges, lineTop, lineH }: RowCellsProps) {
   const isWip = row.kind === 'wip';
   const collapsed = row.kind === 'collapsed';
   // A column at its minimum collapses its cells too: icon-only chips, the avatar only.
@@ -247,6 +253,12 @@ const RowCells = memo(function RowCells({ row, repoId, cols, labels, membership,
         </span>
       )}
       <span role="gridcell" data-col="graph" style={{ width: cols.graph }} />
+      {/* Blank until it's known, and on a row that has none: nothing moves when it comes. */}
+      {cols.pipeline > 0 && (
+        <span role="gridcell" data-col="pipeline" className={`col-pipeline${dim}`} style={{ width: cols.pipeline }}>
+          {pipeline && forgeKind && <CommitPipelineIcon kind={forgeKind} pipeline={pipeline} />}
+        </span>
+      )}
       {collapsed ? <CollapsedCells row={row} cols={cols} dim={dim} /> : <>
       <MessageCell row={row} repoId={repoId} width={isWip ? cols.message + cols.author + cols.date : cols.message} messages={messages} dim={dim} badges={badges} />
       {cols.author > 0 && !isWip && (

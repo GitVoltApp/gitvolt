@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   forgeMrCard: vi.fn(),
   forgeMrDiscussions: vi.fn(),
   forgeCachedMrs: vi.fn(),
+  forgeCommitPipelines: vi.fn(),
   forgeReviewDrafts: vi.fn(),
   forgeReviewDiff: vi.fn(),
 }));
@@ -19,6 +20,7 @@ const flyout = vi.hoisted(() => ({ openFlyout: vi.fn(), shownFlyout: vi.fn((): {
 vi.mock('../ui/flyout/flyout', () => flyout);
 
 const { ACTIVATE_GAP_MS, fastPollWanted, loadMrDetail, openMrView, POLL_COST, pollForge, ratePacing, refreshListNow, refreshMr, refreshMrNow } = await import('./poll');
+const { showPipelines } = await import('./pipelines');
 const { staleText } = await import('./ForgeStale');
 const { dropForge, EMPTY_FORGE, forgeScratch, forgeOf, noteForgeWritten, patchForge, useForge } = await import('./mrStore');
 const { backoffMs } = await import('./poller');
@@ -47,9 +49,51 @@ beforeEach(() => {
   api.forgeMrCard.mockResolvedValue(fresh(detailOf(mrOf(12))));
   api.forgeMrDiscussions.mockResolvedValue(fresh([]));
   api.forgeCachedMrs.mockResolvedValue(null);
+  api.forgeCommitPipelines.mockResolvedValue({ pipelines: {}, error: null, rateLimit: null });
   api.forgeRefresh.mockResolvedValue(null);
 });
 afterEach(() => vi.restoreAllMocks());
+
+describe("the graph's pipelines", () => {
+  const sha = 'a'.repeat(40);
+  const commit = (status: string) => ({ status, webUrl: null, name: null, source: null, at: null, checks: null });
+  const answers = (status: string, rateLimit: unknown = null) => api.forgeCommitPipelines.mockResolvedValue({ pipelines: { [sha]: commit(status) }, error: null, rateLimit });
+  beforeEach(() => {
+    api.forgeMrList.mockResolvedValue({ kind: 'gitlab', remote: 'origin', project, filter: 'all', mrs: [mrOf(12)], fetchedAt: 1, pollIntervalSecs: null });
+    showPipelines('t', [sha]);
+  });
+  afterEach(() => showPipelines('t', []));
+
+  it('follow the list in a full poll, by why it polls; none on screen: nothing is asked', async () => {
+    for (const [reason, ask] of [['activate', 'due'], ['timer', 'running'], ['focus', 'running'], ['write', 'pushed']] as const) {
+      await pollForge('t', reason);
+      expect(api.forgeCommitPipelines).toHaveBeenLastCalledWith(4, [sha], ask);
+    }
+    expect(api.forgeCommitPipelines).toHaveBeenCalledTimes(4);
+    showPipelines('t', []);
+    await pollForge('t', 'timer');
+    expect(api.forgeCommitPipelines).toHaveBeenCalledTimes(4);
+  });
+
+  it('a running one alone is all a fast poll asks about, until it ends', async () => {
+    answers('running');
+    const out = await pollForge('t', 'timer');
+    expect([out.runningPipeline, out.pipelineKey]).toEqual([true, `c:${sha}`]);
+    vi.clearAllMocks();
+    answers('success', { limitedUntil: null, remaining: 1, resetAt: Math.floor(Date.now() / 1000) + 600, limit: 5000 });
+    const end = await pollForge('t', 'fast');
+    expect([api.forgeMrList, api.forgeBranchMrs, api.forgeRepoProjects].map((f) => f.mock.calls.length)).toEqual([0, 0, 0]);
+    expect(api.forgeCommitPipelines.mock.calls).toEqual([[4, [sha], 'running']]);
+    expect(end.runningPipeline).toBe(false);
+    expect(end.serverIntervalMs).toBeGreaterThan(60_000); // the budget it came out of is nearly spent
+  });
+
+  it('the refresh button asks about them all again', async () => {
+    patchForge('t', { kind: 'gitlab', project });
+    await refreshListNow('t');
+    expect(api.forgeCommitPipelines).toHaveBeenLastCalledWith(4, [sha], 'refresh');
+  });
+});
 
 describe('pollForge', () => {
   it('a full poll maps the badges, the list and the open MR, and says a pipeline runs', async () => {
@@ -79,7 +123,7 @@ describe('pollForge', () => {
   });
 
   it('a fast poll (a running pipeline\'s) leaves the review session to the next full one', async () => {
-    patchForge('t', { kind: 'gitlab', review: { number: 12, kind: 'gitlab', compare: null, refs: null, files: {}, diffHead: null, drafts: [], pendingReview: null, canDraft: true, closed: false, error: null, loaded: false } });
+    patchForge('t', { kind: 'gitlab', list: { mrs: [running] } as never, review: { number: 12, kind: 'gitlab', compare: null, refs: null, files: {}, diffHead: null, drafts: [], pendingReview: null, canDraft: true, closed: false, error: null, loaded: false } });
     await pollForge('t', 'fast');
     expect(api.forgeMrList).toHaveBeenCalled();
     expect(api.forgeReviewDrafts).not.toHaveBeenCalled();

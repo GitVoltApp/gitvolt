@@ -4,7 +4,7 @@ import { useAppState } from '../app/state';
 import { clampFetchInterval } from '../settings/schema';
 import { notifyForgeAccountsChanged, onForgeAccountsChanged } from './accountsBus';
 import { forgeScratch } from './mrStore';
-import { pollForge } from './poll';
+import { pollForge, runningKey } from './poll';
 import { createForgePoller, type ForgePoller } from './poller';
 
 const pollers = new Map<string, ForgePoller>();
@@ -38,6 +38,11 @@ export function useForgePolling(tabId: string, repoId: number | undefined): void
 /** After a GitVolt forge write: the tab's poller polls at once. */
 export function notifyForgeWrite(tabId: string): void {
   pollers.get(tabId)?.afterWrite();
+}
+
+/** The graph's commits were asked about (`usePipelineColumn`): a running one is followed. */
+export function notifyPipelines(tabId: string): void {
+  pollers.get(tabId)?.saw(runningKey(tabId));
 }
 
 /** A push's follow-up polls: the forge starts the branch's pipeline a moment after the push lands,

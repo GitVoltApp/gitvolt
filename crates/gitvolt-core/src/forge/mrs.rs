@@ -9,6 +9,7 @@
 //!   only while that ref's tip is still its head (`BadgeRefs`); the others go to `history`;
 //! - `mr_list`, the sidebar section (Mine / Review requested / All);
 //! - `mr_detail`, `mr_discussions`, the hover card and the MR/PR view;
+//! - `commit_pipelines`, the graph's Pipeline status column;
 //! - the writes (remote actions, not journaled). Empty text is refused here, before
 //!   the forge is asked.
 
@@ -91,6 +92,34 @@ pub fn filter_name(f: MrFilter) -> &'static str {
         MrFilter::Mine => "mine",
         MrFilter::ReviewRequested => "reviewRequested",
     }
+}
+
+/// Commits one `commit_pipelines` answers for at most: more than a screen has rows.
+pub const PIPELINE_SHAS: usize = 200;
+
+/// The graph's pipelines for the commits asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CommitPipelines {
+    /// Commit → its pipeline, for each that has one.
+    pub pipelines: std::collections::BTreeMap<String, CommitPipeline>,
+    /// Why some couldn't be read now (what's here is the last read).
+    pub error: Option<String>,
+    /// The budget it came out of (the poller paces on it).
+    pub rate_limit: Option<RateLimitState>,
+}
+
+/// The commit ids in `shas`, each once and at most `PIPELINE_SHAS`. A remote repository's are its agent's word, and
+/// they go into the forge's URLs and queries: anything but a whole hex id is dropped.
+fn commit_ids(shas: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    shas.into_iter()
+        .filter(|s| matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|s| seen.insert(s.clone()))
+        .take(PIPELINE_SHAS)
+        .collect()
 }
 
 /// `refs/remotes/<remote>/<branch>` → (remote, branch), with the longest remote name that fits
@@ -531,6 +560,25 @@ impl ForgeHub {
             fetched_at: open.fetched_at,
             poll_interval_secs: open.poll_interval_secs,
         })
+    }
+
+    /// The pipelines of `shas`, commits the target's forge has: `ask` says which may cost a request
+    /// (`ForgeProvider::commit_pipelines`).
+    pub async fn commit_pipelines(
+        &self,
+        store: &Arc<SettingsStore>,
+        remotes: &[RemotePayload],
+        shas: Vec<String>,
+        ask: PipelineAsk,
+    ) -> Result<CommitPipelines, GbError> {
+        let shas = commit_ids(shas);
+        let t = self.mr_target(store, remotes).await?;
+        let r = t.provider.commit_pipelines(&t.project, &shas, ask).await?;
+        // A project whose pipelines the token may not read says nothing of the account.
+        if let Some(e) = r.error.as_ref().filter(|e| !is_forbidden(e)) {
+            self.record::<()>(&t.key, &Err(e.clone()));
+        }
+        Ok(CommitPipelines { pipelines: r.found, error: r.error.map(|e| e.message), rate_limit: r.rate_limit })
     }
 
     /// The provider's responses to keep, with its `responses_version`: `None` when nothing new

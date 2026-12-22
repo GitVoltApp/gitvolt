@@ -52,6 +52,7 @@
     "compactTitleBar": false,
     "customThemes": [],
     "dateColumnTime": "commit",
+    "pipelineColumn": "branchTips",
     "dateFormat": "ymd12h",
     "debugLogging": false,
     "editorFontFamily": "",

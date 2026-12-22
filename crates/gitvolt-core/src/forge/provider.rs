@@ -301,6 +301,16 @@ pub trait ForgeProvider: Send + Sync {
     ) -> ForgeFuture<'a, Fresh<Vec<ForgeDiscussion>>> {
         unsupported("Reading discussions")
     }
+    /// The pipelines of `shas`, commits of `project`: from what's kept, asking the forge (as few requests as it can)
+    /// only for those `ask` lets through. A failure keeps the last ones. By default there are none.
+    fn commit_pipelines<'a>(
+        &'a self,
+        _project: &'a ForgeProject,
+        _shas: &'a [String],
+        _ask: PipelineAsk,
+    ) -> ForgeFuture<'a, PipelineReport> {
+        Box::pin(async { Ok(PipelineReport::default()) })
+    }
     // --- writes ---
     fn reply<'a>(&'a self, _project: &'a ForgeProject, _number: u64, _note: &'a NewNote) -> ForgeFuture<'a, ForgeNote> {
         unsupported("Replying")

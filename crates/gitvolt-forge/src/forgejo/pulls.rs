@@ -54,7 +54,7 @@ impl ForgejoProvider {
                 self.http.get_pages(&format!("{repo}/pulls/{number}/reviews?limit={PER_PAGE}"), COMMENT_PAGES).await?;
             let mut mr = json::pr(&v).ok_or_else(|| unreadable(&self.host, "pull request"))?;
             if let Some(sha) = mr.head_sha.clone() {
-                mr.pipeline = self.status_soft(project, &sha).await?.0;
+                mr.pipeline = self.status_soft(project, &sha).await?.0.map(|p| p.brief());
             }
             mr.review = json::review(&reviews, &v["requested_reviewers"]);
             mr.auto_merge = self.auto_merge(project, &mr).await;
@@ -450,18 +450,18 @@ impl ForgejoProvider {
             let heads: Vec<(String, i64)> = mrs
                 .iter()
                 .filter_map(|m| Some((m.head_sha.clone()?, m.updated_at)))
-                .filter(|(s, at)| self.checks.needs([(s.as_str(), *at)], now))
+                .filter(|(s, at)| self.checks.needs(project.id, [(s.as_str(), *at)], now))
                 .take(PIPELINE_LOOKUPS)
                 .collect();
             for (sha, stamp) in heads {
                 match self.status_soft(project, &sha).await {
-                    Ok((p, _)) => self.checks.put(&sha, p, stamp, now),
+                    Ok((p, _)) => self.checks.put(project.id, &sha, p, stamp, now, self.http.fresh_mark()),
                     Err(e) if e.kind == GbErrorKind::RateLimited => break,
                     Err(e) => tracing::debug!("statuses of {sha}: {}", e.message),
                 }
             }
             for m in &mut mrs {
-                m.pipeline = m.head_sha.as_deref().and_then(|sha| self.checks.get(sha));
+                m.pipeline = m.head_sha.as_deref().and_then(|sha| self.checks.get(project.id, sha));
             }
         }
         self.names.learn_mrs(&mrs);

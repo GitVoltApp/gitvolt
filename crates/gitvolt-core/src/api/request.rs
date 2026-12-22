@@ -1432,6 +1432,13 @@ pub enum Request {
         repo: u32,
         refs: Vec<String>,
     },
+    /// The graph's Pipeline status column: the pipelines of `shas`, commits on screen that the forge has:
+    /// `CommitPipelines`. Only those `ask` lets through may cost a request.
+    ForgeCommitPipelines {
+        repo: u32,
+        shas: Vec<String>,
+        ask: crate::forge::PipelineAsk,
+    },
     /// The list and badges the last session left (`ForgeHub::cached_mrs`): no request.
     ForgeCachedMrs {
         repo: u32,
@@ -1748,7 +1755,7 @@ impl Request {
             Request::ForgeAccounts | Request::AddForgeAccount { .. } | Request::RemoveForgeAccount { .. } | Request::ForgeTokenPage { .. } | Request::DetectForge { .. } => false,
             Request::ForgeRepoProjects { .. } | Request::ForgeProjectSettings { .. } | Request::ForgeForks { .. } => false,
             // --- forge calls and a read, never a repository write ---
-            Request::ForgeMrList { .. } | Request::ForgeBranchMrs { .. } | Request::ForgeCachedMrs { .. } | Request::ForgeMrDetail { .. } | Request::ForgeMrCard { .. } | Request::ForgeMrDiscussions { .. } | Request::ForgeRefresh { .. }
+            Request::ForgeMrList { .. } | Request::ForgeBranchMrs { .. } | Request::ForgeCommitPipelines { .. } | Request::ForgeCachedMrs { .. } | Request::ForgeMrDetail { .. } | Request::ForgeMrCard { .. } | Request::ForgeMrDiscussions { .. } | Request::ForgeRefresh { .. }
             | Request::ForgeProjectByPath { .. } | Request::ForgeReply { .. } | Request::ForgeApprove { .. } | Request::ForgeRequestChanges { .. }
             | Request::ForgeMerge { .. } | Request::ForgeEditMr { .. } | Request::ForgeSetDraft { .. } | Request::MergeBase { .. } | Request::RangeCommits { .. } => false,
             Request::ForgeSetAutoMerge { .. } | Request::ForgeCancelAutoMerge { .. } | Request::ForgeUpdateBranch { .. } => false,

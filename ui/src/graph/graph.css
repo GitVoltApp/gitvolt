@@ -33,9 +33,9 @@
    height, so the four backgrounds read as one full-height band. */
 /* The filler (W.2) takes the leftover width of the row, so its highlights reach the panel's edge. */
 .graph-row > .col-filler, .graph-header-inner > .col-filler { flex: 1 1 0; min-width: 0; padding: 0; }
-.graph-row > :is([data-col="message"], [data-col="author"], [data-col="date"], [data-col="sha"], [data-col="filler"]) { align-self: stretch; line-height: var(--graph-row-h); }
-.graph-row:hover > :is([data-col="message"], [data-col="author"], [data-col="date"], [data-col="sha"], [data-col="filler"]) { background: var(--hover-row); }
-.graph-row[aria-selected="true"] > :is([data-col="message"], [data-col="author"], [data-col="date"], [data-col="sha"], [data-col="filler"]) { background: var(--selected-row); }
+.graph-row > :is([data-col="pipeline"], [data-col="message"], [data-col="author"], [data-col="date"], [data-col="sha"], [data-col="filler"]) { align-self: stretch; line-height: var(--graph-row-h); }
+.graph-row:hover > :is([data-col="pipeline"], [data-col="message"], [data-col="author"], [data-col="date"], [data-col="sha"], [data-col="filler"]) { background: var(--hover-row); }
+.graph-row[aria-selected="true"] > :is([data-col="pipeline"], [data-col="message"], [data-col="author"], [data-col="date"], [data-col="sha"], [data-col="filler"]) { background: var(--selected-row); }
 /* The row a context menu is open for: a right-click doesn't select, so the row gets
    this temporary outline instead, across the whole row and above the canvas (z-index 2: under
    the hover-expanded chips and the inline editor), never taking the pointer. */
@@ -99,6 +99,14 @@
 .graph-row > [data-col].row-dim, .graph-row > [data-col].row-dim :is(.dim, .sha, .wip-tag, .wip-counts, .fold-count) { transition: color var(--motion-row-dim) ease-out; }
 .graph-row > [data-col].row-dim-branch, .graph-row > [data-col].row-dim-branch :is(.dim, .sha, .wip-tag, .wip-counts, .fold-count) { color: var(--text-row-dimmed-branch); }
 .graph-row > [data-col].row-dim-filter, .graph-row > [data-col].row-dim-filter :is(.dim, .sha, .wip-tag, .wip-counts, .fold-count) { color: var(--text-row-dimmed); }
+/* The Pipeline status column (forge/PipelineCell.tsx): an icon, centred. */
+.graph-row > .col-pipeline, .graph-header-inner > [data-col="pipeline"] { display: flex; align-items: center; justify-content: center; padding: 0; }
+.pipeline-mark { all: unset; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 3px; }
+button.pipeline-mark { cursor: pointer; }
+button.pipeline-mark:hover { background: var(--control-hover-bg); }
+.pipeline-mark .mr-pipeline-icon { vertical-align: 0; }
+.col-pipeline.row-dim-branch .pipeline-mark { opacity: 0.6; }
+.col-pipeline.row-dim-filter .pipeline-mark { opacity: 0.35; }
 /* In the scrolled content (GraphView): the canvas's band may reach past the last row, and is
    clipped there instead of lengthening the scroll. Its `top` is the band's (GraphCanvas). */
 .graph-canvas-clip { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }

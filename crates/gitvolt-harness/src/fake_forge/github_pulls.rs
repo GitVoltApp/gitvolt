@@ -18,6 +18,15 @@ pub struct FakeCheck {
     pub conclusion: Option<String>,
 }
 
+/// A commit of `GitHubSeed.commits`, with its checks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FakeCommit {
+    pub repo: String,
+    pub sha: String,
+    pub checks: Vec<FakeCheck>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FakeStatus {
@@ -610,6 +619,40 @@ fn next_id(p: &FakePull) -> u64 {
 }
 
 /// GitHub's two draft mutations, by the PR's `node_id`.
+/// A commit's `statusCheckRollup`: null without checks or statuses.
+fn rollup_json(checks: &[FakeCheck], states: impl Iterator<Item = String>) -> Value {
+    let mut contexts: Vec<Value> = checks.iter().map(|c| json!({ "__typename": "CheckRun", "status": c.status.to_ascii_uppercase(), "conclusion": c.conclusion.as_ref().map(|x| x.to_ascii_uppercase()) })).collect();
+    contexts.extend(states.map(|s| json!({ "__typename": "StatusContext", "state": s.to_ascii_uppercase() })));
+    if contexts.is_empty() { Value::Null } else { json!({ "contexts": { "nodes": contexts } }) }
+}
+
+/// Commits by id (`object(oid:)`, an alias each), with the query's cost as GitHub counts it: a request per connection
+/// (each commit's checks), over 100, at least a point.
+fn commits(st: &ForgeState, query: &str, vars: &Value) -> Reply {
+    let repo = format!("{}/{}", vars["owner"].as_str().unwrap_or_default(), vars["name"].as_str().unwrap_or_default());
+    let (remaining, reset) = st.rate.unwrap_or((5000u64.saturating_sub(st.served), 4_102_444_800));
+    let mut found = serde_json::Map::new();
+    let mut asked = 0;
+    for ask in query.split(" c").filter(|a| a.contains(": object(oid: \"")) {
+        let (alias, rest) = ask.split_once(": object(oid: \"").expect("just checked");
+        let sha = rest.split('"').next().unwrap_or_default();
+        asked += 1;
+        let pull = st.seed.github.pulls.iter().find(|p| p.repo == repo && p.head_sha == sha);
+        let commit = st.seed.github.commits.iter().find(|c| c.repo == repo && c.sha == sha);
+        let rollup = match (pull, commit) {
+            (_, Some(c)) => json!({ "statusCheckRollup": rollup_json(&c.checks, std::iter::empty()) }),
+            (Some(p), None) => {
+                json!({ "statusCheckRollup": rollup_json(&p.checks, p.statuses.iter().map(|s| s.state.clone())) })
+            }
+            (None, None) => Value::Null,
+        };
+        found.insert(format!("c{alias}"), rollup);
+    }
+    let cost = ((asked + 50) / 100).max(1);
+    let rate = json!({ "cost": cost, "limit": 5000, "remaining": remaining, "resetAt": gitvolt_forge::time::format_rfc3339(reset) });
+    Reply::json(json!({ "data": { "rateLimit": rate, "repository": found } }))
+}
+
 /// The open PRs' head checks, as GitHub's `statusCheckRollup` query answers them (`ROLLUP_QUERY`).
 fn rollups(st: &ForgeState, vars: &Value) -> Reply {
     let repo = format!("{}/{}", vars["owner"].as_str().unwrap_or_default(), vars["name"].as_str().unwrap_or_default());
@@ -625,9 +668,7 @@ fn rollups(st: &ForgeState, vars: &Value) -> Reply {
         .iter()
         .take(100)
         .map(|p| {
-            let mut contexts: Vec<Value> = p.checks.iter().map(|c| json!({ "__typename": "CheckRun", "status": c.status.to_ascii_uppercase(), "conclusion": c.conclusion.as_ref().map(|x| x.to_ascii_uppercase()) })).collect();
-            contexts.extend(p.statuses.iter().map(|x| json!({ "__typename": "StatusContext", "state": x.state.to_ascii_uppercase() })));
-            let rollup = if contexts.is_empty() { Value::Null } else { json!({ "contexts": { "nodes": contexts } }) };
+            let rollup = rollup_json(&p.checks, p.statuses.iter().map(|s| s.state.clone()));
             json!({ "number": p.number, "commits": { "nodes": [{ "commit": { "oid": p.head_sha, "statusCheckRollup": rollup } }] } })
         })
         .collect();
@@ -858,6 +899,9 @@ fn graphql(st: &mut ForgeState, r: &FakeRequest) -> Reply {
         return reply;
     }
     // --- end review comments ---
+    if query.contains("object(oid:") {
+        return commits(st, query, &b["variables"]);
+    }
     if query.contains("statusCheckRollup") {
         return rollups(st, &b["variables"]);
     }

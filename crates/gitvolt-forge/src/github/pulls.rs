@@ -380,8 +380,11 @@ impl GitHubProvider {
         let mut mr = json::pr(&v).ok_or_else(|| unreadable(&self.host, "pull request"))?;
         let mut checks_same = true;
         match mr.head_sha.clone() {
-            Some(sha) if card && self.checks.has(&sha) => mr.pipeline = self.checks.get(&sha),
-            Some(sha) => (mr.pipeline, checks_same) = self.checks_soft(project, &sha).await?,
+            Some(sha) if card && self.checks.has(project.id, &sha) => mr.pipeline = self.checks.get(project.id, &sha),
+            Some(sha) => {
+                let (p, same) = self.checks_soft(project, &sha).await?;
+                (mr.pipeline, checks_same) = (p.map(|p| p.brief()), same);
+            }
             None => {}
         }
         mr.review = json::review(&reviews, &v["requested_reviewers"]);
@@ -455,7 +458,7 @@ impl GitHubProvider {
         if with_checks {
             self.refresh_checks(project, &mrs).await;
             for m in &mut mrs {
-                m.pipeline = m.head_sha.as_deref().and_then(|sha| self.checks.get(sha));
+                m.pipeline = m.head_sha.as_deref().and_then(|sha| self.checks.get(project.id, sha));
             }
         }
         self.names.learn_mrs(&mrs);

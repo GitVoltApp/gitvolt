@@ -14,6 +14,7 @@ impl GitVolt {
     pub(crate) fn forge_list_changed(&mut self, repo: u32, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) {
             tab.sync_mr_section(cx);
+            tab.forge.pipelines.changed();
         }
         cx.notify();
     }

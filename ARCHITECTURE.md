@@ -586,8 +586,18 @@ revalidates instead of downloading everything again. It holds the forge's own da
 
 **Polling** (`ui/src/forge/poller.ts`, ported in the native app's `forge/`): only the active tab polls, when it becomes active, on the
 fetch timer (at most once a minute, and only while the window has the focus), when the window gets
-the focus back, and after a GitVolt forge action. While a visible MR/PR's pipeline runs, it polls
-faster (20 s, backing off to 2 min). A failed poll keeps the data shown.
+the focus back, and after a GitVolt forge action. While a visible MR/PR's pipeline runs, or a visible
+commit's in the graph, it polls faster (20 s, backing off to 2 min). A failed poll keeps the data shown.
+
+**Pipelines in the graph** (`ui/src/forge/pipelines.ts`, the native app's `forge/pipelines.rs`): the UI names
+the commits on screen that a branch of the forge's remotes has, once the scrolling settles
+(`forgeCommitPipelines`), and says which may cost a request (`PipelineAsk`: the new and due ones, or on a
+poller's tick only the running ones). The provider answers from its `PipelineCache`, which the MR/PR list
+shares, and asks for the rest: GitLab's 100 recent pipelines (the list's own request) and, for older commits,
+25 to a GraphQL query; GitHub's checks 50 commits to a GraphQL query (one rate-limit point each); Forgejo's
+statuses a request per commit, so branch tips only. A commit without a pipeline is remembered and asked again less and
+less often, and a failure holds a project's asks for a minute, then longer. Nothing running and nothing new: no
+request, and no timer of its own.
 
 ## Updates
 

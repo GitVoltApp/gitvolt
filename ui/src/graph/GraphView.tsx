@@ -16,6 +16,7 @@ import { useContextTarget } from '../menu/contextTarget';
 import { isEditableTarget } from '../ui/keys';
 import { hideTooltip, showTooltip } from '../ui/tooltipStore';
 import { useToast } from '../ui/toastStore';
+import { usePipelineColumn } from '../forge/usePipelineColumn';
 import { GraphHeader } from './GraphHeader';
 import './columnMenu';
 import { allocateColumns, autoGraphWidth, lanesWidth, useColumnPrefs } from './columns';
@@ -134,7 +135,7 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
   const [viewportW, setViewportW] = useState(0);
   const prefs = useColumnPrefs((s) => s.prefs);
   // The repo's hidden columns, toggled from the header's `column` menu.
-  const hidden = useColumnPrefs((s) => s.hidden);
+  const userHidden = useColumnPrefs((s) => s.hidden);
   useLayoutEffect(() => useColumnPrefs.getState().loadFor(repoId), [repoId]);
   const [ownSelected, setOwnSelected] = useState(-1);
   const selected = controlled ?? ownSelected;
@@ -167,6 +168,14 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
 
   // Shared with the file menu (graphIndex.ts): computed once per payload.
   const labelsByRow = useMemo(() => labelsByRowOf(graph.labels), [graph.labels]);
+  // The tab's repo: its GitHub project is the backend's last place to look for an author's picture.
+  const { repoId: tabRepo, tabId, info } = useRepoContext();
+  // The Pipeline status column: hidden for a repository without a forge, its commits on screen asked about.
+  const pipelines = usePipelineColumn({
+    tabId, remotes: info?.remotes, rows: graph.rows, labelsByRow, userHidden,
+    first: Math.floor(scrollTop / metrics.rowH), last: Math.ceil((scrollTop + viewportH) / metrics.rowH),
+  });
+  const { hidden } = pipelines;
   const labeledRows = useMemo(() => new Set(labelsByRow.keys()), [labelsByRow]);
   // The checked-out branch's row: HEAD's label sorts first on its row.
   const headRow = useMemo(() => [...labelsByRow].find(([, ls]) => ls[0]?.isHead)?.[0] ?? -1, [labelsByRow]);
@@ -287,8 +296,6 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
 
   // A new avatar redraws the canvas only: rows don't take it as a prop, so memoized rows stay put.
   const avatarVersion = useSyncExternalStore(avatars.subscribe, avatars.version);
-  // The tab's repo: its GitHub project is the backend's last place to look for an author's picture.
-  const { repoId: tabRepo, tabId } = useRepoContext();
   const ghostPop = useGhostPopover(tabId);
   const reveal = useRevealPanel(tabId, graph.rows, scrollRef, metrics.rowH);
   const revealPayload = useRevealPayload(tabId, reveal.open);
@@ -465,7 +472,7 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
 
   return (
     <div className="graph-panel">
-      <GraphHeader cols={cols} viewportW={viewportW} scrollLeft={scrollLeft} hidden={hidden} graphMax={graphMax} />
+      <GraphHeader cols={cols} viewportW={viewportW} scrollLeft={scrollLeft} hidden={hidden} graphMax={graphMax} pipelines={pipelines.offered} />
       <div className="graph-body">
         <div {...gridProps} ref={scrollRef} className="graph-scroll" role="grid" aria-label="Commit graph" aria-rowcount={graph.rows.length} tabIndex={0} onKeyDown={onKeyDown} onPointerMove={onGridPointerMove} onPointerLeave={() => { hideNodeTip(); reveal.leave(); }} onPointerDown={(e) => { reveal.down(e); onGridPointerDown(e); }} onScroll={(e) => {
           // The canvas's band first: redrawn here, imperatively, if the scroll left it (band.ts).
@@ -496,6 +503,8 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
                   selected={isSelected}
                   cols={cols}
                   labels={labelsByRow.get(item.index) ?? NO_LABELS}
+                  pipeline={pipelines.statusOf(item.index)}
+                  forgeKind={pipelines.kind}
                   membership={row.id === hoverChip || isSelected ? membership[item.index] : null}
                   messages={messages}
                   onSelect={select}

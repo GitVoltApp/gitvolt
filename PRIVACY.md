@@ -72,6 +72,9 @@ makes no forge requests (apart from images you choose to load, below).
     their MRs/PRs. With several accounts on a host, a repository's requests go with the account
     Settings › Repository › Forge account picks (the host's first otherwise); "Use SSH instead"
     on a credential prompt may ask with each of them in turn;
+  - for the graph's Pipeline status column, the ids of commits on screen that a branch on that host
+    has (branch tips by default), to the forge of the repository's MRs/PRs. Never a commit you
+    haven't pushed;
   - what you ask for: MR/PR reads, comments, approvals, edits, new MRs/PRs, merges, retargets,
     and the people or labels you search for.
 - **When:**
@@ -79,7 +82,10 @@ makes no forge requests (apart from images you choose to load, below).
     forge;
   - when the window gets the focus back, at most once every 10 seconds;
   - on the background fetch timer, never more often than once a minute, and only while the
-    window has the focus. The timer runs faster while a visible MR/PR's pipeline is running.
+    window has the focus. The timer runs faster while a visible MR/PR's or commit's pipeline is
+    running;
+  - for the graph's pipelines, once the commits on screen change and the scrolling stops, and only
+    for those not known yet or due again.
   - Conditional requests (ETags) make an unchanged poll cheap, and GitVolt follows the forges'
     rate-limit and poll-interval headers.
 - **Turn off:**
@@ -87,6 +93,8 @@ makes no forge requests (apart from images you choose to load, below).
     gets requests until its last one is removed.
   - Setting the background fetch interval to Off stops the timed polls. Polls when a tab opens or
     the window gets the focus still happen.
+  - Settings › Graph › Pipeline status › Off (or hiding the column) stops the requests for the
+    graph's pipelines.
 
 **Which forge a host runs.** When you enter a host in Settings › Accounts › Add account that its
 name doesn't place (not github.com, gitlab.com, codeberg.org or a name with gitlab, forgejo or

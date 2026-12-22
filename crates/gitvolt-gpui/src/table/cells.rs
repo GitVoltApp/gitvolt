@@ -5,9 +5,13 @@ use crate::app::{GitVolt, icon};
 use crate::model::*;
 use crate::theme;
 use crate::ui::tooltip::{Anchor, Placement, tip};
+use gitvolt_core::forge::ForgeKind;
+use gitvolt_core::forge::types::CommitPipeline;
 use gitvolt_graph::NodeKind;
 use gpui::prelude::*;
 use gpui::*;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 fn status_count(glyph: &'static str, color: Hsla, n: u32) -> Option<Div> {
     (n > 0).then(|| {
@@ -244,6 +248,91 @@ pub(crate) fn with_message_card(body: Div, id: &str, cache: &MessageCache, this:
         .delay(MESSAGE_TIP_DELAY)
         .placement(Placement::Pointer)
         .into_any_element()
+}
+
+/// The Pipeline status column's header: its icon, named on hover. Nothing to resize.
+pub(super) fn pipeline_head() -> impl IntoElement {
+    let name = div().id("col-pipeline-icon").child(icon("circle-check", 13., theme::text_secondary()));
+    div()
+        .id("col-pipeline")
+        .flex()
+        .flex_none()
+        .w(px(PIPELINE_W))
+        .h_full()
+        .items_center()
+        .justify_center()
+        .child(tip("Pipeline status", name))
+}
+
+/// The statuses the graph's rows show, for a frame.
+#[derive(Clone)]
+pub(crate) struct PipelineCells {
+    kind: Option<ForgeKind>,
+    rows: Rc<Vec<bool>>,
+    known: Rc<HashMap<String, CommitPipeline>>,
+}
+
+impl PipelineCells {
+    pub(crate) fn of(tab: &crate::app::Tab) -> Self {
+        let p = &tab.forge.pipelines;
+        Self { kind: tab.forge.kind, rows: p.shows(), known: p.known.clone() }
+    }
+
+    /// Graph row `ix`'s, the commit `id`'s; `None`: not known, or it has none.
+    pub(crate) fn at(&self, ix: usize, id: &str) -> Option<(ForgeKind, &CommitPipeline)> {
+        self.rows.get(ix).filter(|on| **on)?;
+        Some((self.kind?, self.known.get(id)?))
+    }
+}
+
+/// The Pipeline status cell: the MR/PR list's icon, which opens the pipeline on its forge; a press on it doesn't select
+/// the row. Blank until it's known. `faint`: a dimmed row's opacity.
+pub(crate) fn pipeline_cell(
+    id: &str,
+    found: Option<(ForgeKind, &CommitPipeline)>,
+    faint: f32,
+    selected: bool,
+    group: Option<SharedString>,
+    this: &WeakEntity<GitVolt>,
+) -> Div {
+    let icon = found.map(|(kind, p)| {
+        let text = crate::forge::text::commit_pipeline_text(kind, p, crate::format::now());
+        let mark = div()
+            .id(SharedString::from(format!("pipeline-{id}")))
+            .role(Role::Link)
+            .aria_label(text.clone())
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(18.))
+            .rounded(px(3.))
+            .opacity(faint)
+            .child(crate::forge::section::pipeline_icon(&p.brief(), 14.));
+        let mark = match p.web_url.clone() {
+            None => mark,
+            Some(url) => {
+                let w = this.clone();
+                mark.cursor_pointer()
+                    .hover(|d| d.bg(theme::control_hover_bg()))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, _, cx| {
+                        let url = url.clone();
+                        w.update(cx, |v, _| v.forge_open_url(url)).ok();
+                    })
+            }
+        };
+        crate::ui::anchor(format!("pipeline:{id}"), mark).tip(text)
+    });
+    div()
+        .h(px(crate::metrics::row_h()))
+        .flex()
+        .flex_none()
+        .w(px(PIPELINE_W))
+        .items_center()
+        .justify_center()
+        .when(selected, |d| d.bg(theme::selected_row()))
+        .when_some(group.filter(|_| !selected), |d, g| d.group_hover(g, |d| d.bg(theme::hover_row())))
+        .children(icon)
 }
 
 /// The SHA cell: the hash, which copies itself; a press on it doesn't select the row.

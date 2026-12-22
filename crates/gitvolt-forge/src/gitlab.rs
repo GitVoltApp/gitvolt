@@ -72,6 +72,10 @@ pub struct GitLabProvider {
     awards: Mutex<Capped<(u64, u64), KeptAwards>>,
     /// The list's pipelines by head commit (`pipelines`): asked only for new or running heads.
     pipelines: crate::pipelines::PipelineCache,
+    /// Each project's recent pipelines as last read, for the list and the graph: fresh, they answer both.
+    recent: tokio::sync::Mutex<HashMap<u64, checks::Recent>>,
+    /// This GitLab's GraphQL can't answer the graph's older commits.
+    no_pipelines_query: std::sync::atomic::AtomicBool,
     /// A GitLab that answers lists without an ETag (no 304s): each list's last body by path,
     /// with the project's newest `updated_at` known when it was read; per project, that newest
     /// `updated_at`. A poll first asks whether any MR changed since the body's (`changed_since`:
@@ -125,6 +129,8 @@ impl GitLabProvider {
             label_colors: Mutex::default(),
             awards: Mutex::default(),
             pipelines: Default::default(),
+            recent: Default::default(),
+            no_pipelines_query: Default::default(),
             unconditional: Mutex::default(),
             unchanged: Mutex::default(),
             marks: Mutex::default(),
@@ -310,6 +316,15 @@ impl ForgeProvider for GitLabProvider {
         number: u64,
     ) -> ForgeFuture<'a, Fresh<Vec<ForgeDiscussion>>> {
         Self::discussions(self, project, number)
+    }
+
+    fn commit_pipelines<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        shas: &'a [String],
+        ask: PipelineAsk,
+    ) -> ForgeFuture<'a, PipelineReport> {
+        Box::pin(async move { Ok(Self::commit_pipelines(self, project, shas, ask).await) })
     }
 
     fn reply<'a>(&'a self, project: &'a ForgeProject, number: u64, note: &'a NewNote) -> ForgeFuture<'a, ForgeNote> {

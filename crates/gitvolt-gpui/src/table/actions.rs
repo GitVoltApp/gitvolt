@@ -104,6 +104,7 @@ impl GitVolt {
         match col {
             Col::Labels => tab.column_prefs.labels = d.labels,
             Col::Graph => tab.column_prefs.graph = None,
+            Col::Pipeline => {}
             Col::Message => tab.column_prefs.message = None,
             Col::Author => tab.column_prefs.author = d.author,
             Col::Date => tab.column_prefs.date = d.date,
@@ -111,6 +112,13 @@ impl GitVolt {
         }
         self.save_layout();
         cx.notify();
+    }
+
+    /// A hidden column shows again.
+    pub(crate) fn show_column(&mut self, col: Col, cx: &mut Context<Self>) {
+        if self.tabs.get(self.active).is_some_and(|t| t.hidden_columns.contains(&col)) {
+            self.toggle_column(col, cx);
+        }
     }
 
     fn toggle_column(&mut self, col: Col, cx: &mut Context<Self>) {
@@ -123,12 +131,17 @@ impl GitVolt {
     }
 
     /// `column` menu: every column but Graph and Message can be hidden, per repository; then which
-    /// time the Date column shows, the chosen one checked.
+    /// time the Date column shows, and which commits' pipelines, the chosen one checked.
     pub(super) fn column_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
         let hidden = self.tabs.get(self.active).map(|t| t.hidden_columns.clone()).unwrap_or_default();
         let date_name = date_column_name().0;
+        let pipelines = self.pipeline_mode_rows(this);
+        // Without a forge, or switched off, there's no column to hide.
+        let none =
+            pipelines.is_empty() || crate::forge::pipelines::mode(&self.settings) == crate::forge::pipelines::Mode::Off;
         let columns = HIDEABLE
             .iter()
+            .filter(|(col, _)| *col != Col::Pipeline || !none)
             .map(|(col, name)| {
                 let name = if *col == Col::Date { date_name } else { name };
                 let off = hidden.contains(col);
@@ -163,6 +176,6 @@ impl GitVolt {
             )
         })
         .collect();
-        crate::ui::menu::grouped(vec![columns, times])
+        crate::ui::menu::grouped(vec![columns, times, pipelines])
     }
 }

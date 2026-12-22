@@ -16,7 +16,7 @@ const forgeFor = async (ctx: DemoContext, repo: number) => {
   return { demo, f: await forgeOf(ctx, demo.fs), r: await forgeRemotes(ctx, repo) };
 };
 
-export const forgeReadHandlers: Pick<HandlerTable, 'forgeAccounts' | 'forgeRepoProjects' | 'forgeProjectSettings' | 'forgeForks' | 'forgeMrList' | 'forgeBranchMrs' | 'forgeCachedMrs' | 'forgeRefresh' | 'forgeMrDetail' | 'forgeMrCard' | 'forgeMrDiscussions' | 'forgeProjectByPath' | 'forgePeopleLimits' | 'forgeImage' | 'forgeVideo'> = {
+export const forgeReadHandlers: Pick<HandlerTable, 'forgeAccounts' | 'forgeRepoProjects' | 'forgeProjectSettings' | 'forgeForks' | 'forgeMrList' | 'forgeBranchMrs' | 'forgeCommitPipelines' | 'forgeCachedMrs' | 'forgeRefresh' | 'forgeMrDetail' | 'forgeMrCard' | 'forgeMrDiscussions' | 'forgeProjectByPath' | 'forgePeopleLimits' | 'forgeImage' | 'forgeVideo'> = {
   // The demo always has its one account, before any bundle has loaded too.
   forgeAccounts: async (_p, ctx) => accounts(await forgeOf(ctx, netOf(ctx).fs!)),
   forgeRepoProjects: async ({ repo }, ctx) => {
@@ -43,6 +43,12 @@ export const forgeReadHandlers: Pick<HandlerTable, 'forgeAccounts' | 'forgeRepoP
   forgeBranchMrs: async ({ repo, refs }, ctx) => {
     const { demo, f, r } = await forgeFor(ctx, repo);
     return branchMrs(f, r, refs, await tipsOf(demo, refs));
+  },
+  // The demo's forge costs nothing per request: every commit is asked about anew.
+  forgeCommitPipelines: async ({ repo, shas }, ctx) => {
+    const { f, r } = await forgeFor(ctx, repo);
+    const found = f.provider.pipelinesBySha((await mrTarget(f, r)).project);
+    return { pipelines: Object.fromEntries(shas.flatMap((s) => (found.has(s) ? [[s, found.get(s)!]] : []))), error: null, rateLimit: null };
   },
   forgeCachedMrs: async ({ repo, refs, filter }, ctx) => {
     const { demo, f, r } = await forgeFor(ctx, repo);

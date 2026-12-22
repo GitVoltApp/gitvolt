@@ -7,7 +7,7 @@ use crate::events::AppEvent;
 use crate::forge::create::CreateContext;
 use crate::forge::hub::RepoProjects;
 use crate::forge::image::ForgeImage;
-use crate::forge::mrs::{BranchMrs, CachedMrs, MrList};
+use crate::forge::mrs::{BranchMrs, CachedMrs, CommitPipelines, MrList};
 use crate::forge::stack::{StackSync, StackView};
 use crate::forge::types::{
     CreateOutcome, ForgeDiscussion, ForgeLabel, ForgeMr, ForgeMrDetail, ForgeNote, ForgeProject, ForgeProjectSettings,
@@ -283,6 +283,16 @@ impl Api {
             Default::default()
         });
         self.forge_hub()?.branch_mrs(&self.store, &list, &refs, &tips).await
+    }
+
+    pub(super) async fn forge_commit_pipelines(
+        &self,
+        repo: u32,
+        shas: Vec<String>,
+        ask: crate::forge::PipelineAsk,
+    ) -> Result<CommitPipelines, GbError> {
+        let list = self.forge_remotes(repo).await?;
+        self.forge_hub()?.commit_pipelines(&self.store, &list, shas, ask).await
     }
 
     pub(super) async fn forge_cached_mrs(

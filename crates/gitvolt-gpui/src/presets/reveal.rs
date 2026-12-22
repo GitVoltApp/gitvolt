@@ -499,6 +499,8 @@ pub(crate) fn reveal_panel(
     let rows = r.rows.clone();
     let tags = r.tags.clone();
     let selected = Rc::new(selected);
+    // Its commits are hidden ones: the column keeps its room, blank.
+    let pipeline_w = cols.pipeline;
     let hidden = tab.hidden_columns.clone();
     let list = uniform_list(
         "reveal-list",
@@ -593,6 +595,13 @@ pub(crate) fn reveal_panel(
                         )
                         .when(!hidden.contains(&Col::Labels), |d| d.child(div().flex_none().w(px(cols.labels))))
                         .child(div().flex_none().w(px(cols.graph)))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(pipeline_w))
+                                .h(px(crate::metrics::row_h()))
+                                .when(on, |d| d.bg(theme::selected_row())),
+                        )
                         .child(table::with_message_card(
                             cell(cols.message, theme::text_normal(), row.summary.clone()).children(badges),
                             &row.id,

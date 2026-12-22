@@ -50,6 +50,8 @@ pub struct GitHubProvider {
     me_failed: Mutex<Option<std::time::Instant>>,
     /// The list's checks by head commit (`pipelines`): asked only for new or running heads.
     checks: crate::pipelines::PipelineCache,
+    /// GraphQL's own budget, as the graph's last query said (`commit_pipelines`).
+    graphql_rate: Mutex<RateLimitState>,
     // --- GitHub commit-author avatars ---
     /// Lowercase emails whose commit author was asked this session, answered or not.
     authors_asked: Mutex<Capped<String, ()>>,
@@ -128,6 +130,7 @@ impl GitHubProvider {
             me: Mutex::new(None),
             me_failed: Mutex::new(None),
             checks: Default::default(),
+            graphql_rate: Mutex::default(),
             authors_asked: Mutex::default(),
             author_turn: tokio::sync::Mutex::new(()),
             names: KnownNames::default(),
@@ -333,6 +336,15 @@ impl ForgeProvider for GitHubProvider {
         number: u64,
     ) -> ForgeFuture<'a, Fresh<Vec<ForgeDiscussion>>> {
         Self::discussions(self, project, number)
+    }
+
+    fn commit_pipelines<'a>(
+        &'a self,
+        project: &'a ForgeProject,
+        shas: &'a [String],
+        ask: PipelineAsk,
+    ) -> ForgeFuture<'a, PipelineReport> {
+        Box::pin(async move { Ok(Self::commit_pipelines(self, project, shas, ask).await) })
     }
 
     fn reply<'a>(&'a self, project: &'a ForgeProject, number: u64, note: &'a NewNote) -> ForgeFuture<'a, ForgeNote> {

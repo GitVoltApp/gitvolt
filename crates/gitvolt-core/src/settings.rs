@@ -66,6 +66,20 @@ pub enum DateColumnTime {
     Author,
 }
 
+/// Which commits the graph's Pipeline status column asks the repository's forge about: commits a remote has only, and
+/// only those on screen. `Off`: no column, and no request.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PipelineColumn {
+    Off,
+    /// The tips of local and remote branches, and open MRs'/PRs' heads.
+    #[default]
+    BranchTips,
+    /// Every commit (on Forgejo, which has a request per commit, the tips still).
+    All,
+}
+
 /// What the toolbar's Fetch/Pull button runs. Fetch All by default: the least
 /// surprising. Within pull, ff-only is the preferred mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -158,6 +172,7 @@ pub struct AppSettings {
     pub relative_dates: bool,
     /// The graph's Date column: the commit time or the author time.
     pub date_column_time: DateColumnTime,
+    pub pipeline_column: PipelineColumn,
     pub gravatar: bool,
     /// Writes `debug`-level lines to the log file.
     pub debug_logging: bool,
@@ -302,6 +317,7 @@ impl Default for AppSettings {
             date_format: DateFormat::Ymd12h,
             relative_dates: false,
             date_column_time: DateColumnTime::Commit,
+            pipeline_column: PipelineColumn::BranchTips,
             gravatar: true,
             debug_logging: false,
             sync_button: SyncButtonMode::FetchAll,
