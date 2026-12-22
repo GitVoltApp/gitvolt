@@ -14,6 +14,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 - **Remote repositories:** Windows machines over SSH too, and paths can start with `~/` (#41).
 
+### Fixed
+
+- **A rejected push's "Click again to force push" works wherever it's clicked** (desktop app): only its right end did,
+  and a click over the covered Cancel cancelled. The same goes for Overwrite and Discard edits.
+
 ## [2.1.0] - 2026-12-18
 
 ### Added
