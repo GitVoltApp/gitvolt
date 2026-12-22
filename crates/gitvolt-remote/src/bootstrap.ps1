@@ -81,8 +81,9 @@ function Remove-Agent($unused) {
   }
 }
 
-$a = $env:PROCESSOR_ARCHITECTURE
-if ($env:PROCESSOR_ARCHITEW6432) { $a = $env:PROCESSOR_ARCHITEW6432 }
+# The machine's own: the process's is AMD64 on ARM64 when an x86_64 shell (Git Bash) started this.
+$a = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')
+if (!$a) { $a = $env:PROCESSOR_ARCHITECTURE }
 switch ($a) {
   'AMD64' { $a = 'windows-x86_64'; $k = $KeyX }
   'ARM64' { $a = 'windows-aarch64'; $k = $KeyA }
