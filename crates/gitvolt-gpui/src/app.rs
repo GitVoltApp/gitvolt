@@ -235,6 +235,9 @@ pub(crate) struct GitVolt {
     pub(crate) details_split: f32,
     pub(crate) split_drag: Option<crate::details::SplitDrag>,
     pub(crate) column_drag: Option<ColumnDrag>,
+    /// `columnOrder`, as the settings said last.
+    pub(crate) column_order: crate::model::ColumnOrder,
+    pub(crate) head_drag: Option<crate::table::HeadDrag>,
     pub(crate) messages: MessageCache,
     /// A tab being dragged along the strip.
     /// What the primary selection last took from a view, so a click elsewhere doesn't take it back from another program.
@@ -421,6 +424,8 @@ impl GitVolt {
             details_split: crate::details::SPLIT_DEFAULT,
             split_drag: None,
             column_drag: None,
+            column_order: Default::default(),
+            head_drag: None,
             messages: Rc::default(),
             last_primary: None,
             line_copy: None,
@@ -728,7 +733,13 @@ impl GitVolt {
             cx.notify();
             return true;
         }
+        if self.head_drag.as_ref().is_some_and(|d| d.active) {
+            self.head_drag = None;
+            cx.notify();
+            return true;
+        }
         self.cancel_rebase_drag(cx)
+            || self.cancel_order_drag(cx)
             || self.cancel_scope_drag(cx)
             || self.cancel_preset_drag(cx)
             || self.cancel_review_drag(cx)

@@ -499,8 +499,6 @@ pub(crate) fn reveal_panel(
     let rows = r.rows.clone();
     let tags = r.tags.clone();
     let selected = Rc::new(selected);
-    // Its commits are hidden ones: the column keeps its room, blank.
-    let pipeline_w = cols.pipeline;
     let hidden = tab.hidden_columns.clone();
     let list = uniform_list(
         "reveal-list",
@@ -514,7 +512,7 @@ pub(crate) fn reveal_panel(
                     let on = selected.contains(row.id.as_ref());
                     let geometry = RowGeometry {
                         chips_end: 0.,
-                        graph_x: if hidden.contains(&Col::Labels) { 0. } else { cols.labels },
+                        graph_x: cols.x(Col::Graph),
                         graph_w: cols.graph,
                         clipped: cols.clipped,
                         selected: on,
@@ -543,7 +541,7 @@ pub(crate) fn reveal_panel(
                     };
                     let id = row.id.to_string();
                     let outlined = crate::ui::menu::is_target(&crate::menus::row_target(&id), cx);
-                    let badges = tags.iter().filter(|t| t.0 as usize == ix).map(|t| {
+                    let mut badges = Some(tags.iter().filter(|t| t.0 as usize == ix).map(|t| {
                         div()
                             .flex_none()
                             .ml(px(6.))
@@ -554,7 +552,7 @@ pub(crate) fn reveal_panel(
                             .text_size(px(10.))
                             .line_height(px(14.))
                             .child(t.1.clone())
-                    });
+                    }));
                     div()
                         .id(("reveal-row", ix))
                         .relative()
@@ -593,34 +591,37 @@ pub(crate) fn reveal_panel(
                             .left_0()
                             .size_full(),
                         )
-                        .when(!hidden.contains(&Col::Labels), |d| d.child(div().flex_none().w(px(cols.labels))))
-                        .child(div().flex_none().w(px(cols.graph)))
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(pipeline_w))
-                                .h(px(crate::metrics::row_h()))
-                                .when(on, |d| d.bg(theme::selected_row())),
-                        )
-                        .child(table::with_message_card(
-                            cell(cols.message, theme::text_normal(), row.summary.clone()).children(badges),
-                            &row.id,
-                            &messages,
-                            &weak,
-                        ))
-                        .when(!hidden.contains(&Col::Author), |d| d.child(table::author_cell(row, cols.author, cell)))
-                        .when(!hidden.contains(&Col::Date), |d| d.child(table::time_cell(row, cols.date, cell)))
-                        .when(!hidden.contains(&Col::Sha), |d| {
-                            let color = if on { theme::text_selected() } else { theme::text_disabled() };
-                            d.child(
-                                cell(cols.sha, color, SharedString::default())
-                                    .font_family("JetBrains Mono")
-                                    .px(px(6.))
-                                    .children(table::sha_button(row, color)),
-                            )
-                        })
+                        .children(cols.order.columns().into_iter().filter(|c| !hidden.contains(c)).map(|c| {
+                            match c {
+                                Col::Labels | Col::Graph => div().flex_none().w(px(cols.width(c))).into_any_element(),
+                                // Its commits are hidden ones: the column keeps its room, blank.
+                                Col::Pipeline => div()
+                                    .flex_none()
+                                    .w(px(cols.pipeline))
+                                    .h(px(crate::metrics::row_h()))
+                                    .when(on, |d| d.bg(theme::selected_row()))
+                                    .into_any_element(),
+                                Col::Message => table::with_message_card(
+                                    cell(cols.message, theme::text_normal(), row.summary.clone())
+                                        .children(badges.take().into_iter().flatten()),
+                                    &row.id,
+                                    &messages,
+                                    &weak,
+                                ),
+                                Col::Author => table::author_cell(row, cols.author, cell),
+                                Col::Date => table::time_cell(row, cols.date, cell),
+                                Col::Sha => {
+                                    let color = if on { theme::text_selected() } else { theme::text_disabled() };
+                                    cell(cols.sha, color, SharedString::default())
+                                        .font_family("JetBrains Mono")
+                                        .px(px(6.))
+                                        .children(table::sha_button(row, color))
+                                        .into_any_element()
+                                }
+                            }
+                        }))
                         .child(div().flex_1().h(px(crate::metrics::row_h())).when(on, |d| d.bg(theme::selected_row())))
-                        .children(table::node_tip(row, ix, geometry.graph_x, cols))
+                        .children(table::node_tip(row, ix, cols))
                         .when(outlined, |d| {
                             d.child(
                                 div().absolute().top_0().left_0().size_full().border_1().border_color(theme::blue()),

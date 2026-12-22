@@ -80,6 +80,18 @@ pub enum PipelineColumn {
     All,
 }
 
+/// `AppSettings::column_order`. Whatever the file holds is read for the names in it: a damaged one never costs the other
+/// settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ColumnNames(pub Vec<String>);
+
+impl<'de> Deserialize<'de> for ColumnNames {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let serde_json::Value::Array(names) = serde_json::Value::deserialize(d)? else { return Ok(Self::default()) };
+        Ok(Self(names.into_iter().filter_map(|n| n.as_str().map(str::to_string)).collect()))
+    }
+}
+
 /// What the toolbar's Fetch/Pull button runs. Fetch All by default: the least
 /// surprising. Within pull, ff-only is the preferred mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -173,6 +185,11 @@ pub struct AppSettings {
     /// The graph's Date column: the commit time or the author time.
     pub date_column_time: DateColumnTime,
     pub pipeline_column: PipelineColumn,
+    /// The graph's columns, left to right, in every repository: `labels`, `graph`, `pipeline`, `message`, `author`,
+    /// `date`, `sha`; empty: the default order. The UI makes sense of a damaged list (a name it doesn't know, one
+    /// missing or twice).
+    #[ts(type = "Array<string>")]
+    pub column_order: ColumnNames,
     pub gravatar: bool,
     /// Writes `debug`-level lines to the log file.
     pub debug_logging: bool,
@@ -318,6 +335,7 @@ impl Default for AppSettings {
             relative_dates: false,
             date_column_time: DateColumnTime::Commit,
             pipeline_column: PipelineColumn::BranchTips,
+            column_order: ColumnNames::default(),
             gravatar: true,
             debug_logging: false,
             sync_button: SyncButtonMode::FetchAll,

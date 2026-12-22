@@ -3,7 +3,7 @@
 //! the details and WIP splits, the Open screen's order) is a small file in this build's cache folder.
 
 use crate::app::{GitVolt, Tab};
-use crate::model::{Col, ColumnPrefs, HIDEABLE};
+use crate::model::{ColumnPrefs, HIDEABLE};
 use crate::sidebar::SectionKind;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -23,18 +23,6 @@ pub(crate) fn file() -> Option<PathBuf> {
         return None;
     }
     Some(gitvolt_core::paths::cache_base()?.join(crate::APP_DIR).join("layout.json"))
-}
-
-fn col_key(c: Col) -> &'static str {
-    match c {
-        Col::Labels => "labels",
-        Col::Graph => "graph",
-        Col::Pipeline => "pipeline",
-        Col::Message => "message",
-        Col::Author => "author",
-        Col::Date => "date",
-        Col::Sha => "sha",
-    }
 }
 
 /// The zoom the last run left: before the first window, as the web UI's localStorage.
@@ -103,7 +91,7 @@ impl GitVolt {
         for tab in &self.tabs {
             let p = &tab.column_prefs;
             let hidden: Vec<&str> =
-                HIDEABLE.iter().filter(|(c, _)| tab.hidden_columns.contains(c)).map(|(c, _)| col_key(*c)).collect();
+                HIDEABLE.iter().filter(|(c, _)| tab.hidden_columns.contains(c)).map(|(c, _)| c.key()).collect();
             columns.insert(tab.worktree.clone(), json!({ "labels": p.labels, "graph": p.graph, "author": p.author, "date": p.date, "sha": p.sha, "message": p.message, "hidden": hidden }));
         }
         json!({ "prefs": self.prefs, "sidebarWidth": self.sidebar_w, "sidebarNarrow": self.sidebar_narrow, "sidebarPanels": panels, "branchPickerOrder": if self.branch_order_recent { "recent" } else { "alpha" }, "yourReposOrder": if self.repo_order == crate::open::RepoOrder::Alpha { "alpha" } else { "recent" }, "yourReposLayout": if self.repo_grouped { "grouped" } else { "merged" }, "detailsWidth": self.details_w, "detailsSplit": self.details_split, "columns": columns, "wipRatio": self.wip_ratio, "wipCollapsed": self.wip_closed, "syncButton": self.sync_mode.key() })
@@ -145,7 +133,7 @@ impl GitVolt {
         for tab in self.tabs.iter().filter(|t| !t.is_open_tab()) {
             let (c, key) = (&tab.column_prefs, tab.settings_key());
             let hidden: Vec<&str> =
-                HIDEABLE.iter().filter(|(x, _)| tab.hidden_columns.contains(x)).map(|(x, _)| col_key(*x)).collect();
+                HIDEABLE.iter().filter(|(x, _)| tab.hidden_columns.contains(x)).map(|(x, _)| x.key()).collect();
             if !p["repos"].is_object() {
                 p["repos"] = json!({});
             }
@@ -185,7 +173,7 @@ impl GitVolt {
                 message: v["message"].as_f64().map(|n| n as f32),
             };
             for (c, _) in HIDEABLE {
-                if saved["hiddenColumns"].as_array().is_some_and(|h| h.iter().any(|x| x.as_str() == Some(col_key(c)))) {
+                if saved["hiddenColumns"].as_array().is_some_and(|h| h.iter().any(|x| x.as_str() == Some(c.key()))) {
                     tab.hidden_columns.insert(c);
                 }
             }
@@ -206,7 +194,7 @@ impl GitVolt {
             message: v["message"].as_f64().map(|n| n as f32),
         };
         for (c, _) in HIDEABLE {
-            if v["hidden"].as_array().is_some_and(|h| h.iter().any(|x| x.as_str() == Some(col_key(c)))) {
+            if v["hidden"].as_array().is_some_and(|h| h.iter().any(|x| x.as_str() == Some(c.key()))) {
                 tab.hidden_columns.insert(c);
             }
         }

@@ -23,11 +23,13 @@ mod cells;
 mod chips;
 mod float;
 mod preview;
+mod reorder;
 
 use chips::{DragState, chip_float, chips_cell, chips_end, dim_chip_width};
 pub(crate) use chips::{detached_worktree, tag_tip};
 pub(crate) use float::ChipHover;
 pub(crate) use preview::preview_graph;
+pub(crate) use reorder::{HeadDrag, OrderDrag, order_control};
 // The graph's tests lay out the preview's history.
 pub(crate) use cells::{PipelineCells, author_cell, pipeline_cell, sha_button, time_cell, with_message_card};
 use cells::{head_cell, load_older_row, message_cell, sha_cell, wip_cell};
@@ -90,6 +92,8 @@ struct HeadContext {
     graph_max: f32,
     /// The column whose edge is being dragged.
     dragging: Option<Col>,
+    /// What's being moved: its header is dimmed.
+    moving: Option<Col>,
 }
 
 pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
@@ -131,12 +135,13 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     let gutter = if scrolls { SCROLLBAR_W } else { 0. };
     let available = width - gutter;
     let hidden = crate::forge::pipelines::hidden_columns(tab, &this.profile, &this.settings);
-    let cols = allocate_columns(&tab.column_prefs, available, &hidden, graph.max_lanes);
+    let cols = allocate_columns(&tab.column_prefs, available, &hidden, graph.max_lanes).in_order(this.column_order);
     let head = HeadContext {
         cols,
         available,
         graph_max: crate::model::auto_graph_width(graph.max_lanes),
         dragging: this.column_drag.as_ref().map(|d| d.col),
+        moving: this.head_drag.as_ref().filter(|d| d.active).map(|d| d.item),
     };
     let shown = |c: Col| !hidden.contains(&c);
     let weak = cx.weak_entity();
@@ -154,7 +159,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
         )
     };
     let pin_open = crate::ui::picker::is_open_on("graph-pin", cx);
-    let pin = Some(tip(
+    let mut pin = Some(tip(
         pin_tip,
         crate::ui::anchor(
             "graph-pin",
@@ -192,30 +197,35 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
         .font_features(crate::glyphs::spacing(0.04))
         .text_size(px(10.))
         .text_color(theme::text_secondary())
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, e: &MouseDownEvent, _, cx| this.start_head_drag(cols, e.position, cx)),
+        )
         .on_mouse_down(MouseButton::Right, {
             let weak = weak.clone();
             cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                let rows = this.column_rows(&weak);
+                let rows = this.column_rows(&weak, &cols, reorder::column_under(&cols, e.position, cx));
                 menu::open_context(rows, e.position, window, cx);
             })
         });
-    if shown(Col::Labels) {
-        header = header.child(head_cell(Col::Labels, cols.labels, "BRANCH / TAG", "Branch / Tag", "tag", &head, cx));
+    let (date_name, date_title) = crate::model::date_column_name();
+    for col in cols.order.columns().into_iter().filter(|c| shown(*c)) {
+        let w = cols.width(col);
+        header = match col {
+            Col::Labels => header.child(head_cell(col, w, "BRANCH / TAG", "Branch / Tag", "tag", &head, cx)),
+            Col::Graph => {
+                header.child(head_cell(col, w, "GRAPH", "Graph", "git-graph", &head, cx).children(pin.take()))
+            }
+            Col::Pipeline => header.child(cells::pipeline_head(&head)),
+            Col::Message => {
+                header.child(head_cell(col, w, "COMMIT MESSAGE", "Commit message", "message-square", &head, cx))
+            }
+            Col::Author => header.child(head_cell(col, w, "AUTHOR", "Author", "user", &head, cx)),
+            Col::Date => header.child(head_cell(col, w, date_title, date_name, "clock", &head, cx)),
+            Col::Sha => header.child(head_cell(col, w, "SHA", "SHA", "hash", &head, cx)),
+        };
     }
-    header = header
-        .child(head_cell(Col::Graph, cols.graph, "GRAPH", "Graph", "git-graph", &head, cx).children(pin))
-        .when(shown(Col::Pipeline), |d| d.child(cells::pipeline_head()))
-        .child(head_cell(Col::Message, cols.message, "COMMIT MESSAGE", "Commit message", "message-square", &head, cx));
-    if shown(Col::Author) {
-        header = header.child(head_cell(Col::Author, cols.author, "AUTHOR", "Author", "user", &head, cx));
-    }
-    if shown(Col::Date) {
-        let (date_name, date_title) = crate::model::date_column_name();
-        header = header.child(head_cell(Col::Date, cols.date, date_title, date_name, "clock", &head, cx));
-    }
-    if shown(Col::Sha) {
-        header = header.child(head_cell(Col::Sha, cols.sha, "SHA", "SHA", "hash", &head, cx));
-    }
+    header = header.children(this.head_drag.as_ref().and_then(|d| d.line()));
     let selected = tab.selected;
     let picked = tab.picked();
     let hover_chip = tab.hover_chip.clone();
@@ -224,6 +234,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     let keep = tab.find.keep.clone();
     let branch_keep = tab.branch_keep.clone();
     let row_cols = cols;
+    // From the Branch / Tag column to the table's end: an inline editor wider than its column stays in it.
+    let editor_room = cols.end().max(available) - cols.x(Col::Labels);
     let drafts = tab.row_drafts.clone();
     let pending = tab.pending.clone();
     let head_sha = tab.graph.as_ref().and_then(|g| g.head_sha.clone());
@@ -280,8 +292,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                         _ => chips_stop,
                     };
                     let geometry = RowGeometry {
-                        chips_end: chips_stop,
-                        graph_x: cols.labels,
+                        chips_end: cols.x(Col::Labels) + chips_stop,
+                        graph_x: cols.x(Col::Graph),
                         graph_w: cols.graph,
                         clipped: cols.clipped,
                         selected: is_selected,
@@ -341,12 +353,12 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                             .when(!is_selected, |d| d.group_hover(group.clone(), |d| d.bg(theme::hover_row())))
                             .child(div().truncate().child(text))
                     };
-                    let message: AnyElement = match row.wip.as_ref() {
+                    let mut message = Some(match row.wip.as_ref() {
                         Some(w) => {
                             let draft = row.worktree.as_ref().and_then(|p| drafts.get(p));
                             let focused = draft.is_some_and(|d| d.read(cx).is_focused(window));
-                            // As wide as Message, Author and Date: a WIP row has no author or date (`GraphRow.tsx`).
-                            wip_cell(draft, w, cols.message + cols.author + cols.date, focused, cx)
+                            // Over the Author and Date cells right after it: a WIP row has neither (`GraphRow.tsx`).
+                            wip_cell(draft, w, cols.wip_width(), focused, cx)
                         }
                         .when(is_selected, |d| d.bg(theme::selected_row()))
                         .when(!is_selected, |d| d.group_hover(group.clone(), |d| d.bg(theme::hover_row())))
@@ -442,8 +454,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                                 with_message_card(body, &row.id, &messages, &weak)
                             }
                         }
-                    };
-                    let node_tip = node_tip(row, ix, cols.labels, *cols);
+                    });
+                    let node_tip = node_tip(row, ix, *cols);
                     let menu_key = crate::menus::row_target(&row.id);
                     let outlined = menu::is_target(&menu_key, cx);
                     let off = |c: Col| hidden.contains(&c);
@@ -453,8 +465,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                         .get(view.active)
                         .and_then(|t| t.row_editor.as_ref())
                         .filter(|e| e.row_id == row.id.as_ref())
-                        .map(|e| crate::inline::editor_element(e, cols.labels, window, cx));
-                    let labels = (!off(Col::Labels)).then(|| {
+                        .map(|e| crate::inline::editor_element(e, cols.labels, editor_room, window, cx));
+                    let mut labels = (!off(Col::Labels)).then(|| {
                         chips_cell(
                             row,
                             ix,
@@ -485,8 +497,10 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                         // Its chip's float covers it and takes the pointer: the row keeps its hover's ground under it, as
                         // the web's float is a child of the row (the Message cell on; the chips light from `held`).
                         .when(held && !is_selected, |d| {
-                            let left = if off(Col::Labels) { 0. } else { cols.labels } + cols.graph;
-                            d.child(div().absolute().top_0().bottom_0().left(px(left)).right_0().bg(theme::hover_row()))
+                            let ground = || div().absolute().top_0().bottom_0().bg(theme::hover_row());
+                            let before = cols.x(Col::Labels);
+                            d.when(before > 0., |d| d.child(ground().left_0().w(px(before))))
+                                .child(ground().left(px(cols.x(Col::Graph) + cols.graph)).right_0())
                         })
                         .on_mouse_down(
                             MouseButton::Left,
@@ -517,34 +531,47 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                             .left_0()
                             .size_full(),
                         )
-                        .children(labels)
-                        .child(div().flex_none().w(px(cols.graph)))
-                        .when(!off(Col::Pipeline), |d| {
-                            let found = pipelines.at(ix, &row.id);
-                            let faint = if filter {
-                                0.35
-                            } else if branch {
-                                0.6
-                            } else {
-                                1.
-                            };
-                            d.child(pipeline_cell(&row.id, found, faint, is_selected, Some(group.clone()), &weak))
-                        })
-                        .child(message)
-                        .when(!off(Col::Author) && row.wip.is_none(), |d| d.child(author_cell(row, cols.author, cell)))
-                        .when(!off(Col::Date) && row.wip.is_none(), |d| d.child(time_cell(row, cols.date, cell)))
-                        .when(!off(Col::Sha), |d| {
-                            let color = if filter {
-                                theme::text_row_dimmed()
-                            } else if branch {
-                                theme::text_row_dimmed_branch()
-                            } else if is_selected {
-                                theme::text_selected()
-                            } else {
-                                theme::text_disabled()
-                            };
-                            d.child(sha_cell(cols.sha, row, eased(3, color), is_selected, group.clone()))
-                        })
+                        .children(cols.order.columns().into_iter().filter(|c| !off(*c)).filter_map(|c| {
+                            Some(match c {
+                                Col::Labels => labels.take()?.into_any_element(),
+                                Col::Graph => div().flex_none().w(px(cols.graph)).into_any_element(),
+                                Col::Pipeline => {
+                                    let found = pipelines.at(ix, &row.id);
+                                    let faint = if filter {
+                                        0.35
+                                    } else if branch {
+                                        0.6
+                                    } else {
+                                        1.
+                                    };
+                                    pipeline_cell(&row.id, found, faint, is_selected, Some(group.clone()), &weak)
+                                        .into_any_element()
+                                }
+                                Col::Message => message.take()?,
+                                Col::Author | Col::Date if row.wip.is_some() => {
+                                    if cols.under_wip(c) {
+                                        return None;
+                                    }
+                                    let ink = theme::text_disabled();
+                                    cell(cols.width(c), ink, SharedString::default()).into_any_element()
+                                }
+                                Col::Author => author_cell(row, cols.author, cell),
+                                Col::Date => time_cell(row, cols.date, cell),
+                                Col::Sha => {
+                                    let color = if filter {
+                                        theme::text_row_dimmed()
+                                    } else if branch {
+                                        theme::text_row_dimmed_branch()
+                                    } else if is_selected {
+                                        theme::text_selected()
+                                    } else {
+                                        theme::text_disabled()
+                                    };
+                                    sha_cell(cols.sha, row, eased(3, color), is_selected, group.clone())
+                                        .into_any_element()
+                                }
+                            })
+                        }))
                         // The space past the last column takes the row's hover and selection too.
                         .child(
                             div()
@@ -580,19 +607,7 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     .flex_1()
     .min_w_0();
     // Columns wider than the pane scroll sideways, the header with them and a scrollbar along the bottom, as `.graph-scroll`.
-    let total = [Col::Labels, Col::Graph, Col::Pipeline, Col::Message, Col::Author, Col::Date, Col::Sha]
-        .into_iter()
-        .filter(|c| *c == Col::Graph || *c == Col::Message || !tab.hidden_columns.contains(c))
-        .map(|c| match c {
-            Col::Labels => cols.labels,
-            Col::Graph => cols.graph,
-            Col::Pipeline => cols.pipeline,
-            Col::Message => cols.message,
-            Col::Author => cols.author,
-            Col::Date => cols.date,
-            Col::Sha => cols.sha,
-        })
-        .sum::<f32>();
+    let total = cols.end();
     let wide = total > available + 0.5;
     let base_handle = tab.list.0.borrow().base_handle.clone();
     let list =
@@ -632,7 +647,10 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                 .bg(theme::panel_bg())
                 .border_b_1()
                 .border_color(theme::section_border())
-                .child(header.ml(px(across)).when(wide, |d| d.flex_none().w(px(total)))),
+                .child(crate::ui::anchor(
+                    reorder::HEADER,
+                    header.relative().ml(px(across)).when(wide, |d| d.flex_none().w(px(total))),
+                )),
         )
         .child(
             div()
@@ -658,13 +676,13 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
         .into_any_element()
 }
 
-/// Row `ix`'s commit node, its author in a tooltip, the Graph column starting at `graph_x`: a graph row's, or a reveal
+/// Row `ix`'s commit node, its author in a tooltip: a graph row's, or a reveal
 /// panel's. A packed merge is drawn as a commit, so it has the commit's tooltip (`draw.ts`'s `nodeAt`).
-pub(crate) fn node_tip(row: &RowView, ix: usize, graph_x: f32, cols: Columns) -> Option<AnyElement> {
+pub(crate) fn node_tip(row: &RowView, ix: usize, cols: Columns) -> Option<AnyElement> {
     let lane_x = node_x(row.lane, cols.graph, cols.clipped);
     let drawn_as_commit = row.kind == NodeKind::Commit || (row.kind == NodeKind::Merge && lane_x.is_none());
     (drawn_as_commit && !row.email.is_empty()).then(|| {
-        let x = graph_x + lane_x.unwrap_or_else(|| packed_x(cols.graph)) - crate::metrics::node_r();
+        let x = cols.x(Col::Graph) + lane_x.unwrap_or_else(|| packed_x(cols.graph)) - crate::metrics::node_r();
         tip(
             format!("{} <{}>", row.author, row.email),
             div()
@@ -916,6 +934,9 @@ mod tests {
                 "Hide Commit date / time",
                 "Hide SHA",
                 "-",
+                "Move left",
+                "Move right",
+                "-",
                 "Date shows commit time",
                 "Date shows author time"
             ]
@@ -933,8 +954,8 @@ mod tests {
         let at = point(px(1100.), px(HEADER_Y));
         cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
         cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
-        // Down past the four columns (the separator is skipped) to "Date shows author time".
-        cx.simulate_keystrokes("down down down down down enter");
+        // Down past the four columns and the two moves (the separators are skipped) to "Date shows author time".
+        cx.simulate_keystrokes("down down down down down down down enter");
         cx.run_until_parked();
         window.read_with(&cx, |v, _| assert_eq!(v.settings["dateColumnTime"], "author")).unwrap();
         assert!(crate::metrics::date_column_author());

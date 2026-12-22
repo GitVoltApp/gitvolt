@@ -20,6 +20,8 @@ import { usePipelineColumn } from '../forge/usePipelineColumn';
 import { GraphHeader } from './GraphHeader';
 import './columnMenu';
 import { allocateColumns, autoGraphWidth, lanesWidth, useColumnPrefs } from './columns';
+import { cancelColumnDrag } from './columnDrag';
+import { placeColumns, readOrder } from './columnOrder';
 import { graphLayout, nodeAt, nodeCentre, nodeRadius } from './draw';
 import { stubAt } from './stubs';
 import { useGhostPopover } from '../presets/GhostPopover';
@@ -155,7 +157,7 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
   }, [openContextFor]);
   // A drag under way ends with the graph (unmounted, or its tab hidden by <Activity>): its drop
   // would open this tab's menu over another.
-  useEffect(() => cancelBranchDrag, []);
+  useEffect(() => () => { cancelBranchDrag(); cancelColumnDrag(); }, []);
   // Not prevented or stopped: the press still selects its row (the drag starts past a threshold).
   const onGridPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     const ref = onLabelDrop && e.target instanceof Element ? dragBranchOf(e.target) : null;
@@ -212,7 +214,11 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
   // only clamped while it exceeds the current graph's max (a refresh or load more changes it).
   const graphMax = autoGraphWidth(graph.maxLanes, metrics);
   const graphW = Math.min(prefs.graph ?? graphMax, graphMax);
-  const cols = useMemo(() => allocateColumns({ ...prefs, graph: graphW }, viewportW, hidden), [prefs, graphW, viewportW, hidden]);
+  const savedOrder = useAppState((s) => s.settings.columnOrder);
+  const order = useMemo(() => readOrder(savedOrder), [savedOrder]);
+  const cols = useMemo(() => placeColumns(allocateColumns({ ...prefs, graph: graphW }, viewportW, hidden), order), [prefs, graphW, viewportW, hidden, order]);
+  // Where the Graph column starts in the scrolled content: the canvas's x.
+  const graphX = cols.left.graph;
   // Narrower than its lanes: the collapse zone packs the lanes that don't fit, and the
   // column gets its own lane scrollbar over the lane area, unless no lane fits at all (the strip).
   const lanesW = lanesWidth(graph.maxLanes, metrics);
@@ -230,8 +236,8 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
     const el = e.currentTarget;
     const box = el.getBoundingClientRect();
     const geo = { rows: graph.rows, scrollTop: el.scrollTop, width: cols.graph, metrics, clipped, scrollX, dpr };
-    // Canvas coordinates: the canvas sits `labels` px into the scrolled content.
-    const x = e.clientX - box.left + el.scrollLeft - cols.labels;
+    // Canvas coordinates: the canvas sits `graphX` px into the scrolled content.
+    const x = e.clientX - box.left + el.scrollLeft - graphX;
     // A ⋮ or folded merge row's reveal panel (graph/reveal); over the panel, nothing of the graph's.
     reveal.move(e, geo, x, e.clientY - box.top);
     // Only over the graph itself: a chip (or any other cell's content) drawn over a node has its
@@ -244,13 +250,13 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
       ghostPop.hover(null);
       const at = list.getBoundingClientRect();
       const panelGeo = { ...geo, rows: revealPayload.rows, scrollTop: list.scrollTop, clipped: clipped || cols.graph < lanesWidth(revealPayload.maxLanes, metrics) };
-      return nodeTipAt(panelGeo, e.clientX - at.left - cols.labels, e.clientY - at.top, at.left + cols.labels, at.top);
+      return nodeTipAt(panelGeo, e.clientX - at.left - graphX, e.clientY - at.top, at.left + graphX, at.top);
     }
     // A hidden-branch stub lists those branches in a popover.
     const gi = stubAt(geo, x, e.clientY - box.top);
     if (gi === null) ghostPop.hover(null);
     else ghostPop.hover(graph.rows[gi], ghostAnchor(geo, gi, box, el.scrollLeft));
-    nodeTipAt(geo, x, e.clientY - box.top, box.left - el.scrollLeft + cols.labels, box.top);
+    nodeTipAt(geo, x, e.clientY - box.top, box.left - el.scrollLeft + graphX, box.top);
   };
   /** The author of the commit node at (x, y) in `geo`'s canvas, whose left top is at (left, top) on screen. */
   const nodeTipAt = (geo: Parameters<typeof nodeAt>[0], x: number, y: number, left: number, top: number) => {
@@ -266,7 +272,7 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
   const ghostAnchor = (geo: Parameters<typeof nodeCentre>[0], i: number, box: DOMRect, scrollLeft: number) => {
     const c = nodeCentre(geo, graph.rows[i], i);
     const r = nodeRadius(metrics);
-    return new DOMRect(box.left - scrollLeft + cols.labels + c.x - r, box.top + c.y - r, 2 * r, 2 * r);
+    return new DOMRect(box.left - scrollLeft + graphX + c.x - r, box.top + c.y - r, 2 * r, 2 * r);
   };
   const hideNodeTip = () => { if (nodeTip.current !== null) { nodeTip.current = null; hideTooltip(); } };
   useEffect(() => hideNodeTip, []);
@@ -472,7 +478,7 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
 
   return (
     <div className="graph-panel">
-      <GraphHeader cols={cols} viewportW={viewportW} scrollLeft={scrollLeft} hidden={hidden} graphMax={graphMax} pipelines={pipelines.offered} />
+      <GraphHeader cols={cols} viewportW={viewportW} scrollLeft={scrollLeft} graphMax={graphMax} pipelines={pipelines.offered} />
       <div className="graph-body">
         <div {...gridProps} ref={scrollRef} className="graph-scroll" role="grid" aria-label="Commit graph" aria-rowcount={graph.rows.length} tabIndex={0} onKeyDown={onKeyDown} onPointerMove={onGridPointerMove} onPointerLeave={() => { hideNodeTip(); reveal.leave(); }} onPointerDown={(e) => { reveal.down(e); onGridPointerDown(e); }} onScroll={(e) => {
           // The canvas's band first: redrawn here, imperatively, if the scroll left it (band.ts).
@@ -528,7 +534,7 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
                 (band.ts). Clipped to the content, so its band reaching past the last row doesn't
                 lengthen the scroll; the scroller clips it to the viewport, scrollbars excluded. */}
             <div className="graph-canvas-clip">
-              <GraphCanvas ref={canvas} scroller={scrollRef} rows={graph.rows} width={cols.graph} height={viewportH} left={cols.labels} metrics={metrics} labeledRows={canvasLabeledRows} avatar={avatarBitmap} avatarVersion={avatarVersion} clipped={clipped} scrollX={scrollX} id={canvasId} selected={selected} alsoSelected={alsoSelected} headRow={headRow} foldOpen={foldOpen} />
+              <GraphCanvas ref={canvas} scroller={scrollRef} rows={graph.rows} width={cols.graph} height={viewportH} left={graphX} metrics={metrics} labeledRows={canvasLabeledRows} avatar={avatarBitmap} avatarVersion={avatarVersion} clipped={clipped} scrollX={scrollX} id={canvasId} selected={selected} alsoSelected={alsoSelected} headRow={headRow} foldOpen={foldOpen} />
             </div>
             {reveal.open && revealPayload && (
               <RevealPanel tabId={tabId} open={reveal.open} payload={revealPayload} scrollRef={scrollRef} viewportW={viewportW} viewportH={viewportH} metrics={metrics} cols={cols} clipped={clipped} scrollX={scrollX} avatar={avatarBitmap} avatarVersion={avatarVersion} selectedId={revealedId} selectedIds={revealSelected} onSelect={selectRevealed} onMenu={onContextMenu && panelMenu} renderRow={panelRow} focusRequest={reveal.focusRequest} takeFocus={reveal.takeFocus} />
@@ -537,7 +543,7 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
         </div>
         {ghostPop.element}
         <BranchDragGhost graph={graph} />
-        {laneScrollMax > 0 && <HScroll left={cols.labels - scrollLeft} top={viewportH - HSCROLL_H} width={layout.area} contentW={lanesW} scrollX={scrollX} onScroll={setLaneScroll} controls={canvasId} />}
+        {laneScrollMax > 0 && <HScroll left={graphX - scrollLeft} top={viewportH - HSCROLL_H} width={layout.area} contentW={lanesW} scrollX={scrollX} onScroll={setLaneScroll} controls={canvasId} />}
       </div>
     </div>
   );

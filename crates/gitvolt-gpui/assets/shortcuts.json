@@ -1217,6 +1217,15 @@
     "section": "Settings",
     "rows": [
       {
+        "id": "key.columns.move",
+        "label": "Move the focused graph column up or down",
+        "keys": [
+          "Alt+↑",
+          "Alt+↓"
+        ],
+        "context": "on the Graph page"
+      },
+      {
         "id": "key.fc.move",
         "label": "Move the focused scope up or down",
         "keys": [

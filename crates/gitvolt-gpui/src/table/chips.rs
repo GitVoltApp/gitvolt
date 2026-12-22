@@ -605,14 +605,18 @@ pub(super) fn chip_float(
             let count = if f.stacked { row.chips.len() } else { 1 };
             let height = px(count as f32 * crate::metrics::chip_h());
             let top = chip.top();
-            let slide = (top + height - list.bottom()).min(top - list.top()).max(px(0.));
-            let p = Placed {
-                left: chip.left(),
-                top: top - slide,
-                chip_top: top,
-                min_w: more.map_or(chip.size.width, |m| m.right() - chip.left()),
-                scroll: handle.offset().y,
+            // Untruncated, it can be wider than what's right of a Branch / Tag column that isn't first: slid left then.
+            let min_w = more.map_or(chip.size.width, |m| m.right() - chip.left());
+            let widest = match f.chip {
+                DIM => dim_chip_width(g.membership.get(f.row)?.as_ref()?, cx),
+                REBASING => rebasing_width(rebasing?, cx),
+                _ if f.stacked => row.chips.iter().map(|c| chip_width(c, false, cx)).fold(0., f32::max),
+                i => chip_width(row.chips.get(i)?, false, cx),
             };
+            let widest = px(widest).max(min_w);
+            let left = chip.left().min((list.right() - widest).max(list.left()));
+            let slide = (top + height - list.bottom()).min(top - list.top()).max(px(0.));
+            let p = Placed { left, top: top - slide, chip_top: top, min_w, scroll: handle.offset().y };
             f.placed.set(Some(p));
             p
         }

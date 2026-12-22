@@ -628,6 +628,23 @@ fn date_column_time_defaults_to_commit_and_round_trips() {
 }
 
 #[test]
+fn a_damaged_column_order_is_read_for_what_it_holds_and_costs_no_other_setting() {
+    let read = |order: serde_json::Value| {
+        let mut v = serde_json::to_value(AppSettings { commit_limit: 77, ..AppSettings::default() }).unwrap();
+        v["columnOrder"] = order;
+        let s: AppSettings = serde_json::from_value(v).unwrap();
+        assert_eq!(s.commit_limit, 77);
+        s.column_order.0
+    };
+    assert_eq!(read(serde_json::json!(["sha", "graph"])), ["sha", "graph"]);
+    assert_eq!(read(serde_json::json!(["sha", 3, null, "later"])), ["sha", "later"]);
+    assert!(read(serde_json::json!("sha")).is_empty() && read(serde_json::Value::Null).is_empty());
+    let mut v = serde_json::to_value(AppSettings::default()).unwrap();
+    v.as_object_mut().unwrap().remove("columnOrder");
+    assert!(serde_json::from_value::<AppSettings>(v).unwrap().column_order.0.is_empty());
+}
+
+#[test]
 fn the_pipeline_column_defaults_to_branch_tips_and_round_trips() {
     let mut v = serde_json::to_value(AppSettings::default()).unwrap();
     v.as_object_mut().unwrap().remove("pipelineColumn");

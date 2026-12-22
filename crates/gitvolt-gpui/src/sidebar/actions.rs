@@ -420,7 +420,8 @@ impl GitVolt {
         true
     }
 
-    /// The cursor of the edge being dragged, while one is: the sidebar's, a panel's, a split's, a column's, the flyout's.
+    /// The cursor of the edge being dragged, while one is: the sidebar's, a panel's, a split's, a column's, the flyout's;
+    /// and that of a column being moved.
     pub(crate) fn resizing(&self) -> Option<CursorStyle> {
         let history = self.tabs.get(self.active).and_then(|t| t.history.as_ref()).is_some_and(|h| h.resizing.is_some());
         if history {
@@ -434,6 +435,8 @@ impl GitVolt {
             || matches!(self.side_drag, SideDrag::WipSplit { .. } | SideDrag::Divider { .. })
         {
             Some(CursorStyle::ResizeUpDown)
+        } else if self.head_drag.as_ref().is_some_and(|d| d.active) {
+            Some(CursorStyle::ClosedHand)
         } else {
             None
         }
@@ -444,6 +447,7 @@ impl GitVolt {
         self.on_split_drag(e, cx);
         self.on_side_drag(e, cx);
         self.on_column_drag(e, cx);
+        self.on_head_drag(e, cx);
         self.on_list_resize(e, cx);
     }
 
@@ -453,6 +457,7 @@ impl GitVolt {
         self.end_split_drag();
         self.end_side_drag(cx);
         self.end_column_drag(cx);
+        self.end_head_drag(cx);
         self.end_list_resize();
         if let Some(d) = self.mr_drag.take()
             && d.live != d.w

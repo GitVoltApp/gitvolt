@@ -63,6 +63,7 @@ const HINTS: &[H] = &[
     H { id: "key.ghost.open", keys: &["Enter"] },
     H { id: "key.ghost.close", keys: &["Esc"] },
     H { id: "key.altclick.branch", keys: &["Alt+Click"] },
+    H { id: "key.columns.move", keys: &["Alt+↑", "Alt+↓"] },
     H { id: "key.bp.move", keys: &["Alt+↑", "Alt+↓"] },
     H { id: "key.bp.paste", keys: &["Mod+V"] },
     H { id: "key.esc.file", keys: &["Esc"] },

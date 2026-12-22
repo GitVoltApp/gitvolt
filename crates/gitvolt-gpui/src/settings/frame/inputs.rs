@@ -207,6 +207,9 @@ impl GitVolt {
         let presets = &mut self.settings_ui.presets;
         presets.swallow_click |= presets.drag.take().is_some_and(|d| d.1 != presets.drag_from.0 || presets.travelled);
         self.end_lane_drag(cx);
+        if self.settings_ui.order_drag.take().is_some() {
+            cx.notify();
+        }
     }
 }
 

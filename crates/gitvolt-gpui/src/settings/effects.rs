@@ -226,6 +226,7 @@ impl GitVolt {
     /// What depends on the settings, compared with what's applied: nothing runs for an unrelated setting.
     pub(super) fn sync_effects(&mut self, cx: &mut Context<Self>) {
         self.apply_reading_settings(cx);
+        self.column_order = crate::model::ColumnOrder::read(&self.settings["columnOrder"]);
         let s = &self.settings;
         let ui = crate::settings::fonts::ui_family(s["uiFontFamily"].as_str().unwrap_or_default(), &self.base_font);
         if ui != self.font {

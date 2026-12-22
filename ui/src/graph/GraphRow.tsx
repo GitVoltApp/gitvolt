@@ -1,5 +1,5 @@
 import { stashLabel } from '../sidebar/stashLabel';
-import { memo, type MouseEvent } from 'react';
+import { memo, type MouseEvent, type ReactNode } from 'react';
 import type { CommitMessageCache } from '../api/commitMessages';
 import type { CommitPipeline } from '../api/gen/CommitPipeline';
 import type { ForgeKind } from '../api/gen/ForgeKind';
@@ -13,7 +13,8 @@ import type { MenuEventLike } from '../menu/menuStore';
 import { CommitPipelineIcon } from '../forge/PipelineCell';
 import { HoverTooltip, useHoverTooltip } from '../ui/HoverTooltip';
 import { personLabel } from '../details/CoAuthors';
-import { isCollapsed, type ColumnWidths } from './columns';
+import { isCollapsed } from './columns';
+import { underWip, wipWidth, type Column, type PlacedColumns } from './columnOrder';
 import { LINE_W } from './draw';
 import { foldText, hiddenText } from './stubs';
 import type { BranchMembership } from './membership';
@@ -21,7 +22,7 @@ import { connectorLine } from './pixels';
 import { RefLabels } from './RefLabels';
 import type { RowEditor } from './rowEditor';
 import { WipSummary } from './WipSummary';
-import { CollapsedCells, collapsedTexts } from './CollapsedRow';
+import { CollapsedCell, collapsedTexts } from './CollapsedRow';
 import { ROW_DIM_CLASS, rowDimKindClass, type DimKind } from './rowDim';
 
 /** The full commit message tooltip's rest delay: the one deliberately delayed tooltip. */
@@ -117,7 +118,7 @@ interface GraphRowProps {
   dpr: number;
   /** Selected: the keyboard's row, or any other row of a compare or multi-selection. */
   selected: boolean;
-  cols: ColumnWidths;
+  cols: PlacedColumns;
   labels: RefLabel[];
   /** The branch this commit belongs to, while it's hovered or selected (F7); else null. */
   membership: BranchMembership | null;
@@ -164,6 +165,16 @@ interface GraphRowProps {
 /** An inline editor's narrowest: room for a branch name even in a narrow Branch/Tag column (it
  * then floats over the graph column). */
 const EDITOR_MIN_W = 200;
+/** The widest its hint or error gets under it (branchInput.css). */
+const EDITOR_NOTE_W = 420;
+
+/** Where an inline editor goes in the row: at its cell's start, but never past the table's right edge
+ * (a Branch/Tag column that isn't first); `atEnd`: what's under it ends with it, for the same reason. */
+function editorPlace(cols: PlacedColumns): { left: number; width: number; atEnd: boolean } {
+  const width = Math.max(EDITOR_MIN_W, cols.labels - 8);
+  const left = Math.min(cols.left.labels + 4, Math.max(4, cols.total - width - 4));
+  return { left, width, atEnd: left + EDITOR_NOTE_W > cols.total && left + width >= EDITOR_NOTE_W };
+}
 
 /**
  * One virtual row. Memoized: its props are all stable across scroll events (rows, memoized
@@ -226,58 +237,73 @@ const RowCells = memo(function RowCells({ row, repoId, cols, labels, membership,
   // The row-dim mechanism's classes, on the text cells only (never the chips or the graph): the
   // shared motion class plus the level's own colour class.
   const dim = dimmed ? ` ${ROW_DIM_CLASS} ${rowDimKindClass(dimmed)}` : '';
+  const place = editor && editorPlace(cols);
+  const cell = (col: Column): ReactNode => {
+    const width = cols[col];
+    if (collapsed && (col === 'message' || col === 'author' || col === 'date' || col === 'sha')) return <CollapsedCell key={col} col={col} row={row} width={width} dim={dim} />;
+    switch (col) {
+      case 'labels':
+        return (
+          <span key={col} role="gridcell" data-col="labels" className="col-labels" style={{ width }} onMouseDown={onLabelsMouseDown}>
+            {editor && place && (
+              // Over the chips (which stay, so nothing moves), in the row's stacking context above the canvas.
+              <span className={place.atEnd ? 'row-editor at-end' : 'row-editor'} style={{ left: place.left, width: place.width }} onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>
+                {editor.render()}
+              </span>
+            )}
+            <RefLabels
+              labels={labels}
+              color={row.color}
+              membership={membership}
+              onBranchHover={onBranchHover}
+              compact={isCollapsed('labels', width)}
+              width={width}
+              line={lineTop === null ? null : { top: lineTop, height: lineH }}
+              rebasing={rebasing}
+              sha={row.id}
+              onContextMenu={onLabelContextMenu && ((label, e) => onLabelContextMenu(e, row, label))}
+              onDoubleClick={onLabelDoubleClick && ((label) => onLabelDoubleClick(row, label))}
+            />
+          </span>
+        );
+      case 'graph':
+        return <span key={col} role="gridcell" data-col="graph" style={{ width }} />;
+      case 'pipeline':
+        // Blank until it's known, and on a row that has none: nothing moves when it comes.
+        return (
+          <span key={col} role="gridcell" data-col="pipeline" className={`col-pipeline${dim}`} style={{ width }}>
+            {pipeline && forgeKind && <CommitPipelineIcon kind={forgeKind} pipeline={pipeline} />}
+          </span>
+        );
+      case 'message':
+        return <MessageCell key={col} row={row} repoId={repoId} width={isWip ? wipWidth(cols) : width} messages={messages} dim={dim} badges={badges} />;
+      case 'author':
+      case 'date':
+        // A WIP row has neither: its message takes the cells right after it, and one elsewhere is blank.
+        if (isWip) return underWip(cols, col) ? null : <span key={col} role="gridcell" data-col={col} className={`col-${col}${dim}`} style={{ width }} />;
+        if (col === 'date') return <span key={col} role="gridcell" data-col="date" className={`col-date${dim}`} style={{ width }}><ColumnDate row={row} /></span>;
+        return (
+          <span key={col} role="gridcell" data-col="author" className={`col-author${authorAvatar ? ' col-author-avatar' : ''}${dim}`} style={{ width }}>
+            {authorAvatar ? <AuthorAvatar name={row.authorName} email={row.authorEmail} /> : <HoverTooltip content={personLabel(row.authorName, row.authorEmail)}><span className="col-author-name">{row.authorName}</span></HoverTooltip>}
+          </span>
+        );
+      case 'sha':
+        return (
+          <span key={col} role="gridcell" data-col="sha" className={`col-sha${dim}`} style={{ width }}>
+            {!isWip && (
+              <HoverTooltip content="Copy full SHA"><button type="button" data-testid="sha" className="sha" aria-description="Copy full SHA" onMouseDown={(e) => e.stopPropagation()} onClick={() => onCopySha(row.id)}>
+                {/* The whole hash: the column shows as many whole characters as fit (graph.css). */}
+                {row.id}
+              </button></HoverTooltip>
+            )}
+          </span>
+        );
+    }
+  };
   return (
     <>
       {/* A hidden column has width 0 and no cell. */}
-      {cols.labels > 0 && (
-        <span role="gridcell" data-col="labels" className="col-labels" style={{ width: cols.labels }} onMouseDown={onLabelsMouseDown}>
-          {editor && (
-            // Over the chips (which stay, so nothing moves), in the row's stacking context above the canvas.
-            <span className="row-editor" style={{ width: Math.max(EDITOR_MIN_W, cols.labels - 8) }} onMouseDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>
-              {editor.render()}
-            </span>
-          )}
-          <RefLabels
-            labels={labels}
-            color={row.color}
-            membership={membership}
-            onBranchHover={onBranchHover}
-            compact={isCollapsed('labels', cols.labels)}
-            width={cols.labels}
-            line={lineTop === null ? null : { top: lineTop, height: lineH }}
-            rebasing={rebasing}
-            sha={row.id}
-            onContextMenu={onLabelContextMenu && ((label, e) => onLabelContextMenu(e, row, label))}
-            onDoubleClick={onLabelDoubleClick && ((label) => onLabelDoubleClick(row, label))}
-          />
-        </span>
-      )}
-      <span role="gridcell" data-col="graph" style={{ width: cols.graph }} />
-      {/* Blank until it's known, and on a row that has none: nothing moves when it comes. */}
-      {cols.pipeline > 0 && (
-        <span role="gridcell" data-col="pipeline" className={`col-pipeline${dim}`} style={{ width: cols.pipeline }}>
-          {pipeline && forgeKind && <CommitPipelineIcon kind={forgeKind} pipeline={pipeline} />}
-        </span>
-      )}
-      {collapsed ? <CollapsedCells row={row} cols={cols} dim={dim} /> : <>
-      <MessageCell row={row} repoId={repoId} width={isWip ? cols.message + cols.author + cols.date : cols.message} messages={messages} dim={dim} badges={badges} />
-      {cols.author > 0 && !isWip && (
-        <span role="gridcell" data-col="author" className={`col-author${authorAvatar ? ' col-author-avatar' : ''}${dim}`} style={{ width: cols.author }}>
-          {authorAvatar ? <AuthorAvatar name={row.authorName} email={row.authorEmail} /> : <HoverTooltip content={personLabel(row.authorName, row.authorEmail)}><span className="col-author-name">{row.authorName}</span></HoverTooltip>}
-        </span>
-      )}
-      {cols.date > 0 && !isWip && <span role="gridcell" data-col="date" className={`col-date${dim}`} style={{ width: cols.date }}><ColumnDate row={row} /></span>}
-      {cols.sha > 0 && (
-        <span role="gridcell" data-col="sha" className={`col-sha${dim}`} style={{ width: cols.sha }}>
-          {!isWip && (
-            <HoverTooltip content="Copy full SHA"><button type="button" data-testid="sha" className="sha" aria-description="Copy full SHA" onMouseDown={(e) => e.stopPropagation()} onClick={() => onCopySha(row.id)}>
-              {/* The whole hash: the column shows as many whole characters as fit (graph.css). */}
-              {row.id}
-            </button></HoverTooltip>
-          )}
-        </span>
-      )}
-      </>}
+      {cols.order.map((col) => (cols[col] > 0 ? cell(col) : null))}
       {/* The empty space past the last column (W.2): takes the row's highlights to the panel's right
           edge. Not a gridcell: a click selects the row through the row's own handler. */}
       <span aria-hidden="true" data-col="filler" className="col-filler" />

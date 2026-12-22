@@ -701,7 +701,7 @@ Known, in the area that's there:
 - **Presets:** The ghost stub's hover zone on the graph isn't there: the "⋮ N hidden" text opens the list on a press, or Enter on the row; so the list needs a press, not a hover. The reveal panel has no
   Up and Down inside it, and no keyboard of its own: the menu key and Shift+F10 open its selected row's menu from the graph's; a ⋮ row's dotted lane opens it after the same rest as the row, not at once; a fold's panel opens on a press, not a hover. It doesn't curve the merge's row into its lane. The preset button's two parts aren't Tab stops (Choose branch preset… and its shortcut open the list), so ▾ has no Enter, Space or ↓.
 - **Popovers:** a press outside one of the anchored family (a question, a picker, a menu-like list) closes it and doesn't reach what's under it, where the web's lets it land; the hidden branches list lets it through, as there. The graph's header has no keyboard way to its column menu: its controls aren't stops.
-- **File colours:** A dragged scope moves at once, without the slide.
+- **File colours:** A dragged scope moves at once, without the slide, and so does a dragged row of Settings › Graph's Column order.
 - **LFS:** the "not downloaded" notice is the diff's; a File History row's sides use the same read, so they show it too.
 - **WIP and commit box:** a conflicted row's label sits under the row's hover buttons, as there. A row button whose write runs keeps the arrow: GPUI has no `progress` cursor.
 - **Conflicts:** a stop that comes while its tab is in the background doesn't select that tab's WIP row; the web's (`ConflictBanner`, whose effects wait while its tab is hidden) does once the tab is shown again. It changes nothing in a tab you aren't looking at, so it's left as it is.

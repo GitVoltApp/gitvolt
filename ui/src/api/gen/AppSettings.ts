@@ -102,7 +102,13 @@ relativeDates: boolean,
 /**
  * The graph's Date column: the commit time or the author time.
  */
-dateColumnTime: DateColumnTime, pipelineColumn: PipelineColumn, gravatar: boolean, 
+dateColumnTime: DateColumnTime, pipelineColumn: PipelineColumn, 
+/**
+ * The graph's columns, left to right, in every repository: `labels`, `graph`, `pipeline`, `message`, `author`,
+ * `date`, `sha`; empty: the default order. The UI makes sense of a damaged list (a name it doesn't know, one
+ * missing or twice).
+ */
+columnOrder: Array<string>, gravatar: boolean, 
 /**
  * Writes `debug`-level lines to the log file.
  */

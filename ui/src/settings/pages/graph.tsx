@@ -7,9 +7,12 @@ import { useRuntime } from '../../app/runtime';
 import { flushSaves, useAppState } from '../../app/state';
 import { resetAvatars } from '../../avatars/avatarStore';
 import { refreshPresetViews } from '../../presets/store';
+import { isDefaultOrder, readOrder } from '../../graph/columnOrder';
+import { registerKeyHints } from '../../shortcuts/hints';
 import { appSetting, useSettingValue } from '../bindings';
 import { selectControl, switchControl } from '../frame/controls';
 import { NumberField } from '../frame/fields';
+import { ColumnOrderControl } from './ColumnOrderControl';
 import { registerSettings, registerSettingsPage, settingDef, type SettingsCtx } from '../registry';
 
 const COMMIT_LIMIT_MAX = 50_000;
@@ -65,6 +68,13 @@ const offs = [
       Control: selectControl('pipelineColumn', PIPELINES), binding: appSetting('pipelineColumn', 'branchTips'),
     },
     {
+      id: 'columnOrder', label: 'Column order', page: 'graph', group: 'Columns', labelFor: 'group',
+      keywords: 'columns order reorder move position drag left right branch tag graph pipeline message author date sha',
+      description: "The graph's columns, left to right, in every repository. A hidden column keeps its place. Also by dragging a column's header, or in its right-click menu.",
+      // A damaged list that reads as the default order has nothing to restore.
+      Control: ColumnOrderControl, binding: appSetting('columnOrder', [], undefined, (a, b) => a === b || (isDefaultOrder(readOrder(a)) && isDefaultOrder(readOrder(b)))),
+    },
+    {
       id: 'gravatar', label: 'From Gravatar', page: 'graph', group: 'Avatars',
       keywords: 'avatar privacy images',
       description: "Looked up by a hash of the author's email, never the email itself. Off shows initials and makes no request.",
@@ -89,5 +99,6 @@ const offs = [
       Control: selectControl('collapsePlacement', PLACEMENTS), binding: appSetting('collapsePlacement', 'keepDateOrder', () => refreshPresetViews()),
     },
   ]),
+  registerKeyHints([{ id: 'key.columns.move', section: 'Settings', label: 'Move the focused graph column up or down', keys: ['Alt+↑', 'Alt+↓'], context: 'on the Graph page', source: 'presets/settings/sortableKeys.ts' }]),
 ];
 import.meta.hot?.dispose(() => offs.forEach((off) => off()));

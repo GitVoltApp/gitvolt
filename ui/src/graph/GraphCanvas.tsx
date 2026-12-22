@@ -21,7 +21,7 @@ interface Props {
   width: number;
   /** The scroll viewport's height (its clientHeight). */
   height: number;
-  /** The canvas's x in the scrolled content: the Branch/Tag column's width. */
+  /** The canvas's x in the scrolled content: the Graph column's. */
   left: number;
   metrics: Metrics;
   labeledRows: Set<number>;

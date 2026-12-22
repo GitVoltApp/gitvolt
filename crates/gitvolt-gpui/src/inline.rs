@@ -252,9 +252,11 @@ fn note(text: String, error: bool) -> Div {
         .child(text)
 }
 
-/// Over the row's chips: in its cell, floated above the rows.
-pub(crate) fn editor_element(ed: &RowEditor, labels_w: f32, window: &Window, cx: &App) -> AnyElement {
+/// Over the row's chips: in its cell, floated above the rows. `room`: from the Branch / Tag column's left to the table's
+/// right edge, which neither the field nor what's under it passes.
+pub(crate) fn editor_element(ed: &RowEditor, labels_w: f32, room: f32, window: &Window, cx: &App) -> AnyElement {
     let width = EDITOR_MIN_W.max(labels_w - 8.);
+    let left = (room - width - 4.).min(4.);
     let error = ed.error(cx);
     let focused = ed.name.read(cx).is_focused(window);
     let border = if error.is_some() {
@@ -272,9 +274,16 @@ pub(crate) fn editor_element(ed: &RowEditor, labels_w: f32, window: &Window, cx:
         EditorKind::Tag { .. } => TAG_INPUT_HINT.to_string(),
     };
     let shown_note = match error {
-        Some(e) => Some(note(e, true)),
-        None => (focused || on_message).then(|| note(hint, false)),
+        Some(e) => Some((e, true)),
+        None => (focused || on_message).then_some((hint, false)),
     };
+    let below_w = match &shown_note {
+        _ if on_message => width.max(320.),
+        Some((t, _)) => (crate::ui::text_width(t, 11., FontWeight::NORMAL, cx) + 12.).min(NOTE_MAX_W),
+        None => 0.,
+    };
+    let below_left = (room - left - below_w - 4.).min(0.);
+    let shown_note = shown_note.map(|(t, error)| note(t, error));
     let below = match ed.message.as_ref().filter(|_| on_message) {
         Some(m) => Some(
             div()
@@ -303,7 +312,7 @@ pub(crate) fn editor_element(ed: &RowEditor, labels_w: f32, window: &Window, cx:
         div()
             .id("row-editor")
             .absolute()
-            .left(px(4.))
+            .left(px(left))
             .top_0()
             .bottom_0()
             .w(px(width))
@@ -334,7 +343,9 @@ pub(crate) fn editor_element(ed: &RowEditor, labels_w: f32, window: &Window, cx:
                             .text_color(theme::text_selected())
                             .child(ed.name.clone()),
                     )
-                    .children(below.map(|b| div().absolute().left_0().top(px(crate::metrics::chip_h() + 7.)).child(b))),
+                    .children(below.map(|b| {
+                        div().absolute().left(px(below_left)).top(px(crate::metrics::chip_h() + 7.)).child(b)
+                    })),
             ),
     )
     .with_priority(1)

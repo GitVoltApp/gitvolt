@@ -8,6 +8,9 @@ use gpui::SharedString;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod order;
+pub(crate) use order::{ColumnDrop, ColumnOrder};
+
 pub(crate) const LINE_W: f32 = 2.;
 pub(crate) const RAIL_W: f32 = 2.;
 pub(crate) const BAND_ALPHA: f32 = 0.18;
@@ -132,9 +135,10 @@ pub(crate) struct Columns {
     pub(crate) sha: f32,
     total: f32,
     pub(crate) clipped: bool,
+    pub(crate) order: ColumnOrder,
 }
 
-/// The graph table's columns, left to right (`ui/src/graph/columns.ts`).
+/// The graph table's columns, in their default order (`ui/src/graph/columns.ts`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Col {
     Labels,
@@ -238,6 +242,7 @@ pub(crate) fn allocate_columns(
         None => wanted,
     };
     let clipped = graph < lanes_width(max_lanes);
+    let order = ColumnOrder::default();
     if let Some(m) = prefs.message {
         let message = m.max(MESSAGE_MIN);
         return Columns {
@@ -250,11 +255,23 @@ pub(crate) fn allocate_columns(
             sha,
             total: labels + graph + pipeline + message + author + date + sha,
             clipped,
+            order,
         };
     }
     let leftover = available - (labels + graph + pipeline + author + date + sha);
     if leftover >= MESSAGE_MIN {
-        return Columns { labels, graph, pipeline, message: leftover, author, date, sha, total: available, clipped };
+        return Columns {
+            labels,
+            graph,
+            pipeline,
+            message: leftover,
+            author,
+            date,
+            sha,
+            total: available,
+            clipped,
+            order,
+        };
     }
     let deficit = MESSAGE_MIN - leftover;
     let room_a = if off(Col::Author) { 0. } else { author - MIN_AUTHOR };
@@ -281,6 +298,7 @@ pub(crate) fn allocate_columns(
         sha,
         total: labels + graph + pipeline + MESSAGE_MIN + author + date + sha,
         clipped,
+        order,
     }
 }
 

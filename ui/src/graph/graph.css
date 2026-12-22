@@ -3,7 +3,11 @@
    button). Inherited by everything inside; nothing re-enables it. */
 .graph-panel { display: flex; flex-direction: column; height: 100%; -webkit-user-select: none; user-select: none; }
 .graph-header { height: 24px; font-size: 10px; letter-spacing: 0.04em; color: var(--text-secondary); border-bottom: 1px solid var(--section-border); background: var(--panel-bg0); flex: none; overflow: hidden; }
-.graph-header-inner { display: flex; height: 100%; align-items: center; }
+.graph-header-inner { display: flex; height: 100%; align-items: center; position: relative; }
+/* A header being moved (columnDrag.ts): it fades where it is, and a line shows where a drop puts it. */
+.graph-header[data-moving], .graph-header[data-moving] * { cursor: grabbing; }
+.graph-header-inner > .is-moving { opacity: 0.5; }
+.col-drop-line { position: absolute; top: 0; bottom: 0; z-index: 2; background: var(--blue); pointer-events: none; }
 /* Widths come from allocateColumns (columns.ts) as inline styles, identical to the row cells'. */
 .graph-header-inner > span { position: relative; display: flex; align-items: center; height: 100%; padding: 0 var(--graph-cell-pad-x); box-sizing: border-box; flex: none; }
 .col-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -118,11 +122,11 @@ button.pipeline-mark:hover { background: var(--control-hover-bg); }
    cursor here and the pointer on .ref-label / .ref-more. Stretched to the full row height, so
    the space above and below a chip is this cell's too, not the (clickable) row's. */
 .graph-row > .col-labels { padding-right: 0; cursor: default; align-self: stretch; }
-/* An inline editor (rowEditor.ts, GraphView.tsx): over the row's chips, at the cell's start and
+/* An inline editor (rowEditor.ts, GraphRow.tsx, which places it): over the row's chips, at the cell's start and
    at least EDITOR_MIN_W wide (so in a narrow column it floats over the graph). Positioned from the
    row, like the chips' hover copy, so .col-labels' overflow doesn't clip it and its z-index lifts
    it above the canvas; out of the flow, so the chips and the connector never move. */
-.row-editor { position: absolute; z-index: 4; left: 4px; top: 0; bottom: 0; display: flex; align-items: center; cursor: default; }
+.row-editor { position: absolute; z-index: 4; top: 0; bottom: 0; display: flex; align-items: center; cursor: default; }
 /* Stretched to the full row height, so the connector's line (--conn-top, from the row's top) is
    placed from the row's top. --conn-top and --conn-h come inline from the row (the device
    pixel rows the canvas half is drawn on, pixels.ts connectorLine); these are the fallbacks. */

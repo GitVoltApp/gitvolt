@@ -132,7 +132,7 @@ describe('hidden columns', () => {
     expect(useMenu.getState().rows?.[0]).toMatchObject({ label: 'Hide Branch / Tag' });
     act(() => useMenu.getState().close());
     fireEvent.keyDown(screen.getByRole('separator', { name: /Date/ }), { key: 'ContextMenu' });
-    expect(useMenu.getState().rows).toHaveLength(7);
+    expect(useMenu.getState().rows).toHaveLength(10);
     act(() => useMenu.getState().close());
     // Plain F10, or arrows (the handle's own keys), open nothing.
     fireEvent.keyDown(screen.getByRole('separator', { name: /Date/ }), { key: 'F10' });

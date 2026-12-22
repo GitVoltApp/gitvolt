@@ -2,9 +2,8 @@ import { create } from 'zustand';
 import { SHORT_SHA_LEN } from '../format/sha';
 import type { Metrics } from './geometry';
 
-/** The graph table's columns, left to right: Branch/Tag · Graph · Pipeline status (an icon, `PIPELINE_W`, never resized) · Message · Author · Date · SHA.
- * Every column but the last has a drag handle on its RIGHT edge; SHA's right edge is
- * the table's end. */
+/** The graph table's columns, in their default order (columnOrder.ts): Branch/Tag · Graph · Pipeline status (an icon, `PIPELINE_W`, never resized) · Message · Author · Date · SHA.
+ * Every column has a drag handle on its RIGHT edge; the last one's is the table's end. */
 export type ResizableColumn = 'labels' | 'graph' | 'message' | 'author' | 'date' | 'sha';
 /** The columns with a stored preference (Message flexes: it takes what is left over). */
 export type PrefColumn = 'labels' | 'graph' | 'author' | 'date' | 'sha';
@@ -73,11 +72,6 @@ const NO_PIPELINES: ReadonlySet<HideableColumn> = new Set(['pipeline'] as const)
 export function isCollapsed(col: 'labels' | 'graph' | 'message' | 'author' | 'date', width: number): boolean {
   return width <= COLUMN_MIN[col];
 }
-
-/** Whether `col`'s right-edge handle is shown: while that column is shown (W.1: each edge resizes
- * only the column on its left, so a hidden neighbour no longer matters). */
-export const handleShown = (col: ResizableColumn, hidden: ReadonlySet<HideableColumn>): boolean =>
-  !hidden.has(col as HideableColumn);
 
 /**
  * Smart fit: turns preferred widths into the widths actually rendered for a table

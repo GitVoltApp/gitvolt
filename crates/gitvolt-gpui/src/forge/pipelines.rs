@@ -751,4 +751,40 @@ mod tests {
             assert_golden("pipeline-column", &region(&shot(&mut cx), (x, y, 700., h)));
         });
     }
+
+    /// Pipeline status first and SHA before the message: the header, the labels' lines to their nodes, a selected row's
+    /// ground on both sides of the graph, a WIP row and a ⋮ row.
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    #[ignore = "pixels: just visual"]
+    fn golden_the_columns_in_another_order(cx: &mut TestAppContext) {
+        use crate::visual::pixels::{assert_golden, at_scale, region, shot, with_renderer};
+        with_renderer(cx, |cx| {
+            let (window, mut cx, _runtime) = fixture(cx, "gitlab");
+            window
+                .update(&mut cx, |v, _, cx| {
+                    // Its weak hold on the graph.
+                    v.tabs[0].forge.pipelines.rows_for = None;
+                    let g = Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+                    g.rows[1].kind = NodeKind::Wip;
+                    g.rows[1].wip = Some(crate::model::WipCounts { modified: 2, added: 1, ..Default::default() });
+                    g.rows[4].kind = NodeKind::Collapsed;
+                    let (key, branch) = (String::new(), "dev".to_string());
+                    g.rows[4].collapsed = Some(crate::model::Collapsed { key, branch, count: 4, authors: 2 });
+                    let passed = HashMap::from([(id(2), found(PipelineStatus::Success))]);
+                    v.tabs[0].forge.pipelines.known = Rc::new(passed);
+                    v.tabs[0].selected = Some(2);
+                    // Not through the settings, whose effects (the editors' font) would outlast this test.
+                    let order = json!(["pipeline", "labels", "graph", "sha", "author", "message", "date"]);
+                    v.column_order = crate::model::ColumnOrder::read(&order);
+                    cx.notify();
+                })
+                .unwrap();
+            at_scale(&mut cx);
+            let list = window.read_with(&cx, |v, _| v.tabs[0].list.0.borrow().base_handle.bounds()).unwrap();
+            let (x, y) = (list.origin.x.as_f32(), list.origin.y.as_f32() - crate::table::HEADER_H);
+            let h = crate::table::HEADER_H + crate::metrics::row_h() * 7.;
+            assert_golden("column-order", &region(&shot(&mut cx), (x, y, list.size.width.as_f32(), h)));
+        });
+    }
 }

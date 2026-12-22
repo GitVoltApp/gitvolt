@@ -21,6 +21,7 @@ pub(crate) const REBASING: usize = usize::MAX - 1;
 /// Where a float was put when it opened, and the rows' scroll then.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Placed {
+    /// The float's left: its chip's, slid left where its labels would pass the table's right edge.
     pub(crate) left: Pixels,
     /// The float's top: its chip's, slid up at the bottom of the rows.
     pub(crate) top: Pixels,

@@ -676,6 +676,7 @@ fn main() {
                         }
                         if !window.is_window_active() {
                             this.blur_branch_drag(cx);
+                            this.blur_head_drag(cx);
                         }
                         this.forge_on_focus(window.is_window_active(), cx);
                         this.recheck_on_focus(window.is_window_active(), cx);

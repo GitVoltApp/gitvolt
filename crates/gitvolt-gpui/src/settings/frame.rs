@@ -667,6 +667,7 @@ impl GitVolt {
 
     fn on_settings_drag(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
         self.on_lane_drag(e, cx);
+        self.on_order_drag(e, cx);
         self.on_float_drag(e, cx);
     }
 }

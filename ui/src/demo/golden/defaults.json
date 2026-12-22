@@ -53,6 +53,7 @@
     "customThemes": [],
     "dateColumnTime": "commit",
     "pipelineColumn": "branchTips",
+    "columnOrder": [],
     "dateFormat": "ymd12h",
     "debugLogging": false,
     "editorFontFamily": "",

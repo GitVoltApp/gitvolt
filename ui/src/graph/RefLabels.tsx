@@ -195,13 +195,26 @@ function Chip({ color, className = 'ref-label', content, refs = NO_REFS, onBranc
     >
       {content(false)}
       {expanded && (stack ? stack() : (
-        <span className="ref-label ref-label-full" aria-hidden="true">
+        <span ref={keepInTable} className="ref-label ref-label-full" aria-hidden="true">
           {content(true)}
         </span>
       ))}
       {tooltip}
     </span>
   );
+}
+
+/** How far left a float of `width` px at `left` slides to end at the table's right edge: a Branch/Tag
+ * column that isn't first has less room than a long name takes. Never past the table's left. */
+const slideLeft = (left: number, width: number, table: DOMRect) => Math.max(0, Math.min(left + width - table.right, left - table.left));
+
+/** A chip's untruncated copy, as it mounts: slid left where it would pass the table's right edge. */
+function keepInTable(el: HTMLElement | null): void {
+  const table = el?.closest('.graph-scroll')?.getBoundingClientRect();
+  if (!el || !table) return;
+  const r = el.getBoundingClientRect();
+  const slide = slideLeft(r.left, r.width, table);
+  if (slide > 0) el.style.transform = `translateX(${-slide}px)`;
 }
 
 /** One row of the label stack: a full chip for one ref. Hovering it starts that ref's
@@ -266,12 +279,14 @@ function LabelStack({ labels, sha, onBranchHover, onContextMenu, onDoubleClick }
     if (more) el.style.minWidth = `${more.getBoundingClientRect().right - c.left}px`;
     // Open downward from the chip; near the bottom of the scroller, slide up just enough.
     let top = c.top;
+    let left = c.left;
     const scroller = el.closest('.graph-scroll');
     if (scroller) {
       const s = scroller.getBoundingClientRect();
+      left -= slideLeft(left, el.offsetWidth, s);
       top -= Math.max(0, Math.min(top + el.offsetHeight - s.bottom, top - s.top));
     }
-    el.style.left = `${c.left - o.left}px`;
+    el.style.left = `${left - o.left}px`;
     el.style.top = `${top - o.top}px`;
   }, []);
   return (

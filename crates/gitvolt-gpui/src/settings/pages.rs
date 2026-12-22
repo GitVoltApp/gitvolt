@@ -671,6 +671,20 @@ fn build_defs() -> Vec<Def> {
             app("pipelineColumn", || json!("branchTips")),
         ),
         d(
+            "columnOrder",
+            "Column order",
+            "graph",
+            "Columns",
+            "columns order reorder move position drag left right branch tag graph pipeline message author date sha",
+            "The graph's columns, left to right, in every repository. A hidden column keeps its place. Also by dragging a column's header, or in its right-click menu.",
+            Ctl::Custom(crate::table::order_control),
+            Binding::Computed {
+                get: |v| v.column_order.saved(),
+                set: |v, order, cx| v.set_settings(|s| s["columnOrder"] = order, cx),
+                default: || json!([]),
+            },
+        ),
+        d(
             "gravatar",
             "From Gravatar",
             "graph",

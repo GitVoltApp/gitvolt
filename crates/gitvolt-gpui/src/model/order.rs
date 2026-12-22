@@ -1,0 +1,372 @@
+//! The order the graph's columns show in, one for every repository (`ui/src/graph/columnOrder.ts`): `columnOrder` in the
+//! settings. Branch / Tag and Graph are a pair, side by side (a line joins a label to its node), and move as one item,
+//! which goes by `Col::Graph`. A hidden column keeps its place.
+
+use super::{Col, Columns};
+use serde_json::{Value, json};
+
+/// What moves, in the default order.
+const ITEMS: [Col; 6] = [Col::Graph, Col::Pipeline, Col::Message, Col::Author, Col::Date, Col::Sha];
+
+impl Col {
+    /// Its name in the settings and the profile.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Col::Labels => "labels",
+            Col::Graph => "graph",
+            Col::Pipeline => "pipeline",
+            Col::Message => "message",
+            Col::Author => "author",
+            Col::Date => "date",
+            Col::Sha => "sha",
+        }
+    }
+
+    fn of_key(key: &str) -> Option<Col> {
+        [Col::Labels].into_iter().chain(ITEMS).find(|c| c.key() == key)
+    }
+
+    /// The item it moves with.
+    pub(crate) fn item(self) -> Col {
+        if self == Col::Labels { Col::Graph } else { self }
+    }
+
+    /// The item's name, in Settings and in tooltips.
+    pub(crate) fn item_name(self) -> &'static str {
+        match self {
+            Col::Labels | Col::Graph => "Branch / Tag and Graph",
+            Col::Pipeline => "Pipeline status",
+            Col::Message => "Commit message",
+            Col::Author => "Author",
+            Col::Date => super::date_column_name().0,
+            Col::Sha => "SHA",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ColumnOrder([Col; 7]);
+
+impl Default for ColumnOrder {
+    fn default() -> Self {
+        Self::of(ITEMS)
+    }
+}
+
+impl ColumnOrder {
+    fn of(items: [Col; 6]) -> Self {
+        let mut all = [Col::Labels; 7];
+        let mut at = 0;
+        for c in items {
+            // The pair's first is already what the array was made of.
+            at += usize::from(c == Col::Graph);
+            all[at] = c;
+            at += 1;
+        }
+        Self(all)
+    }
+
+    /// What the settings hold, whatever it is: a name it doesn't know or has had already is dropped, a missing column
+    /// goes after the one it follows by default, and Branch / Tag goes beside Graph.
+    pub(crate) fn read(saved: &Value) -> Self {
+        let names: Vec<Col> = saved.as_array().into_iter().flatten().filter_map(|n| Col::of_key(n.as_str()?)).collect();
+        let graph = names.contains(&Col::Graph);
+        let mut items: Vec<Col> = Vec::with_capacity(ITEMS.len());
+        for c in names.into_iter().filter(|c| *c != Col::Labels || !graph).map(Col::item) {
+            if !items.contains(&c) {
+                items.push(c);
+            }
+        }
+        let mut before = None;
+        for c in ITEMS {
+            if !items.contains(&c) {
+                let at = before.and_then(|b| items.iter().position(|x| *x == b)).map_or(0, |at| at + 1);
+                items.insert(at, c);
+            }
+            before = Some(c);
+        }
+        items.try_into().map_or_else(|_| Self::default(), Self::of)
+    }
+
+    /// What the settings keep: nothing for the default order.
+    pub(crate) fn saved(self) -> Value {
+        if self == Self::default() { json!([]) } else { json!(self.0.map(Col::key)) }
+    }
+
+    /// Every column, left to right, the hidden ones too.
+    pub(crate) fn columns(self) -> [Col; 7] {
+        self.0
+    }
+
+    /// What moves, left to right.
+    pub(crate) fn items(self) -> [Col; 6] {
+        let mut out = ITEMS;
+        for (to, c) in out.iter_mut().zip(self.0.into_iter().filter(|c| *c != Col::Labels)) {
+            *to = c;
+        }
+        out
+    }
+
+    /// The item at `from` taken to place `to`, the ones between moving over.
+    pub(crate) fn moved(self, from: usize, to: usize) -> Self {
+        let mut items = self.items();
+        if from < to {
+            items[from..=to].rotate_left(1);
+        } else {
+            items[to..=from].rotate_right(1);
+        }
+        Self::of(items)
+    }
+
+    /// `item` put right before `onto`, or right `after` it.
+    pub(crate) fn beside(self, item: Col, onto: Col, after: bool) -> Self {
+        let items = self.items();
+        let at = |c: Col| items.iter().position(|x| *x == c.item()).unwrap_or(0);
+        let (from, onto) = (at(item), at(onto));
+        // Its own place empties first: what's past it is one place less.
+        let to = onto + usize::from(after) - usize::from(from < onto + usize::from(after));
+        self.moved(from, to)
+    }
+}
+
+/// Where a dragged item would land: beside `onto`, and the line's x there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ColumnDrop {
+    pub(crate) onto: Col,
+    pub(crate) after: bool,
+    pub(crate) line: f32,
+}
+
+impl Columns {
+    pub(crate) fn in_order(self, order: ColumnOrder) -> Self {
+        Self { order, ..self }
+    }
+
+    /// A column's width; 0 for a hidden one.
+    pub(crate) fn width(&self, col: Col) -> f32 {
+        match col {
+            Col::Labels => self.labels,
+            Col::Graph => self.graph,
+            Col::Pipeline => self.pipeline,
+            Col::Message => self.message,
+            Col::Author => self.author,
+            Col::Date => self.date,
+            Col::Sha => self.sha,
+        }
+    }
+
+    /// Where a column starts, from the row's left.
+    pub(crate) fn x(&self, col: Col) -> f32 {
+        self.order.columns().into_iter().take_while(|c| *c != col).map(|c| self.width(c)).sum()
+    }
+
+    /// The right edge of the last column.
+    pub(crate) fn end(&self) -> f32 {
+        self.order.columns().into_iter().map(|c| self.width(c)).sum()
+    }
+
+    /// The column at `x`; `None` past the last one.
+    pub(crate) fn at(&self, x: f32) -> Option<Col> {
+        let mut left = 0.;
+        self.order.columns().into_iter().find(|c| {
+            left += self.width(*c);
+            x < left
+        })
+    }
+
+    /// An item's left and width: the pair's from its first label to the end of the graph.
+    fn span(&self, item: Col) -> (f32, f32) {
+        if item == Col::Graph {
+            (self.x(Col::Labels), self.labels + self.graph)
+        } else {
+            (self.x(item), self.width(item))
+        }
+    }
+
+    /// What moves and shows, left to right.
+    fn shown(&self) -> impl Iterator<Item = Col> {
+        self.order.items().into_iter().filter(|c| self.span(*c).1 > 0.)
+    }
+
+    /// What to go beside to take place `to` among the shown ones, from place `from`: the one passed last, so a hidden
+    /// column keeps its side of that one; at either end of the table, the order's own end, hidden columns there or not.
+    fn neighbour(&self, from: usize, to: usize) -> Option<(Col, bool)> {
+        let items = self.order.items();
+        if to == 0 {
+            Some((items[0], false))
+        } else if to + 1 == self.shown().count() {
+            Some((items[items.len() - 1], true))
+        } else {
+            Some((self.shown().nth(to)?, to > from))
+        }
+    }
+
+    /// Where `item` lands when it's dropped at `x`: past the middle of a shown one, after it. `None`: where it is.
+    pub(crate) fn drop_at(&self, item: Col, x: f32) -> Option<ColumnDrop> {
+        let from = self.shown().position(|c| c == item)?;
+        let gap = self.shown().filter(|c| {
+            let (left, width) = self.span(*c);
+            x >= left + width / 2.
+        });
+        let gap = gap.count();
+        if gap == from || gap == from + 1 {
+            return None;
+        }
+        // Its own place empties: past it, a gap's place is one less.
+        let to = gap - usize::from(gap > from);
+        let (left, width) = self.span(self.shown().nth(to)?);
+        let (onto, after) = self.neighbour(from, to)?;
+        Some(ColumnDrop { onto, after, line: if to > from { left + width } else { left } })
+    }
+
+    /// The order with `item` past its shown neighbour on one side; `None` at that edge of the table.
+    pub(crate) fn stepped(&self, item: Col, right: bool) -> Option<ColumnOrder> {
+        let from = self.shown().position(|c| c == item.item())?;
+        let to = if right { from + 1 } else { from.checked_sub(1)? };
+        let (onto, after) = self.neighbour(from, to)?;
+        (to < self.shown().count()).then(|| self.order.beside(item, onto, after))
+    }
+
+    /// Whether a WIP row's message runs over `col` too: it has no author or date, so it takes the cells of those that
+    /// come right after Message (by default, both).
+    pub(crate) fn under_wip(&self, col: Col) -> bool {
+        self.order
+            .columns()
+            .into_iter()
+            .skip_while(|c| *c != Col::Message)
+            .skip(1)
+            .filter(|c| self.width(*c) > 0.)
+            .take_while(|c| matches!(c, Col::Author | Col::Date))
+            .any(|c| c == col)
+    }
+
+    /// A WIP row's message's width.
+    pub(crate) fn wip_width(&self) -> f32 {
+        let over = |c: Col| if self.under_wip(c) { self.width(c) } else { 0. };
+        self.message + over(Col::Author) + over(Col::Date)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{ColumnPrefs, allocate_columns};
+    use std::collections::HashSet;
+    use std::prelude::v1::test;
+
+    fn read(names: &[&str]) -> String {
+        shown(ColumnOrder::read(&json!(names)))
+    }
+
+    fn shown(o: ColumnOrder) -> String {
+        o.columns().map(Col::key).join(" ")
+    }
+
+    const DEFAULT: &str = "labels graph pipeline message author date sha";
+
+    #[test]
+    fn a_damaged_order_is_read_for_what_it_says() {
+        for v in [Value::Null, json!([]), json!("sha"), json!({ "sha": 1 }), json!([1, null, "later"])] {
+            assert_eq!(shown(ColumnOrder::read(&v)), DEFAULT, "{v}");
+        }
+        assert_eq!(
+            read(&["pipeline", "labels", "graph", "sha", "message", "author", "date"]),
+            "pipeline labels graph sha message author date"
+        );
+        // Unknown and repeated names.
+        assert_eq!(read(&["sha", "later", "sha", "graph", "SHA"]), "sha labels graph pipeline message author date");
+        // A missing one after the one it follows by default.
+        assert_eq!(read(&["date", "message", "graph"]), "date sha message author labels graph pipeline");
+        assert_eq!(read(&["author"]), "labels graph pipeline message author date sha");
+        // The pair, rejoined where Graph is; where Branch / Tag is without it.
+        assert_eq!(
+            read(&["labels", "pipeline", "message", "graph", "author", "date", "sha"]),
+            "pipeline message labels graph author date sha"
+        );
+        assert_eq!(read(&["pipeline", "labels", "message"]), "pipeline labels graph message author date sha");
+    }
+
+    #[test]
+    fn the_default_order_is_kept_as_none_and_another_reads_back() {
+        assert_eq!(ColumnOrder::default().saved(), json!([]));
+        let o = ColumnOrder::default().beside(Col::Pipeline, Col::Graph, false);
+        assert_eq!(o.saved(), json!(["pipeline", "labels", "graph", "message", "author", "date", "sha"]));
+        assert_eq!(ColumnOrder::read(&o.saved()), o);
+        assert_eq!(o.beside(Col::Pipeline, Col::Graph, true).saved(), json!([]));
+    }
+
+    #[test]
+    fn an_item_moves_beside_another_and_the_pair_as_one() {
+        let d = ColumnOrder::default();
+        assert_eq!(shown(d.beside(Col::Sha, Col::Message, false)), "labels graph pipeline sha message author date");
+        assert_eq!(shown(d.beside(Col::Labels, Col::Date, true)), "pipeline message author date labels graph sha");
+        assert_eq!(shown(d.beside(Col::Pipeline, Col::Labels, false)), "pipeline labels graph message author date sha");
+        assert_eq!(d.beside(Col::Author, Col::Message, true), d);
+        assert_eq!(d.beside(Col::Author, Col::Author, true), d);
+        assert_eq!(shown(d.moved(0, 5)), "pipeline message author date sha labels graph");
+        assert_eq!(d.moved(0, 5).moved(5, 0), d);
+    }
+
+    fn columns(hidden: &[Col], order: ColumnOrder) -> Columns {
+        let hidden: HashSet<Col> = hidden.iter().copied().collect();
+        allocate_columns(&ColumnPrefs::default(), 1400., &hidden, 2).in_order(order)
+    }
+
+    #[test]
+    fn columns_start_where_the_order_puts_them() {
+        let c = columns(&[], ColumnOrder::default());
+        assert_eq!((c.x(Col::Labels), c.x(Col::Graph), c.x(Col::Pipeline)), (0., 200., 200. + c.graph));
+        assert_eq!(c.end(), 1400.);
+        let c = c.in_order(ColumnOrder::read(&json!(["pipeline", "labels", "graph", "sha", "message"])));
+        assert_eq!((c.x(Col::Pipeline), c.x(Col::Labels), c.x(Col::Graph)), (0., 26., 226.));
+        assert_eq!(c.x(Col::Message), 226. + c.graph + c.sha);
+        assert_eq!([3., 30., 1399.].map(|x| c.at(x)), [Col::Pipeline, Col::Labels, Col::Date].map(Some));
+        assert_eq!(c.at(1400.), None, "past the last one");
+    }
+
+    #[test]
+    fn a_drop_lands_on_the_near_side_of_what_it_is_over_never_inside_the_pair() {
+        let c = columns(&[], ColumnOrder::default());
+        let pair = c.labels + c.graph;
+        let drop = |x| c.drop_at(Col::Sha, x).map(|d| (d.onto, d.after, d.line));
+        assert_eq!(drop(5.), Some((Col::Graph, false, 0.)));
+        // Over the boundary of the pair's two: past the pair's middle, after both.
+        assert_eq!(drop(c.labels), Some((Col::Pipeline, false, pair)));
+        assert_eq!(drop(1399.), None, "over itself");
+        assert_eq!(drop(c.x(Col::Sha) - 1.), None, "beside itself");
+        let d = c.drop_at(Col::Graph, 1399.).unwrap();
+        assert_eq!((d.onto, d.after, d.line), (Col::Sha, true, 1400.));
+        assert_eq!(c.drop_at(Col::Graph, 150.), None);
+    }
+
+    #[test]
+    fn a_hidden_column_keeps_its_place_and_is_passed_unseen() {
+        let c = columns(&[Col::Pipeline, Col::Author], ColumnOrder::default());
+        // One step takes Date past Message; Author stays right after Message.
+        let o = c.stepped(Col::Date, false).unwrap();
+        assert_eq!(shown(o), "labels graph pipeline date message author sha");
+        assert_eq!(shown(c.stepped(Col::Message, false).unwrap()), "message labels graph pipeline author date sha");
+        // First is first, and last last, whatever is hidden there.
+        let c = columns(&[Col::Pipeline], ColumnOrder::read(&json!(["pipeline", "graph", "message"])));
+        assert_eq!(shown(c.stepped(Col::Message, false).unwrap()), "message pipeline labels graph author date sha");
+        let d = columns(&[Col::Sha], ColumnOrder::default()).drop_at(Col::Graph, 1399.).unwrap();
+        assert_eq!((d.onto, d.after, d.line), (Col::Sha, true, 1400.));
+        let hidden = columns(&[Col::Labels], ColumnOrder::default());
+        let o = hidden.stepped(Col::Graph, true).unwrap();
+        assert_eq!(shown(o), "pipeline labels graph message author date sha", "Branch / Tag goes along, hidden");
+        assert!(hidden.stepped(Col::Graph, false).is_none() && hidden.stepped(Col::Sha, true).is_none());
+    }
+
+    #[test]
+    fn a_wip_rows_message_takes_the_author_and_date_cells_right_after_it() {
+        let wip = |hidden: &[Col], names: &[&str]| {
+            let c = columns(hidden, ColumnOrder::read(&json!(names)));
+            (c.under_wip(Col::Author), c.under_wip(Col::Date), c.wip_width() - c.message)
+        };
+        assert_eq!(wip(&[], &[]), (true, true, 330.));
+        assert_eq!(wip(&[], &["author", "message", "date"]), (false, true, 170.));
+        assert_eq!(wip(&[], &["message", "sha", "author", "date"]), (false, false, 0.));
+        // A hidden column between them is in no one's way.
+        assert_eq!(wip(&[Col::Sha], &["message", "sha", "author", "date"]), (true, true, 330.));
+    }
+}

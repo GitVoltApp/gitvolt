@@ -1,5 +1,5 @@
 import {
-  AppWindow, ArrowRightToLine, Check, CircleAlert, Clock, Flag, Code, Columns3, Copy, Download, ExternalLink, Eye, EyeOff, FileCode, FileDiff, FileText, FolderGit2, FolderOpen, FolderPlus, CopyPlus, Globe, MousePointerClick,
+  AppWindow, ArrowLeft, ArrowRight, ArrowRightToLine, Check, CircleAlert, Clock, Flag, Code, Columns3, Copy, Download, ExternalLink, Eye, EyeOff, FileCode, FileDiff, FileText, FolderGit2, FolderOpen, FolderPlus, CopyPlus, Globe, MousePointerClick,
   GitBranch, GitCommitHorizontal, GitCompare, GitGraph, GitPullRequest, Hash, LoaderCircle, MessageSquare, Pencil, RotateCcw, Server, Settings, SquareArrowOutUpRight, SquareX, Tag, Workflow, X,
 } from 'lucide-react';
 
@@ -48,6 +48,10 @@ export const ICONS = {
   openRemote: Server,
   repo: FolderGit2,
   columns: Columns3,
+  moveLeft: ArrowLeft,
+  moveRight: ArrowRight,
+  /** Back to a default. */
+  reset: RotateCcw,
   show: Eye,
   hide: EyeOff,
   fetch: Download,

@@ -6,4 +6,5 @@
 .branch-inline-input.invalid { border-color: var(--red); }
 /* The hint or the error, floated just below (out of the flow: the rows below don't move). */
 .branch-inline-note { position: absolute; left: 0; top: calc(100% + 3px); z-index: 5; width: max-content; max-width: 420px; padding: 2px 6px; border-radius: 3px; font-size: 11px; white-space: normal; color: var(--text-normal); background: var(--panel-bg1); box-shadow: 0 1px 4px var(--shadow-popup); pointer-events: none; }
+.row-editor.at-end :is(.branch-inline > .branch-inline-note, .tag-inline-below) { left: auto; right: 0; }
 .branch-inline-note.error { color: var(--red); }

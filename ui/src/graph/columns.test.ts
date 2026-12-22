@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { allocateColumns, autoGraphWidth, COLUMN_MAX, columnMax, handleRange, handleShown, hiddenColumnsPersistence, isCollapsed, lanesWidth, SHA_MAX, columnPrefsPersistence, COLUMN_MIN, PIPELINE_W, DEFAULT_COLUMN_PREFS, SHA_W, useColumnPrefs, type ColumnWidths, type ResizableColumn } from './columns';
+import { allocateColumns, autoGraphWidth, COLUMN_MAX, columnMax, handleRange, hiddenColumnsPersistence, isCollapsed, lanesWidth, SHA_MAX, columnPrefsPersistence, COLUMN_MIN, PIPELINE_W, DEFAULT_COLUMN_PREFS, SHA_W, useColumnPrefs, type ColumnWidths, type ResizableColumn } from './columns';
 
 // labels 200, graph 64, author 160, date 170, sha SHA_W: everything but Message sums to 594 + SHA_W.
 const prefs = { labels: 200, graph: 64, author: 160, date: 170 };
@@ -458,17 +458,6 @@ describe('hidden and collapsed columns (T16a)', () => {
     expect(isCollapsed('graph', COLUMN_MIN.graph)).toBe(true);
     expect(isCollapsed('author', COLUMN_MIN.author)).toBe(true);
     expect(isCollapsed('date', COLUMN_MIN.date + 20)).toBe(false);
-  });
-
-  it('a handle shows while its own column is shown (W.1)', () => {
-    const none = new Set<never>();
-    for (const c of ['labels', 'graph', 'message', 'author', 'date', 'sha'] as const) expect(handleShown(c, none), c).toBe(true);
-    expect(handleShown('labels', new Set(['labels'] as const))).toBe(false);
-    expect(handleShown('graph', new Set(['labels', 'author', 'date', 'sha'] as const))).toBe(true);
-    expect(handleShown('message', new Set(['author'] as const))).toBe(true);
-    expect(handleShown('author', new Set(['date'] as const))).toBe(true);
-    expect(handleShown('date', new Set(['date'] as const))).toBe(false);
-    expect(handleShown('sha', new Set(['sha'] as const))).toBe(false);
   });
 
   it('the hidden set loads per repo through its own seam and saves on every toggle', () => {

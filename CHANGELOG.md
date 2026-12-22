@@ -9,6 +9,7 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 - **Pipeline status in the graph** (#47): a column with the CI status of branch tips, or of every visible commit
   (Settings › Graph, or right-click the graph's header). A click opens the pipeline on its forge.
+- **Column order:** drag the graph's column headers, or use their right-click menu or Settings › Graph.
 
 ### Changed
 

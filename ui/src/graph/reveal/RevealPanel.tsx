@@ -8,7 +8,8 @@ import { expand } from '../../presets/store';
 import { registerKeyHints } from '../../shortcuts/hints';
 import { registerKeys } from '../../ui/keyRouter';
 import { isEditableTarget } from '../../ui/keys';
-import { lanesWidth, type ColumnWidths } from '../columns';
+import { lanesWidth } from '../columns';
+import type { PlacedColumns } from '../columnOrder';
 import type { Metrics } from '../geometry';
 import { GraphCanvas, type GraphCanvasHandle } from '../GraphCanvas';
 import type { SelectMods } from '../GraphRow';
@@ -227,7 +228,7 @@ export interface RevealPanelProps {
   viewportW: number;
   viewportH: number;
   metrics: Metrics;
-  cols: ColumnWidths;
+  cols: PlacedColumns;
   /** The graph's lane clipping and lane scroll: the panel's lanes take the same x. */
   clipped: boolean;
   scrollX: number;
@@ -332,7 +333,7 @@ export function RevealPanel({ tabId, open, payload, scrollRef, viewportW, viewpo
         <div style={{ height: v.getTotalSize(), position: 'relative' }}>
           {v.getVirtualItems().map((item) => renderRow(rows[item.index], item.index, item.start, item.index === sel || alsoSelected.has(item.index), select, badges.get(item.index)))}
           <div className="graph-canvas-clip">
-            <GraphCanvas ref={canvas} scroller={listRef} rows={rows} width={cols.graph} height={listH} left={cols.labels} metrics={metrics} labeledRows={NO_ROWS} avatar={avatar} avatarVersion={avatarVersion} clipped={panelClipped} scrollX={scrollX} selected={sel} alsoSelected={alsoSelected} />
+            <GraphCanvas ref={canvas} scroller={listRef} rows={rows} width={cols.graph} height={listH} left={cols.left.graph} metrics={metrics} labeledRows={NO_ROWS} avatar={avatar} avatarVersion={avatarVersion} clipped={panelClipped} scrollX={scrollX} selected={sel} alsoSelected={alsoSelected} />
           </div>
         </div>
       </div>

@@ -3,18 +3,24 @@ import { registerMenu } from '../menu/registry';
 import type { MenuRow } from '../menu/types';
 import type { DateColumnTime } from '../api/gen/DateColumnTime';
 import type { PipelineColumn } from '../api/gen/PipelineColumn';
+import { DEFAULT_COLUMN_ORDER, type ColumnItem, type ColumnOrder } from './columnOrder';
 import type { HideableColumn } from './columns';
 
 /** The `column` menu's target: the repo's hidden columns and how to toggle one, which time the Date
  * column shows, and which commits' pipelines the Pipeline status column does (app settings;
- * `pipelines` null: a repository without a forge has no such column). */
-export interface ColumnTarget { hidden: ReadonlySet<HideableColumn>; toggle(col: HideableColumn): void; dateTime: DateColumnTime; setDateTime(t: DateColumnTime): void; pipelines: PipelineColumn | null; setPipelines(p: PipelineColumn): void }
+ * `pipelines` null: a repository without a forge has no such column); `move`: the column under the pointer and the
+ * order each step makes (null: at that edge), `moved`: the order isn't the default. */
+export interface ColumnTarget { hidden: ReadonlySet<HideableColumn>; toggle(col: HideableColumn): void; dateTime: DateColumnTime; setDateTime(t: DateColumnTime): void; pipelines: PipelineColumn | null; setPipelines(p: PipelineColumn): void; move: { item: ColumnItem; left: ColumnOrder | null; right: ColumnOrder | null } | null; moved: boolean; setOrder(o: ColumnOrder): void }
 
 /** The Date column's name, by the time it shows. */
 export const dateColumnName = (t: DateColumnTime) => (t === 'author' ? 'Author date / time' : 'Commit date / time');
 
 /** The hideable columns, in table order, by the name the menu shows. */
 export const columnNames = (t: DateColumnTime): ReadonlyArray<readonly [HideableColumn, string]> => [['labels', 'Branch / Tag'], ['pipeline', 'Pipeline status'], ['author', 'Author'], ['date', dateColumnName(t)], ['sha', 'SHA']];
+
+/** What moves, by the name Settings and the tooltips show. */
+export const itemName = (item: ColumnItem, t: DateColumnTime): string =>
+  ({ graph: 'Branch / Tag and Graph', pipeline: 'Pipeline status', message: 'Commit message', author: 'Author', date: dateColumnName(t), sha: 'SHA' })[item];
 
 /** Which commits have a pipeline status, by the menu's label and tooltip. */
 const PIPELINE_MODES: ReadonlyArray<readonly [PipelineColumn, string, string]> = [
@@ -48,6 +54,33 @@ registerMenu<ColumnTarget, object>({
       run: () => t.toggle(col),
     };
   }),
+});
+
+// The column under the pointer a place to the left or right, and the default order back when it isn't.
+registerMenu<ColumnTarget, object>({
+  id: 'column.order',
+  kind: 'column',
+  group: 'order',
+  order: 0,
+  rows: (t) => {
+    const rows: MenuRow[] = [];
+    if (t.move) {
+      const { item, left, right } = t.move;
+      const what = `the ${itemName(item, t.dateTime)} ${item === 'graph' ? 'columns' : 'column'}`;
+      const step = (side: 'left' | 'right', label: string, to: ColumnOrder | null): MenuRow => ({
+        kind: 'action',
+        id: side === 'left' ? 'column.moveLeft' : 'column.moveRight',
+        label,
+        icon: side === 'left' ? ICONS.moveLeft : ICONS.moveRight,
+        tooltip: `Move ${what} one place ${side}, in every repository`,
+        disabledReason: to ? undefined : `Nothing is ${side} of ${what}`,
+        run: () => { if (to) t.setOrder(to); },
+      });
+      rows.push(step('left', 'Move left', left), step('right', 'Move right', right));
+    }
+    if (t.moved) rows.push({ kind: 'action', id: 'column.resetOrder', label: 'Reset column order', icon: ICONS.reset, tooltip: "Put the graph's columns back in their default order", run: () => t.setOrder(DEFAULT_COLUMN_ORDER) });
+    return rows;
+  },
 });
 
 // Which time the Date column shows, the chosen one checked.

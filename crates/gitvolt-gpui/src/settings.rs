@@ -71,6 +71,8 @@ pub(crate) struct SettingsUi {
     wheel_travel: f32,
     /// A lane being dragged: its index, and where the pointer is over.
     lane_drag: Option<(usize, bool, Point<Pixels>)>,
+    /// A row of Graph › Column order being dragged.
+    pub(crate) order_drag: Option<crate::table::OrderDrag>,
     /// The theme card the arrows are on (the radio group's roving stop), by its theme's id.
     card_cursor: Option<String>,
     /// `custom-<hex>` counter for a test; a new id's randomness otherwise.
@@ -83,7 +85,7 @@ pub(crate) struct SettingsUi {
     /// The Tab stops of a page's switches and selects.
     stops: HashMap<&'static str, FocusHandle>,
     /// The Tab stops of a page's own controls, by a key of the page's (a grip, a lane, an option's switch).
-    item_stops: HashMap<String, FocusHandle>,
+    pub(crate) item_stops: HashMap<String, FocusHandle>,
     font_draft: HashMap<String, String>,
     font_asked: HashSet<String>,
     /// "Custom font list…" was picked: its box takes the keyboard once it's drawn.
@@ -135,6 +137,7 @@ impl Default for SettingsUi {
             hold: 0,
             wheel_travel: 0.,
             lane_drag: None,
+            order_drag: None,
             card_cursor: None,
             fonts: None,
             fonts_loading: false,

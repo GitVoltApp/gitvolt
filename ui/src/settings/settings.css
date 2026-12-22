@@ -60,6 +60,12 @@
 .number-field input[type="number"]::-webkit-inner-spin-button, .number-field input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .setting-control .number-step { flex: none; width: 26px; height: auto; border-radius: 0; }
 .setting-control .number-step:disabled { color: var(--text-disabled); background: none; cursor: default; }
+.column-order { width: 240px; background: var(--panel-bg0); border: 1px solid var(--section-border); border-radius: 6px; }
+.column-order-row { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px; box-sizing: border-box; background: var(--panel-bg0); border-radius: 6px; cursor: grab; }
+.column-order-row + .column-order-row { border-top: 1px solid var(--section-border); }
+.column-order-row[data-sortable-state="dragging"] { background: var(--selected-row); }
+.column-order-grip { flex: none; width: 20px; height: 20px; cursor: grab; }
+.column-order-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-normal); }
 .setting-control > .select { flex: 0 1 240px; }
 .setting-control input:focus, .setting-control select:focus { border-color: var(--blue); }
 .setting-control input[aria-invalid="true"] { border-color: var(--status-deleted); }

@@ -130,9 +130,10 @@ impl GitVolt {
         cx.notify();
     }
 
-    /// `column` menu: every column but Graph and Message can be hidden, per repository; then which
-    /// time the Date column shows, and which commits' pipelines, the chosen one checked.
-    pub(super) fn column_rows(&self, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
+    /// `column` menu: every column but Graph and Message can be hidden, per repository; then `under`, the column under
+    /// the pointer, moved a place; then which time the Date column shows, and which commits' pipelines, the chosen one
+    /// checked.
+    pub(super) fn column_rows(&self, this: &WeakEntity<GitVolt>, cols: &Columns, under: Option<Col>) -> Vec<MenuRow> {
         let hidden = self.tabs.get(self.active).map(|t| t.hidden_columns.clone()).unwrap_or_default();
         let date_name = date_column_name().0;
         let pipelines = self.pipeline_mode_rows(this);
@@ -176,6 +177,6 @@ impl GitVolt {
             )
         })
         .collect();
-        crate::ui::menu::grouped(vec![columns, times, pipelines])
+        crate::ui::menu::grouped(vec![columns, self.move_rows(this, cols, under), times, pipelines])
     }
 }
