@@ -141,11 +141,10 @@ impl Folder {
         let file = self.session_file(session)?;
         let me = std::process::id() as i32;
         let old = std::fs::read_to_string(&file).ok().and_then(|s| s.trim().parse::<i32>().ok());
-        let stopped = old
-            .filter(|p| *p != me && *p > 1 && is_agent(*p) && runs_session(*p, session))
-            .filter(|p| kill(Pid::from_raw(*p), Signal::SIGTERM).is_ok());
+        // Noted before the old one is asked: ending, it removes the note while it's still its own.
         note_session(&file, &me.to_string());
-        stopped
+        old.filter(|p| *p != me && *p > 1 && is_agent(*p) && runs_session(*p, session))
+            .filter(|p| kill(Pid::from_raw(*p), Signal::SIGTERM).is_ok())
     }
 
     /// As on Unix, but asked through the event the noted agent waits on ([`Stop`]), whose name the note tells: no other
@@ -154,9 +153,8 @@ impl Folder {
     pub fn take_session(&self, session: &str, stop: Option<&Stop>) -> Option<u32> {
         let file = self.session_file(session)?;
         let old = std::fs::read_to_string(&file).ok().and_then(|s| win::Note::parse(&s));
-        let stopped = old.filter(|n| n.pid != std::process::id() && win::ask_to_stop(session, n)).map(|n| n.pid);
         note_session(&file, &stop.map_or_else(|| std::process::id().to_string(), Stop::note));
-        stopped
+        old.filter(|n| n.pid != std::process::id() && win::ask_to_stop(session, n)).map(|n| n.pid)
     }
 
     /// This agent ends: the session's note goes, unless a newer agent of it took its place.
