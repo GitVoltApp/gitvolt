@@ -5,6 +5,10 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Changed
+
+- **Remote repositories:** the path can start with `~/`, and the form says that the remote must be Linux (#41).
+
 ## [2.1.0] - 2026-12-18
 
 ### Added

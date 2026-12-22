@@ -125,7 +125,7 @@ pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &
             .flex()
             .flex_col()
             .flex_none()
-            .child(crate::ui::anchor("remote-host", field("SSH host", &f.host, window, cx)))
+            .child(crate::ui::anchor("remote-host", field("SSH host (Linux)", &f.host, window, cx)))
             .children(suggestions),
         _ => div()
             .flex()
@@ -139,7 +139,7 @@ pub(crate) fn remote_section(this: &mut GitVolt, id: u32, window: &Window, cx: &
 
     // The path, and Browse….
     let browse_focus = f.stop("browse", cx);
-    let can_browse = idle && fields.has_target() && fields.transport().is_ok();
+    let can_browse = idle && fields.has_target() && fields.problem().is_none();
     let w = weak.clone();
     let browse = crate::ui::anchor(
         "remote-browse",

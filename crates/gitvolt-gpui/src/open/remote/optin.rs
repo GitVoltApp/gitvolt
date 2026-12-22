@@ -31,7 +31,7 @@ pub(crate) const OPEN_TOOLTIP: &str = if EXPERIMENTAL {
 };
 /// What the feature is: the explanation's first line after [`EXPERIMENTAL_NOTE`].
 pub(crate) const WHAT: &str =
-    "Open a repository on another machine over SSH, or inside a Docker or Podman container, from this app.";
+    "Open a repository on another Linux machine over SSH, or inside a Docker or Podman container, from this app.";
 /// How it works and what it implies, short and factual (PRIVACY.md and SECURITY.md say it at length).
 pub(crate) const HOW: [&str; 5] = [
     "GitVolt downloads a small helper program, gitvolt-agent (about 4 MB for each of Linux x86_64 and ARM64), from \

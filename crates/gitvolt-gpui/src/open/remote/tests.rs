@@ -50,7 +50,7 @@ fn the_fields_are_checked_for_their_transport() {
     assert!(bad.problem().unwrap().contains("isn't an SSH host"), "{:?}", bad.problem());
     assert!(!bad.ready());
     let relative = fields(RemoteTransport::Ssh, "devbox", "repos/shop");
-    assert_eq!(relative.problem().as_deref(), Some("The path on the remote must be absolute (/home/…)"));
+    assert_eq!(relative.problem().as_deref(), Some("The path on the remote must be absolute (/… or ~/…)"));
     assert_eq!(fields(RemoteTransport::Ssh, "", "").problem(), None, "nothing typed, nothing said");
     assert!(!fields(RemoteTransport::Ssh, "devbox", "").ready(), "a path is needed");
 
@@ -213,7 +213,7 @@ async fn serve(stream: DuplexStream, drop_now: Arc<tokio::sync::Notify>) {
                 (Kind::Json, json!({"id": id, "name": name, "path": path, "worktree": path}))
             }
             "listFolders" => {
-                let at = if path == "~" { "/home/ada".to_string() } else { path };
+                let at = path.replacen('~', "/home/ada", 1);
                 let folders = if at == "/home/ada" {
                     json!([{"name": "notes", "path": "/home/ada/notes", "repo": false},
                            {"name": "shop", "path": "/home/ada/shop", "repo": true}])
@@ -371,6 +371,68 @@ fn connecting_opens_the_repository_in_the_open_tab_and_remembers_it(cx: &mut Tes
     cx.run_until_parked();
     assert_eq!(machine.starts(), 1, "one agent for the machine's tabs");
     assert_eq!(window.read_with(&cx, |v, _| v.tabs.iter().filter(|t| t.remote.is_some()).count()).unwrap(), 2);
+}
+
+/// The path is a Linux one: absolute, or in the remote user's home. A Windows path says Windows isn't supported yet.
+#[test]
+fn the_path_is_absolute_or_in_the_home_folder() {
+    for ok in ["", "/srv/shop", "~", "~/", " ~/repos/shop "] {
+        assert_eq!(path_problem(ok), None, "{ok:?}");
+    }
+    for windows in ["C:\\Users\\ada\\shop", "c:/repos/shop", "D:", "\\\\server\\share"] {
+        assert_eq!(
+            path_problem(windows),
+            Some("Windows machines aren't supported as remotes yet: the remote must be Linux"),
+            "{windows:?}"
+        );
+    }
+    for relative in ["repos/shop", "~bob/shop", "C:shop"] {
+        assert_eq!(path_problem(relative), Some("The path on the remote must be absolute (/… or ~/…)"), "{relative:?}");
+    }
+    assert_eq!(in_home("~", "/home/ada"), "/home/ada");
+    assert_eq!(in_home("~/repos/shop/", "/home/ada"), "/home/ada/repos/shop");
+    assert_eq!(in_home("~/shop", "/"), "/shop");
+}
+
+/// `~/…` is the remote user's home, as its agent says it: the repository opens and is remembered by its absolute path,
+/// the same one as when that's typed.
+#[gpui::test]
+fn a_path_in_the_home_folder_is_the_remote_users(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    let mut opened = Vec::new();
+    for (id, path) in [(Some(id), "~/shop"), (None, "/home/ada/shop")] {
+        let id = id.unwrap_or_else(|| window.update(&mut cx, |v, _, cx| v.open_blank_tab(cx)).unwrap());
+        type_in(&window, &mut cx, id, |f| &f.host, "devbox");
+        type_in(&window, &mut cx, id, |f| &f.path, path);
+        window.update(&mut cx, |v, _, cx| v.connect_remote(id, cx)).unwrap();
+        cx.run_until_parked();
+        let tab = |v: &GitVolt| (v.tabs[v.active].repo_path.clone(), v.tabs[v.active].settings_key());
+        opened.push(window.read_with(&cx, |v, _| tab(v)).unwrap());
+    }
+    assert_eq!(opened[0].0, "/home/ada/shop");
+    assert_eq!(opened[0], opened[1], "one repository");
+    let profile = window.read_with(&cx, |v, _| v.profile.clone()).unwrap();
+    let saved = profile["remoteConnections"].as_array().unwrap();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert_eq!(saved[0]["path"], "/home/ada/shop");
+}
+
+/// Browse… starts at `~/…` too, and doesn't connect for a path that can't be there.
+#[gpui::test]
+fn the_folder_browser_starts_in_the_home_folder(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    type_in(&window, &mut cx, id, |f| &f.host, "devbox");
+    type_in(&window, &mut cx, id, |f| &f.path, "C:\\repos");
+    window.update(&mut cx, |v, _, cx| v.browse_remote(id, cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(machine.starts(), 0);
+    type_in(&window, &mut cx, id, |f| &f.path, "~/shop");
+    window.update(&mut cx, |v, _, cx| v.browse_remote(id, cx)).unwrap();
+    cx.run_until_parked();
+    let listing = form(&window, &mut cx, id, |f| f.browser.clone()).expect("the browser").listing.unwrap();
+    assert_eq!(listing.path, "/home/ada/shop");
 }
 
 /// A failed start says what happened in the form, and the Open tab stays.

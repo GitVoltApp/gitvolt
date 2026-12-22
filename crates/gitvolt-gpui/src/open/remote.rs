@@ -7,7 +7,7 @@ use super::view::stop;
 use crate::app::GitVolt;
 use crate::ui::input::{InputEvent, TextInput};
 use gitvolt_core::settings::RemoteTransport;
-use gitvolt_remote::bootstrap::{AgentFolder, BootError, BootOptions, BootStep, Transport};
+use gitvolt_remote::bootstrap::{AgentFolder, BootError, BootOptions, BootStep, Transport, WINDOWS_HOST};
 use gpui::*;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -114,7 +114,7 @@ impl RemoteForm {
         let host = field(cx, "devbox, or ada@build.example:2222");
         let container = field(cx, "dev-env");
         let user = field(cx, "the image's own");
-        let path = field(cx, "/home/ada/repos/project");
+        let path = field(cx, "~/repos/project, or /srv/project");
         let named = field(cx, "/home/ada/.local/gitvolt");
         for input in [&host, &container, &user, &path] {
             cx.subscribe(input, move |this, _, e: &InputEvent, cx| match e {
@@ -257,10 +257,29 @@ impl Fields {
     }
 }
 
-/// The repository's path there: absolute, as the agent opens it.
+/// The repository's path there: absolute, or in the remote user's home folder (`~`, `~/…`: [`in_home`]).
 pub(crate) fn path_problem(path: &str) -> Option<&'static str> {
     let p = path.trim();
-    (!p.is_empty() && !p.starts_with('/')).then_some("The path on the remote must be absolute (/home/…)")
+    if p.is_empty() || p.starts_with('/') || p == "~" || p.starts_with("~/") {
+        return None;
+    }
+    // `C:\…`, `C:/…`, `\\server\share`.
+    let drive = p.split_once(':').is_some_and(|(d, rest)| {
+        d.len() == 1 && d.as_bytes()[0].is_ascii_alphabetic() && (rest.is_empty() || rest.starts_with(['\\', '/']))
+    });
+    Some(if drive || p.starts_with("\\\\") {
+        WINDOWS_HOST
+    } else {
+        "The path on the remote must be absolute (/… or ~/…)"
+    })
+}
+
+/// `path` (`~` or `~/…`) under `home`, the remote user's home folder as its agent says it.
+pub(crate) fn in_home(path: &str, home: &str) -> String {
+    match path.trim_start_matches('~').trim_matches('/') {
+        "" => home.to_string(),
+        rest => format!("{}/{rest}", home.trim_end_matches('/')),
+    }
 }
 
 pub(crate) fn transport_name(t: RemoteTransport) -> &'static str {

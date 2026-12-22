@@ -36,6 +36,9 @@ const EXIT_WAIT: Duration = Duration::from_secs(5);
 /// A development build's agent: a `gitvolt-agent` built for the remote, sent as it is.
 pub const LOCAL_AGENT_VAR: &str = "GITVOLT_AGENT_BINARY";
 
+/// Remotes are Linux for now: what a Windows path in the form, and a Windows host at the end of ssh, are told.
+pub const WINDOWS_HOST: &str = "Windows machines aren't supported as remotes yet: the remote must be Linux";
+
 /// How the app reaches the remote: the bootstrap and then the agent run at the end of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Transport {
@@ -407,6 +410,8 @@ pub enum BootError {
     NoShell { message: String },
     /// A program the bootstrap needs isn't there.
     MissingTool { tool: String },
+    /// A Windows host: what its shell said to the bootstrap, or the `uname` of the Unix tools it has.
+    Windows { said: String },
     /// Not 64-bit Linux: `uname -sm`'s answer.
     Unsupported { uname: String },
     /// This app has no agent for the remote's architecture.
@@ -453,6 +458,7 @@ impl fmt::Display for BootError {
             BootError::MissingTool { tool } => {
                 write!(f, "The remote has no {tool}, which GitVolt needs to start its agent")
             }
+            BootError::Windows { .. } => f.write_str(WINDOWS_HOST),
             BootError::Unsupported { uname } => {
                 write!(f, "GitVolt's agent runs on 64-bit Linux (x86_64 or arm64); this machine is {uname}")
             }
@@ -501,9 +507,10 @@ impl From<BootError> for GbError {
             _ => GbErrorKind::InvalidInput,
         };
         let stderr = match &e {
-            BootError::Ssh { message } | BootError::HostKey { message } | BootError::NoShell { message } => {
-                Some(message.clone())
-            }
+            BootError::Ssh { message }
+            | BootError::HostKey { message }
+            | BootError::NoShell { message }
+            | BootError::Windows { said: message } => Some(message.clone()),
             BootError::Failed { stderr, .. } => Some(stderr.clone()),
             _ => None,
         };
@@ -519,6 +526,10 @@ impl BootError {
         let detail = detail.to_string();
         match reason {
             "tool" => BootError::MissingTool { tool: detail },
+            // Git for Windows' sh, MSYS2's or Cygwin's as the login shell.
+            "platform" if ["MINGW", "MSYS", "CYGWIN"].iter().any(|s| detail.starts_with(s)) => {
+                BootError::Windows { said: detail }
+            }
             "platform" => BootError::Unsupported { uname: detail },
             "nofolder" => BootError::NoFolder { folder: detail },
             "folder" => BootError::NotPrivate { folder: detail },
@@ -759,13 +770,25 @@ fn host_key_failed(stderr: &str) -> bool {
     stderr.contains("Host key verification failed") || stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
 }
 
+/// A Windows host's shell given the bootstrap, in any language Windows speaks: cmd reads its `||` and looks for a
+/// program `fail` (and ends with 255, as ssh's own failures do), PowerShell looks for `sh`; with a `sh` on the PATH,
+/// Windows PowerShell hands it the script without its double quotes. A Unix shell without a `sh` ends with 126 or 127.
+fn windows_host(code: Option<i32>, stderr: &str) -> bool {
+    !matches!(code, Some(126 | 127))
+        && ["'fail'", "\"fail\"", "'sh'", "\"sh\"", "CommandNotFoundException", "syntax error: unexpected end of file"]
+            .iter()
+            .any(|s| stderr.contains(s))
+}
+
 /// The remote end closed before READY: why, from its exit status and stderr.
 async fn ended(child: &mut Child, stderr: &KeptStderr, spoke: bool, program: &str) -> BootError {
     let code = tokio::time::timeout(EXIT_WAIT, child.wait()).await.ok().and_then(Result::ok).and_then(|s| s.code());
     let said = stderr_tail(stderr).await;
     let or = |fallback: String| if said.trim().is_empty() { fallback } else { said.trim().to_string() };
+    let ssh = program.ends_with("ssh") || program.ends_with("ssh.exe");
     match (code, spoke) {
-        (Some(255), false) if program.ends_with("ssh") || program.ends_with("ssh.exe") => {
+        (_, false) if ssh && windows_host(code, &said) => BootError::Windows { said: said.trim().to_string() },
+        (Some(255), false) if ssh => {
             if host_key_failed(&said) {
                 return BootError::HostKey { message: said.trim().to_string() };
             }

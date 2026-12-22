@@ -169,6 +169,56 @@ fn the_failures_are_typed_and_worded() {
     assert_eq!(e.message, "Not enough space in /tmp/gitvolt-1000 (needs about 17 MB)");
 }
 
+/// A Windows host's answers to the bootstrap, as its shells give them, are told from a Unix host's failures and ssh's.
+#[test]
+fn a_windows_host_is_told_from_other_failures() {
+    let cmd =
+        "The system cannot find the path specified.\n'fail' is not recognized as an internal or external command,";
+    assert!(windows_host(Some(255), cmd));
+    assert!(windows_host(Some(255), "Der Befehl \"fail\" ist entweder falsch geschrieben oder"));
+    assert!(windows_host(Some(1), "sh: The term 'sh' is not recognized as a name of a cmdlet, function, script file"));
+    assert!(!windows_host(Some(127), "exec: \"sh\": executable file not found in $PATH"));
+    assert!(!windows_host(Some(255), "ada@build.example: Permission denied (publickey)."));
+    assert!(!windows_host(Some(1), "This account is currently not available."));
+
+    let e = BootError::from_fail("platform MINGW64_NT-10.0-26100 x86_64");
+    assert_eq!(e, BootError::Windows { said: "MINGW64_NT-10.0-26100 x86_64".into() });
+    assert_eq!(e.to_string(), "Windows machines aren't supported as remotes yet: the remote must be Linux");
+    let e = GbError::from(BootError::Windows { said: cmd.into() });
+    assert_eq!((e.kind, e.stderr.as_deref()), (GbErrorKind::InvalidInput, Some(cmd)));
+}
+
+/// The shells OpenSSH for Windows may start, given the line ssh hands them: each answer says it's a Windows host.
+#[cfg(windows)]
+#[test]
+fn the_shells_of_windows_give_it_away() {
+    use std::os::windows::process::CommandExt;
+    let t = Transport::ssh("devbox").unwrap();
+    let s = script(Some("0.1.0"), &[(AgentArch::X86_64, KEY.into())], &BootOptions::default()).unwrap();
+    let line = args(&t.command(&s)).pop().unwrap();
+    let system = std::env::var("SystemRoot").unwrap();
+    let bare = format!("{system}\\System32;{system};{system}\\System32\\WindowsPowerShell\\v1.0");
+    // With and without Git for Windows' `sh` on the PATH.
+    let git = std::process::Command::new("where").arg("git").output().unwrap();
+    let git = String::from_utf8_lossy(&git.stdout).lines().next().map(PathBuf::from).unwrap_or_default();
+    let tools = git.ancestors().map(|p| p.join("usr").join("bin")).find(|p| p.join("sh.exe").is_file());
+    let mut paths = vec![bare.clone()];
+    paths.extend(tools.map(|t| format!("{bare};{}", t.display())));
+    for path in paths {
+        for shell in ["cmd", "powershell"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut c = std::process::Command::new(shell);
+            match shell {
+                "cmd" => c.raw_arg(format!("/c \"{line}\"")),
+                _ => c.args(["-NoProfile", "-c"]).arg(&line),
+            };
+            let out = c.env("PATH", &path).current_dir(dir.path()).stdin(Stdio::null()).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(windows_host(out.status.code(), &said), "{shell}, {path}: {:?} {said}", out.status);
+        }
+    }
+}
+
 /// The bootstrap run by a local shell, with a fake agent: a script that answers `--version`, then
 /// says how it was started.
 #[cfg(unix)]
@@ -564,6 +614,23 @@ mod local {
             BootError::HostKey { message } => assert!(message.ends_with("Host key verification failed."), "{message}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// cmd on a Windows host ends with 255, as ssh does when it can't connect: it's told as a Windows host all the same.
+    #[tokio::test]
+    async fn a_windows_host_says_it_isnt_supported() {
+        let source = Fake::new(AgentFormat::Raw).unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let ssh = bin.path().join("ssh");
+        std::fs::write(
+            &ssh,
+            "#!/bin/sh\necho \"'fail' is not recognized as an internal or external command,\" >&2\nexit 255\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let e = boot(Command::new(&ssh), &source, &quiet()).await.err().unwrap();
+        assert!(matches!(e, BootError::Windows { .. }), "{e:?}");
+        assert_eq!(e.to_string(), WINDOWS_HOST);
     }
 
     #[test]

@@ -574,6 +574,10 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   hidden folders left out, a repository (a `.git`, or a bare one) marked, by name, at most 1,000 of a
   folder's first 20,000 entries. Any folder the user can read, as a local folder dialog. "Use this
   folder" fills the path.
+- **The path** is absolute, or `~/…`: the app asks the agent where home is (`listFolders` of `~`, which
+  agent 0.1.0 serves) and opens the absolute path, so both spellings are one repository. A Windows path,
+  and a Windows host (`BootError::Windows`, told by what its shell answers to the bootstrap), say that
+  Windows isn't supported as a remote yet.
 - **Connections** (`backend.rs`): a `Connector` is an `Fn` now, kept to start the agent again. A dropped
   pipe (`AgentClient::disconnected`) makes the connection `Reconnecting`: up to five tries, 1, 2, 4, 8 and
   16 s apart, each reopening its repositories under the same app ids (the agent's may differ:

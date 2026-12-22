@@ -2,8 +2,8 @@
 //! `noexec` question, the suggestions, and a connection's end (Close connection, an idle one let go).
 
 use super::{
-    Browser, FolderPick, MAX_SUGGESTIONS, boot_error_text, container_names, forget_connection, label_of, listing_of,
-    remember_connection, saved_for, ssh_config_hosts, step_text, transport_name,
+    Browser, FolderPick, MAX_SUGGESTIONS, boot_error_text, container_names, forget_connection, in_home, label_of,
+    listing_of, remember_connection, saved_for, ssh_config_hosts, step_text, transport_name,
 };
 use crate::app::GitVolt;
 use crate::backend::{BootFailure, ConnectSpec};
@@ -37,6 +37,9 @@ impl GitVolt {
         let browsing = self.remote_form_mut(id).and_then(|f| f.browser.as_ref().map(|b| b.key.clone()));
         let Some(f) = self.remote_form_mut(id) else { return };
         let fields = f.fields(cx);
+        if fields.problem().is_some() {
+            return;
+        }
         // Already connected there: list at once.
         if let (Some(key), Ok(t)) = (browsing, fields.transport())
             && key == t.key()
@@ -97,6 +100,14 @@ impl GitVolt {
                 let at = if path.is_empty() { "~".to_string() } else { path };
                 return Ok(Started::Listed(api.list_folders(&conn, at).await?));
             }
+            // `~` is the remote user's home, which its agent knows: the repository opens, and is remembered, by its
+            // absolute path.
+            let path = if path.starts_with('~') {
+                let home = api.list_folders(&conn, "~".into()).await?;
+                in_home(&path, home["path"].as_str().unwrap_or_default())
+            } else {
+                path
+            };
             let v = api.open_remote(&conn, path).await?;
             let repo = v["id"].as_u64().unwrap_or(0) as u32;
             api.show_worktree(repo, v["worktree"].as_str().unwrap_or_default());
