@@ -8,8 +8,8 @@ import type { DateColumnTime } from '../api/gen/DateColumnTime';
 import type { PipelineColumn } from '../api/gen/PipelineColumn';
 import { HoverTooltip } from '../ui/HoverTooltip';
 import { dateColumnName, type ColumnTarget } from './columnMenu';
-import { useColumnDrag, startColumnDrag } from './columnDrag';
-import { isDefaultOrder, itemOf, putBeside, savedOrder, stepItem, type Column, type ColumnDrop, type ColumnItem, type ColumnOrder, type PlacedColumns } from './columnOrder';
+import { headerOffset, startColumnDrag, useColumnDrag } from './columnDrag';
+import { isDefaultOrder, itemOf, savedOrder, stepItem, type Column, type ColumnOrder, type PlacedColumns } from './columnOrder';
 import { useColumnPrefs, type HideableColumn } from './columns';
 import { HeaderCell } from './HeaderCell';
 import { PinButton } from './PinButton';
@@ -22,17 +22,20 @@ const setDateTime = (dateColumnTime: DateColumnTime) => useAppState.getState().s
 const setPipelines = (pipelineColumn: PipelineColumn) => useAppState.getState().setSettings({ pipelineColumn });
 
 const setOrder = (order: ColumnOrder) => useAppState.getState().setSettings({ columnOrder: savedOrder(order) });
-/** The drop line's width, CSS px. */
-const LINE_W = 2;
 
 /** The column headers. Outside the scroll container (so it stays put vertically), and translated by
  * the table's scrollLeft so it tracks horizontal scrolling. A header dragged sideways moves its column
- * (columnDrag.ts): until the drop only a line shows where. */
+ * (columnDrag.ts): the others make room, and until the drop only the header moves. */
 export function GraphHeader({ cols, viewportW, scrollLeft, graphMax, pipelines = false }: { cols: PlacedColumns; viewportW: number; scrollLeft: number; graphMax: number; /** The repository's forge can tell pipelines (`pipelinesOffered`). */ pipelines?: boolean }) {
   const dateTime = useAppState((s) => s.settings.dateColumnTime);
   const pipelineMode = useAppState((s) => s.settings.pipelineColumn);
   const dateName = dateColumnName(dateTime);
-  const drag = useColumnDrag((s) => s.drag);
+  const { drag, settling } = useColumnDrag();
+  const lifted = drag?.item ?? settling;
+  const slide = (col: Column) => {
+    const x = drag ? headerOffset(cols, drag, col) : 0;
+    return x ? `translateX(${x}px)` : undefined;
+  };
   /** The menu, over the column `under` (an element in its header cell). */
   const columnMenu = (under: Element | null) => {
     const col = under?.getAttribute('data-col') as Column | 'filler' | null | undefined;
@@ -44,7 +47,6 @@ export function GraphHeader({ cols, viewportW, scrollLeft, graphMax, pipelines =
   };
   const headerCell = (target: EventTarget) => (target instanceof Element ? target.closest('[data-col]') : null);
   const onHeaderMenu = (e: MouseEvent) => openContextMenu(e, () => columnMenu(headerCell(e.target)));
-  const onDrop = (item: ColumnItem, to: ColumnDrop) => setOrder(putBeside(cols.order, item, to.onto, to.after));
   // The same menu from the keyboard (the menu key, Shift+F10), while a header control (a resize
   // handle) has focus: opened below that column's header cell.
   const onHeaderKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -66,16 +68,15 @@ export function GraphHeader({ cols, viewportW, scrollLeft, graphMax, pipelines =
   };
   // Right-click: the `column` menu, to hide, show or move columns.
   return (
-    <div className="graph-header" data-moving={drag ? '' : undefined} onContextMenu={onHeaderMenu} onKeyDown={onHeaderKeyDown} onPointerDown={(e) => startColumnDrag(e, cols, onDrop)}>
+    <div className="graph-header" data-moving={drag ? '' : undefined} onContextMenu={onHeaderMenu} onKeyDown={onHeaderKeyDown} onPointerDown={(e) => startColumnDrag(e, cols, setOrder)}>
       <div className="graph-header-inner" style={{ width: Math.max(cols.total, viewportW), transform: `translateX(${-scrollLeft}px)` }}>
         {/* Every handle is on the right edge of the column it resizes, the last one's on the table's.
             A hidden column has no header cell. At its minimum a column's title is its icon. */}
         {cols.order.map((col) => cols[col] > 0 && (
-          <span key={col} data-col={col} className={drag?.item === itemOf(col) ? 'is-moving' : undefined} style={{ width: cols[col] }}>{content[col]()}</span>
+          <span key={col} data-col={col} className={lifted === itemOf(col) ? 'lifted' : undefined} style={{ width: cols[col], transform: slide(col) }}>{content[col]()}</span>
         ))}
         {/* Blank and not resizable: the empty space past the last column (W.2). */}
         <span data-col="filler" aria-hidden="true" className="col-filler" />
-        {drag?.drop && <div className="col-drop-line" data-testid="col-drop-line" style={{ left: Math.max(0, Math.min(drag.drop.line - LINE_W / 2, cols.total - LINE_W)), width: LINE_W }} />}
       </div>
     </div>
   );

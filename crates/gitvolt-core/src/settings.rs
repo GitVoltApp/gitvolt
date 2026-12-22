@@ -185,9 +185,9 @@ pub struct AppSettings {
     /// The graph's Date column: the commit time or the author time.
     pub date_column_time: DateColumnTime,
     pub pipeline_column: PipelineColumn,
-    /// The graph's columns, left to right, in every repository: `labels`, `graph`, `pipeline`, `message`, `author`,
-    /// `date`, `sha`; empty: the default order. The UI makes sense of a damaged list (a name it doesn't know, one
-    /// missing or twice).
+    /// The graph's columns, left to right, in every repository: `labels`, `graph`, `message`, `author`, `date`,
+    /// `pipeline`, `sha`; empty: that order, the default. The UI makes sense of a damaged list (a name it doesn't know,
+    /// one missing or twice).
     #[ts(type = "Array<string>")]
     pub column_order: ColumnNames,
     pub gravatar: bool,

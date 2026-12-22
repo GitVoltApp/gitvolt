@@ -138,6 +138,7 @@ body { background: var(--app-bg0); color: var(--text-normal); font: 13px/1.4 var
 :root {
   --motion-fast: 50ms ease-in;   /* buttons, toolbar toggles, menu items, tabs */
   --motion-base: 150ms ease-in;  /* chips, resize handles, panel headers, tooltip fade-in */
+  --motion-slide: 150ms ease-out; /* what makes room for a dragged tab or graph header: `SLIDE_MS` (useTabDrag.ts) */
 }
 /* ==== end motion block ==== */
 /* One reduced-motion override for every motion token above, row-dim included: every value 0s. */
@@ -145,6 +146,7 @@ body { background: var(--app-bg0); color: var(--text-normal); font: 13px/1.4 var
   :root {
     --motion-fast: 0s;
     --motion-base: 0s;
+    --motion-slide: 0s;
     --motion-row-color: 0s;
     --motion-row-dim: 0s;
   }

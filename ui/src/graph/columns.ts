@@ -62,7 +62,7 @@ export const columnMax = (col: 'labels' | 'graph', available: number) =>
 
 /** The columns that can be hidden, per repo (every one but Graph and Message). */
 export type HideableColumn = 'labels' | 'pipeline' | 'author' | 'date' | 'sha';
-export const HIDEABLE_COLUMNS: readonly HideableColumn[] = ['labels', 'pipeline', 'author', 'date', 'sha'];
+export const HIDEABLE_COLUMNS: readonly HideableColumn[] = ['labels', 'author', 'date', 'pipeline', 'sha'];
 const NONE_HIDDEN: ReadonlySet<HideableColumn> = new Set();
 /** The columns of a repository without a forge: none hidden but Pipeline status. */
 const NO_PIPELINES: ReadonlySet<HideableColumn> = new Set(['pipeline'] as const);

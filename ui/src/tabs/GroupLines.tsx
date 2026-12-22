@@ -34,7 +34,7 @@ export const LINE_RAMP = 40;
 export const STRIP_MOTION = 'tg-strip-motion';
 
 /** How long a dragged tab's share of a line takes to ease in or out: the strip's slide
- * (`SLIDE_MS`, `--tab-slide`), so it moves with the tabs making room. */
+ * (`SLIDE_MS`, `--motion-slide`), so it moves with the tabs making room. */
 export const GHOST_MS = 150;
 
 /**

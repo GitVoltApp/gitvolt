@@ -7,7 +7,9 @@ import { contrastRatio } from '../theme/contrast';
 import { THEME_IDS, THEMES } from '../theme/themes';
 
 // jsdom doesn't load CSS (see graph.css.test.ts): this pins the rules.
-const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'tabs.css'), 'utf8');
+const here = dirname(fileURLToPath(import.meta.url));
+const css = readFileSync(join(here, 'tabs.css'), 'utf8');
+const tokens = readFileSync(join(here, '../theme/tokens.css'), 'utf8');
 const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\{([^}]*)\\}`))?.[1] ?? '';
 
 describe('tabs.css: tab groups', () => {
@@ -37,9 +39,10 @@ describe('tabs.css: tab groups', () => {
 
   it('collapsing and expanding: a collapsed group\'s tabs shrink to no width and grow back, at the strip\'s slide (none with reduced motion)', () => {
     expect(rule('.tab.tab-hidden')).toMatch(/width:\s*0;\s*min-width:\s*0;\s*padding-left:\s*0;\s*padding-right:\s*0;\s*border-right-width:\s*0;\s*opacity:\s*0/);
-    expect(rule('.tab')).toMatch(/width var\(--tab-slide\), min-width var\(--tab-slide\), padding var\(--tab-slide\)/);
-    expect(rule('.tabs')).toMatch(/interpolate-size:\s*allow-keywords;\s*--tab-slide:\s*150ms ease-out/);
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.tabs \{ --tab-slide: 0s; \} \}/);
+    expect(rule('.tab')).toMatch(/width var\(--motion-slide\), min-width var\(--motion-slide\), padding var\(--motion-slide\)/);
+    expect(rule('.tabs')).toMatch(/interpolate-size:\s*allow-keywords/);
+    expect(tokens).toMatch(/--motion-slide:\s*150ms ease-out;/);
+    expect(tokens).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*:root \{[^}]*--motion-slide:\s*0s;/);
   });
 
   it('each palette colour is a theme token, readable on every theme', () => {

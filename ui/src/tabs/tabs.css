@@ -18,14 +18,12 @@
 .tab-bar.compact .title-bar-buttons { padding: 0 6px; }
 .tab-bar.compact.platform-windows .title-bar-buttons { padding: 0; }
 
-/* The strip's slides (a drag's, a group collapsing or expanding): `SLIDE_MS` in useTabDrag.ts.
-   Widths animate to and from `auto` (a tab's own). */
+/* Widths animate to and from `auto` (a tab's own) as a group collapses or expands. */
 /* Too many tabs scroll sideways, under the wheel (stripScroll.ts), with no scrollbar. */
-.tabs { position: relative; display: flex; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; interpolate-size: allow-keywords; --tab-slide: 150ms ease-out; }
+.tabs { position: relative; display: flex; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; interpolate-size: allow-keywords; }
 .tabs::-webkit-scrollbar { display: none; }
-@media (prefers-reduced-motion: reduce) { .tabs { --tab-slide: 0s; } }
 /* Clipped: a tab collapsing to no width keeps its content in. */
-.tab { position: relative; display: flex; align-items: center; gap: 6px; max-width: 220px; min-width: 90px; padding: 0 6px 0 12px; border-right: 1px solid var(--section-border); overflow: clip; color: var(--text-secondary); cursor: pointer; transition: background-color var(--motion-fast), color var(--motion-fast), width var(--tab-slide), min-width var(--tab-slide), padding var(--tab-slide), border-right-width var(--tab-slide), opacity var(--tab-slide); }
+.tab { position: relative; display: flex; align-items: center; gap: 6px; max-width: 220px; min-width: 90px; padding: 0 6px 0 12px; border-right: 1px solid var(--section-border); overflow: clip; color: var(--text-secondary); cursor: pointer; transition: background-color var(--motion-fast), color var(--motion-fast), width var(--motion-slide), min-width var(--motion-slide), padding var(--motion-slide), border-right-width var(--motion-slide), opacity var(--motion-slide); }
 /* A collapsed group's tab: laid out at no width, so collapsing shrinks it away (its top border
    with it, back to the chip) and expanding grows it back. */
 .tab.tab-hidden { width: 0; min-width: 0; padding-left: 0; padding-right: 0; border-right-width: 0; opacity: 0; }
@@ -38,7 +36,7 @@
    show the order a release gives, leaving the landing slot empty; a release slides the dragged
    tab into it, Esc slides everything back. The transitions exist only while `.reordering` is on,
    so the commit (new DOM order, transforms dropped in one render) doesn't animate. */
-.tabs.reordering .tab, .tabs.reordering .tab-group-chip { transition: transform var(--tab-slide), opacity var(--tab-slide), background-color var(--motion-fast), color var(--motion-fast); }
+.tabs.reordering .tab, .tabs.reordering .tab-group-chip { transition: transform var(--motion-slide), opacity var(--motion-slide), background-color var(--motion-fast), color var(--motion-fast); }
 /* The dragged tab's own snapshot stays warm: lifted on top with a shadow, following the pointer
    with no transition fighting the per-frame `transform`. */
 .tabs.reordering .tab.lifted { z-index: 2; box-shadow: 0 2px 10px var(--shadow-modal); }

@@ -347,7 +347,10 @@ describe('graph.css row text: the row-dim mechanism and its motion', () => {
   });
 
   it('colour only: no transition on backgrounds, the rows\' top or transform, or anything else', () => {
-    for (const t of css.match(/transition:[^;}]*/g) ?? []) expect(t).toMatch(/^transition:\s*color /);
+    // Apart from the header's: what makes room for a dragged one slides, as the tabs do.
+    const slide = '.graph-header[data-moving] .graph-header-inner > span:not(.lifted) { transition: transform var(--motion-slide); }';
+    expect(css).toContain(slide);
+    for (const t of css.replace(slide, '').match(/transition:[^;}]*/g) ?? []) expect(t).toMatch(/^transition:\s*color /);
   });
 
   it('the motion tokens: 200 ms and 500 ms, both 0 under prefers-reduced-motion (the one shared chrome+row override)', () => {

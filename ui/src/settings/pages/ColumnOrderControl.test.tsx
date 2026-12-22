@@ -15,7 +15,7 @@ const saved = () => useAppState.getState().settings.columnOrder;
 const list = () => screen.getByRole('list', { name: 'Column order' });
 const names = () => within(list()).getAllByRole('listitem').map((r) => r.textContent);
 const grip = (name: string) => within(list()).getByRole('button', { name: `Reorder ${name}` });
-const DEFAULT = ['Branch / Tag and Graph', 'Pipeline status', 'Commit message', 'Author', 'Commit date / time', 'SHA'];
+const DEFAULT = ['Branch / Tag and Graph', 'Commit message', 'Author', 'Commit date / time', 'Pipeline status', 'SHA'];
 
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -28,15 +28,15 @@ afterEach(() => act(() => useSettingsUi.getState().close()));
 it('lists the columns, Branch / Tag and Graph as one row; Alt+↑/↓ moves one and the focus follows it', () => {
   expect(names()).toEqual(DEFAULT);
   expect(grip('Branch / Tag and Graph')).toHaveFocus();
-  act(() => grip('Pipeline status').focus());
-  fireEvent.keyDown(grip('Pipeline status'), { key: 'ArrowUp', altKey: true });
-  expect(saved()).toEqual(['pipeline', 'labels', 'graph', 'message', 'author', 'date', 'sha']);
-  expect(names().slice(0, 2)).toEqual(['Pipeline status', 'Branch / Tag and Graph']);
-  expect(grip('Pipeline status')).toHaveFocus();
-  expect(screen.getByText('Pipeline status moved to position 1 of 6')).toBeInTheDocument();
+  act(() => grip('Commit message').focus());
+  fireEvent.keyDown(grip('Commit message'), { key: 'ArrowUp', altKey: true });
+  expect(saved()).toEqual(['message', 'labels', 'graph', 'author', 'date', 'pipeline', 'sha']);
+  expect(names().slice(0, 2)).toEqual(['Commit message', 'Branch / Tag and Graph']);
+  expect(grip('Commit message')).toHaveFocus();
+  expect(screen.getByText('Commit message moved to position 1 of 6')).toBeInTheDocument();
   // At the top there's nowhere further up.
-  fireEvent.keyDown(grip('Pipeline status'), { key: 'ArrowUp', altKey: true });
-  expect(saved()![0]).toBe('pipeline');
+  fireEvent.keyDown(grip('Commit message'), { key: 'ArrowUp', altKey: true });
+  expect(saved()![0]).toBe('message');
 });
 
 it('↺ puts the default order back; one that reads as the default has none', () => {

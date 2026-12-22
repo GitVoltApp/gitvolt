@@ -92,8 +92,73 @@ struct HeadContext {
     graph_max: f32,
     /// The column whose edge is being dragged.
     dragging: Option<Col>,
-    /// What's being moved: its header is dimmed.
-    moving: Option<Col>,
+}
+
+/// The pinned trunk's button, in the Graph column's header: its icon alone when it's `compact`.
+fn pin_button(this: &GitVolt, compact: bool, cx: &mut Context<GitVolt>) -> Option<impl IntoElement + use<>> {
+    let tab = this.tabs.get(this.active)?;
+    let graph = tab.graph.as_ref()?;
+    let pin_kind = tab.repo_settings(&this.profile)["pin"]["kind"].as_str().unwrap_or("auto").to_string();
+    let pair: Vec<String> = graph.pinned_refs.iter().map(|r| crate::stacks::short_ref(r)).collect();
+    let pin_label = if pin_kind == "off" || pair.is_empty() { "No trunk".to_string() } else { pair.join(" ↔ ") };
+    let both = if pair.len() > 1 { format!(": both {} stay at the left", pair.join(" and ")) } else { String::new() };
+    let pin_tip = if pin_kind == "off" {
+        "No pinned trunk. Click to pin a branch to the left".to_string()
+    } else {
+        format!(
+            "Pinned trunk: {pin_label}{}{both}. Click to change",
+            if pin_kind == "auto" { " (default)" } else { "" }
+        )
+    };
+    let pin_open = crate::ui::picker::is_open_on("graph-pin", cx);
+    Some(tip(
+        pin_tip,
+        crate::ui::anchor(
+            "graph-pin",
+            div()
+                .id("graph-pin")
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(3.))
+                .ml(px(6.))
+                .px(px(4.))
+                .py(px(1.))
+                .font_features(crate::glyphs::spacing(0.))
+                .rounded(px(3.))
+                .cursor_pointer()
+                .when(pin_open, |d| d.bg(theme::hover_row()))
+                .hover(|d| d.bg(theme::hover_row()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.open_pin_picker(window, cx);
+                    }),
+                )
+                .child(icon("pin", 12., theme::text_secondary()))
+                .when(!compact, |d| d.child(div().min_w_0().truncate().child(pin_label.clone()))),
+        ),
+    ))
+}
+
+/// A column's header.
+fn column_head(this: &GitVolt, col: Col, head: &HeadContext, cx: &mut Context<GitVolt>) -> AnyElement {
+    let w = head.cols.width(col);
+    let mut cell = |title, name, glyph| head_cell(col, w, title, name, glyph, head, cx);
+    match col {
+        Col::Labels => cell("BRANCH / TAG", "Branch / Tag", "tag"),
+        Col::Graph => cell("GRAPH", "Graph", "git-graph").children(pin_button(this, w < PIN_FULL_MIN, cx)),
+        Col::Pipeline => return cells::pipeline_head().into_any_element(),
+        Col::Message => cell("COMMIT MESSAGE", "Commit message", "message-square"),
+        Col::Author => cell("AUTHOR", "Author", "user"),
+        Col::Date => {
+            let (name, title) = crate::model::date_column_name();
+            cell(title, name, "clock")
+        }
+        Col::Sha => cell("SHA", "SHA", "hash"),
+    }
+    .into_any_element()
 }
 
 pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
@@ -141,53 +206,9 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
         available,
         graph_max: crate::model::auto_graph_width(graph.max_lanes),
         dragging: this.column_drag.as_ref().map(|d| d.col),
-        moving: this.head_drag.as_ref().filter(|d| d.active).map(|d| d.item),
     };
     let shown = |c: Col| !hidden.contains(&c);
     let weak = cx.weak_entity();
-    let compact = cols.graph < PIN_FULL_MIN;
-    let pin_kind = tab.repo_settings(&this.profile)["pin"]["kind"].as_str().unwrap_or("auto").to_string();
-    let pair: Vec<String> = graph.pinned_refs.iter().map(|r| crate::stacks::short_ref(r)).collect();
-    let pin_label = if pin_kind == "off" || pair.is_empty() { "No trunk".to_string() } else { pair.join(" ↔ ") };
-    let both = if pair.len() > 1 { format!(": both {} stay at the left", pair.join(" and ")) } else { String::new() };
-    let pin_tip = if pin_kind == "off" {
-        "No pinned trunk. Click to pin a branch to the left".to_string()
-    } else {
-        format!(
-            "Pinned trunk: {pin_label}{}{both}. Click to change",
-            if pin_kind == "auto" { " (default)" } else { "" }
-        )
-    };
-    let pin_open = crate::ui::picker::is_open_on("graph-pin", cx);
-    let mut pin = Some(tip(
-        pin_tip,
-        crate::ui::anchor(
-            "graph-pin",
-            div()
-                .id("graph-pin")
-                .flex()
-                .min_w_0()
-                .items_center()
-                .gap(px(3.))
-                .ml(px(6.))
-                .px(px(4.))
-                .py(px(1.))
-                .font_features(crate::glyphs::spacing(0.))
-                .rounded(px(3.))
-                .cursor_pointer()
-                .when(pin_open, |d| d.bg(theme::hover_row()))
-                .hover(|d| d.bg(theme::hover_row()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.open_pin_picker(window, cx);
-                    }),
-                )
-                .child(icon("pin", 12., theme::text_secondary()))
-                .when(!compact, |d| d.child(div().min_w_0().truncate().child(pin_label.clone()))),
-        ),
-    ));
     let mut header = div()
         .id("graph-header")
         .flex()
@@ -197,10 +218,10 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
         .font_features(crate::glyphs::spacing(0.04))
         .text_size(px(10.))
         .text_color(theme::text_secondary())
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, e: &MouseDownEvent, _, cx| this.start_head_drag(cols, e.position, cx)),
-        )
+        .on_mouse_down(MouseButton::Left, {
+            let head = head.clone();
+            cx.listener(move |this, e: &MouseDownEvent, _, cx| this.start_head_drag(&head, e.position, cx))
+        })
         .on_mouse_down(MouseButton::Right, {
             let weak = weak.clone();
             cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -208,24 +229,13 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                 menu::open_context(rows, e.position, window, cx);
             })
         });
-    let (date_name, date_title) = crate::model::date_column_name();
-    for col in cols.order.columns().into_iter().filter(|c| shown(*c)) {
-        let w = cols.width(col);
-        header = match col {
-            Col::Labels => header.child(head_cell(col, w, "BRANCH / TAG", "Branch / Tag", "tag", &head, cx)),
-            Col::Graph => {
-                header.child(head_cell(col, w, "GRAPH", "Graph", "git-graph", &head, cx).children(pin.take()))
-            }
-            Col::Pipeline => header.child(cells::pipeline_head(&head)),
-            Col::Message => {
-                header.child(head_cell(col, w, "COMMIT MESSAGE", "Commit message", "message-square", &head, cx))
-            }
-            Col::Author => header.child(head_cell(col, w, "AUTHOR", "Author", "user", &head, cx)),
-            Col::Date => header.child(head_cell(col, w, date_title, date_name, "clock", &head, cx)),
-            Col::Sha => header.child(head_cell(col, w, "SHA", "SHA", "hash", &head, cx)),
-        };
-    }
-    header = header.children(this.head_drag.as_ref().and_then(|d| d.line()));
+    header = match this.head_drag.as_ref().and_then(|d| d.columns(this, window, cx)) {
+        Some(moving) => header.children(moving),
+        None => {
+            let columns = cols.order.columns().into_iter().filter(|c| shown(*c));
+            header.children(columns.map(|c| column_head(this, c, &head, cx)).collect::<Vec<_>>())
+        }
+    };
     let selected = tab.selected;
     let picked = tab.picked();
     let hover_chip = tab.hover_chip.clone();

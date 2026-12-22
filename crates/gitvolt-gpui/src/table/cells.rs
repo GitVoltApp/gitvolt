@@ -91,9 +91,6 @@ pub(super) fn wip_cell(
         .children(status_count("status-conflicted", theme::status_conflicted(), w.conflicted))
 }
 
-/// A header being moved, as a dragged branch's own chips.
-const MOVING: f32 = 0.5;
-
 pub(super) fn head_cell(
     col: Col,
     width: f32,
@@ -155,7 +152,6 @@ pub(super) fn head_cell(
         .h_full()
         .items_center()
         .px(px(if col == Col::Sha { SHA_PAD } else { crate::metrics::cell_pad() }))
-        .when(head.moving == Some(col.item()), |d| d.opacity(MOVING))
         .child(label)
         .child(crate::ui::tooltip::resize_tip(resizer))
 }
@@ -255,7 +251,7 @@ pub(crate) fn with_message_card(body: Div, id: &str, cache: &MessageCache, this:
 }
 
 /// The Pipeline status column's header: its icon, named on hover. Nothing to resize.
-pub(super) fn pipeline_head(head: &HeadContext) -> impl IntoElement + use<> {
+pub(super) fn pipeline_head() -> impl IntoElement + use<> {
     let name = div().id("col-pipeline-icon").child(icon("circle-check", 13., theme::text_secondary()));
     div()
         .id("col-pipeline")
@@ -265,7 +261,6 @@ pub(super) fn pipeline_head(head: &HeadContext) -> impl IntoElement + use<> {
         .h_full()
         .items_center()
         .justify_center()
-        .when(head.moving == Some(Col::Pipeline), |d| d.opacity(MOVING))
         .child(tip("Pipeline status", name))
 }
 

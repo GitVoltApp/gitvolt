@@ -1,3 +1,4 @@
+import { clampDx, targetIndex, type StripGeometry } from '../tabs/useTabDrag';
 import type { ColumnWidths } from './columns';
 
 /** The graph table's columns, by the names the settings keep (`columnOrder`). */
@@ -8,7 +9,7 @@ export type ColumnItem = Exclude<Column, 'labels'>;
 /** The columns left to right, the hidden ones in their places too. */
 export type ColumnOrder = readonly Column[];
 
-const ITEMS: readonly ColumnItem[] = ['graph', 'pipeline', 'message', 'author', 'date', 'sha'];
+const ITEMS: readonly ColumnItem[] = ['graph', 'message', 'author', 'date', 'pipeline', 'sha'];
 const ofItems = (items: readonly ColumnItem[]): Column[] => items.flatMap((c): Column[] => (c === 'graph' ? ['labels', 'graph'] : [c]));
 
 export const DEFAULT_COLUMN_ORDER: ColumnOrder = ofItems(ITEMS);
@@ -77,29 +78,34 @@ function neighbour(order: ColumnOrder, shown: readonly ColumnItem[], from: numbe
   return { onto: shown[to]!, after: to > from };
 }
 
-/** Where a dragged item would land: beside `onto`, and the line's x there. */
-export interface ColumnDrop { onto: ColumnItem; after: boolean; line: number }
+/** An item's place among what shows. */
+export const placeOf = (cols: PlacedColumns, item: ColumnItem): number => shownItems(cols).indexOf(item);
 
-/** Where `item` lands when it's dropped at `x`: past the middle of a shown one, after it. Null: where it is. */
-export function dropAt(cols: PlacedColumns, item: ColumnItem, x: number): ColumnDrop | null {
+/** The order with `item` at place `to` among what shows. */
+export function placed(cols: PlacedColumns, item: ColumnItem, to: number): ColumnOrder {
   const shown = shownItems(cols);
   const from = shown.indexOf(item);
-  const gap = shown.filter((c) => { const s = spanOf(cols, c); return x >= s.left + s.width / 2; }).length;
-  if (from < 0 || gap === from || gap === from + 1) return null;
-  // Its own place empties: past it, a gap's place is one less.
-  const to = gap > from ? gap - 1 : gap;
-  const s = spanOf(cols, shown[to]!);
-  return { ...neighbour(cols.order, shown, from, to), line: to > from ? s.left + s.width : s.left };
+  if (from < 0 || to === from) return cols.order;
+  const { onto, after } = neighbour(cols.order, shown, from, to);
+  return putBeside(cols.order, item, onto, after);
+}
+
+/** `item`'s header dragged `dx` along: how far it goes, over the other headers, and the place it would take; `held`, the
+ * one it had last, for a little longer (`targetIndex`). */
+export function dragged(cols: PlacedColumns, item: ColumnItem, dx: number, held: number): { dx: number; to: number } {
+  const shown = shownItems(cols);
+  const spans = shown.map((c) => spanOf(cols, c));
+  const g: StripGeometry = { lefts: spans.map((s) => s.left), widths: spans.map((s) => s.width), stripLeft: 0, stripRight: Infinity };
+  const from = shown.indexOf(item);
+  const at = clampDx(g, from, dx);
+  return { dx: at, to: targetIndex(g, from, at, held) };
 }
 
 /** The order with `item` past its shown neighbour on one side; null at that edge of the table. */
 export function stepItem(cols: PlacedColumns, item: ColumnItem, right: boolean): ColumnOrder | null {
-  const shown = shownItems(cols);
-  const from = shown.indexOf(item);
+  const from = placeOf(cols, item);
   const to = from + (right ? 1 : -1);
-  if (from < 0 || !shown[to]) return null;
-  const { onto, after } = neighbour(cols.order, shown, from, to);
-  return putBeside(cols.order, item, onto, after);
+  return from < 0 || to < 0 || to >= shownItems(cols).length ? null : placed(cols, item, to);
 }
 
 /** Whether a WIP row's message runs over `col` too: it has no author or date, so it takes the cells of

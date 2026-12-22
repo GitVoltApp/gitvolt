@@ -733,12 +733,8 @@ impl GitVolt {
             cx.notify();
             return true;
         }
-        if self.head_drag.as_ref().is_some_and(|d| d.active) {
-            self.head_drag = None;
-            cx.notify();
-            return true;
-        }
-        self.cancel_rebase_drag(cx)
+        self.cancel_head_drag(cx)
+            || self.cancel_rebase_drag(cx)
             || self.cancel_order_drag(cx)
             || self.cancel_scope_drag(cx)
             || self.cancel_preset_drag(cx)

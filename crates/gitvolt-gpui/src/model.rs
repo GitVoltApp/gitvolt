@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod order;
-pub(crate) use order::{ColumnDrop, ColumnOrder};
+pub(crate) use order::ColumnOrder;
 
 pub(crate) const LINE_W: f32 = 2.;
 pub(crate) const RAIL_W: f32 = 2.;
@@ -143,18 +143,18 @@ pub(crate) struct Columns {
 pub(crate) enum Col {
     Labels,
     Graph,
-    Pipeline,
     Message,
     Author,
     Date,
+    Pipeline,
     Sha,
 }
 
 pub(crate) const HIDEABLE: [(Col, &str); 5] = [
     (Col::Labels, "Branch / Tag"),
-    (Col::Pipeline, "Pipeline status"),
     (Col::Author, "Author"),
     (Col::Date, "Commit date / time"),
+    (Col::Pipeline, "Pipeline status"),
     (Col::Sha, "SHA"),
 ];
 

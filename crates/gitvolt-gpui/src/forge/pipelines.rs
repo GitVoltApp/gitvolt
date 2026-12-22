@@ -673,7 +673,7 @@ mod tests {
             rows[0].iter().map(|r| r.trim_start_matches('*').to_string()).collect::<Vec<_>>()
         };
         let rows = open(&mut cx);
-        assert_eq!(rows[1], "Show Pipeline status");
+        assert_eq!(rows[2..4], ["Hide Commit date / time", "Show Pipeline status"], "in the columns' order");
         assert_eq!(rows[rows.len() - 3..], MODES.map(|m| m.2.to_string()));
         // Up from the first row: the last, All visible commits.
         cx.simulate_keystrokes("up enter");
@@ -684,7 +684,7 @@ mod tests {
                 assert!(!v.tabs[0].hidden_columns.contains(&Col::Pipeline));
             })
             .unwrap();
-        assert_eq!(open(&mut cx)[1], "Hide Pipeline status");
+        assert_eq!(open(&mut cx)[3], "Hide Pipeline status");
         cx.simulate_keystrokes("up up up enter");
         cx.run_until_parked();
         window.read_with(&cx, |v, _| assert_eq!(mode(&v.settings), Mode::Off)).unwrap();
@@ -748,7 +748,7 @@ mod tests {
             let list = window.read_with(&cx, |v, _| v.tabs[0].list.0.borrow().base_handle.bounds()).unwrap();
             let (x, y) = (list.origin.x.as_f32(), list.origin.y.as_f32() - crate::table::HEADER_H);
             let h = crate::table::HEADER_H + crate::metrics::row_h() * 9.;
-            assert_golden("pipeline-column", &region(&shot(&mut cx), (x, y, 700., h)));
+            assert_golden("pipeline-column", &region(&shot(&mut cx), (x, y, list.size.width.as_f32(), h)));
         });
     }
 

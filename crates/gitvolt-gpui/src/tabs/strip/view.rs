@@ -483,22 +483,8 @@ pub(crate) fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Gi
             row = row.child(div().flex_none().w(px(w)).h_full());
             placed += 1;
             let origin = view.map_or(0., |v| v.left().as_f32());
-            lifted_children.push(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(l - origin + lifted_dx))
-                    .h_full()
-                    .bg(theme::tab_bar_bg())
-                    .shadow(vec![BoxShadow {
-                        color: theme::shadow_modal(),
-                        offset: point(px(0.), px(2.)),
-                        blur_radius: px(10.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .child(div().h_full().bg(theme::hover_row()).child(element)),
-            );
+            lifted_children
+                .push(crate::ui::lift::lifted(theme::tab_bar_bg(), element).left(px(l - origin + lifted_dx)));
             continue;
         }
         let strip_key = format!("strip:{key}");

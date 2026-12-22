@@ -19,6 +19,7 @@ describe('tokens.css motion', () => {
     const media = mediaBlocks[0][1];
     expect(media).toMatch(/--motion-fast:\s*0s/);
     expect(media).toMatch(/--motion-base:\s*0s/);
+    expect(media).toMatch(/--motion-slide:\s*0s/);
     expect(media).toMatch(/--motion-row-color:\s*0s/);
     expect(media).toMatch(/--motion-row-dim:\s*0s/);
   });

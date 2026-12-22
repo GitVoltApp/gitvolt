@@ -435,7 +435,7 @@ impl GitVolt {
             || matches!(self.side_drag, SideDrag::WipSplit { .. } | SideDrag::Divider { .. })
         {
             Some(CursorStyle::ResizeUpDown)
-        } else if self.head_drag.as_ref().is_some_and(|d| d.active) {
+        } else if self.head_drag.as_ref().is_some_and(|d| d.dragging()) {
             Some(CursorStyle::ClosedHand)
         } else {
             None

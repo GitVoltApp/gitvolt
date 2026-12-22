@@ -5,9 +5,10 @@
 //! What's pure here works on `Strip`, the tabs' ids and their groups, as the profile holds them.
 
 use crate::ui::input::TextInput;
+use crate::ui::lift::{HYSTERESIS, SLIDE, Slide, THRESHOLD};
 use gpui::*;
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 mod actions;
 mod drop;
@@ -22,9 +23,6 @@ pub(crate) use view::strip;
 const ONTO_EDGE: f32 = 0.3;
 const ZONE: f32 = 0.4;
 const ZONE_MAX: f32 = 44.;
-const HYSTERESIS: f32 = 10.;
-const THRESHOLD: f32 = 4.;
-const SLIDE: Duration = Duration::from_millis(150);
 /// `GROUP_LIST_DELAY_MS`, the strip's hover delay.
 const LIST_DELAY: Duration = Duration::from_millis(400);
 const LEAVE_GRACE: Duration = Duration::from_millis(120);
@@ -62,34 +60,6 @@ struct Preview {
 enum Plan {
     Tab { id: String, boxes: Vec<DragBox>, from: usize, entries: Vec<(Option<String>, Option<String>)> },
     Group { id: String, firsts: Vec<(String, String)>, from: usize, lefts: Vec<f32>, widths: Vec<f32> },
-}
-
-struct Slide {
-    from: f32,
-    to: f32,
-    start: Instant,
-}
-
-impl Slide {
-    /// A slide from now, or one already over with the system's reduce motion (`--tab-slide: 0s`).
-    fn new(from: f32, to: f32, cx: &App) -> Self {
-        let now = Instant::now();
-        let start = if cx.reduce_motion() { now.checked_sub(SLIDE).unwrap_or(now) } else { now };
-        Self { from, to, start }
-    }
-
-    fn now(&self, at: Instant) -> f32 {
-        let t = (at - self.start).as_secs_f32() / SLIDE.as_secs_f32();
-        if t >= 1. {
-            return self.to;
-        }
-        // CSS's ease-out, near enough.
-        let e = 1. - (1. - t) * (1. - t);
-        self.from + (self.to - self.from) * e
-    }
-    fn running(&self, at: Instant) -> bool {
-        at - self.start < SLIDE
-    }
 }
 
 struct StripDrag {

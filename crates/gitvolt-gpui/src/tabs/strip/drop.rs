@@ -190,28 +190,3 @@ pub(super) fn tab_drag_range(items: &[DragBox], from: usize, strip_left: f32, st
     let hi = (strip_right - b.width).max(steps.right.last().map_or(f32::NEG_INFINITY, |r| r.x + reach(r))) - b.left;
     (lo.min(0.), hi.max(0.))
 }
-
-/// A unit moving as a block among others passes each at its midpoint, by its leading edge.
-pub(super) fn target_index(lefts: &[f32], widths: &[f32], from: usize, dx: f32) -> usize {
-    let mut to = from;
-    if dx > 0. {
-        let edge = lefts[from] + widths[from] + dx;
-        for j in from + 1..lefts.len() {
-            if edge > lefts[j] + widths[j] * 0.5 {
-                to = j;
-            } else {
-                break;
-            }
-        }
-    } else if dx < 0. {
-        let edge = lefts[from] + dx;
-        for j in (0..from).rev() {
-            if edge < lefts[j] + widths[j] * 0.5 {
-                to = j;
-            } else {
-                break;
-            }
-        }
-    }
-    to
-}

@@ -54,8 +54,12 @@ export function dropAt(g: StripGeometry, from: number, dx: number, canOnto: (j: 
   return { to, onto: null };
 }
 
-/** The target slot alone (no drop onto a unit). */
-export const targetIndex = (g: StripGeometry, from: number, dx: number): number => dropAt(g, from, dx).to;
+/** The target slot alone (no drop onto a unit). `held`, where it was previewed last (if that's to hold it), stays until
+ * `dx` is `HYSTERESIS` past its edge. */
+export function targetIndex(g: StripGeometry, from: number, dx: number, held?: number): number {
+  const at = (d: number) => dropAt(g, from, d).to;
+  return held !== undefined && (at(dx - HYSTERESIS) === held || at(dx + HYSTERESIS) === held) ? held : at(dx);
+}
 
 /** A strip item a dragged tab moves among, as laid out when the drag started (client px). */
 export type DragBox =
@@ -290,7 +294,7 @@ export function edgeScrollStep(x: number, left: number, right: number, zone = ED
   if (!depth) return 0;
   return Math.sign(depth) * Math.max(1, Math.round(max * Math.min(1, Math.abs(depth) / zone)));
 }
-/** Matches `--tab-slide` in tabs.css (the strip's slides). */
+/** Matches `--motion-slide` in tokens.css. */
 export const SLIDE_MS = 150;
 
 type Phase = 'drag' | 'settle';
@@ -314,6 +318,25 @@ const reducedMotion = () => typeof window.matchMedia === 'function' && window.ma
 const visualLefts = (strip: HTMLElement): Record<string, number> =>
   Object.fromEntries([...strip.querySelectorAll<HTMLElement>('[data-strip-key]')].map((el) => [el.dataset.stripKey!, el.getBoundingClientRect().left]));
 
+/** Chromium can start a transition from the dropped transform to none on an item the commit didn't
+ * move (seen on a chip), sliding it in from where it was before the drag: the preview already showed
+ * it in place, so none of that. */
+export const endSlides = (els: readonly HTMLElement[]): void => {
+  for (const el of els) for (const a of transformSlides(el)) a.cancel();
+};
+
+/** Slides each of `els` from where it was on screen (`before`; undefined: a new one) to where it is
+ * now: no slide with reduced motion, or where there's no Web Animations API. */
+export function slideInto(els: readonly HTMLElement[], before: (el: HTMLElement) => number | undefined): Animation[] {
+  if (reducedMotion()) return [];
+  return els.flatMap((el) => {
+    const was = before(el);
+    const d = was === undefined ? 0 : was - el.getBoundingClientRect().left;
+    if (Math.abs(d) < 0.5 || typeof el.animate !== 'function') return [];
+    return [el.animate({ transform: [`translateX(${d}px)`, 'none'] }, { duration: SLIDE_MS, easing: 'ease-out' })];
+  });
+}
+
 /**
  * After a commit: each item slides from where it was on screen (`before`, the drag's preview) to
  * where the new order puts it, and a new one (a new group's chip) fades in. A settled drop
@@ -322,25 +345,16 @@ const visualLefts = (strip: HTMLElement): Record<string, number> =>
  */
 function slideFrom(strip: HTMLElement, before: Record<string, number>) {
   const els = [...strip.querySelectorAll<HTMLElement>('[data-strip-key]')];
-  // Chromium can start a transition from the dropped transform to none on an item the commit
-  // didn't move (seen on a chip), sliding it in from where it was before the drag: the preview
-  // already showed it in place, so none of that.
-  for (const el of els) for (const a of transformSlides(el)) a.cancel();
+  endSlides(els);
   if (reducedMotion() || !els.length || typeof els[0].animate !== 'function') return;
-  const timing = { duration: SLIDE_MS, easing: 'ease-out' };
   // A new item (a new group's chip) grows from no width, pushing what follows along: nothing
   // slides over it. Started first, so the items after it measure where they were.
   for (const el of els) {
     if (el.dataset.stripKey! in before) continue;
     const s = getComputedStyle(el);
-    el.animate({ width: ['0px', s.width], paddingLeft: ['0px', s.paddingLeft], paddingRight: ['0px', s.paddingRight], opacity: [0, 1] }, timing);
+    el.animate({ width: ['0px', s.width], paddingLeft: ['0px', s.paddingLeft], paddingRight: ['0px', s.paddingRight], opacity: [0, 1] }, { duration: SLIDE_MS, easing: 'ease-out' });
   }
-  for (const el of els) {
-    const was = before[el.dataset.stripKey!];
-    if (was === undefined) continue;
-    const d = was - el.getBoundingClientRect().left;
-    if (Math.abs(d) >= 0.5) el.animate({ transform: [`translateX(${d}px)`, 'none'] }, timing);
-  }
+  slideInto(els, (el) => before[el.dataset.stripKey!]);
   strip.dispatchEvent(new Event(STRIP_MOTION));
 }
 

@@ -4,10 +4,18 @@
 .graph-panel { display: flex; flex-direction: column; height: 100%; -webkit-user-select: none; user-select: none; }
 .graph-header { height: 24px; font-size: 10px; letter-spacing: 0.04em; color: var(--text-secondary); border-bottom: 1px solid var(--section-border); background: var(--panel-bg0); flex: none; overflow: hidden; }
 .graph-header-inner { display: flex; height: 100%; align-items: center; position: relative; }
-/* A header being moved (columnDrag.ts): it fades where it is, and a line shows where a drop puts it. */
-.graph-header[data-moving], .graph-header[data-moving] * { cursor: grabbing; }
-.graph-header-inner > .is-moving { opacity: 0.5; }
-.col-drop-line { position: absolute; top: 0; bottom: 0; z-index: 2; background: var(--blue); pointer-events: none; }
+/* A header being moved (columnDrag.ts), as a dragged tab (tabs.css): lifted over the others, opaque, it
+   follows the pointer with no transition while they slide aside; the drop's slides are animations.
+   Meanwhile nothing under the pointer shows a hover or a tooltip. */
+.graph-header[data-moving] { cursor: grabbing; }
+.graph-header[data-moving] .graph-header-inner { pointer-events: none; }
+.graph-header[data-moving] .graph-header-inner > span:not(.lifted) { transition: transform var(--motion-slide); }
+.graph-header-inner > .lifted { z-index: 2; background: linear-gradient(var(--hover-row), var(--hover-row)), var(--panel-bg0); box-shadow: 0 2px 10px var(--shadow-modal); }
+/* Branch / Tag and Graph lifted are one piece: each one's shadow stops where they meet, and a strip of
+   their colour covers the seam between two pixels. */
+.graph-header-inner > .lifted:has(+ .lifted) { box-shadow: -6px 2px 10px -4px var(--shadow-modal); }
+.graph-header-inner > .lifted + .lifted { box-shadow: 6px 2px 10px -4px var(--shadow-modal); }
+.graph-header-inner > .lifted + .lifted::before { content: ""; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: inherit; }
 /* Widths come from allocateColumns (columns.ts) as inline styles, identical to the row cells'. */
 .graph-header-inner > span { position: relative; display: flex; align-items: center; height: 100%; padding: 0 var(--graph-cell-pad-x); box-sizing: border-box; flex: none; }
 .col-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

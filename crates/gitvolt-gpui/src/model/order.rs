@@ -3,10 +3,11 @@
 //! which goes by `Col::Graph`. A hidden column keeps its place.
 
 use super::{Col, Columns};
+use crate::ui::lift::{target_index, unit_range};
 use serde_json::{Value, json};
 
 /// What moves, in the default order.
-const ITEMS: [Col; 6] = [Col::Graph, Col::Pipeline, Col::Message, Col::Author, Col::Date, Col::Sha];
+const ITEMS: [Col; 6] = [Col::Graph, Col::Message, Col::Author, Col::Date, Col::Pipeline, Col::Sha];
 
 impl Col {
     /// Its name in the settings and the profile.
@@ -129,14 +130,6 @@ impl ColumnOrder {
     }
 }
 
-/// Where a dragged item would land: beside `onto`, and the line's x there.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ColumnDrop {
-    pub(crate) onto: Col,
-    pub(crate) after: bool,
-    pub(crate) line: f32,
-}
-
 impl Columns {
     pub(crate) fn in_order(self, order: ColumnOrder) -> Self {
         Self { order, ..self }
@@ -201,30 +194,36 @@ impl Columns {
         }
     }
 
-    /// Where `item` lands when it's dropped at `x`: past the middle of a shown one, after it. `None`: where it is.
-    pub(crate) fn drop_at(&self, item: Col, x: f32) -> Option<ColumnDrop> {
-        let from = self.shown().position(|c| c == item)?;
-        let gap = self.shown().filter(|c| {
-            let (left, width) = self.span(*c);
-            x >= left + width / 2.
-        });
-        let gap = gap.count();
-        if gap == from || gap == from + 1 {
-            return None;
+    /// `item`'s place among what shows.
+    pub(crate) fn place(&self, item: Col) -> Option<usize> {
+        self.shown().position(|c| c == item)
+    }
+
+    /// The order with `item` at place `to` among what shows.
+    pub(crate) fn placed(&self, item: Col, to: usize) -> Option<ColumnOrder> {
+        let from = self.place(item)?;
+        if to == from {
+            return Some(self.order);
         }
-        // Its own place empties: past it, a gap's place is one less.
-        let to = gap - usize::from(gap > from);
-        let (left, width) = self.span(self.shown().nth(to)?);
         let (onto, after) = self.neighbour(from, to)?;
-        Some(ColumnDrop { onto, after, line: if to > from { left + width } else { left } })
+        Some(self.order.beside(item, onto, after))
+    }
+
+    /// `item`'s header dragged `dx` along: how far it goes, over the other headers, and the place it would take; `held`,
+    /// the one it had last, for a little longer (`lift::target_index`).
+    pub(crate) fn dragged(&self, item: Col, dx: f32, held: usize) -> Option<(f32, usize)> {
+        let from = self.place(item)?;
+        let (lefts, widths): (Vec<f32>, Vec<f32>) = self.shown().map(|c| self.span(c)).unzip();
+        let (lo, hi) = unit_range(&lefts, &widths, from, (0., self.end()));
+        let dx = dx.clamp(lo, hi);
+        Some((dx, target_index(&lefts, &widths, from, dx, Some(held))))
     }
 
     /// The order with `item` past its shown neighbour on one side; `None` at that edge of the table.
     pub(crate) fn stepped(&self, item: Col, right: bool) -> Option<ColumnOrder> {
-        let from = self.shown().position(|c| c == item.item())?;
+        let from = self.place(item.item())?;
         let to = if right { from + 1 } else { from.checked_sub(1)? };
-        let (onto, after) = self.neighbour(from, to)?;
-        (to < self.shown().count()).then(|| self.order.beside(item, onto, after))
+        if to < self.shown().count() { self.placed(item.item(), to) } else { None }
     }
 
     /// Whether a WIP row's message runs over `col` too: it has no author or date, so it takes the cells of those that
@@ -262,7 +261,7 @@ mod tests {
         o.columns().map(Col::key).join(" ")
     }
 
-    const DEFAULT: &str = "labels graph pipeline message author date sha";
+    const DEFAULT: &str = "labels graph message author date pipeline sha";
 
     #[test]
     fn a_damaged_order_is_read_for_what_it_says() {
@@ -274,16 +273,21 @@ mod tests {
             "pipeline labels graph sha message author date"
         );
         // Unknown and repeated names.
-        assert_eq!(read(&["sha", "later", "sha", "graph", "SHA"]), "sha labels graph pipeline message author date");
+        assert_eq!(read(&["sha", "later", "sha", "graph", "SHA"]), "sha labels graph message author date pipeline");
         // A missing one after the one it follows by default.
-        assert_eq!(read(&["date", "message", "graph"]), "date sha message author labels graph pipeline");
-        assert_eq!(read(&["author"]), "labels graph pipeline message author date sha");
+        assert_eq!(read(&["date", "message", "graph"]), "date pipeline sha message author labels graph");
+        assert_eq!(read(&["author"]), DEFAULT);
+        // One saved with Pipeline status somewhere else keeps it there.
+        assert_eq!(
+            read(&["labels", "graph", "pipeline", "message", "author", "date", "sha"]),
+            "labels graph pipeline message author date sha"
+        );
         // The pair, rejoined where Graph is; where Branch / Tag is without it.
         assert_eq!(
             read(&["labels", "pipeline", "message", "graph", "author", "date", "sha"]),
             "pipeline message labels graph author date sha"
         );
-        assert_eq!(read(&["pipeline", "labels", "message"]), "pipeline labels graph message author date sha");
+        assert_eq!(read(&["pipeline", "labels", "message"]), "pipeline sha labels graph message author date");
     }
 
     #[test]
@@ -292,18 +296,18 @@ mod tests {
         let o = ColumnOrder::default().beside(Col::Pipeline, Col::Graph, false);
         assert_eq!(o.saved(), json!(["pipeline", "labels", "graph", "message", "author", "date", "sha"]));
         assert_eq!(ColumnOrder::read(&o.saved()), o);
-        assert_eq!(o.beside(Col::Pipeline, Col::Graph, true).saved(), json!([]));
+        assert_eq!(o.beside(Col::Pipeline, Col::Sha, false).saved(), json!([]));
     }
 
     #[test]
     fn an_item_moves_beside_another_and_the_pair_as_one() {
         let d = ColumnOrder::default();
-        assert_eq!(shown(d.beside(Col::Sha, Col::Message, false)), "labels graph pipeline sha message author date");
-        assert_eq!(shown(d.beside(Col::Labels, Col::Date, true)), "pipeline message author date labels graph sha");
+        assert_eq!(shown(d.beside(Col::Sha, Col::Message, false)), "labels graph sha message author date pipeline");
+        assert_eq!(shown(d.beside(Col::Labels, Col::Date, true)), "message author date labels graph pipeline sha");
         assert_eq!(shown(d.beside(Col::Pipeline, Col::Labels, false)), "pipeline labels graph message author date sha");
         assert_eq!(d.beside(Col::Author, Col::Message, true), d);
         assert_eq!(d.beside(Col::Author, Col::Author, true), d);
-        assert_eq!(shown(d.moved(0, 5)), "pipeline message author date sha labels graph");
+        assert_eq!(shown(d.moved(0, 5)), "message author date pipeline sha labels graph");
         assert_eq!(d.moved(0, 5).moved(5, 0), d);
     }
 
@@ -315,7 +319,8 @@ mod tests {
     #[test]
     fn columns_start_where_the_order_puts_them() {
         let c = columns(&[], ColumnOrder::default());
-        assert_eq!((c.x(Col::Labels), c.x(Col::Graph), c.x(Col::Pipeline)), (0., 200., 200. + c.graph));
+        assert_eq!((c.x(Col::Labels), c.x(Col::Graph), c.x(Col::Message)), (0., 200., 200. + c.graph));
+        assert_eq!((c.x(Col::Pipeline), c.x(Col::Sha)), (1400. - c.sha - c.pipeline, 1400. - c.sha), "before SHA");
         assert_eq!(c.end(), 1400.);
         let c = c.in_order(ColumnOrder::read(&json!(["pipeline", "labels", "graph", "sha", "message"])));
         assert_eq!((c.x(Col::Pipeline), c.x(Col::Labels), c.x(Col::Graph)), (0., 26., 226.));
@@ -324,36 +329,68 @@ mod tests {
         assert_eq!(c.at(1400.), None, "past the last one");
     }
 
+    /// `item` dragged `dx` from rest: the order a drop gives.
+    fn dropped(c: &Columns, item: Col, dx: f32) -> String {
+        let (_, to) = c.dragged(item, dx, c.place(item).unwrap()).unwrap();
+        shown(c.placed(item, to).unwrap())
+    }
+
     #[test]
-    fn a_drop_lands_on_the_near_side_of_what_it_is_over_never_inside_the_pair() {
+    fn a_header_passes_another_by_its_leading_edge_however_wide_either_is() {
+        // Message, the widest, beside Pipeline status, the narrowest.
+        let c = columns(&[], ColumnOrder::read(&json!(["graph", "message", "pipeline", "author", "date", "sha"])));
+        assert!(c.message > 600. && c.pipeline == 26.);
+        assert_eq!(dropped(&c, Col::Message, 24.), "labels graph pipeline message author date sha", "a short way");
+        assert_eq!(c.dragged(Col::Message, 12., 1), Some((12., 1)), "but not at once");
+        let back = -c.message / 2. - 11.;
+        assert_eq!(dropped(&c, Col::Pipeline, back), "labels graph pipeline message author date sha");
+        assert_eq!(dropped(&c, Col::Pipeline, back + 22.), shown(c.order), "past the wide one's middle, not before");
+    }
+
+    #[test]
+    fn a_header_stays_over_the_others_and_never_lands_inside_the_pair() {
         let c = columns(&[], ColumnOrder::default());
+        let (dx, to) = c.dragged(Col::Sha, -5000., 5).unwrap();
+        assert_eq!((dx, to), (-c.x(Col::Sha), 0));
+        assert_eq!(dropped(&c, Col::Sha, dx), "sha labels graph message author date pipeline");
+        assert_eq!(c.dragged(Col::Sha, 40., 5), Some((0., 5)), "already last");
+        // Its leading edge over the pair's boundary, past the pair's middle: after both; past the middle, before both.
         let pair = c.labels + c.graph;
-        let drop = |x| c.drop_at(Col::Sha, x).map(|d| (d.onto, d.after, d.line));
-        assert_eq!(drop(5.), Some((Col::Graph, false, 0.)));
-        // Over the boundary of the pair's two: past the pair's middle, after both.
-        assert_eq!(drop(c.labels), Some((Col::Pipeline, false, pair)));
-        assert_eq!(drop(1399.), None, "over itself");
-        assert_eq!(drop(c.x(Col::Sha) - 1.), None, "beside itself");
-        let d = c.drop_at(Col::Graph, 1399.).unwrap();
-        assert_eq!((d.onto, d.after, d.line), (Col::Sha, true, 1400.));
-        assert_eq!(c.drop_at(Col::Graph, 150.), None);
+        assert_eq!(dropped(&c, Col::Sha, c.labels - c.x(Col::Sha)), "labels graph sha message author date pipeline");
+        assert_eq!(
+            dropped(&c, Col::Sha, pair / 2. - 11. - c.x(Col::Sha)),
+            "sha labels graph message author date pipeline"
+        );
+        let (dx, _) = c.dragged(Col::Graph, 5000., 0).unwrap();
+        assert_eq!(dx, 1400. - pair, "the pair as one, to the table's end");
+        assert_eq!(dropped(&c, Col::Graph, dx), "message author date pipeline sha labels graph");
+    }
+
+    #[test]
+    fn a_narrow_last_header_can_be_passed_to_the_end() {
+        let order = json!(["graph", "message", "author", "date", "sha", "pipeline"]);
+        let c = columns(&[], ColumnOrder::read(&order));
+        assert_eq!(dropped(&c, Col::Sha, 5000.), "labels graph message author date pipeline sha");
     }
 
     #[test]
     fn a_hidden_column_keeps_its_place_and_is_passed_unseen() {
         let c = columns(&[Col::Pipeline, Col::Author], ColumnOrder::default());
         // One step takes Date past Message; Author stays right after Message.
-        let o = c.stepped(Col::Date, false).unwrap();
-        assert_eq!(shown(o), "labels graph pipeline date message author sha");
-        assert_eq!(shown(c.stepped(Col::Message, false).unwrap()), "message labels graph pipeline author date sha");
-        // First is first, and last last, whatever is hidden there.
-        let c = columns(&[Col::Pipeline], ColumnOrder::read(&json!(["pipeline", "graph", "message"])));
+        assert_eq!(shown(c.stepped(Col::Date, false).unwrap()), "labels graph date message author pipeline sha");
+        assert_eq!(shown(c.stepped(Col::Message, false).unwrap()), "message labels graph author date pipeline sha");
+        // First is first, and last last, whatever is hidden there; and what's put back where it was moves nothing.
+        let c = columns(
+            &[Col::Pipeline],
+            ColumnOrder::read(&json!(["pipeline", "graph", "message", "author", "date", "sha"])),
+        );
         assert_eq!(shown(c.stepped(Col::Message, false).unwrap()), "message pipeline labels graph author date sha");
-        let d = columns(&[Col::Sha], ColumnOrder::default()).drop_at(Col::Graph, 1399.).unwrap();
-        assert_eq!((d.onto, d.after, d.line), (Col::Sha, true, 1400.));
+        assert_eq!(c.placed(Col::Graph, 0), Some(c.order));
+        let c = columns(&[Col::Sha], ColumnOrder::default());
+        assert_eq!(dropped(&c, Col::Graph, 5000.), "message author date pipeline sha labels graph");
         let hidden = columns(&[Col::Labels], ColumnOrder::default());
         let o = hidden.stepped(Col::Graph, true).unwrap();
-        assert_eq!(shown(o), "pipeline labels graph message author date sha", "Branch / Tag goes along, hidden");
+        assert_eq!(shown(o), "message labels graph author date pipeline sha", "Branch / Tag goes along, hidden");
         assert!(hidden.stepped(Col::Graph, false).is_none() && hidden.stepped(Col::Sha, true).is_none());
     }
 

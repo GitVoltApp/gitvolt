@@ -1,15 +1,15 @@
 //! The strip's handlers: press, drag, release and cancel, a group's collapse, Rename, a chip's hover.
 
-use super::drop::{DragBox, Kind, TabDrop, tab_drag_range, tab_drop_at, target_index};
+use super::drop::{DragBox, Kind, TabDrop, tab_drag_range, tab_drop_at};
 use super::model::{Place, Strip};
 use super::{LEAVE_GRACE, LIST_DELAY, Plan, Preview, Slide, StripDrag, THRESHOLD, edge_scroll_step};
 use crate::app::GitVolt;
 use crate::ui::input::{InputEvent, TextInput};
+use crate::ui::lift::{slide_to, target_index, unit_range};
 use gpui::prelude::*;
 use gpui::*;
 use serde_json::json;
 use std::collections::HashMap;
-use std::time::Instant;
 
 fn offsets(
     order: &[String],
@@ -114,10 +114,7 @@ impl GitVolt {
             }
             let lefts: Vec<f32> = units.iter().map(|u| d.lefts[&u[0]]).collect();
             let widths: Vec<f32> = units.iter().map(|u| u.iter().map(|k| d.widths[k]).sum()).collect();
-            let n = lefts.len();
-            let lo = strip_left.max(lefts[0]) - lefts[from];
-            let hi = strip_right.min(lefts[n - 1] + widths[n - 1]) - (lefts[from] + widths[from]);
-            d.range = (lo.min(0.), hi.max(0.));
+            d.range = unit_range(&lefts, &widths, from, (strip_left, strip_right));
             d.moving = units[from].clone();
             d.plan = Some(Plan::Group { id: gid, firsts, from, lefts, widths });
             return true;
@@ -207,16 +204,7 @@ impl GitVolt {
         let preview = d.locate(active_id.as_deref(), &new_group);
         let changed = d.preview.as_ref().is_none_or(|p| p.order != preview.order);
         if changed {
-            let now = Instant::now();
-            let to = offsets(&preview.order, &d.lefts, &d.widths, d.start);
-            let from_now: HashMap<String, f32> = d.slides.iter().map(|(k, s)| (k.clone(), s.now(now))).collect();
-            d.slides = to
-                .into_iter()
-                .map(|(k, to)| {
-                    let from = from_now.get(&k).copied().unwrap_or(0.);
-                    (k, Slide::new(from, to, cx))
-                })
-                .collect();
+            d.slides = slide_to(&d.slides, offsets(&preview.order, &d.lefts, &d.widths, d.start), cx);
         }
         d.preview = Some(preview);
         cx.notify();
@@ -245,9 +233,7 @@ impl GitVolt {
         if !d.active || d.settle.is_some() {
             return false;
         }
-        let now = Instant::now();
-        let from_now: HashMap<String, f32> = d.slides.iter().map(|(k, s)| (k.clone(), s.now(now))).collect();
-        d.slides = from_now.into_iter().map(|(k, from)| (k, Slide::new(from, 0., cx))).collect();
+        d.slides = slide_to(&d.slides, d.slides.keys().map(|k| (k.clone(), 0.)), cx);
         d.settle = Some((Slide::new(d.dx, 0., cx), None));
         d.preview = None;
         cx.notify();
@@ -436,7 +422,7 @@ impl StripDrag {
                 }
             }
             Some(Plan::Group { id, firsts, from, lefts, widths }) => {
-                let to = target_index(&lefts, &widths, from, self.dx);
+                let to = target_index(&lefts, &widths, from, self.dx, None);
                 let color = strip.group(&id).and_then(|g| g["color"].as_str().map(String::from));
                 if to == from {
                     return Preview { order: keys(&strip), color, onto: None, result: None };

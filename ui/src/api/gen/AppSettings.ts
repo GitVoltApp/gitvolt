@@ -104,9 +104,9 @@ relativeDates: boolean,
  */
 dateColumnTime: DateColumnTime, pipelineColumn: PipelineColumn, 
 /**
- * The graph's columns, left to right, in every repository: `labels`, `graph`, `pipeline`, `message`, `author`,
- * `date`, `sha`; empty: the default order. The UI makes sense of a damaged list (a name it doesn't know, one
- * missing or twice).
+ * The graph's columns, left to right, in every repository: `labels`, `graph`, `message`, `author`, `date`,
+ * `pipeline`, `sha`; empty: that order, the default. The UI makes sense of a damaged list (a name it doesn't know,
+ * one missing or twice).
  */
 columnOrder: Array<string>, gravatar: boolean, 
 /**

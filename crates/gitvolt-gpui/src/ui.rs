@@ -21,6 +21,7 @@ pub(crate) mod cursor;
 pub(crate) mod ease;
 pub(crate) mod fuzzy;
 pub(crate) mod input;
+pub(crate) mod lift;
 pub(crate) mod menu;
 pub(crate) mod modal;
 pub(crate) mod picker;
