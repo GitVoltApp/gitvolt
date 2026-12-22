@@ -8,12 +8,12 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
-use windows_sys::Win32::Foundation::{ERROR_SUCCESS, LocalFree, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_SUCCESS, LocalFree, WAIT_OBJECT_0};
 use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, EqualSid, GetAce, IsWellKnownSid,
-    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, WinBuiltinAdministratorsSid, WinCreatorOwnerRightsSid,
-    WinCreatorOwnerSid, WinLocalSystemSid,
+    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, WinBuiltinAdministratorsSid,
+    WinCreatorOwnerRightsSid, WinCreatorOwnerSid, WinLocalSystemSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -133,24 +133,66 @@ fn only_ours(path: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-fn event_name(session: &str, pid: u32) -> Vec<u16> {
-    wide(OsStr::new(&format!("Global\\gitvolt-agent-{session}-{pid}")))
+fn event_name(session: &str, note: &Note) -> Vec<u16> {
+    wide(OsStr::new(&format!("Global\\gitvolt-agent-{session}-{}-{}", note.pid, note.nonce)))
 }
 
-/// What a newer agent of this connection asks this one to stop by, as SIGTERM on Unix: an event named by the session and
-/// this process, which only this user (and the administrators) may set.
-pub struct Stop(OwnedHandle);
+/// What a session's note says of its agent: `<pid> <nonce>`, the nonce random and in its event's name, so no other
+/// account can make the event first: they can't read the note.
+pub(super) struct Note {
+    pub pid: u32,
+    nonce: String,
+}
+
+impl Note {
+    pub fn parse(s: &str) -> Option<Note> {
+        let (pid, nonce) = s.trim().split_once(' ')?;
+        let fine = nonce.len() == 32 && nonce.bytes().all(|b| b.is_ascii_hexdigit());
+        Some(Note { pid: pid.parse().ok().filter(|_| fine)?, nonce: nonce.to_string() })
+    }
+}
+
+/// A new event only this user may open; one of that name already there is an error, whoever's it is.
+fn new_event(name: &[u16]) -> io::Result<OwnedHandle> {
+    let sd = gitvolt_core::platform::ipc::UserOnly::new()?;
+    let attrs = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.descriptor(),
+        bInheritHandle: 0,
+    };
+    // SAFETY: a NUL-terminated name and valid security attributes, alive for the call.
+    let h = unsafe { CreateEventW(&attrs, 1, 0, name.as_ptr()) };
+    let e = io::Error::last_os_error();
+    if h.is_null() {
+        return Err(e);
+    }
+    // SAFETY: a fresh handle nothing else owns.
+    let h = unsafe { OwnedHandle::from_raw_handle(h) };
+    match e.raw_os_error() == Some(ERROR_ALREADY_EXISTS as i32) {
+        true => Err(e),
+        false => Ok(h),
+    }
+}
+
+/// What a newer agent of this connection asks this one to stop by, as SIGTERM on Unix: an event only this user may set,
+/// whose name the session's note tells ([`Note`]).
+pub struct Stop {
+    event: OwnedHandle,
+    note: Note,
+}
 
 impl Stop {
     pub fn new(session: &str) -> io::Result<Stop> {
-        let name = event_name(session, std::process::id());
-        // SAFETY: a NUL-terminated name; the default security lets in this user and the administrators.
-        let h = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
-        if h.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: a fresh handle nothing else owns.
-        Ok(Stop(unsafe { OwnedHandle::from_raw_handle(h) }))
+        let mut random = [0u8; 16];
+        gitvolt_core::platform::random::fill(&mut random);
+        let nonce = random.iter().map(|b| format!("{b:02x}")).collect();
+        let note = Note { pid: std::process::id(), nonce };
+        Ok(Stop { event: new_event(&event_name(session, &note))?, note })
+    }
+
+    /// The session's note while this agent is its own.
+    pub(super) fn note(&self) -> String {
+        format!("{} {}", self.note.pid, self.note.nonce)
     }
 
     /// Ready once it's asked; never if the wait fails.
@@ -159,7 +201,7 @@ impl Stop {
         // A thread of its own: the runtime's end doesn't wait for it.
         std::thread::spawn(move || {
             // SAFETY: the event's handle, owned here.
-            if unsafe { WaitForSingleObject(self.0.as_raw_handle(), INFINITE) } == WAIT_OBJECT_0 {
+            if unsafe { WaitForSingleObject(self.event.as_raw_handle(), INFINITE) } == WAIT_OBJECT_0 {
                 let _ = tx.send(());
             }
         });
@@ -169,9 +211,9 @@ impl Stop {
     }
 }
 
-/// Asks the agent `pid` of `session` to stop; false when there's none.
-pub(super) fn ask_to_stop(session: &str, pid: u32) -> bool {
-    let name = event_name(session, pid);
+/// Asks the agent `session`'s note names to stop; false when it's gone.
+pub(super) fn ask_to_stop(session: &str, note: &Note) -> bool {
+    let name = event_name(session, note);
     // SAFETY: a NUL-terminated name.
     let h = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
     if h.is_null() {
@@ -255,19 +297,63 @@ mod tests {
         assert!(!folder.remove_own() && own.exists(), "the bootstrap's to remove");
     }
 
-    /// The noted agent is asked by its own event; a note naming a process without one (its pid reused) asks no one.
+    /// The noted agent is asked by its own event; a note naming a process without one (its pid reused), or none, asks no
+    /// one. The note is this agent's until it ends.
     #[tokio::test]
     async fn a_session_asks_only_its_own_agent() {
         let t = private();
         let folder = Folder::open(t.path(), None).unwrap();
-        let note = t.path().join("session-ab12.pid");
-        std::fs::write(&note, "4").unwrap();
-        assert_eq!(folder.take_session("ab12"), None);
-        assert_eq!(std::fs::read_to_string(&note).unwrap(), std::process::id().to_string());
-
+        let file = t.path().join("session-ab12.pid");
         let stop = Stop::new("ab12").unwrap();
-        assert!(!ask_to_stop("cd34", std::process::id()), "another session's");
-        assert!(ask_to_stop("ab12", std::process::id()));
+        for stale in ["4", "4 0123456789abcdef0123456789abcdef", "4 ../x"] {
+            std::fs::write(&file, stale).unwrap();
+            assert_eq!(folder.take_session("ab12", Some(&stop)), None, "{stale}");
+        }
+        let said = std::fs::read_to_string(&file).unwrap();
+        assert!(said.starts_with(&format!("{} ", std::process::id())), "{said}");
+
+        let note = Note::parse(&said).unwrap();
+        assert!(!ask_to_stop("cd34", &note), "another session's");
+        assert!(ask_to_stop("ab12", &note));
         stop.asked().await;
+
+        folder.end_session("ab12");
+        assert!(!file.exists());
+        assert_eq!(folder.take_session("ab12", None), None);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            std::process::id().to_string(),
+            "no event: nothing to ask by"
+        );
+    }
+
+    /// Another account that made the event first (here open to all, as it would be) could set it, or keep it from being
+    /// set: it's refused, and each agent's name is new, told by its private note alone.
+    #[test]
+    fn an_event_already_there_is_refused() {
+        let note = Note { pid: std::process::id(), nonce: "0123456789abcdef0123456789abcdef".into() };
+        let name = event_name("ab12", &note);
+        // SAFETY: a NUL-terminated name; the handle is closed on drop.
+        let theirs = unsafe { OwnedHandle::from_raw_handle(CreateEventW(std::ptr::null(), 1, 0, name.as_ptr())) };
+        assert_eq!(new_event(&name).unwrap_err().raw_os_error(), Some(ERROR_ALREADY_EXISTS as i32));
+        drop(theirs);
+        let ours = new_event(&name).unwrap();
+        assert!(ask_to_stop("ab12", &note));
+        drop(ours);
+        let (a, b) = (Stop::new("ab12").unwrap(), Stop::new("ab12").unwrap());
+        assert_ne!(a.note(), b.note());
+    }
+
+    /// What the bootstrap relies on: with `.lock` open, no folder above it is renamed, so what was checked stays there.
+    #[test]
+    fn an_open_file_keeps_the_folders_above_it_in_place() {
+        let t = private();
+        let (root, moved) = (t.path().join("agents"), t.path().join("moved"));
+        std::fs::create_dir(&root).unwrap();
+        let own = agent_dir(&root, "agent-0.2.0-aaaa");
+        let lock = hold(&own.join(".lock")).unwrap();
+        assert!(std::fs::rename(&root, &moved).is_err() && std::fs::rename(&own, &moved).is_err());
+        drop(lock);
+        std::fs::rename(&root, &moved).unwrap();
     }
 }

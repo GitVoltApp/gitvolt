@@ -27,8 +27,15 @@ ctor::declarative::ctor! {
 
 const WAIT: Duration = Duration::from_secs(60);
 
+/// The agent tested: the one built for the tests, or the one `GITVOLT_TEST_AGENT` names (agent-release.yml's, before it's
+/// packed).
+fn program() -> PathBuf {
+    let named = std::env::var_os("GITVOLT_TEST_AGENT").filter(|p| !p.is_empty());
+    named.map_or_else(|| env!("CARGO_BIN_EXE_gitvolt-agent").into(), PathBuf::from)
+}
+
 fn agent() -> LocalAgent {
-    LocalAgent::open(Path::new(env!("CARGO_BIN_EXE_gitvolt-agent"))).unwrap()
+    LocalAgent::open(&program()).unwrap()
 }
 
 #[derive(Clone, Debug)]
@@ -52,14 +59,19 @@ fn shells() -> Vec<Shell> {
     all
 }
 
-/// The machine: this one, its agent's folder under a temp one.
+/// The machine: this one, its agent's folder under a temp one, which only this user, the system and the administrators
+/// are let into (the system's temp folder may let others, and hands that down).
 struct Machine {
     home: tempfile::TempDir,
 }
 
 impl Machine {
     fn new() -> Machine {
-        Machine { home: tempfile::tempdir().unwrap() }
+        let home = tempfile::tempdir().unwrap();
+        let whoami = std::process::Command::new("whoami").output().unwrap();
+        let user = format!("{}:(OI)(CI)F", String::from_utf8_lossy(&whoami.stdout).trim());
+        icacls(home.path(), &["/inheritance:r", "/grant:r", &user, "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"]);
+        Machine { home }
     }
 
     fn folder(&self) -> PathBuf {
@@ -178,7 +190,7 @@ async fn a_gzipped_agent_is_unpacked_and_a_damaged_one_refused() {
     let m = Machine::new();
     let gz = m.home.path().join("agent.gz");
     let mut to = flate2::write::GzEncoder::new(std::fs::File::create(&gz).unwrap(), flate2::Compression::fast());
-    std::io::copy(&mut std::fs::File::open(env!("CARGO_BIN_EXE_gitvolt-agent")).unwrap(), &mut to).unwrap();
+    std::io::copy(&mut std::fs::File::open(program()).unwrap(), &mut to).unwrap();
     to.finish().unwrap();
     let mut file = AgentFile {
         target: agent().target(),
@@ -226,14 +238,14 @@ async fn a_folder_that_isnt_private_is_refused_and_left_alone() {
     assert!(matches!(missing.start(&agent, true, None).await.err().unwrap(), BootError::NoFolder { .. }));
 
     let m = Machine::new();
-    icacls(m.home.path(), &["/grant", "*S-1-1-0:(OI)(CI)M"]);
+    icacls(m.home.path(), &["/grant", "*S-1-1-0:(OI)(CI)(RX,WD,AD)"]);
     end(m.start(&agent, true, None).await.unwrap()).await;
     let acl = std::process::Command::new("icacls").arg(m.folder()).output().unwrap();
     let acl = String::from_utf8_lossy(&acl.stdout).into_owned();
     assert!(!acl.contains("(I)") && acl.matches(":(").count() == 3, "the user, the system, the administrators: {acl}");
     // The agent checks for itself too.
     icacls(&m.folder(), &["/grant", "*S-1-1-0:(OI)(CI)R"]);
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_gitvolt-agent"))
+    let out = std::process::Command::new(program())
         .args(["--stdio", "--root"])
         .arg(m.folder())
         .stdin(std::process::Stdio::null())
@@ -241,6 +253,50 @@ async fn a_folder_that_isnt_private_is_refused_and_left_alone() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("isn't this user's private folder"), "{out:?}");
+}
+
+/// The agent's own subfolder is held to the same: one there already that another account may write to, or a junction, is
+/// refused before anything goes into it. So is a folder named where another account may replace it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_folder_others_may_change_is_refused() {
+    let agent = agent();
+    let m = Machine::new();
+    end(m.start(&agent, true, None).await.unwrap()).await;
+    let own = m.agents().remove(0);
+    icacls(&own, &["/grant", "*S-1-1-0:(OI)(CI)M"]);
+    let private = |folder: &Path| BootError::NotPrivate { folder: folder.to_str().unwrap().into() };
+    assert_eq!(m.start(&agent, true, None).await.err().unwrap(), private(&own));
+    assert!(own.join("gitvolt-agent.exe").is_file(), "left as it is");
+
+    std::fs::remove_dir_all(&own).unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(elsewhere.path().join("theirs.txt"), b"").unwrap();
+    let mut junction = std::process::Command::new("cmd");
+    junction.args(["/c", "mklink", "/J"]).arg(&own).arg(elsewhere.path());
+    assert!(junction.output().unwrap().status.success());
+    assert_eq!(m.start(&agent, true, None).await.err().unwrap(), private(&own));
+    let left: Vec<_> = std::fs::read_dir(elsewhere.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, ["theirs.txt"]);
+
+    let m = Machine::new();
+    icacls(m.home.path(), &["/grant", "*S-1-1-0:(DC)"]);
+    let e = m.start(&agent, true, None).await.err().unwrap();
+    assert_eq!(e, BootError::OpenParent { folder: m.home.path().to_str().unwrap().into() });
+    assert!(!m.folder().exists());
+}
+
+/// While the agent runs, no one takes its folder from under it: not even asking to (`DELETE`) is allowed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_folder_of_a_running_agent_stays_where_it_is() {
+    use std::os::windows::fs::OpenOptionsExt;
+    // DELETE; FILE_FLAG_BACKUP_SEMANTICS and FILE_FLAG_OPEN_REPARSE_POINT; ERROR_SHARING_VIOLATION.
+    let ask = |p: &Path| std::fs::File::options().access_mode(0x10000).custom_flags(0x0220_0000).open(p);
+    let (m, agent) = (Machine::new(), agent());
+    let remote = m.start(&agent, true, None).await.unwrap();
+    assert_eq!(ask(&m.folder()).unwrap_err().raw_os_error(), Some(32));
+    assert!(std::fs::rename(m.folder(), m.home.path().join("moved")).is_err());
+    end(remote).await;
+    ask(&m.folder()).unwrap();
 }
 
 /// An agent that answers with another version, or a program that isn't one: what it said, and nothing left.

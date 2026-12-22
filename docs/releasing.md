@@ -39,7 +39,8 @@ commit → app release.**
    `gitvolt-agent` with the `agent` profile for `x86_64-` and `aarch64-unknown-linux-musl`, each on a
    runner of its architecture (`ubuntu-24.04`, `ubuntu-24.04-arm`, cached as `release-agent-<arch>`),
    its C (zstd) compiled by Ubuntu's `musl-tools`, and for `x86_64-` and `aarch64-pc-windows-msvc`
-   (`windows-2025`, `windows-11-arm`), the C runtime linked in; checks that each is static and that `--version`
+   (`windows-2025`, `windows-11-arm`), the C runtime linked in, which the Windows bootstrap's tests then start through
+   each shell there (`crates/gitvolt-agent/tests/bootstrap_windows.rs`); checks that each is static and that `--version`
    says the tag's version, then `xz -9e` (Linux's) and `gzip -9` them, writes `SHA256SUMS`, attests them (as
    [Build provenance](#build-provenance)), and **publishes** the release "GitVolt remote agent 0.1.0":
    no draft to review, since the app uses none of it until it's pinned. Below 1.0 (or with a
@@ -57,7 +58,10 @@ commit → app release.**
    from source downloads no agent, and honours `GITVOLT_AGENT_BINARY` instead), and each checks that
    the binary carries their digests (`scripts/check-agent-pins.sh`; the Windows job's own lines).
    Placeholder digests (the file's state until the first `just pin-agent`) fail the release, and
-   `just release` before it; a dry run only warns.
+   `just release` before it; a dry run only warns. `just release` also refuses while the pinned version isn't
+   `crates/gitvolt-agent`'s own: the app would ship without what CHANGELOG.md may already say it has (2.1.0 pins
+   0.1.0, which has no Windows agents). `GITVOLT_OLDER_AGENT=1 just release …` releases it so on purpose, once the
+   changelog promises nothing of the new agent.
 
 An app release that keeps the same agent version needs none of this. One that pins a new agent version
 makes installed apps fetch it after they update (only while remote repositories are on).
@@ -91,8 +95,8 @@ makes installed apps fetch it after they update (only while remote repositories 
 
    It refuses to run when you're not on main, when tracked files have uncommitted changes, when
    main is behind `origin/main`, when the version is invalid, already tagged, or not newer
-   than every `v*` tag, or when the remote agent isn't pinned (`packaging/agent.json`'s placeholder
-   digests: see [The remote agent's releases](#the-remote-agents-releases)). If a step fails
+   than every `v*` tag, or when the remote agent isn't pinned, or not at its crate's version
+   (`packaging/agent.json`: see [The remote agent's releases](#the-remote-agents-releases)). If a step fails
    partway, it restores the files it edited. It leaves the agent's own version alone.
    To undo a release you haven't pushed: `git tag -d v0.1.0-alpha.1 && git reset --hard HEAD~1`.
 

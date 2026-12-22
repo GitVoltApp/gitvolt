@@ -278,13 +278,18 @@ container's, or the user named for it), opens no port and makes no connection of
   run on your computer, and downloaded only once you've turned remote repositories on ("Download and
   enable", which says first what the feature does). On the remote it goes into a folder only that user can read, which the
   bootstrap creates or checks (a directory, not a link, owned by the user, mode 0700) and refuses
-  otherwise, never repairing it; the agent checks it again. `~/.cache/gitvolt-agent/` is used only
+  otherwise, never repairing it; the agent checks it again. The download's SHA-256 is checked on your computer, and
+  again on the remote as it arrives there (when it has `sha256sum`). An agent kept there isn't hashed again at each
+  start: that folder is what protects it, which only you, there, and the machine's administrators can write to; it's
+  started if it answers with its version. `~/.cache/gitvolt-agent/` is used only
   once you've said so, when the temp folder can't run programs.
 - **A Windows machine** (over ssh, from agent 0.2.0) gets the same: the folder is
   `%LOCALAPPDATA%\Temp\gitvolt-agent`, made with an ACL of its own (you, the administrators and the
   system, nothing inherited), or refused if it's a link or a junction, owned by another account, or
-  open to one. The agent's SHA-256 is checked there before it runs. The bootstrap is a PowerShell script sent over the
-  connection, run without a profile and never written to disk; the few values the app puts in it (the
+  open to one, and held open, so no account can swap it for another, from before it's checked until the
+  connection ends. A folder you name must also be in one where no other account may delete or replace things. The
+  agent's SHA-256 is always checked when it arrives there, and as on Linux not again at each start. The bootstrap is
+  a PowerShell script sent over the connection, run without a profile and never written to disk; the few values the app puts in it (the
   version, the keys, a folder) are letters, digits and a few signs, never a quote. GitVolt changes no
   execution policy, Defender setting or anything else there: a machine whose policy blocks the script or
   the agent says so.

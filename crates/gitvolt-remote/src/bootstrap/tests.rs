@@ -72,7 +72,7 @@ fn the_commands_run_the_script_through_ssh_docker_and_podman() {
             &login_line("echo hi")
         ]
     );
-    assert!(login_line("echo hi").contains("; exec sh -c 'echo hi' sh '"), "the login shell becomes sh");
+    assert!(login_line("echo hi").contains("; sh -c 'echo hi' sh '"), "the login shell runs sh");
     let d = Transport::docker("dev-env", Some("1000")).unwrap();
     assert_eq!(args(&d.command("echo hi")), ["docker", "exec", "-i", "-u", "1000", "dev-env", "sh", "-c", "echo hi"]);
     let p = Transport::podman("3f2a9c", None).unwrap();
@@ -145,7 +145,16 @@ fn the_windows_script_takes_only_plain_values() {
     assert!(s.starts_with("$Version=''\n$KeyX=''\n$KeyA=''\n$Where='tmp'\n$Keep=$true\n$Session=''\n"), "{s}");
 
     let quotes = ["C:\\a'; calc; '", "C:\\a\u{2019}; calc", "C:\\$env:TEMP", "C:\\a\"b", "C:\\a`b", "C:\\a\nb"];
-    let paths = ["C:\\a:b", "C:agents", "C:\\", "\\\\server\\share\\agents", "agents", "/srv/agents"];
+    let paths = [
+        "C:\\a:b",
+        "C:agents",
+        "C:\\",
+        "C:\\a\\..\\b",
+        "C:\\a\\. \\b",
+        "\\\\server\\share\\agents",
+        "agents",
+        "/srv/agents",
+    ];
     for bad in quotes.into_iter().chain(paths) {
         let e = windows_script(None, &[], &named(bad), None);
         assert!(matches!(e, Err(BootError::Invalid { .. })), "{bad:?}: {e:?}");
@@ -244,6 +253,10 @@ fn the_failures_are_typed_and_worded() {
     let (folder, message) = (r"C:\Users\Ada E\agents".into(), "This program is blocked by group policy.".into());
     assert_eq!(blocked, BootError::Blocked { folder, message });
     assert_eq!(BootError::from_fail("language"), BootError::PowerShellLimited);
+    let dotnet = BootError::from_fail("dotnet _handle");
+    assert_eq!(dotnet, BootError::PowerShellDotnet { missing: "_handle".into() });
+    assert!(dotnet.to_string().contains("(its .NET has no _handle)"), "{dotnet}");
+    assert_eq!(BootError::from_fail(r"parent D:\shared"), BootError::OpenParent { folder: r"D:\shared".into() });
     let e = GbError::from(BootError::Ssh { message: "ada@build.example: Permission denied (publickey).".into() });
     assert_eq!(
         (e.kind, e.message.as_str()),
@@ -274,6 +287,77 @@ fn a_windows_host_is_told_from_other_failures() {
     assert_eq!(BootError::Windows.to_string(), unsupported);
     let e = GbError::from(BootError::NoPowerShell { said: cmd.into() });
     assert_eq!((e.kind, e.stderr.as_deref()), (GbErrorKind::InvalidInput, Some(cmd)));
+}
+
+/// Windows PowerShell given `loader`, as ssh's line starts it there, then `script`: its first line that isn't
+/// `GITVOLT-BOOT WINDOWS`.
+#[cfg(windows)]
+async fn first_answer(loader: &str, script: &str) -> String {
+    let mut words = POWERSHELL.split(' ');
+    let mut c = Command::new(words.next().unwrap());
+    c.args(words).arg(loader).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
+    let mut child = c.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(format!("{}\n{script}", script.len()).as_bytes()).await.unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let answer = async {
+        loop {
+            match lines.next_line().await.unwrap() {
+                Some(l) if l.trim_end() == "GITVOLT-BOOT WINDOWS" => continue,
+                l => return l.unwrap_or_default().trim_end().to_string(),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), answer).await.expect("an answer")
+}
+
+/// A .NET without the private parts the bootstrap reaches into says which, rather than failing in PowerShell's words.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_powershell_without_the_parts_it_needs_says_so() {
+    let t = tempfile::tempdir().unwrap();
+    let folder = AgentFolder::Named(private(t.path()).join("agents").to_str().unwrap().into());
+    let keys = AgentTarget::WINDOWS.map(|a| (a, KEY.to_string()));
+    let script = windows_script(None, &keys, &BootOptions { folder, keep: true }, None).unwrap();
+    assert!(first_answer(LOADER, &script).await.starts_with("GITVOLT-BOOT NEED windows-"));
+    let loader = LOADER.replace("_handle", "_gone");
+    assert_eq!(first_answer(&loader, &script).await, "GITVOLT-BOOT FAIL dotnet _gone");
+    let script = script.replace("'SafeCreateFile'", "'NoSuchFile'");
+    assert_eq!(first_answer(LOADER, &script).await, "GITVOLT-BOOT FAIL dotnet SafeCreateFile");
+}
+
+/// `dir`, only this user, the system and the administrators let in: the temp folder may let others, and hands that down.
+#[cfg(windows)]
+fn private(dir: &Path) -> &Path {
+    let whoami = std::process::Command::new("whoami").output().unwrap();
+    let user = format!("{}:(OI)(CI)F", String::from_utf8_lossy(&whoami.stdout).trim());
+    let mut icacls = std::process::Command::new("icacls");
+    icacls.arg(dir).args(["/inheritance:r", "/grant:r", &user, "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"]);
+    assert!(icacls.output().unwrap().status.success());
+    dir
+}
+
+/// What an account that may delete in the folder's parent would do: right after the check, the folder moved away and a
+/// junction to one of its own put in its place. It can't be moved, and nothing goes into the other.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_folder_isnt_swapped_once_it_was_checked() {
+    let t = tempfile::tempdir().unwrap();
+    let agents = private(t.path()).join("agents");
+    let theirs = t.path().join("theirs");
+    std::fs::create_dir(&theirs).unwrap();
+    let folder = AgentFolder::Named(agents.to_str().unwrap().into());
+    let keys = AgentTarget::WINDOWS.map(|a| (a, KEY.to_string()));
+    let script = windows_script(None, &keys, &BootOptions { folder, keep: true }, None).unwrap();
+    let swap = format!(
+        "try {{ [IO.Directory]::Move($b, \"$b-moved\"); $null = cmd /c mklink /J $b '{}' }} catch {{ }}\n$name = 'dev'\n",
+        theirs.display()
+    );
+    assert_eq!(script.matches("$name = 'dev'\n").count(), 1);
+    let said = first_answer(LOADER, &script.replace("$name = 'dev'\n", &swap)).await;
+    assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 0, "{said}");
+    assert!(said.starts_with("GITVOLT-BOOT NEED windows-") && !t.path().join("agents-moved").exists(), "{said}");
+    assert!(agents.join(format!("agent-dev-{KEY}")).is_dir());
 }
 
 /// The bootstrap run by a local shell, with a fake agent: a script that answers `--version`, then
@@ -696,6 +780,10 @@ mod local {
         let refused = BootError::Invalid { message: "a Linux folder".into() };
         assert_eq!(boot(with(Err(refused.clone())), &source, &quiet()).await.err().unwrap(), refused);
 
+        std::fs::write(&ssh, "#!/bin/sh\necho 'rksh: sh: not found' >&2\nexit 127\n").unwrap();
+        let e = boot(Command::new(&ssh), &source, &quiet()).await.err().unwrap();
+        assert_eq!(e, BootError::NoLoginSh { message: "rksh: sh: not found".into() }, "not a container");
+
         there("exit 255");
         let e = boot(Command::new(&ssh), &source, &quiet()).await.err().unwrap();
         assert!(matches!(e, BootError::NoPowerShell { .. }), "{e:?}");
@@ -730,6 +818,40 @@ mod local {
             assert!(said.starts_with("FAKE-AGENT --stdio"), "{shell:?}: {said}");
             assert!(b.child.wait().await.unwrap().success());
             assert!(!ran.exists(), "{shell:?} ran PowerShell");
+        }
+    }
+
+    /// An account whose shell refuses `exec` (a restricted bash), one with a forced command that passes the line on, and
+    /// PowerShell on Linux start the agent too.
+    #[tokio::test]
+    async fn the_login_line_needs_no_exec_of_the_login_shell() {
+        let source = Fake::new(AgentFormat::Raw).unwrap();
+        let forced = |c: &'static str| vec!["env", "sh", "-c", c];
+        let mut logins = vec![
+            forced("eval \"$SSH_ORIGINAL_COMMAND\""),
+            forced("sh -c \"$SSH_ORIGINAL_COMMAND\""),
+            forced("exec bash -c \"$SSH_ORIGINAL_COMMAND\""),
+        ];
+        for s in ["rbash", "pwsh"] {
+            if std::process::Command::new(s).arg("-c").arg("exit").output().is_ok() {
+                logins.push(vec![s]);
+            }
+        }
+        for login in logins {
+            let r = Remote::new();
+            let keys = [(AgentTarget::LinuxX86_64, KEY.to_string()), (AgentTarget::LinuxAarch64, KEY.to_string())];
+            let line = login_line(&script(Some("9.9.9"), &keys, &r.options(true)).unwrap());
+            let mut c = Command::new(login[0]);
+            c.args(&login[1..]).env("HOME", r.home.path());
+            match login[0] {
+                "env" => c.env("SSH_ORIGINAL_COMMAND", line),
+                _ => c.arg("-c").arg(line),
+            };
+            let mut b = boot(c, &source, &quiet()).await.unwrap_or_else(|e| panic!("{login:?}: {e:?}"));
+            let mut said = String::new();
+            b.reader.read_line(&mut said).await.unwrap();
+            assert!(said.starts_with("FAKE-AGENT --stdio"), "{login:?}: {said}");
+            assert!(b.child.wait().await.unwrap().success(), "{login:?}");
         }
     }
 

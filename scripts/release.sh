@@ -8,8 +8,10 @@
 # Refuses, before changing anything: an invalid version (scripts/version.py), a branch other than
 # main, uncommitted changes to tracked files, main behind origin/main, an existing tag, a
 # version not newer than every v* tag, or the remote agent not pinned yet (packaging/agent.json's placeholder digests:
-# the agent has its own release line, and `just pin-agent` pins the published one). If a later step fails, the edited
-# files are restored.
+# the agent has its own release line, and `just pin-agent` pins the published one) or pinned at another version than
+# crates/gitvolt-agent's, whose changes the app would then ship without (GITVOLT_OLDER_AGENT=1 releases it so on
+# purpose; check that CHANGELOG.md promises nothing of the new one). If a later step fails, the edited files are
+# restored.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 fail() { echo "release: $*" >&2; exit 1; }
@@ -30,6 +32,9 @@ while read -r tag; do
 done < <(git tag -l 'v*')
 python3 scripts/agent-pins.py check >/dev/null ||
   fail "the remote agent isn't pinned: publish agent/v<version> (agent-release.yml), run 'just pin-agent <version>' and commit packaging/agent.json"
+if [ "${GITVOLT_OLDER_AGENT:-}" != 1 ]; then
+  python3 scripts/agent-pins.py current || fail "the remote agent this app would ship isn't the current one (GITVOLT_OLDER_AGENT=1 to release anyway)"
+fi
 
 files=(packaging/app.json Cargo.toml Cargo.lock ui/package.json ui/package-lock.json CHANGELOG.md)
 committed=

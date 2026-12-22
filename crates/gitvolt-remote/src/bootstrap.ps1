@@ -15,6 +15,9 @@
 # open, sharing reads and writes but not deletion: whoever removes an agent's subfolder opens `.lock` for itself alone
 # first, so it's never one another connection starts or runs from (folder.rs does the same).
 #
+# The folder is checked by its path, and used by it later: `$pin`, an open handle on the folder itself, keeps another
+# account that may delete what's in its parent (the temp folder's ACL may let one) from putting its own in between.
+#
 # It reads all the app sends before it writes: sshd stops passing a program's output on while its input waits.
 #
 # Comments are whole lines (they're left out of what's sent), and the file is ASCII.
@@ -101,8 +104,42 @@ switch ($Where) {
 $type = [Security.Principal.SecurityIdentifier]
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $trusted = @($me.Value, 'S-1-5-18', 'S-1-5-32-544')
+# Whether `$p` is such a folder. `$parent`: it's the one a folder the user named is in, which others may read and add to
+# (as they may to a drive's root, TrustedInstaller's), but not delete or replace, nor what's in it (DELETE, WRITE_DAC,
+# WRITE_OWNER, FILE_DELETE_CHILD, GENERIC_ALL).
+function Ours($p, $parent) {
+  $at = [int][IO.File]::GetAttributes($p)
+  if (-not ($at -band 16) -or ($at -band 1024)) { return $false }
+  $may = $trusted
+  if ($parent) { $may += 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' }
+  $acl = [IO.Directory]::GetAccessControl($p, 'Owner,Access')
+  if ($may -notcontains $acl.GetOwner($type).Value) { return $false }
+  $may += 'S-1-3-0', 'S-1-3-4'
+  foreach ($r in $acl.GetAccessRules($true, $true, $type)) {
+    if ($r.AccessControlType -ne 'Allow' -or $may -contains $r.IdentityReference.Value) { continue }
+    if (-not $parent) { return $false }
+    if (-not ([int]$r.PropagationFlags -band 2) -and ([int]$r.FileSystemRights -band 0x100D0040)) { return $false }
+  }
+  $true
+}
+# An open handle on `$p` itself (a link too, not what it leads to) that doesn't share deletion: while it's open, no one
+# renames, removes or replaces it. .NET opens files only, so this is its own, private CreateFile.
+function Hold($p) {
+  $open = [object].Assembly.GetType('Microsoft.Win32.Win32Native')
+  if ($open) { $open = $open.GetMethod('SafeCreateFile', 40) }
+  if (-not $open) { Fail 'dotnet SafeCreateFile' }
+  $h = $open.Invoke($null, @($p, 1, [IO.FileShare]'ReadWrite', $null, [IO.FileMode]'Open', 0x02200000, [IntPtr]::Zero))
+  if ($h.IsInvalid) { Fail "folder $p" }
+  $h
+}
+$in = [IO.Path]::GetDirectoryName($b)
+if (@('tmp', 'cache') -notcontains $Where -and [IO.Directory]::Exists($in)) {
+  $ok = $false
+  try { $ok = Ours $in $true } catch { }
+  if (-not $ok) { Fail "parent $in" }
+}
 if (-not [IO.Directory]::Exists($b) -and -not [IO.File]::Exists($b)) {
-  if (-not [IO.Directory]::Exists([IO.Path]::GetDirectoryName($b))) { Fail "nofolder $b" }
+  if (-not [IO.Directory]::Exists($in)) { Fail "nofolder $b" }
   try {
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
@@ -114,24 +151,21 @@ if (-not [IO.Directory]::Exists($b) -and -not [IO.File]::Exists($b)) {
     [void][IO.Directory]::CreateDirectory($b, $acl)
   } catch { WFail "nofolder $b" }
 }
-try {
-  $at = [int][IO.File]::GetAttributes($b)
-  if (-not ($at -band 16) -or ($at -band 1024)) { Fail "folder $b" }
-  $acl = [IO.Directory]::GetAccessControl($b, 'Owner,Access')
-  $owner = $acl.GetOwner($type).Value
-  $others = @($acl.GetAccessRules($true, $true, $type) | Where-Object {
-      $_.AccessControlType -eq 'Allow' -and ($trusted + 'S-1-3-0' + 'S-1-3-4') -notcontains $_.IdentityReference.Value })
-} catch { Fail "folder $b" }
-if ($trusted -notcontains $owner) { Fail "folder $b" }
-if ($others.Count -gt 0) { Fail "folder $b" }
+$pin = Hold $b
+$ok = $false
+try { $ok = Ours $b } catch { }
+if (-not $ok) { Fail "folder $b" }
 
 $name = 'dev'
 if ($Version) { $name = $Version }
 $d = "$b\agent-$name-$k"
 $bin = "$d\gitvolt-agent.exe"
+$ok = $true
 for ($n = 0; ; $n++) {
   try {
     [void][IO.Directory]::CreateDirectory($d)
+    $ok = Ours $d
+    if (-not $ok) { break }
     $lock = [IO.File]::Open("$d\.lock", 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
     break
   } catch {
@@ -139,6 +173,16 @@ for ($n = 0; ; $n++) {
     if ($n -ge 50) { WFail "nofolder $d" }
     Start-Sleep -Milliseconds 100
   }
+}
+# Again, now that nothing above `.lock` can be renamed while it's open. A folder that isn't ours is left as it is.
+$bad = $d
+if ($ok) {
+  $ok = $false
+  try { if (Ours $b) { $ok = Ours $d } else { $bad = $b } } catch { }
+}
+if (-not $ok) {
+  if ($lock) { $lock.Close(); $lock = $null }
+  Fail "folder $bad"
 }
 
 # What starting the agent failed with: '' when `--version` answers as it must.

@@ -145,7 +145,13 @@ async fn run(args: Args) -> Result<(), GbError> {
             .inspect_err(|e| tracing::warn!("a next agent of this connection can't stop this one: {e}"))
             .ok()
     });
-    if let Some(stopped) = folder.as_ref().zip(args.session.as_deref()).and_then(|(f, s)| f.take_session(s)) {
+    let earlier = folder.as_ref().zip(args.session.as_deref()).and_then(|(f, s)| {
+        #[cfg(unix)]
+        return f.take_session(s);
+        #[cfg(windows)]
+        return f.take_session(s, stop.as_ref());
+    });
+    if let Some(stopped) = earlier {
         tracing::info!("stopped this connection's earlier agent ({stopped})");
     }
     let mut cli = GitCli::new(Arc::new(CommandLog::new(1000)));

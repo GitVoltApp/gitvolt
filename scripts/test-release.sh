@@ -143,7 +143,21 @@ base=$(git -C "$repo" rev-parse HEAD)
 err=$(release 0.1.0-alpha.1 2>&1) && fail "released with the remote agent unpinned"
 grep -q "just pin-agent" <<<"$err" || fail "unclear unpinned-agent message: $err"
 untouched unpinned
-jq --arg h "$(printf '%064d' 7)" '.sha256[] |= $h' "$pins" > "$work/pins" && cp "$work/pins" "$pins"
+pin() { # the fictional release of agent $1, pinned
+  jq --arg h "$(printf '%064d' 7)" --arg v "$1" \
+    '.version as $o | .version = $v | .sha256 |= with_entries(.key |= sub($o; $v; "g") | .value = $h)' "$pins" > "$work/pins"
+  cp "$work/pins" "$pins"
+}
+# Pinned at an older version than the agent's crate, whose changes the app would lack: refused, unless on purpose.
+pin 0.0.1
+git -C "$repo" commit -q -am "Older agent" && git -C "$repo" push -q origin main
+base=$(git -C "$repo" rev-parse HEAD)
+err=$(release 0.1.0-alpha.1 2>&1) && fail "released with an older agent pinned"
+grep -q 'pins agent 0.0.1, but crates/gitvolt-agent is' <<<"$err" || fail "unclear older-agent message: $err"
+untouched older-agent
+GITVOLT_OLDER_AGENT=1 release 0.1.0-alpha.1 >/dev/null 2>&1 || fail "GITVOLT_OLDER_AGENT=1 didn't release"
+git -C "$repo" tag -d v0.1.0-alpha.1 >/dev/null && git -C "$repo" reset -q --hard "$base"
+pin "$(python3 -c 'import tomllib,sys; print(tomllib.load(open(sys.argv[1],"rb"))["package"]["version"])' "$repo/crates/gitvolt-agent/Cargo.toml")"
 git -C "$repo" commit -q -am "Pinned agent" && git -C "$repo" push -q origin main
 base=$(git -C "$repo" rev-parse HEAD)
 

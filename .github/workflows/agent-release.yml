@@ -201,6 +201,18 @@ jobs:
       - name: Build the agent
         run: cargo build --locked -p gitvolt-agent --profile agent --target "$TARGET"
 
+      # The agent just built, through the bootstrap: from cmd, PowerShell and Git Bash, uploaded, started, kept and
+      # removed. A build of its own would take the profile's place (`cargo test --profile agent` builds it without
+      # `panic = "abort"`), so it's named. ring, a test's, is assembled by clang on aarch64: the image's LLVM.
+      - name: Start the agent through its bootstrap
+        run: |
+          bin=target/$TARGET/agent/gitvolt-agent.exe
+          before=$(sha256sum < "$bin")
+          GITVOLT_TEST_AGENT=$(cygpath -m "$PWD/$bin")
+          export GITVOLT_TEST_AGENT PATH="$PATH:/c/Program Files/LLVM/bin"
+          cargo test --locked -p gitvolt-agent --target "$TARGET" --test bootstrap_windows
+          [ "$(sha256sum < "$bin")" = "$before" ] || { echo "::error::the tests rebuilt $bin"; exit 1; }
+
       - name: Check, compress and checksum the agent
         run: |
           bin=target/$TARGET/agent/gitvolt-agent.exe

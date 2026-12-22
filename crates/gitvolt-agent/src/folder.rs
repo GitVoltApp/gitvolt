@@ -144,25 +144,26 @@ impl Folder {
         let stopped = old
             .filter(|p| *p != me && *p > 1 && is_agent(*p) && runs_session(*p, session))
             .filter(|p| kill(Pid::from_raw(*p), Signal::SIGTERM).is_ok());
-        note_session(&file);
+        note_session(&file, &me.to_string());
         stopped
     }
 
-    /// As on Unix, but asked through the event the noted agent waits on ([`Stop`]), whose name has the session and its
-    /// pid: no other program has one.
+    /// As on Unix, but asked through the event the noted agent waits on ([`Stop`]), whose name the note tells: no other
+    /// program has one. `stop` is this agent's; without one, no one can ask it.
     #[cfg(windows)]
-    pub fn take_session(&self, session: &str) -> Option<u32> {
+    pub fn take_session(&self, session: &str, stop: Option<&Stop>) -> Option<u32> {
         let file = self.session_file(session)?;
-        let old = std::fs::read_to_string(&file).ok().and_then(|s| s.trim().parse::<u32>().ok());
-        let stopped = old.filter(|p| *p != std::process::id() && win::ask_to_stop(session, *p));
-        note_session(&file);
+        let old = std::fs::read_to_string(&file).ok().and_then(|s| win::Note::parse(&s));
+        let stopped = old.filter(|n| n.pid != std::process::id() && win::ask_to_stop(session, n)).map(|n| n.pid);
+        note_session(&file, &stop.map_or_else(|| std::process::id().to_string(), Stop::note));
         stopped
     }
 
     /// This agent ends: the session's note goes, unless a newer agent of it took its place.
     pub fn end_session(&self, session: &str) {
         let Some(file) = self.session_file(session) else { return };
-        let mine = std::fs::read_to_string(&file).is_ok_and(|s| s.trim() == std::process::id().to_string());
+        let me = std::process::id().to_string();
+        let mine = std::fs::read_to_string(&file).is_ok_and(|s| s.split_whitespace().next() == Some(me.as_str()));
         if mine {
             let _ = std::fs::remove_file(&file);
         }
@@ -210,11 +211,10 @@ impl Folder {
     }
 }
 
-/// This agent is its session's now.
-fn note_session(file: &Path) {
-    let me = std::process::id();
-    let next = file.with_extension(format!("pid.{me}"));
-    if std::fs::write(&next, me.to_string()).is_ok() && std::fs::rename(&next, file).is_err() {
+/// This agent is its session's now: `note` says how to ask it to stop, its pid first.
+fn note_session(file: &Path, note: &str) {
+    let next = file.with_extension(format!("pid.{}", std::process::id()));
+    if std::fs::write(&next, note).is_ok() && std::fs::rename(&next, file).is_err() {
         let _ = std::fs::remove_file(&next);
     }
 }

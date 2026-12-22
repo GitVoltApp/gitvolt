@@ -65,6 +65,8 @@ for target in unknown-linux-musl pc-windows-msvc; do
 done
 grep -qF 'needs: [plan, agent, agent-windows]' "$agent" || fail "agent-release.yml: could publish without an agent built"
 grep -qF 'RUSTFLAGS: -C target-feature=+crt-static' "$agent" || fail "agent-release.yml: the Windows agents need the Visual C++ runtime"
+grep -qF 'cargo test --locked -p gitvolt-agent --target "$TARGET" --test bootstrap_windows' "$agent" ||
+  fail "agent-release.yml: packs the Windows agents without starting them through their bootstrap"
 if grep -qE 'GitVolt_|\.dmg|\.msi|packaging/app.json' "$agent"; then fail "agent-release.yml: touches the app's packages"; fi
 
 if command -v actionlint >/dev/null 2>&1; then

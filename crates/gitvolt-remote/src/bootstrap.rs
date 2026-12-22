@@ -35,12 +35,14 @@ const WINDOWS_SCRIPT: &str = include_str!("bootstrap.ps1");
 /// - It's quoted by cmd (`"`), by sh and by PowerShell (`'`), so it has neither, nor `%`, `\` or `!`: `echo` makes its
 ///   strings.
 /// - .NET's own stdin stream waits on the handle before it reads, which never ends on the overlapped pipes OpenSSH for
-///   Windows gives its programs; a pipe stream over the same handle (the field `_handle`) reads at once.
+///   Windows gives its programs; a pipe stream over the same handle (the private field `_handle`) reads at once. A .NET
+///   without that field says so.
 /// - A machine whose policy keeps PowerShell in its constrained language says so: nothing of this runs there.
 const LOADER: &str = "if($ExecutionContext.SessionState.LanguageMode -ne 0){echo GITVOLT-BOOT` FAIL` language;exit 3};\
-    $h=[Console]::OpenStandardInput();$h=$h.GetType().GetField((echo _handle),36).GetValue($h).DangerousGetHandle();\
+    $h=[Console]::OpenStandardInput();$f=$h.GetType().GetField((echo _handle),36);if($f){$f=$f.GetValue($h)};\
+    if($f -isnot [Runtime.InteropServices.SafeHandle]){echo GITVOLT-BOOT` FAIL` dotnet` _handle;exit 3};\
     $i=New-Object IO.Pipes.AnonymousPipeClientStream([IO.Pipes.PipeDirection]1,\
-    (New-Object Microsoft.Win32.SafeHandles.SafePipeHandle($h,$false)));\
+    (New-Object Microsoft.Win32.SafeHandles.SafePipeHandle($f.DangerousGetHandle(),$false)));\
     [Console]::Out.Write((echo GITVOLT-BOOT` WINDOWS`n));$n=0;while(($c=$i.ReadByte()) -gt 47){$n=$n*10+$c-48};\
     $b=New-Object byte[] $n;$k=0;while($k -lt $n){$r=$i.Read($b,$k,$n-$k);if($r -lt 1){exit 4};$k+=$r};\
     .([scriptblock]::Create([Text.Encoding]::UTF8.GetString($b)))";
@@ -200,15 +202,21 @@ impl Transport {
 }
 
 /// The one line ssh hands the remote's login shell, which starts `sh` with the script on Linux, and Windows PowerShell
-/// with [`LOADER`] on a Windows machine, whatever shell its sshd has there: `true '<cmd's>'; exec sh -c '<script>' sh
-/// '<loader>'; <PowerShell's>`. The script has no single quote in it.
+/// with [`LOADER`] on a Windows machine, whatever shell its sshd has there: `true '<cmd's>' \'' ; <PowerShell's> #'; sh -c
+/// '<script>' sh '<loader>'`. The script has no single quote in it.
 ///
-/// - A Unix shell (csh and fish too) sees `true` with an argument it ignores, then becomes `sh`: nothing after runs.
+/// - A Unix shell (csh and fish too) sees `true` with arguments it ignores (`\'` is a quote of its own), then runs `sh`,
+///   and nothing after it. No `exec`: a restricted shell refuses it.
 /// - cmd knows no single quotes: it can't find `true`, starts PowerShell after the `&`, and skips the rest as a `rem`.
-/// - PowerShell finds neither `true` nor `exec`, and runs what comes after.
+/// - PowerShell finds no `true` either. A backslash is nothing special to it, so `\''` ends there, what's next runs, and
+///   the rest is a comment: a `sh` on that machine's PATH never gets the script, its quotes lost. On Linux it hands the
+///   whole line, its own last argument, to `sh`.
 /// - Git for Windows' (MSYS2's, Cygwin's) sh is a Unix shell: the script itself starts PowerShell with the loader.
 fn login_line(script: &str) -> String {
-    format!("true ' & {POWERSHELL} \"{LOADER}\" & rem '; exec sh -c '{script}' sh '{LOADER}'; {POWERSHELL} '{LOADER}'")
+    let quoted = LOADER.replace('`', "``").replace('$', "`$");
+    let there =
+        format!("if($IsLinux){{sh -c ([Environment]::GetCommandLineArgs()[-1])}}else{{{POWERSHELL} \"{quoted}\"}}");
+    format!("true ' & {POWERSHELL} \"{LOADER}\" & rem ' \\'' ; {there} #'; sh -c '{script}' sh '{LOADER}'")
 }
 
 fn container_and_user(container: &str, user: Option<&str>) -> Result<(String, Option<String>), BootError> {
@@ -329,11 +337,12 @@ pub fn windows_script(
 }
 
 /// A folder on a Windows machine the agent may use, as typed: a drive, then names of letters, digits, spaces and
-/// `._~@+-()`; without its last separator.
+/// `._~@+-()`, none only dots (`..`: its parent is what the script checks); without its last separator.
 pub fn windows_folder(p: &str) -> Option<&str> {
     let rest = p.strip_prefix(|c: char| c.is_ascii_alphabetic())?.strip_prefix(':')?;
     let fine = rest.starts_with(['\\', '/']) && rest.chars().all(|c| c.is_alphanumeric() || "\\/._~@+-() ".contains(c));
-    let named = !rest.trim_matches(['\\', '/', ' ', '.']).is_empty();
+    let mut names = rest.split(['\\', '/']).filter(|n| !n.is_empty()).peekable();
+    let named = names.peek().is_some() && names.all(|n| !n.trim_matches([' ', '.']).is_empty());
     (fine && named).then(|| p.trim_end_matches(['\\', '/']))
 }
 
@@ -514,6 +523,8 @@ pub enum BootError {
     HostKey { message: String },
     /// No `sh` there (exit 126 or 127 before the bootstrap spoke): a distroless container.
     NoShell { message: String },
+    /// The same at the end of ssh: the login shell there couldn't run `sh`. Its own words.
+    NoLoginSh { message: String },
     /// A program the bootstrap needs isn't there.
     MissingTool { tool: String },
     /// A Windows machine, and this app's agent has no Windows build (0.1.0).
@@ -522,6 +533,8 @@ pub enum BootError {
     NoPowerShell { said: String },
     /// A Windows machine whose policy (AppLocker, App Control) limits what PowerShell may do.
     PowerShellLimited,
+    /// Windows PowerShell there has no such part of .NET, which the bootstrap reaches into.
+    PowerShellDotnet { missing: String },
     /// Windows didn't let the agent run: a policy, or its virus protection. Its own words.
     Blocked { folder: String, message: String },
     /// Not a 64-bit machine there's an agent for: `uname -sm`'s answer. `windows`: whether this app has Windows agents.
@@ -533,6 +546,8 @@ pub enum BootError {
     /// The folder isn't this user's private one (another user made it, a link, not 0700):
     /// refused, never repaired.
     NotPrivate { folder: String },
+    /// Other accounts of a Windows machine may replace what's in this folder, where the user named the agent's.
+    OpenParent { folder: String },
     /// The folder has an ACL (`ls` shows `drwx------+`): it may let other users in whatever its mode says, and the
     /// remote may have nothing to read it with, so it's refused as one that isn't private.
     HasAcl { folder: String },
@@ -567,6 +582,9 @@ impl fmt::Display for BootError {
             ),
             BootError::Spawn { program, message } => write!(f, "Couldn't run {program}: {message}"),
             BootError::NoShell { .. } => f.write_str("This container has no shell (sh), which GitVolt's agent needs"),
+            BootError::NoLoginSh { .. } => {
+                f.write_str("The login shell on the remote couldn't run sh, which GitVolt starts its agent with")
+            }
             BootError::MissingTool { tool } => {
                 write!(f, "The remote has no {tool}, which GitVolt needs to start its agent")
             }
@@ -577,6 +595,11 @@ impl fmt::Display for BootError {
             BootError::PowerShellLimited => f.write_str(
                 "A policy on this Windows machine limits what PowerShell may run (constrained language mode), so GitVolt \
                  can't start its agent there",
+            ),
+            BootError::PowerShellDotnet { missing } => write!(
+                f,
+                "Windows PowerShell on this machine isn't one GitVolt knows how to start its agent with (its .NET has no \
+                 {missing})"
             ),
             BootError::Blocked { folder, message } => {
                 write!(f, "Windows on the remote didn't let GitVolt's agent run from {folder}: {message}")
@@ -591,6 +614,10 @@ impl fmt::Display for BootError {
                 f,
                 "{folder} on the remote isn't this user's private folder (another user may have made it), so \
                  GitVolt doesn't use it"
+            ),
+            BootError::OpenParent { folder } => write!(
+                f,
+                "Other accounts on the remote can replace what's in {folder}, so GitVolt doesn't keep its agent there"
             ),
             BootError::HasAcl { folder } => write!(
                 f,
@@ -633,6 +660,7 @@ impl From<BootError> for GbError {
             BootError::Ssh { message }
             | BootError::HostKey { message }
             | BootError::NoShell { message }
+            | BootError::NoLoginSh { message }
             | BootError::NoPowerShell { said: message } => Some(message.clone()),
             BootError::Failed { stderr, .. } => Some(stderr.clone()),
             _ => None,
@@ -651,12 +679,14 @@ impl BootError {
             "tool" => BootError::MissingTool { tool: detail },
             "platform" => BootError::Unsupported { uname: detail, windows: false },
             "language" => BootError::PowerShellLimited,
+            "dotnet" => BootError::PowerShellDotnet { missing: detail },
             "blocked" => {
                 let (folder, message) = detail.split_once('|').unwrap_or((&detail, ""));
                 BootError::Blocked { folder: folder.into(), message: message.into() }
             }
             "nofolder" => BootError::NoFolder { folder: detail },
             "folder" => BootError::NotPrivate { folder: detail },
+            "parent" => BootError::OpenParent { folder: detail },
             "acl" => BootError::HasAcl { folder: detail },
             "noexec" => BootError::NoExec { folder: detail },
             "space" => BootError::NoSpace { folder: detail },
@@ -959,6 +989,7 @@ async fn ended(child: &mut Child, stderr: &KeptStderr, spoke: bool, program: &st
             }
             BootError::Ssh { message: or("ssh couldn't connect (exit status 255)".into()) }
         }
+        (Some(126 | 127), false) if ssh => BootError::NoLoginSh { message: said },
         (Some(126 | 127), false) => BootError::NoShell { message: said },
         _ => BootError::Failed {
             message: format!(

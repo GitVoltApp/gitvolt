@@ -420,6 +420,14 @@ fn a_windows_machines_paths_are_taken_once_its_agent_is_there() {
         let said = path_problem(relative, true);
         assert_eq!(said, Some("The path on the remote must be absolute (/…, ~/… or C:\\…)"), "{relative:?}");
     }
+    // The agent's folder, named: no home folder's, and `..` would hide its parent.
+    assert_eq!(agent_folder(" C:\\tools\\agents\\ ", true).as_deref(), Some("C:\\tools\\agents"));
+    assert_eq!(agent_folder("/srv/agents/", true).as_deref(), Some("/srv/agents"));
+    for bad in ["C:\\", "C:agents", "\\\\server\\agents", "~\\agents", "C:\\a\\..\\agents", "agents", "/", ""] {
+        assert_eq!(agent_folder(bad, true), None, "{bad:?}");
+    }
+    assert_eq!(agent_folder("C:\\tools\\agents", false), None);
+
     assert_eq!(in_home("~/repos/shop", "C:\\Users\\ada"), "C:\\Users\\ada\\repos\\shop");
     assert_eq!(in_home("~\\shop\\", "C:\\Users\\ada"), "C:\\Users\\ada\\shop");
     assert_eq!(in_home("~", "C:\\Users\\ada"), "C:\\Users\\ada");
@@ -521,6 +529,37 @@ fn a_noexec_temp_folder_asks_for_another_and_connects_there(cx: &mut TestAppCont
     let (active, profile) = window.read_with(&cx, |v, _| (v.tabs[v.active].id, v.profile.clone())).unwrap();
     assert_eq!(active, REMOTE_REPOS);
     assert_eq!(profile["remoteConnections"][0]["folder"], "cache", "remembered for the machine");
+}
+
+/// A folder named on a Windows machine is taken once the app's agent runs there, and never for a container.
+#[gpui::test]
+fn a_windows_folder_is_taken_for_the_agent(cx: &mut TestAppContext) {
+    let machine = Machine { noexec: true, ..Default::default() };
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    type_in(&window, &mut cx, id, |f| &f.host, "devbox");
+    type_in(&window, &mut cx, id, |f| &f.path, "/srv/shop");
+    let name = |cx: &mut VisualTestContext| {
+        type_in(&window, cx, id, |f| &f.named, "C:\\tools\\agents\\");
+        window.update(cx, |v, _, cx| v.use_named_folder(id, cx)).unwrap();
+        cx.run_until_parked();
+    };
+    window.update(&mut cx, |v, _, _| assert!(!v.api.windows_remotes())).unwrap();
+    name(&mut cx);
+    assert_eq!(machine.starts(), 0);
+
+    // A Windows program's header is what makes it a Windows agent.
+    let dir = super::live::Scratch::new("windows-agent");
+    let agent = dir.path().join("gitvolt-agent.exe");
+    let mut pe = vec![0u8; 256];
+    pe[..2].copy_from_slice(b"MZ");
+    pe[60] = 128;
+    pe[128..134].copy_from_slice(b"PE\0\0\x64\x86");
+    std::fs::write(&agent, pe).unwrap();
+    let source = gitvolt_remote::bootstrap::LocalAgent::open(&agent).unwrap();
+    window.update(&mut cx, |v, _, _| v.api.set_agent_source(Arc::new(source))).unwrap();
+    name(&mut cx);
+    let folder = machine.starts.lock().unwrap()[0].options.folder.clone();
+    assert_eq!(folder, AgentFolder::Named("C:\\tools\\agents".into()));
 }
 
 /// Browse…: connects, lists the home folder (a repository marked), goes into a folder, and "Use this folder" fills the

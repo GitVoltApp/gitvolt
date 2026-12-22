@@ -168,6 +168,9 @@ pub fn own_sid() -> std::io::Result<Vec<u8>> {
 }
 
 #[cfg(windows)]
+pub use imp::UserOnly;
+
+#[cfg(windows)]
 mod imp {
     use std::ffi::OsStr;
     use std::fs::File;
@@ -250,10 +253,15 @@ mod imp {
     }
 
     /// A security descriptor granting this user alone full access (`D:P(A;;GA;;;<SID>)`).
-    struct UserOnly(PSECURITY_DESCRIPTOR);
+    pub struct UserOnly(PSECURITY_DESCRIPTOR);
 
     impl UserOnly {
-        fn new() -> io::Result<Self> {
+        /// The `PSECURITY_DESCRIPTOR`, valid as long as this is.
+        pub fn descriptor(&self) -> *mut std::ffi::c_void {
+            self.0
+        }
+
+        pub fn new() -> io::Result<Self> {
             let mut sid = own_sid()?;
             let mut text: *mut u16 = std::ptr::null_mut();
             // SAFETY: `sid` holds a valid SID; the string is LocalFree'd below.

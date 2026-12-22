@@ -2,8 +2,8 @@
 //! `noexec` question, the suggestions, and a connection's end (Close connection, an idle one let go).
 
 use super::{
-    Browser, FolderPick, MAX_SUGGESTIONS, boot_error_text, container_names, forget_connection, in_home, label_of,
-    listing_of, remember_connection, saved_for, ssh_config_hosts, step_text, transport_name,
+    Browser, FolderPick, MAX_SUGGESTIONS, agent_folder, boot_error_text, container_names, forget_connection, in_home,
+    label_of, listing_of, remember_connection, saved_for, ssh_config_hosts, step_text, transport_name,
 };
 use crate::app::GitVolt;
 use crate::backend::{BootFailure, ConnectSpec};
@@ -288,12 +288,13 @@ impl GitVolt {
 
     /// The `noexec` question's other answer: the folder the user named.
     pub(crate) fn use_named_folder(&mut self, id: u32, cx: &mut Context<Self>) {
+        let windows = self.api.windows_remotes();
         let Some(f) = self.remote_form_mut(id) else { return };
-        let named = f.named.read(cx).text().trim().trim_end_matches('/').to_string();
-        if !named.starts_with('/') || named.len() < 2 {
+        // A container is Linux.
+        let Some(named) = agent_folder(f.named.read(cx).text(), windows && f.transport == RemoteTransport::Ssh) else {
             f.error = Some("The folder must be an absolute path on the remote".into());
             return cx.notify();
-        }
+        };
         self.retry_with_fallback(id, named, cx);
     }
 

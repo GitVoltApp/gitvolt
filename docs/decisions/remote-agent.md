@@ -236,6 +236,7 @@ Failures, each with its own message and no partial state left behind:
 | Unsupported arch or OS | step 1 | the message above |
 | No agent for the arch | a build without pins (from source), or a local agent of the other arch | the download's or the local agent's own message |
 | No `sh` (distroless containers) | exit 126 or 127 before the bootstrap spoke | "This container has no shell (sh), which GitVolt's agent needs"; `docker cp` of the agent, then `docker exec -i <c> /path --stdio`, as a later option |
+| The ssh login shell can't run `sh` | the same, over ssh | "The login shell on the remote couldn't run sh, which GitVolt starts its agent with" |
 | No `uname`, `head`, `id`, `ls`… | the script's first check | "The remote has no head, which GitVolt needs to start its agent" |
 | Version mismatch | hello's protocol version | a different version's folder is a different path, so an old agent is never run; a stale one is just unused |
 | An old agent left behind | | the agent removes sibling `agent-*` folders on start whose lock isn't held (each agent holds `flock` on its folder while it runs) and that are older than a day |
@@ -262,11 +263,14 @@ what follows from it:
 
 - **Which system it is, from the first command, without a round trip for Linux.** sshd there hands the
   line to cmd (its default), Windows PowerShell, PowerShell 7 or Git Bash, as the machine is set up.
-  One line suits them all (`login_line`): `true '<cmd's>'; exec sh -c '<bootstrap.sh>' sh '<loader>';
-  <PowerShell's>`. A Unix login shell ignores `true`'s argument and becomes `sh`. cmd has no single
+  One line suits them all (`login_line`): `true '<cmd's>' \'' ; <PowerShell's> #'; sh -c
+  '<bootstrap.sh>' sh '<loader>'`. A Unix login shell ignores `true`'s arguments (`\'` is a quote of its own,
+  so all of PowerShell's part is in one) and runs `sh`, last. There's no `exec`: a restricted shell (rbash)
+  refuses it, and 2.1.0's plain `sh -c` worked there. cmd has no single
   quotes: it runs what's after the `&` inside them and skips the rest as a `rem`. PowerShell finds no
-  `true` or `exec`, and runs the end. Git Bash's `sh` runs the script, whose `uname` says MINGW, and
-  which starts PowerShell itself.
+  `true`, reads the backslash as itself, runs its part, and the rest is a comment, so an `sh` on that PATH (Git's,
+  Scoop's) never gets the script with its quotes lost. As a login shell on Linux it hands the whole line to
+  `sh`. Git Bash's `sh` runs the script, whose `uname` says MINGW, and which starts PowerShell itself.
 - **The script goes through stdin.** cmd's line holds 8,191 characters, and `bootstrap.sh` is already in
   it. So the line only has a loader (`LOADER`, 0.6 KB, three times): it says `GITVOLT-BOOT WINDOWS`, and
   the app answers with `bootstrap.ps1`'s size and bytes.
@@ -274,7 +278,7 @@ what follows from it:
   reads, and OpenSSH for Windows gives its programs overlapped pipes, whose handle is signalled only by a
   finished read: most reads hung for good. A pipe stream over the same handle (`AnonymousPipeClientStream`;
   the handle comes from the console stream's private `_handle`, there's no public way in PowerShell 5)
-  had none in 600 round trips. `-InputFormat None` keeps PowerShell's own host off stdin.
+  had none in 600 round trips. A .NET without that field is told (`FAIL dotnet`). `-InputFormat None` keeps PowerShell's own host off stdin.
 - **Whatever runs there must keep reading stdin.** sshd writes a program's stdin and reads its stdout on one
   thread, and the write waits: a program blocked on its stdout while input waits is a deadlock, and it
   outlives the connection. The agent reads without waiting on its writes (`serve_until`, the outbox); the
@@ -289,12 +293,25 @@ what follows from it:
   temp folder's can't be relied on: the machine tested let another local group write there. One that exists must be a
   folder, not a link or a junction, owned by the user or the administrators (who own what an
   administrator's ssh session makes), with no one else let in; it's refused otherwise, never repaired, by
-  the bootstrap and again by the agent.
+  the bootstrap and again by the agent. A folder the user names must also be in one whose ACL lets no
+  other account delete or replace things (`FAIL parent`); a drive's root, where others may only add, passes.
+- **The checked folder stays the one used.** The checks go by path, and an account that may delete in the temp folder
+  could swap the folder right after. So the bootstrap first opens the folder itself without sharing deletion, a link
+  not followed, and only then checks it; it keeps that handle until the agent ended. Once `.lock` is open it checks
+  the folder and the agent's subfolder again. NTFS refuses to rename any folder above an open file (tested, POSIX
+  renames too), but that alone isn't enough: a junction that led to `.lock` can still be replaced. .NET opens only
+  files, so the handle comes from its private `Win32Native.SafeCreateFile` (`FAIL dotnet` without it); an `Add-Type`
+  would compile through files in the temp folder.
 - **Locks** are open handles: the bootstrap and the agent hold `.lock` open without sharing deletion,
   and whoever removes a subfolder opens it for itself alone first. No `flock`, no marks.
 - **A second agent of the same connection** asks the first to stop through a named event
-  (`Global\gitvolt-agent-<session>-<pid>`), which only that agent has.
-- **Format:** gzip or raw; .NET unpacks gzip, and nothing there unpacks xz. Its SHA-256 is always checked.
+  (`Global\gitvolt-agent-<session>-<pid>-<nonce>`), which only that agent has. Every account can make events there,
+  so the nonce is random and told only by the session's note in the agent's folder, the event's ACL is the
+  user's alone, and one of that name already there is refused.
+- **Format:** gzip or raw; .NET unpacks gzip, and nothing there unpacks xz. Its SHA-256 is always checked
+  as it arrives. A kept agent isn't hashed again at each start, there or on Linux: hashing 12 MB takes some 10 ms, but there's
+  nothing to compare with. The app's pins are of the packed files, and a digest kept beside the agent could be
+  replaced by whoever could replace the agent.
 - **What didn't get in the way:** the execution policy (it governs script files, not `-Command`), SmartScreen (the
   file has no Mark of the Web), Defender's real-time protection. What may: AppLocker or App Control, which
   limits PowerShell's language (`FAIL language`) or blocks the agent (`FAIL blocked`, with Windows' own
@@ -307,6 +324,8 @@ what follows from it:
 |---|---|---|
 | The app's agent has no Windows build | the loader answered | "Windows machines aren't supported as remotes yet: the remote must be Linux" |
 | PowerShell didn't start | cmd's or PowerShell's words about `true`, and no loader | "This is a Windows machine, and Windows PowerShell … didn't run there" |
+| A .NET without the private parts used | `FAIL dotnet <part>` | "Windows PowerShell on this machine isn't one GitVolt knows how to start its agent with", and the part |
+| A named folder others can replace | `FAIL parent` | "Other accounts on the remote can replace what's in <parent>", and to name another |
 | Constrained language mode | the loader's `FAIL language` | that a policy there limits PowerShell |
 | The agent blocked | `Process.Start`'s error: 5, 225, 226, 1260, 4551 | "Windows on the remote didn't let GitVolt's agent run from <folder>", and why |
 
@@ -805,14 +824,19 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   version re-sent; the runtime and cache folders; a fake `uname` (armv7l, Darwin, arm64); a folder
   that isn't private, a link, a missing parent, one with an ACL; the session and the boot lock passed to
   the agent; a damaged upload leaving nothing (but the lock file); a remote that
-  ends without a word (no `sh`, a failed exit); shellcheck on `bootstrap.sh`.
+  ends without a word (no `sh`, a failed exit); shellcheck on `bootstrap.sh`. The ssh line as a whole goes through
+  each login shell there is, rbash and forced commands that pass it on included, and PowerShell on Linux where it's
+  installed (it wasn't yet where this ran; PowerShell 7 on Windows was seen to hand its line on the same way).
 - `crates/gitvolt-agent/tests/bootstrap.rs`: the built agent through the bootstrap over a local
   `sh`, a fictional repository opened through it, kept, then removed on exit.
 - `crates/gitvolt-agent/tests/bootstrap_windows.rs` (on Windows): the line ssh hands sshd, given to cmd,
   Windows PowerShell, and PowerShell 7 and Git Bash when they're there, in the arguments OpenSSH for
   Windows gives them: the upload, a repository, kept and removed; gzip, a damaged upload, folders that
-  aren't private, a program that doesn't start, two connections sharing an agent, a session taken over.
-  `tests/pipe.rs` runs on Windows too.
+  aren't private (the agent's own subfolder too, and a named one's parent), the folder of a running agent held in
+  place, a program that doesn't start, two connections sharing an agent, a session taken over.
+  agent-release.yml runs it with the agent about to be packed (`GITVOLT_TEST_AGENT`). `tests/pipe.rs` runs on
+  Windows too. In `gitvolt-remote`, on Windows: the folder swapped for a junction right after its check, and a
+  .NET without the private parts.
 - `crates/gitvolt-agent/tests/container.rs` (`just test-remote-containers`, Docker, ignored by
   default): an Ubuntu 26.04 container running sshd, reached through the system's `ssh` with a key
   made for the test and through `docker exec -u`; the agent uploaded, a repository opened, the next

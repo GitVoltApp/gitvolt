@@ -7,7 +7,9 @@ use super::view::stop;
 use crate::app::GitVolt;
 use crate::ui::input::{InputEvent, TextInput};
 use gitvolt_core::settings::RemoteTransport;
-use gitvolt_remote::bootstrap::{AgentFolder, BootError, BootOptions, BootStep, Transport, WINDOWS_HOST};
+use gitvolt_remote::bootstrap::{
+    AgentFolder, BootError, BootOptions, BootStep, Transport, WINDOWS_HOST, windows_folder,
+};
 use gpui::*;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -290,6 +292,17 @@ pub(crate) fn path_problem(path: &str, windows: bool) -> Option<&'static str> {
     }
 }
 
+/// The folder typed for the agent, as it's asked for there: an absolute path, `C:\…` too when `windows`, the machine may
+/// be a Windows one.
+pub(crate) fn agent_folder(typed: &str, windows: bool) -> Option<String> {
+    let p = typed.trim();
+    let linux = p.trim_end_matches('/');
+    match linux.starts_with('/') {
+        true => Some(linux.to_string()),
+        false => windows_folder(p).filter(|_| windows).map(str::to_string),
+    }
+}
+
 /// `path` (`~` or `~/…`) under `home`, the remote user's home folder as its agent says it, in that machine's own way of
 /// writing paths.
 pub(crate) fn in_home(path: &str, home: &str) -> String {
@@ -390,6 +403,7 @@ pub(crate) fn boot_error_text(e: &BootError, transport: RemoteTransport) -> Stri
         }
         BootError::NoFolder { .. } => format!("{what}. Check that its parent folder exists, or pick the other folder."),
         BootError::NotPrivate { .. } => format!("{what}. Pick the other folder."),
+        BootError::OpenParent { .. } => format!("{what}. Name one in a folder only you can change."),
         BootError::NoSpace { .. } => format!("{what}. Free some space there, or pick the other folder."),
         _ => what,
     }

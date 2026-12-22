@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Usage: scripts/agent-pins.py check [file] | sums [file] | write <version> <SHA256SUMS> [file]
+"""Usage: scripts/agent-pins.py check [file] | current [file] | sums [file] | write <version> <SHA256SUMS> [file]
 
 The remote agent the app pins (packaging/agent.json, docs/releasing.md): one agent version and its
 release assets' SHA-256s, which a packaged build carries (gitvolt-core's updates/agent.rs): four for
@@ -8,6 +8,8 @@ Windows remotes).
 
 - check: the file is pinned: a plain version and a 64-digit hex digest for each of its assets,
   nothing else. Placeholder digests fail it, saying how to pin; the release workflow runs it.
+- current: the pinned version is crates/gitvolt-agent's own. An older one lacks what the app's code and
+  changelog may already count on (0.1.0 has no Windows agents); `just release` runs it.
 - sums: the pins as sha256sum lines, for scripts/check-agent-pins.sh.
 - write: the file from the published release's SHA256SUMS (`just pin-agent <version>`); it must list
   exactly the assets of <version>. It says when remoteExperimental.ts's REMOTE_WINDOWS must follow.
@@ -17,6 +19,7 @@ import json
 import os
 import re
 import sys
+import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # GITVOLT_AGENT_PINS: another file (scripts/test-agent-pins.sh's).
@@ -72,6 +75,15 @@ def load(path):
     return version, data["sha256"]
 
 
+def check_current(path):
+    version, _ = load(path)
+    with open(os.path.join(ROOT, "crates", "gitvolt-agent", "Cargo.toml"), "rb") as f:
+        crate = tomllib.load(f)["package"]["version"]
+    if version != crate:
+        raise Fail(f"{shown(path)} pins agent {version}, but crates/gitvolt-agent is {crate}: publish agent/v{crate}, "
+                   f"then run `just pin-agent {crate}` and commit it")
+
+
 def write(version, sums_path, path):
     check_version(version)
     sums = {}
@@ -100,8 +112,10 @@ def write(version, sums_path, path):
 
 
 def main(argv):
-    if len(argv) >= 2 and argv[1] in ("check", "sums") and len(argv) <= 3:
+    if len(argv) >= 2 and argv[1] in ("check", "current", "sums") and len(argv) <= 3:
         path = argv[2] if len(argv) == 3 else DEFAULT
+        if argv[1] == "current":
+            return check_current(path)
         version, pins = load(path)
         if argv[1] == "check":
             print(f"agent-pins: {shown(path)} pins agent {version}")
