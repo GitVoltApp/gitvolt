@@ -898,8 +898,8 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   A Windows machine as the remote has its own (`the_form_works_against_a_windows_machine`,
   `GITVOLT_REMOTE_TEST_WINDOWS_HOST`), reached with the user's own ssh setup and changing nothing there but
   a repository and the agent's folder: a `~\` path, the graph, the drives, a diff, stage and commit, the
-  agent killed, closed with removal. It ran from Linux against Windows 11's OpenSSH 9.5, whose shell is cmd
-  (2026-12-22).
+  agent killed, closed with removal. It ran from Linux against Windows 11's OpenSSH 9.5, with cmd as sshd's
+  shell and with Windows PowerShell 5.1 as its `DefaultShell` (2026-12-22).
 - The bootstrap's own: the steps told in order (the download only when the source hasn't the agent, the
   upload only when the remote hasn't it), a host key ssh refuses as `HostKey`, and the ssh command's
   `StrictHostKeyChecking=yes` after the caller's options. The core: `listFolders` on a fictional home (a
