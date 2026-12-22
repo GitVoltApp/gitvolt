@@ -11,6 +11,9 @@ use gpui::prelude::*;
 use gpui::*;
 use std::time::Instant;
 
+/// The armed label's box, for `Ui::anchor`.
+const ARMED: &str = "popover:armed";
+
 /// One answer. `danger`: it arms in place before it goes. `quiet`: not a way forward (Details), a text link at the end
 /// of the body.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -247,8 +250,11 @@ pub(super) fn on_key(k: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
 }
 
 pub(super) fn on_press(e: &MouseDownEvent, window: &mut Window, cx: &mut App) {
-    let Some(p) = Ui::get(cx).popover.as_ref() else { return };
-    if p.bounds.is_some_and(|b| b.contains(&e.position)) {
+    let ui = Ui::get(cx);
+    let Some(p) = ui.popover.as_ref() else { return };
+    // An armed label can be wider than the popover: it's part of it.
+    let armed = p.armed_choice.as_ref().and_then(|_| ui.anchor(ARMED));
+    if [p.bounds, armed].into_iter().flatten().any(|b| b.contains(&e.position)) {
         return;
     }
     finish(None, window, cx);
@@ -305,10 +311,17 @@ pub(super) fn element(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
         }
         if armed.as_ref() == Some(&id) {
             let text = ARMED_LABEL.with(|l| l.borrow().clone());
+            let click_id = id.clone();
             let color = theme::red();
             // A border paints over its children: the button's would show through the label.
-            b = b.relative().border_color(transparent_black()).child(
+            // The label takes its own clicks: it's wider than the button, over the ones beside it.
+            b = b.relative().border_color(transparent_black()).child(super::anchor(
+                ARMED,
                 div()
+                    .id("popover-armed")
+                    .occlude()
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| press(click_id.clone(), false, window, cx))
                     .absolute()
                     .top(px(-1.))
                     .bottom(px(-1.))
@@ -327,7 +340,7 @@ pub(super) fn element(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(12.5))
                     .child(text),
-            );
+            ));
         }
         row = row.child(super::anchor(format!("popover:{id}"), b));
     }
@@ -537,6 +550,37 @@ mod tests {
         let at = ui(&mut cx, "popover:details").center();
         cx.simulate_click(at, Modifiers::none());
         assert_eq!(got.borrow()[1], Some("details".to_string()));
+    }
+
+    #[gpui::test]
+    fn all_of_the_armed_label_takes_the_second_click(cx: &mut TestAppContext) {
+        let mut cx = open(cx);
+        let got: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
+        let ui = |cx: &mut VisualTestContext, k: &str| cx.update(|_, cx| Ui::get(cx).anchor(k)).expect(k);
+        for part in ["its left end", "over Cancel", "over its button"] {
+            let log = got.clone();
+            let mut req = request();
+            req.choices[1].arm = Some("Click again to force push: replaces 55 commits".into());
+            cx.update(|window, cx| {
+                ask_choice(req, None, move |a, _, _| log.borrow_mut().push(a.map(|s| s.to_string())), window, cx)
+            });
+            cx.run_until_parked();
+            let (cancel, force) = (ui(&mut cx, "popover:cancel"), ui(&mut cx, "popover:force"));
+            cx.update(|_, cx| age_for_test(cx));
+            cx.simulate_click(force.center(), Modifiers::none());
+            cx.run_until_parked();
+            assert!(got.borrow().is_empty(), "the first click only arms it");
+            let label = ui(&mut cx, ARMED);
+            assert!(label.left() < cancel.left(), "it covers Cancel: {label:?} {cancel:?}");
+            cx.update(|_, cx| age_for_test(cx));
+            let at = match part {
+                "its left end" => point(label.left() + px(3.), label.center().y),
+                "over Cancel" => cancel.center(),
+                _ => force.center(),
+            };
+            cx.simulate_click(at, Modifiers::none());
+            assert_eq!(got.borrow_mut().drain(..).collect::<Vec<_>>(), [Some("force".to_string())], "{part}");
+        }
     }
 
     #[gpui::test]
