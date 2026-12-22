@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-22
+
 ### Added
 
 - **Pipeline status in the graph** (#47): a column with the CI status of branch tips, or of every visible commit
