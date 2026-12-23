@@ -500,6 +500,11 @@ impl GitVolt {
         }
         tab.diff = saved;
         tab.keys = KeyArea::Files;
+        // Over the rebase editor: it shows again, with the keyboard (as `close_file`).
+        if let Some(focus) = tab.rebase_focus() {
+            tab.keys = KeyArea::Graph;
+            self.focus_next_frame = Some(focus);
+        }
         let reread = tab.diff.is_some();
         self.close_history_walk(repo, &history);
         if reread {

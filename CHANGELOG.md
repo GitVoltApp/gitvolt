@@ -5,6 +5,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Fixed
+
+- **Diffs show during an interactive rebase** (desktop app): with the rebase editor still open, a file clicked at a
+  stop, or in any commit, opened behind it. It now opens over the editor, which is back when the file closes.
+
 ## [2.2.0] - 2026-12-22
 
 ### Added
