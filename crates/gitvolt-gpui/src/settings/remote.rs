@@ -41,7 +41,7 @@ pub(crate) fn defs() -> Vec<Def> {
             "Remote repositories",
             "remote ssh docker podman container agent download enable opt in",
             "Open repositories on other machines over SSH, or in Docker or Podman containers. Turning it on downloads \
-             GitVolt's agents first (about 4 MB each); off, GitVolt downloads none, not even after an update.",
+             GitVolt's agents first (about 5 MB each); off, GitVolt downloads none, not even after an update.",
             Ctl::Switch,
             Binding::Computed {
                 get: |this| json!(this.remote_enabled()),

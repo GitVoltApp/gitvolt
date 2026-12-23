@@ -178,8 +178,8 @@ function YourRepos({ folders, onOpen }: { folders: string[]; onOpen(path: string
 
 const WHAT = 'Open a repository on another Linux machine over SSH, or inside a Docker or Podman container, from this app.';
 const WHAT_WINDOWS = 'Open a repository on another Linux or Windows machine over SSH, or inside a Docker or Podman container, from this app.';
-const HOW = 'GitVolt downloads a small helper program, gitvolt-agent (about 4 MB for each of Linux x86_64 and ARM64), from its GitHub release, and keeps it only if it matches the checksums built into the app.';
-const HOW_WINDOWS = 'GitVolt downloads a small helper program, gitvolt-agent (about 4 MB for each of Linux x86_64 and ARM64, and 5 MB for Windows when you first connect to a Windows machine), from its GitHub release, and keeps it only if it matches the checksums built into the app.';
+const HOW = 'GitVolt downloads a small helper program, gitvolt-agent (about 5 MB for each of Linux x86_64 and ARM64), from its GitHub release, and keeps it only if it matches the checksums built into the app.';
+const HOW_WINDOWS = 'GitVolt downloads a small helper program, gitvolt-agent (about 5 MB for each of Linux x86_64 and ARM64, and 6 MB for Windows when you first connect to a Windows machine), from its GitHub release, and keeps it only if it matches the checksums built into the app.';
 
 /** The Remote box's explanation: the box shows it, and the (?) after its caption shows it again on hover and focus. */
 function RemoteExplainer() {

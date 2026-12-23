@@ -36,7 +36,7 @@ pub(crate) const WHAT: &str =
 pub(crate) const WHAT_WINDOWS: &str = "Open a repository on another Linux or Windows machine over SSH, or inside a Docker or Podman container, from this app.";
 /// How it works and what it implies, short and factual (PRIVACY.md and SECURITY.md say it at length).
 pub(crate) const HOW: [&str; 5] = [
-    "GitVolt downloads a small helper program, gitvolt-agent (about 4 MB for each of Linux x86_64 and ARM64), from \
+    "GitVolt downloads a small helper program, gitvolt-agent (about 5 MB for each of Linux x86_64 and ARM64), from \
      its GitHub release, and keeps it only if it matches the checksums built into the app.",
     "When you connect, it's copied to the machine's temporary folder and runs there as your user, over your SSH \
      connection (or docker exec, podman exec): no port is opened. It's removed when you disconnect, unless you keep it.",
@@ -46,7 +46,7 @@ pub(crate) const HOW: [&str; 5] = [
     "The machine's SSH host key must already be known: connect once with ssh in a terminal.",
 ];
 /// The first of [`HOW`], with Windows agents: they're downloaded only when one is needed.
-pub(crate) const HOW_WINDOWS: &str = "GitVolt downloads a small helper program, gitvolt-agent (about 4 MB for each of Linux x86_64 and ARM64, and 5 MB for Windows when you first connect to a Windows machine), from its GitHub release, and keeps it only if it matches the checksums built into the app.";
+pub(crate) const HOW_WINDOWS: &str = "GitVolt downloads a small helper program, gitvolt-agent (about 5 MB for each of Linux x86_64 and ARM64, and 6 MB for Windows when you first connect to a Windows machine), from its GitHub release, and keeps it only if it matches the checksums built into the app.";
 
 /// [`WHAT`] and [`HOW`], as this app's agent has it.
 pub(crate) fn words(windows: bool) -> (&'static str, [&'static str; 5]) {
