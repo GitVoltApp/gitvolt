@@ -49,7 +49,7 @@ fn the_hash_is_read_from_the_config_file() {
     }
 }
 
-/// gix alone doesn't find the loose one in a SHA-256 repository (`by_prefix`).
+/// gix before 0.91 missed the loose one in a SHA-256 repository.
 #[test]
 fn a_short_id_finds_loose_and_packed_objects() {
     for r in TestRepo::both() {

@@ -12,7 +12,7 @@ license = "MIT"
 gitvolt-core = { path = "crates/gitvolt-core" }
 gitvolt-forge = { path = "crates/gitvolt-forge" }
 gitvolt-graph = { path = "crates/gitvolt-graph" }
-gix = { version = "0.90", features = ["sha256"] }
+gix = { version = "0.91", features = ["sha256"] }
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "net", "io-util"] }
 tokio-util = "0.7.19"
 futures-util = "0.3.34"

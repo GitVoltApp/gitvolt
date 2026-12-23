@@ -37,16 +37,13 @@ pub(crate) enum ByPrefix {
 /// The object whose id starts with `hex` (4 digits up to a full id); with `commits`, only commits
 /// count (as `git rev-parse <hex>^{commit}` disambiguates).
 ///
-/// Every short id is looked up here or through `resolve`, never with a prefix gix made of the text
-/// alone: that takes the hash from the digits' count, so a short one is always SHA-1's, and gix-odb
-/// then doesn't find a loose object of a SHA-256 repository (it does a packed one).
+/// Every short id is looked up here or through `resolve`: more digits than the repository's ids have
+/// are refused first, as gix-hash 0.29 can panic comparing them.
 pub(crate) fn by_prefix(repo: &gix::Repository, hex: &str, commits: bool) -> ByPrefix {
-    let kind = repo.object_hash();
-    let padded = format!("{hex:0<width$}", width = kind.len_in_hex());
-    // Longer than this repository's ids, or not hex: no id.
-    let Some(prefix) = full_oid(kind, &padded).and_then(|id| Prefix::new(&id, hex.len()).ok()) else {
+    if hex.len() > repo.object_hash().len_in_hex() {
         return ByPrefix::None;
-    };
+    }
+    let Ok(prefix) = Prefix::from_hex(hex) else { return ByPrefix::None };
     let mut found = HashSet::new();
     if repo.objects.lookup_prefix(prefix, Some(&mut found)).is_err() {
         return ByPrefix::None;
@@ -61,26 +58,18 @@ pub(crate) fn by_prefix(repo: &gix::Repository, hex: &str, commits: bool) -> ByP
     }
 }
 
-/// `repo.rev_parse_single(spec)`, for a spec that may start with a short id (`by_prefix` says why).
-/// A ref with that name wins over a short id, as in gix.
+/// `repo.rev_parse_single(spec)`, for a spec that may start with an id, which may be longer than the
+/// repository's (`by_prefix` says why that's refused). A ref with that name is still found, as in gix.
 pub(crate) fn resolve(repo: &gix::Repository, spec: &str) -> Result<ObjectId, GbError> {
     let parse = |spec: &str| repo.rev_parse_single(spec).map(|id| id.detach()).map_err(gix_err);
-    let full = repo.object_hash().len_in_hex();
     let digits = spec.bytes().take_while(u8::is_ascii_hexdigit).count();
     let (hex, rest) = spec.split_at(digits);
-    let short = (Prefix::MIN_HEX_LEN..full).contains(&digits);
-    // gix misreads a SHA-256 repository's short ids, and anything longer than the repository's ids.
-    let misread = digits > full || short && repo.object_hash() != Kind::Sha1;
-    if !misread || !(rest.is_empty() || rest.starts_with(['^', '~'])) {
+    if digits <= repo.object_hash().len_in_hex() || !(rest.is_empty() || rest.starts_with(['^', '~'])) {
         return parse(spec);
     }
-    if let Ok(Some(r)) = repo.try_find_reference(hex) {
-        return parse(&format!("{}{rest}", r.name().as_bstr()));
-    }
-    match by_prefix(repo, hex, !rest.is_empty()) {
-        ByPrefix::One(id) => parse(&format!("{id}{rest}")),
-        ByPrefix::Ambiguous => Err(GbError::other(format!("{hex} is ambiguous"))),
-        ByPrefix::None => Err(GbError::new(GbErrorKind::NotFound, format!("{hex} isn't in this repository"))),
+    match repo.try_find_reference(hex) {
+        Ok(Some(r)) => parse(&format!("{}{rest}", r.name().as_bstr())),
+        _ => Err(GbError::new(GbErrorKind::NotFound, format!("{hex} isn't in this repository"))),
     }
 }
 

@@ -100,13 +100,9 @@ pub(crate) fn open_options() -> gix::open::Options {
     gix::open::Options::default().object_store_slots(ODB_SLOTS)
 }
 
-/// `open_options`, for discovery's trust levels.
-pub(super) fn discover_options() -> gix::sec::trust::Mapping<gix::open::Options> {
-    let gix::sec::trust::Mapping { full, reduced } = gix::sec::trust::Mapping::<gix::open::Options>::default();
-    gix::sec::trust::Mapping {
-        full: full.object_store_slots(ODB_SLOTS),
-        reduced: reduced.object_store_slots(ODB_SLOTS),
-    }
+/// `open_options`, for discovery: `defaults` are gix's for the trust it found.
+pub(super) fn discover_options(defaults: gix::open::Options, _: gix::sec::Trust) -> gix::open::Options {
+    defaults.object_store_slots(ODB_SLOTS)
 }
 
 /// Fewer than a quarter of `repo`'s object-store slots are free (`ODB_SLOTS`): time to reopen.
@@ -268,7 +264,7 @@ impl Api {
 
     pub(crate) async fn open_repo(&self, path: &str) -> Result<RepoSummary, GbError> {
         self.git_version().await?;
-        let repo = gix::ThreadSafeRepository::discover_opts(path, Default::default(), discover_options())
+        let repo = gix::ThreadSafeRepository::discover_opts(path, Default::default(), discover_options)
             .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("Not a git repository: {path}")))?;
         let opened = repo
             .work_dir()
