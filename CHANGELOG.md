@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-23
+
 ### Added
 
 - **SHA-256 repositories** open and work like any other (#50).

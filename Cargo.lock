@@ -2490,7 +2490,7 @@ dependencies = [
 
 [[package]]
 name = "gitvolt-core"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
@@ -2532,7 +2532,7 @@ dependencies = [
 
 [[package]]
 name = "gitvolt-forge"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "base64 0.23.1",
  "core-foundation",
@@ -2558,7 +2558,7 @@ dependencies = [
 
 [[package]]
 name = "gitvolt-gpui"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2608,7 +2608,7 @@ dependencies = [
 
 [[package]]
 name = "gitvolt-graph"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2617,7 +2617,7 @@ dependencies = [
 
 [[package]]
 name = "gitvolt-graph-wasm"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "gitvolt-graph",
  "serde_json",
@@ -2626,7 +2626,7 @@ dependencies = [
 
 [[package]]
 name = "gitvolt-harness"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2648,7 +2648,7 @@ dependencies = [
 
 [[package]]
 name = "gitvolt-remote"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "futures-util",
  "gitvolt-core",
