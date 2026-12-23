@@ -1,66 +1,66 @@
 {
   "schema": 1,
   "release": {
-    "version": "2.2.0",
-    "tag": "v2.2.0",
+    "version": "2.3.0",
+    "tag": "v2.3.0",
     "prerelease": false,
-    "published": "2026-12-22T18:28:37Z",
-    "url": "https://github.com/GitVoltApp/gitvolt/releases/tag/v2.2.0",
-    "sums": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.2.0/SHA256SUMS",
+    "published": "2026-12-23T16:49:19Z",
+    "url": "https://github.com/GitVoltApp/gitvolt/releases/tag/v2.3.0",
+    "sums": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.3.0/SHA256SUMS",
     "downloads": [
       {
         "os": "linux",
         "kind": "deb",
         "arch": "x86_64",
-        "file": "GitVolt_2.2.0_amd64.deb",
-        "url": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.2.0/GitVolt_2.2.0_amd64.deb",
-        "bytes": 48759726,
-        "sha256": "83670e1e58a35cc4055f2fb335554d9c0d251d17c4ea5f9600b08ea225d958f6"
+        "file": "GitVolt_2.3.0_amd64.deb",
+        "url": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.3.0/GitVolt_2.3.0_amd64.deb",
+        "bytes": 49707430,
+        "sha256": "a23cbf3e5efbd8f794af62b5966830d3c4971fdf8d05c91cbc4ff7237857f89d"
       },
       {
         "os": "linux",
         "kind": "rpm",
         "arch": "x86_64",
-        "file": "GitVolt-2.2.0-1.x86_64.rpm",
-        "url": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.2.0/GitVolt-2.2.0-1.x86_64.rpm",
-        "bytes": 34683840,
-        "sha256": "4f9ea89407802112a56360c1a247dfebb0a3f74248df5b92a7a25155bd9fe8ba"
+        "file": "GitVolt-2.3.0-1.x86_64.rpm",
+        "url": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.3.0/GitVolt-2.3.0-1.x86_64.rpm",
+        "bytes": 35518973,
+        "sha256": "bd0d2bf10ebceb5dc6ecdd8997af5cd630cb2c5dd86f204895063b24184b97f5"
       },
       {
         "os": "linux",
         "kind": "arch",
         "arch": "x86_64",
-        "file": "GitVolt-2.2.0-1-x86_64.pkg.tar.zst",
-        "url": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.2.0/GitVolt-2.2.0-1-x86_64.pkg.tar.zst",
-        "bytes": 34682286,
-        "sha256": "5caf23faa9c10e22d05ebe73cdef7f18adecdb2385feddeefc98060c26d22056"
+        "file": "GitVolt-2.3.0-1-x86_64.pkg.tar.zst",
+        "url": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.3.0/GitVolt-2.3.0-1-x86_64.pkg.tar.zst",
+        "bytes": 35509991,
+        "sha256": "fb84b6ded6a5f32194cd892b01e2fb3df816433b6869ad55e4c450d386c1ed50"
       },
       {
         "os": "macos",
         "kind": "dmg",
         "arch": "aarch64",
-        "file": "GitVolt_2.2.0_aarch64.dmg",
-        "url": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.2.0/GitVolt_2.2.0_aarch64.dmg",
-        "bytes": 47290847,
-        "sha256": "d1471fb591e3e63e258214add7c2a123b5bf49fbb605c0a4d586edb3b760b4e9"
+        "file": "GitVolt_2.3.0_aarch64.dmg",
+        "url": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.3.0/GitVolt_2.3.0_aarch64.dmg",
+        "bytes": 47019467,
+        "sha256": "832ccca479327e100acb164c0a0f0885dffcd1ff522db78f81796e4b07322ece"
       },
       {
         "os": "windows",
         "kind": "nsis",
         "arch": "x86_64",
-        "file": "GitVolt_2.2.0_x64-setup.exe",
-        "url": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.2.0/GitVolt_2.2.0_x64-setup.exe",
-        "bytes": 39872156,
-        "sha256": "0eb5e7df1cae7f8a8a59f815bf656511ab7b733f9c692155a7fd585b735931ed"
+        "file": "GitVolt_2.3.0_x64-setup.exe",
+        "url": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.3.0/GitVolt_2.3.0_x64-setup.exe",
+        "bytes": 42296362,
+        "sha256": "f9a579e74b307e203abe51adf321faf5e81cb298df60aea70d9c26567f0691c1"
       },
       {
         "os": "windows",
         "kind": "msi",
         "arch": "x86_64",
-        "file": "GitVolt_2.2.0_x64.msi",
-        "url": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.2.0/GitVolt_2.2.0_x64.msi",
-        "bytes": 31981568,
-        "sha256": "6ae7b0c86894efb16049b1f1d86205b178bed2f066052a7d610252b230666205"
+        "file": "GitVolt_2.3.0_x64.msi",
+        "url": "https://github.com/GitVoltApp/gitvolt/releases/download/v2.3.0/GitVolt_2.3.0_x64.msi",
+        "bytes": 32935936,
+        "sha256": "57856447c075848d02e4250620a21ef48d5a6098688de6213139eea273227312"
       }
     ]
   }
