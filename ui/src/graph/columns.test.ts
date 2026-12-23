@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { allocateColumns, autoGraphWidth, COLUMN_MAX, columnMax, handleRange, hiddenColumnsPersistence, isCollapsed, lanesWidth, SHA_MAX, columnPrefsPersistence, COLUMN_MIN, PIPELINE_W, DEFAULT_COLUMN_PREFS, SHA_W, useColumnPrefs, type ColumnWidths, type ResizableColumn } from './columns';
+import { allocateColumns, autoGraphWidth, COLUMN_MAX, columnMax, handleRange, hiddenColumnsPersistence, isCollapsed, lanesWidth, SHA_MAX, shaMax, columnPrefsPersistence, COLUMN_MIN, PIPELINE_W, DEFAULT_COLUMN_PREFS, SHA_W, useColumnPrefs, type ColumnWidths, type ResizableColumn } from './columns';
 
 // labels 200, graph 64, author 160, date 170, sha SHA_W: everything but Message sums to 594 + SHA_W.
 const prefs = { labels: 200, graph: 64, author: 160, date: 170 };
@@ -303,6 +303,7 @@ describe('the SHA column: a preference between SHORT_SHA_LEN (6) and 40 hex char
   it('min fits the app-wide 6 hex characters with 1 px to spare (a slightly wider ch under another browser or zoom), max all 40 (13 px ui-monospace, 1ch = 7.83 px, plus 6 + 6 px padding); the default is the minimum, so it shows exactly 6', () => {
     expect(COLUMN_MIN.sha).toBe(Math.ceil(6 * 7.83 + 12) + 1);
     expect(SHA_MAX).toBe(Math.ceil(40 * 7.83 + 12));
+    expect(shaMax(64)).toBe(Math.ceil(64 * 7.83 + 12));
     expect(DEFAULT_COLUMN_PREFS.sha).toBe(SHA_W);
     expect(SHA_W).toBe(COLUMN_MIN.sha);
   });
@@ -318,6 +319,10 @@ describe('the SHA column: a preference between SHORT_SHA_LEN (6) and 40 hex char
     expect(handleRange('sha', rendered(1400), 1400)).toMatchObject({ min: COLUMN_MIN.sha });
     drag('sha', 4000, 1400, () => {});
     expect(rendered(1400).sha).toBeLessThanOrEqual(SHA_MAX);
+    // A SHA-256 repository's: a whole id of 64.
+    const wide = allocateColumns({ ...prefs, sha: 9000 }, 1400, undefined, shaMax(64));
+    expect(wide.sha).toBe(shaMax(64));
+    expect(handleRange('sha', wide, 1400, Infinity, shaMax(64)).max).toBe(shaMax(64));
     useColumnPrefs.getState().reset();
     drag('sha', -4000, 1400, () => {});
     expect(rendered(1400).sha).toBe(COLUMN_MIN.sha);

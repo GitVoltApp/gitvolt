@@ -10,7 +10,7 @@ export type PrefColumn = 'labels' | 'graph' | 'author' | 'date' | 'sha';
 
 /** The SHA cell's monospace glyph (13 px ui-monospace, 1ch, measured in Chromium and WebKit) and
  * its 6 + 6 px padding (fixed at every density, graph.css): SHA ranges from the app-wide
- * SHORT_SHA_LEN hex characters to all 40. The cell shows whole characters only
+ * SHORT_SHA_LEN hex characters to the whole id. The cell shows whole characters only
  * (graph.css), so a wider column reveals more of the hash. */
 const SHA_CH = 7.83;
 const SHA_PAD = 12;
@@ -21,9 +21,10 @@ const SHA_SLACK = 1;
  * Author and Date. */
 export const COLUMN_MIN = { labels: 80, graph: 48, author: 60, date: 90, message: 160, sha: Math.ceil(SHORT_SHA_LEN * SHA_CH + SHA_PAD) + SHA_SLACK } as const;
 /** SHA's default width, its minimum: exactly SHORT_SHA_LEN characters, like everywhere else;
- * and its maximum (the full 40-character hash). */
+ * and its maximum: a whole id of the repository's (`shaLengthOf`; SHA_MAX, a SHA-1 one's). */
 export const SHA_W = COLUMN_MIN.sha;
-export const SHA_MAX = Math.ceil(40 * SHA_CH + SHA_PAD);
+export const shaMax = (idLength: number) => Math.ceil(idLength * SHA_CH + SHA_PAD);
+export const SHA_MAX = shaMax(40);
 /** The widest Message, Author and Date can be dragged. Their handles aren't limited by the window
  * (Branch/Tag and Graph have columnMax): a table wider than the window scrolls horizontally. */
 export const COLUMN_MAX = { message: 4000, author: 800, date: 800 } as const;
@@ -77,7 +78,7 @@ export function isCollapsed(col: 'labels' | 'graph' | 'message' | 'author' | 'da
  * Smart fit: turns preferred widths into the widths actually rendered for a table
  * `available` px wide. Pure, whole pixels in and out.
  * 1. Branch/Tag, Graph, Pipeline status and SHA always get their width (clamped to their minimums; SHA also to
- *    SHA_MAX).
+ *    `shaWidest`).
  * 2. A hand-set Message (`prefs.message` a number) gets exactly that width, and Author and Date
  *    their preferences: nothing is squeezed. A wider window leaves empty space past the last
  *    column; a narrower one makes `total` exceed `available`, and the table scrolls.
@@ -89,11 +90,11 @@ export function isCollapsed(col: 'labels' | 'graph' | 'message' | 'author' | 'da
  * `hidden` columns get width 0, give their space to Message and have no room to give
  * when squeezing.
  */
-export function allocateColumns(prefs: { labels: number; graph: number; author: number; date: number; sha?: number; message?: number | null }, available: number, hidden: ReadonlySet<HideableColumn> = NO_PIPELINES): ColumnWidths {
+export function allocateColumns(prefs: { labels: number; graph: number; author: number; date: number; sha?: number; message?: number | null }, available: number, hidden: ReadonlySet<HideableColumn> = NO_PIPELINES, shaWidest = SHA_MAX): ColumnWidths {
   const labels = hidden.has('labels') ? 0 : Math.max(COLUMN_MIN.labels, prefs.labels);
   const graph = Math.max(COLUMN_MIN.graph, prefs.graph);
   const pipeline = hidden.has('pipeline') ? 0 : PIPELINE_W;
-  const sha = hidden.has('sha') ? 0 : Math.min(SHA_MAX, Math.max(COLUMN_MIN.sha, prefs.sha ?? SHA_W));
+  const sha = hidden.has('sha') ? 0 : Math.min(shaWidest, Math.max(COLUMN_MIN.sha, prefs.sha ?? SHA_W));
   const hideA = hidden.has('author');
   const hideD = hidden.has('date');
   let author = hideA ? 0 : Math.max(COLUMN_MIN.author, prefs.author);
@@ -128,13 +129,13 @@ type PrefsPatch = Partial<Record<PrefColumn, number>> & { message?: number | nul
 /**
  * The range a handle's column can be resized to from the rendered widths `w` (for aria-valuemin
  * and aria-valuemax): Branch/Tag and Graph up to columnMax (never below their current width, and
- * Graph never past `graphMax`); SHA up to SHA_MAX; Message, Author and Date up to COLUMN_MAX
+ * Graph never past `graphMax`); SHA up to `shaWidest`; Message, Author and Date up to COLUMN_MAX
  * however narrow the window (the table scrolls), never limited by what a neighbour can give.
  */
-export function handleRange(col: ResizableColumn, w: ColumnWidths, available: number, graphMax = Infinity): { min: number; max: number } {
+export function handleRange(col: ResizableColumn, w: ColumnWidths, available: number, graphMax = Infinity, shaWidest = SHA_MAX): { min: number; max: number } {
   if (col === 'labels') return { min: COLUMN_MIN.labels, max: Math.max(columnMax('labels', available), w.labels) };
   if (col === 'graph') return { min: COLUMN_MIN.graph, max: Math.min(Math.max(columnMax('graph', available), w.graph), Math.max(COLUMN_MIN.graph, graphMax)) };
-  return { min: COLUMN_MIN[col], max: Math.max(w[col], col === 'sha' ? SHA_MAX : COLUMN_MAX[col]) };
+  return { min: COLUMN_MIN[col], max: Math.max(w[col], col === 'sha' ? shaWidest : COLUMN_MAX[col]) };
 }
 
 /**
@@ -155,9 +156,9 @@ export function handleRange(col: ResizableColumn, w: ColumnWidths, available: nu
  * Author and Date are written at what is rendered, so a squeezed preference doesn't jump back
  * when the fit is recomputed (nor when the window widens again).
  */
-export function resizeColumn(col: ResizableColumn, start: ColumnWidths, dx: number, available: number, graphMax = Infinity, fill = false): PrefsPatch {
+export function resizeColumn(col: ResizableColumn, start: ColumnWidths, dx: number, available: number, graphMax = Infinity, fill = false, shaWidest = SHA_MAX): PrefsPatch {
   dx = Math.round(dx);
-  const { min, max } = handleRange(col, start, available, graphMax);
+  const { min, max } = handleRange(col, start, available, graphMax, shaWidest);
   const width = Math.min(max, Math.max(min, start[col] + dx));
   if (col === 'labels' || col === 'graph') return { [col]: width };
   const keep = { author: start.author, date: start.date };
@@ -191,7 +192,7 @@ const loadHidden = (repoId: string): ReadonlySet<HideableColumn> =>
   new Set((hiddenColumnsPersistence.load(repoId) ?? []).filter((c): c is HideableColumn => (HIDEABLE_COLUMNS as readonly string[]).includes(c)));
 
 /** `prefs`: the preferences at gesture start, which every step's patch applies to. */
-interface Gesture { col: ResizableColumn; start: ColumnWidths; prefs: ColumnPrefs; available: number; graphMax: number; changed: boolean }
+interface Gesture { col: ResizableColumn; start: ColumnWidths; prefs: ColumnPrefs; available: number; graphMax: number; shaWidest: number; changed: boolean }
 
 interface ColumnPrefsState {
   repoId: string | null;
@@ -201,8 +202,9 @@ interface ColumnPrefsState {
   /** Switches to `repoId`'s saved widths and hidden columns (or the defaults). */
   loadFor(repoId: string): void;
   /** Starts a resize gesture on `col` from the widths currently rendered in an `available`-px
-   * table. `graphMax`: the widest the Graph column may get (every lane plus padding). */
-  beginResize(col: ResizableColumn, start: ColumnWidths, available: number, graphMax?: number): void;
+   * table. `graphMax`: the widest the Graph column may get (every lane plus padding); `shaWidest`:
+   * SHA (a whole id). */
+  beginResize(col: ResizableColumn, start: ColumnWidths, available: number, graphMax?: number, shaWidest?: number): void;
   /**
    * Moves the gesture's handle `dx` px from its start (resizeColumn). Nothing is written until
    * the first step that actually changes a width, so a stray click, or a key press against a
@@ -233,13 +235,13 @@ export const useColumnPrefs = create<ColumnPrefsState>((set, get) => ({
     // Merged over the defaults: a stored set from before a column became resizable (SHA) still loads.
     set({ repoId, prefs: { ...DEFAULT_COLUMN_PREFS, ...columnPrefsPersistence.load(repoId) }, hidden: loadHidden(repoId) });
   },
-  beginResize: (col, start, available, graphMax = Infinity) => {
-    gesture = { col, start, prefs: get().prefs, available, graphMax, changed: false };
+  beginResize: (col, start, available, graphMax = Infinity, shaWidest = SHA_MAX) => {
+    gesture = { col, start, prefs: get().prefs, available, graphMax, shaWidest, changed: false };
   },
   resizeBy: (dx) => {
     const g = gesture;
     if (!g) return;
-    const patch = resizeColumn(g.col, g.start, dx, g.available, g.graphMax, g.prefs.message === null);
+    const patch = resizeColumn(g.col, g.start, dx, g.available, g.graphMax, g.prefs.message === null, g.shaWidest);
     // Every other width in the patch is the one rendered at gesture start: only the dragged one moves.
     if (patch[g.col] === g.start[g.col] && !g.changed) return;
     g.changed = true;

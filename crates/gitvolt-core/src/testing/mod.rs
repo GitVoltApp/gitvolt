@@ -194,17 +194,44 @@ pub struct TestRepo {
     counter: AtomicI64,
     /// The fixture cache's own build (`cache::restore`), which mustn't restore from the cache.
     building: bool,
+    /// The object format asked for (`GIT_DEFAULT_HASH`), its origin's and its clones' too. `None`:
+    /// git's default, which the same variable can set for a whole test run.
+    format: Option<&'static str>,
 }
 
 impl TestRepo {
     pub fn new() -> Self {
+        Self::new_in(None)
+    }
+
+    /// A SHA-1 repository and a SHA-256 one, for a test that must hold in both formats.
+    pub fn both() -> [Self; 2] {
+        ["sha1", "sha256"].map(|f| Self::new_in(Some(f)))
+    }
+
+    /// A SHA-1 repository whatever git's default (the showcase repositories, whose history streams
+    /// spell SHA-1 ids).
+    pub fn sha1() -> Self {
+        Self::new_in(Some("sha1"))
+    }
+
+    /// `sha1`, at `<root>/repo`.
+    pub fn sha1_at(root: &Path) -> Self {
+        Self::init_in(root, Some("sha1"))
+    }
+
+    fn new_in(format: Option<&'static str>) -> Self {
         let tmp = tempfile::tempdir().expect("tempdir");
-        let mut repo = Self::init_at(tmp.path());
+        let mut repo = Self::init_in(tmp.path(), format);
         repo._tmp = Some(tmp);
         repo
     }
 
     pub fn init_at(root: &Path) -> Self {
+        Self::init_in(root, None)
+    }
+
+    fn init_in(root: &Path, format: Option<&'static str>) -> Self {
         let path = root.join("repo");
         std::fs::create_dir_all(&path).expect("create repo dir");
         let repo = TestRepo {
@@ -214,6 +241,7 @@ impl TestRepo {
             clock: AtomicI64::new(BASE_TIME),
             counter: AtomicI64::new(0),
             building: false,
+            format,
         };
         repo.git(&["init", "-q", "-b", "main"]);
         repo
@@ -225,6 +253,16 @@ impl TestRepo {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The repository's hash.
+    pub fn hash(&self) -> gix::hash::Kind {
+        crate::oid::hash_of(&self.path).expect("the test repo's config")
+    }
+
+    /// A full id of the repository's format that no object has: `digit`, repeated.
+    pub fn made_up_oid(&self, digit: char) -> String {
+        digit.to_string().repeat(self.hash().len_in_hex())
     }
 
     pub fn set_clock(&self, unix: i64) {
@@ -260,6 +298,7 @@ impl TestRepo {
             .envs(isolated_git_env())
             .env("GIT_AUTHOR_DATE", &date)
             .env("GIT_COMMITTER_DATE", &date)
+            .envs(self.format.map(|f| ("GIT_DEFAULT_HASH", f)))
             .output()
             .map_err(|e| e.to_string())?;
         if out.status.success() {
@@ -501,7 +540,7 @@ mod tests {
     fn commit_returns_full_sha() {
         let r = TestRepo::new();
         let sha = r.commit("first");
-        assert_eq!(sha.len(), 40);
+        assert_eq!(sha.len(), r.hash().len_in_hex());
         assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
     }
 

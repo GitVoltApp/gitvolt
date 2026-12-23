@@ -282,7 +282,7 @@ fn branch_state(view: Option<&Value>, name: &str) -> Option<String> {
 fn expand_key(key: &str) -> String {
     if key.starts_with("branch:")
         && let Some(i) = key.rfind('@')
-        && key.len() - i - 1 == 40
+        && matches!(key.len() - i - 1, 40 | 64)
         && key[i + 1..].chars().all(|c| c.is_ascii_hexdigit())
     {
         return key[..i].to_string();
@@ -519,6 +519,8 @@ mod tests {
     #[test]
     fn a_runs_key_unfolds_its_branch() {
         assert_eq!(expand_key(&format!("branch:x@{}", "a".repeat(40))), "branch:x");
+        assert_eq!(expand_key(&format!("branch:x@{}", "a".repeat(64))), "branch:x");
+        assert_eq!(expand_key(&format!("branch:x@{}", "a".repeat(41))), format!("branch:x@{}", "a".repeat(41)));
         assert_eq!(expand_key("branch:x"), "branch:x");
         assert_eq!(expand_key("fold:abc"), "fold:abc");
     }

@@ -26,7 +26,7 @@ const setOrder = (order: ColumnOrder) => useAppState.getState().setSettings({ co
 /** The column headers. Outside the scroll container (so it stays put vertically), and translated by
  * the table's scrollLeft so it tracks horizontal scrolling. A header dragged sideways moves its column
  * (columnDrag.ts): the others make room, and until the drop only the header moves. */
-export function GraphHeader({ cols, viewportW, scrollLeft, graphMax, pipelines = false }: { cols: PlacedColumns; viewportW: number; scrollLeft: number; graphMax: number; /** The repository's forge can tell pipelines (`pipelinesOffered`). */ pipelines?: boolean }) {
+export function GraphHeader({ cols, viewportW, scrollLeft, graphMax, shaWidest, pipelines = false }: { cols: PlacedColumns; viewportW: number; scrollLeft: number; graphMax: number; shaWidest: number; /** The repository's forge can tell pipelines (`pipelinesOffered`). */ pipelines?: boolean }) {
   const dateTime = useAppState((s) => s.settings.dateColumnTime);
   const pipelineMode = useAppState((s) => s.settings.pipelineColumn);
   const dateName = dateColumnName(dateTime);
@@ -56,7 +56,7 @@ export function GraphHeader({ cols, viewportW, scrollLeft, graphMax, pipelines =
     const at = headerCell(e.target);
     openMenuAt(at ?? e.currentTarget, columnMenu(at));
   };
-  const resizer = (col: Exclude<Column, 'pipeline'>, name: string) => <ColumnResizer col={col} name={name} cols={cols} available={viewportW} graphMax={col === 'graph' ? graphMax : undefined} />;
+  const resizer = (col: Exclude<Column, 'pipeline'>, name: string) => <ColumnResizer col={col} name={name} cols={cols} available={viewportW} graphMax={col === 'graph' ? graphMax : undefined} shaWidest={shaWidest} />;
   const content: Record<Column, () => ReactNode> = {
     labels: () => <><HeaderCell col="labels" width={cols.labels} title="BRANCH / TAG" name="Branch / Tag" icon={GitBranch} />{resizer('labels', 'Branch / Tag')}</>,
     graph: () => <><HeaderCell col="graph" width={cols.graph} title="GRAPH" name="Graph" icon={GitGraph} /><PinButton compact={cols.graph < PIN_FULL_MIN} />{resizer('graph', 'Graph')}</>,

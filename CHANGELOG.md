@@ -5,6 +5,10 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Added
+
+- **SHA-256 repositories** open and work like any other (#50).
+
 ### Fixed
 
 - **Diffs show during an interactive rebase** (desktop app): with the rebase editor still open, a file clicked at a

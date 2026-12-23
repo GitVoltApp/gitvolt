@@ -376,6 +376,7 @@ fn bench_changelog_rendered_diff(cx: &mut TestAppContext) {
             boxes::build(&dom, Params { font_px: 13., line_height: 1.55, editor_code: true }, None);
         });
         let prep = Prep {
+            sha256: false,
             flavor: Flavor::Github,
             frontmatter: true,
             max_bytes: DEFAULT_MAX_BYTES,

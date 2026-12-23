@@ -140,6 +140,8 @@ fn the_message_skips_progress_lines() {
         first_message_line("Cloning into '/tmp/x'...\nfatal: repository '/nope' does not exist\n").as_deref(),
         Some("repository '/nope' does not exist")
     );
+    let submodule = "Cloning into '/tmp/x'...\ndone.\nerror: cannot add a submodule of a different hash algorithm\nfatal: adding files failed\n";
+    assert_eq!(first_message_line(submodule).as_deref(), Some("cannot add a submodule of a different hash algorithm"));
     assert_eq!(first_message_line("hint: x\nerror: boom\n").as_deref(), Some("boom"));
     assert_eq!(
         first_message_line("Rebasing (1/2)\rerror: could not apply abc\n").as_deref(),
@@ -633,7 +635,8 @@ async fn stdin_reaches_git() {
         )
         .await
         .unwrap();
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ce013625030ba8dba906f756967f9e9ca394464a");
+    let id = crate::blob::worktree_id(r.hash(), b"hello\n");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), id);
 }
 
 /// A cancelled write gets SIGTERM first, so git can remove its own `.lock` files.

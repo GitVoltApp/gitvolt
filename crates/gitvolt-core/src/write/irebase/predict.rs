@@ -158,15 +158,13 @@ async fn simulate(
     // gix: the base's commit, each row's first parent, the repository's object directory.
     let (start, steps, store): (String, Vec<(String, Option<String>)>, PathBuf) = blocking(move || {
         let repo = gix::open(&r).map_err(gix_err)?;
-        let start = repo
-            .rev_parse_single(format!("{b}^{{commit}}").as_str())
-            .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{b}: {e}")))?
-            .detach()
+        let start = crate::oid::resolve(&repo, &format!("{b}^{{commit}}"))
+            .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{b}: {}", e.message)))?
             .to_string();
         let steps = replay
             .into_iter()
             .map(|o| {
-                let id = gix::ObjectId::from_hex(o.as_bytes()).map_err(gix_err)?;
+                let id = crate::oid::target_oid(repo.object_hash(), &o)?;
                 let parent = repo.find_commit(id).map_err(gix_err)?.parent_ids().next().map(|p| p.to_string());
                 Ok((o, parent))
             })

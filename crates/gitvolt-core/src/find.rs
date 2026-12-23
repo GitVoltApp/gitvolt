@@ -10,6 +10,7 @@ use crate::api::Api;
 use crate::error::{GbError, GbErrorKind};
 use crate::git::GitInvocation;
 use crate::graph::{Oid, to_oid};
+use crate::oid::{ByPrefix, by_prefix, resolve};
 use crate::refs::read_refs;
 use crate::snapshot::graph_tips;
 use crate::walk::{WalkOptions, walk_by_date};
@@ -226,34 +227,6 @@ pub struct LocateResult {
     pub ambiguous: bool,
 }
 
-enum ByPrefix {
-    One(ObjectId),
-    Ambiguous,
-    None,
-}
-
-/// The commit a short hex id names, once `rev_parse` gave up on it: of the objects the prefix
-/// matches, only commits count (as `git rev-parse <hex>^{commit}` disambiguates).
-fn commit_by_prefix(repo: &gix::Repository, hex: &str) -> ByPrefix {
-    if hex.len() < SHA_MIN_CHARS || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return ByPrefix::None;
-    }
-    let Ok(prefix) = gix::hash::Prefix::from_hex(&hex.to_ascii_lowercase()) else {
-        return ByPrefix::None;
-    };
-    let mut candidates = HashSet::new();
-    if repo.objects.lookup_prefix(prefix, Some(&mut candidates)).is_err() {
-        return ByPrefix::None;
-    }
-    let mut commits =
-        candidates.into_iter().filter(|id| repo.find_header(*id).is_ok_and(|h| h.kind() == gix::object::Kind::Commit));
-    match (commits.next(), commits.next()) {
-        (Some(id), None) => ByPrefix::One(id),
-        (Some(_), Some(_)) => ByPrefix::Ambiguous,
-        _ => ByPrefix::None,
-    }
-}
-
 /// A commit outside the loaded window that matches "Search older history".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -367,9 +340,9 @@ impl Api {
         tokio::task::spawn_blocking(move || {
             let repo = repo.to_thread_local();
             let not_found = || GbError::new(GbErrorKind::NotFound, format!("No commit {sha}"));
-            let target = match repo.rev_parse_single(format!("{sha}^{{commit}}").as_str()) {
-                Ok(id) => id.detach(),
-                Err(_) => match commit_by_prefix(&repo, &sha) {
+            let target = match resolve(&repo, &format!("{sha}^{{commit}}")) {
+                Ok(id) => id,
+                Err(_) => match by_prefix(&repo, &sha, true) {
                     ByPrefix::One(id) => id,
                     ByPrefix::Ambiguous => {
                         return Ok(LocateResult { found: false, limit: None, id: None, ambiguous: true });

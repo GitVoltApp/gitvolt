@@ -8,6 +8,7 @@ use crate::blob::check_relative;
 use crate::error::{ErrorDetail, GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::journal::{UndoKind, snapshot};
+use crate::oid::target_oid;
 use crate::status::{EntryKind, status};
 use crate::write::stage::nul_list;
 use crate::write::types::{Expect, WriteResult};
@@ -50,8 +51,7 @@ async fn at_commit(root: &Path, sha: &str, path: &str) -> Result<AtCommit, GbErr
     let (root, sha, path) = (root.to_path_buf(), sha.to_string(), path.to_string());
     crate::api::blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
-        let id = gix::ObjectId::from_hex(sha.as_bytes())
-            .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {sha}")))?;
+        let id = target_oid(repo.object_hash(), &sha)?;
         let commit =
             repo.find_commit(id).map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{}: {e}", short(&sha))))?;
         let tree = commit.tree().map_err(gix_err)?;
@@ -173,9 +173,7 @@ pub(crate) async fn restore_file(
     confirm: bool,
 ) -> Result<WriteResult<()>, GbError> {
     check_relative(&path)?;
-    if sha.len() < 40 || gix::ObjectId::from_hex(sha.as_bytes()).is_err() {
-        return Err(GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {sha}")));
-    }
+    target_oid(api.handle(repo)?.object_hash(), &sha)?;
     let label = format!("restore {path} from {}", short(&sha));
     run_write(
         api,

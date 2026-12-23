@@ -51,6 +51,8 @@ describe('the preset store', () => {
   it("a run's key expands its whole branch; collapse folds it again", async () => {
     const sha = 'c0ffee'.padEnd(40, '0');
     expect(expandKeyOf(`branch:feature/payments@${sha}`)).toBe('branch:feature/payments');
+    expect(expandKeyOf(`branch:feature/payments@${'ab'.repeat(32)}`)).toBe('branch:feature/payments');
+    expect(expandKeyOf(`branch:x@${'a'.repeat(41)}`)).toBe(`branch:x@${'a'.repeat(41)}`);
     expect(expandKeyOf('branch:release@2')).toBe('branch:release@2');
     expect(expandKeyOf(`fold:${sha}`)).toBe(`fold:${sha}`);
     setPreset('a', 'all-collapsed');

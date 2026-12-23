@@ -132,7 +132,7 @@ mod tests {
         let r = TestRepo::new();
         r.commit("c");
         let repo = gix::open(r.path()).unwrap();
-        let err = tree_files(&repo, ObjectId::from_hex("1".repeat(40).as_bytes()).unwrap()).unwrap_err();
+        let err = tree_files(&repo, ObjectId::from_hex(r.made_up_oid('1').as_bytes()).unwrap()).unwrap_err();
         assert_eq!(err.kind, GbErrorKind::NotFound);
     }
 

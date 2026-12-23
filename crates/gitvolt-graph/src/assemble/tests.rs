@@ -4,7 +4,7 @@ use crate::input::{GraphInput, GraphRequest, HeadIn, RefIn, RefKind, RefsIn, Sta
 use crate::payload::{HostKind, WipCounts};
 
 fn id(n: u8) -> Oid {
-    Oid([n; 20])
+    Oid::Sha1([n; 20])
 }
 
 fn commit(n: u8, parents: &[u8], time: i64, message: &str) -> CommitMeta {

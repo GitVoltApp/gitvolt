@@ -3,15 +3,15 @@ use super::*;
 /// Every file under `.git` but objects: what a read must never change. An index counts by
 /// its entries (path, mode, blob, stage): a read may refresh its stat info, as git does.
 fn repo_bytes(r: &TestRepo) -> Vec<(String, Vec<u8>)> {
-    fn index_entries(p: &Path) -> Vec<u8> {
-        let index = gix::index::File::at(p, gix::hash::Kind::Sha1, false, Default::default()).unwrap();
+    fn index_entries(p: &Path, hash: gix::hash::Kind) -> Vec<u8> {
+        let index = gix::index::File::at(p, hash, false, Default::default()).unwrap();
         let mut out = Vec::new();
         for e in index.entries() {
             out.extend(format!("{:o} {} {} {}\n", e.mode.bits(), e.id, e.stage_raw(), e.path(&index)).into_bytes());
         }
         out
     }
-    fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+    fn walk(dir: &Path, base: &Path, hash: gix::hash::Kind, out: &mut Vec<(String, Vec<u8>)>) {
         let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
         entries.sort();
         for p in entries {
@@ -20,9 +20,9 @@ fn repo_bytes(r: &TestRepo) -> Vec<(String, Vec<u8>)> {
                 continue;
             }
             if p.is_dir() {
-                walk(&p, base, out);
+                walk(&p, base, hash, out);
             } else if rel == "index" || rel.ends_with("/index") {
-                out.push((rel, index_entries(&p)));
+                out.push((rel, index_entries(&p, hash)));
             } else {
                 out.push((rel, std::fs::read(&p).unwrap()));
             }
@@ -30,7 +30,7 @@ fn repo_bytes(r: &TestRepo) -> Vec<(String, Vec<u8>)> {
     }
     let git = r.path().join(".git");
     let mut out = Vec::new();
-    walk(&git, &git, &mut out);
+    walk(&git, &git, r.hash(), &mut out);
     out
 }
 
@@ -319,6 +319,7 @@ const WRITE_METHODS: &[&str] = &[
 fn write_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
     use serde_json::json;
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap().display().to_string();
+    let zero = r.made_up_oid('0');
     vec![
         json!({"method": "fetch", "params": {"repo": id, "background": false}}),
         json!({"method": "dropCompareRefs", "params": {"repo": id}}),
@@ -342,7 +343,7 @@ fn write_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
         json!({"method": "removeIndexLock", "params": {"repo": id, "path": "/nonexistent/.git/index.lock", "mtimeMs": 0, "ino": 0, "dev": 0}}),
         // The pause.
         json!({"method": "settlePaused", "params": {"repo": id, "worktree": wt}}),
-        json!({"method": "createBranch", "params": {"repo": id, "worktree": wt, "name": "x", "start": "0000000000000000000000000000000000000000", "checkout": false}}),
+        json!({"method": "createBranch", "params": {"repo": id, "worktree": wt, "name": "x", "start": zero, "checkout": false}}),
         json!({"method": "renameBranch", "params": {"repo": id, "worktree": wt, "from": "a", "to": "b"}}),
         json!({"method": "setUpstream", "params": {"repo": id, "worktree": wt, "branch": "main", "upstream": null}}),
         json!({"method": "worktreeAdd", "params": {"repo": id, "worktree": wt, "path": "/nonexistent/x", "branch": {"kind": "existing", "name": "main"}}}),
@@ -384,13 +385,13 @@ fn write_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
         // --- checkout ---
         json!({"method": "checkout", "params": {"repo": id, "worktree": wt, "target": {"kind": "branch", "name": "main"}}}),
         json!({"method": "stashPush", "params": {"repo": id, "worktree": wt, "message": ""}}),
-        json!({"method": "stashApply", "params": {"repo": id, "worktree": wt, "oid": "0000000000000000000000000000000000000000", "pop": false}}),
-        json!({"method": "stashDrop", "params": {"repo": id, "worktree": wt, "oid": "0000000000000000000000000000000000000000"}}),
+        json!({"method": "stashApply", "params": {"repo": id, "worktree": wt, "oid": zero, "pop": false}}),
+        json!({"method": "stashDrop", "params": {"repo": id, "worktree": wt, "oid": zero}}),
         // --- reset ---
-        json!({"method": "reset", "params": {"repo": id, "worktree": wt, "to": "0000000000000000000000000000000000000000", "mode": "soft"}}),
+        json!({"method": "reset", "params": {"repo": id, "worktree": wt, "to": zero, "mode": "soft"}}),
         json!({"method": "resolveFile", "params": {"repo": id, "worktree": wt, "path": "a.txt", "resolution": {"kind": "asIs"}}}),
         json!({"method": "markResolved", "params": {"repo": id, "worktree": wt, "paths": ["a.txt"]}}),
-        json!({"method": "restoreFile", "params": {"repo": id, "worktree": wt, "sha": "0000000000000000000000000000000000000000", "path": "file_1.txt"}}),
+        json!({"method": "restoreFile", "params": {"repo": id, "worktree": wt, "sha": zero, "path": "file_1.txt"}}),
         // Git LFS (write samples are only parsed, never sent).
         json!({"method": "lfsFetch", "params": {"repo": id, "worktree": wt}}),
         json!({"method": "lfsPull", "params": {"repo": id, "worktree": wt}}),
@@ -398,7 +399,7 @@ fn write_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
         json!({"method": "lfsTrack", "params": {"repo": id, "worktree": wt, "pattern": "--x"}}),
         json!({"method": "lfsUntrack", "params": {"repo": id, "worktree": wt, "pattern": "--x"}}),
         // Refused (a bad name, no such tag) before writing.
-        json!({"method": "createTag", "params": {"repo": id, "worktree": wt, "name": "a..b", "target": "0000000000000000000000000000000000000000"}}),
+        json!({"method": "createTag", "params": {"repo": id, "worktree": wt, "name": "a..b", "target": zero}}),
         json!({"method": "gitflowInit", "params": {"repo": id, "worktree": wt, "config": {"master": "nonexistent", "develop": "develop", "feature": "feature/", "release": "release/", "hotfix": "hotfix/", "versionTag": ""}}}),
         json!({"method": "gitflowFinish", "params": {"repo": id, "worktree": wt, "branch": "feature/nonexistent"}}),
         json!({"method": "deleteTag", "params": {"repo": id, "worktree": wt, "name": "nope", "local": true}}),
@@ -406,7 +407,7 @@ fn write_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
         // Refused (x isn't checked out) before writing.
         json!({"method": "interactiveRebase", "params": {"repo": id, "worktree": wt, "branch": "x", "base": "main", "rows": []}}),
         // Refused (an empty message) before writing.
-        json!({"method": "rewordCommit", "params": {"repo": id, "worktree": wt, "oid": "0000000000000000000000000000000000000000", "message": ""}}),
+        json!({"method": "rewordCommit", "params": {"repo": id, "worktree": wt, "oid": zero, "message": ""}}),
         // Refused (nothing to apply) before writing.
         json!({"method": "cherryPick", "params": {"repo": id, "worktree": wt, "oids": []}}),
         json!({"method": "revert", "params": {"repo": id, "worktree": wt, "oids": []}}),

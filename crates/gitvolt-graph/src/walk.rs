@@ -150,7 +150,7 @@ mod tests {
     use std::convert::Infallible;
 
     fn id(n: u8) -> Oid {
-        Oid([n; 20])
+        Oid::Sha1([n; 20])
     }
 
     fn commit(n: u8, parents: &[u8], time: i64, message: &str) -> CommitMeta {

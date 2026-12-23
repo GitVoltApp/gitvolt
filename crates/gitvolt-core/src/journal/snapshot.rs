@@ -16,8 +16,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::Path;
 
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-const ZERO_OID: &str = "0000000000000000000000000000000000000000";
 const IDENTITY: [(&str, &str); 4] = [
     ("GIT_AUTHOR_NAME", "GitVolt"),
     ("GIT_AUTHOR_EMAIL", "gitvolt@localhost"),
@@ -211,7 +209,7 @@ fn tree_info(root: &Path, tree: &str, paths: &[&String]) -> Result<(Vec<u8>, BTr
                 );
                 present.insert((*p).clone());
             }
-            _ => info.extend_from_slice(format!("0 {ZERO_OID}\t{p}\0").as_bytes()),
+            _ => info.extend_from_slice(format!("0 {}\t{p}\0", repo.object_hash().null()).as_bytes()),
         }
     }
     Ok((info, present))
@@ -317,7 +315,10 @@ pub(crate) async fn create(
     let base = match head {
         Some(h) => h,
         // Unborn: a parentless empty-tree commit stands in for HEAD.
-        None => cx.text(cx.git(["commit-tree", "--no-gpg-sign", EMPTY_TREE, "-m", "gitvolt: unborn base"])).await?,
+        None => {
+            let empty = gix::open(cx.root).map_err(gix_err)?.object_hash().empty_tree().to_string();
+            cx.text(cx.git(["commit-tree", "--no-gpg-sign", &empty, "-m", "gitvolt: unborn base"])).await?
+        }
     };
     let base_tree = {
         let repo = gix::open(cx.root).map_err(gix_err)?;
@@ -502,8 +503,9 @@ pub(crate) async fn restore_with(cx: &SnapshotCx<'_>, snap: &Snapshot, unmerged_
     let unmerged = check_index_with(cx.root, &tracked, unmerged_ok)?;
     let (index_lines, _) = tree_info(cx.root, &i_tree, &tracked)?;
     // A mode-0 line removes every stage of its path; I's line for it follows.
+    let none = "0".repeat(i_tree.len());
     let index_lines: Vec<u8> =
-        unmerged.iter().flat_map(|p| format!("0 {ZERO_OID}\t{p}\0").into_bytes()).chain(index_lines).collect();
+        unmerged.iter().flat_map(|p| format!("0 {none}\t{p}\0").into_bytes()).chain(index_lines).collect();
     let (_, in_w) = tree_info(cx.root, &w_tree, &tracked)?;
     let in_u = match &u_tree {
         Some(u) => tree_present(cx.root, u, &untracked)?,

@@ -318,7 +318,7 @@ async fn range_commits_lists_base_to_tip_oldest_first_and_bounded() {
         "the newest two"
     );
     assert_eq!(shas(&ask(&tip, &base, 1000).await.unwrap()), Vec::<String>::new(), "nothing the base lacks");
-    assert!(ask(&base, &"0".repeat(40), 1000).await.unwrap().is_null(), "a commit the repository doesn't have");
+    assert!(ask(&base, &r.made_up_oid('0'), 1000).await.unwrap().is_null(), "a commit the repository doesn't have");
     assert_eq!(ask("HEAD", &tip, 1000).await.unwrap_err().kind, GbErrorKind::InvalidInput, "no rev-parse expressions");
     assert_eq!(ask("refs/heads/nope", &tip, 1000).await.unwrap_err().kind, GbErrorKind::NotFound);
 }
@@ -340,7 +340,7 @@ async fn merge_base_answers_the_common_ancestor_or_null() {
         api.dispatch(req(serde_json::json!({"method": "mergeBase", "params": {"repo": id, "a": a, "b": b}})))
     };
     assert_eq!(ask(&main, &side).await.unwrap(), serde_json::json!(base));
-    assert!(ask(&main, &"0".repeat(40)).await.unwrap().is_null(), "an object the repository doesn't have");
+    assert!(ask(&main, &r.made_up_oid('0')).await.unwrap().is_null(), "an object the repository doesn't have");
     assert_eq!(ask("zz", &side).await.unwrap_err().message, "zz isn't a commit id");
     assert_eq!(ask("-x", &side).await.unwrap_err().kind, GbErrorKind::InvalidInput);
     assert_eq!(ask("HEAD", &side).await.unwrap_err().kind, GbErrorKind::InvalidInput, "no rev-parse expressions");

@@ -199,8 +199,9 @@ fn find_in_line(text: &str, query: &str) -> Vec<(usize, usize)> {
     hay.match_indices(&needle).filter_map(|(a, m)| Some((from[a]?, from[a + m.len()]?))).collect()
 }
 
-fn is_full_hash(q: &str) -> bool {
-    (q.len() == 40 || q.len() == 64) && q.bytes().all(|b| b.is_ascii_hexdigit())
+/// `sha256`: the repository's ids are SHA-256's.
+fn is_full_hash(q: &str, sha256: bool) -> bool {
+    q.len() == if sha256 { 64 } else { 40 } && q.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl GitVolt {
@@ -386,7 +387,9 @@ impl GitVolt {
                     .detach();
                 }
                 // A full hash that isn't in the window: it's the commit asked for, so say so.
-                if is_full_hash(&q) && !this.in_graph(&q.to_lowercase()) {
+                let sha256 =
+                    this.tabs.iter().find(|t| t.id == repo).and_then(|t| t.graph.as_ref()).is_some_and(|g| g.sha256());
+                if is_full_hash(&q, sha256) && !this.in_graph(&q.to_lowercase()) {
                     if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo).filter(|t| t.find.seq == seq) {
                         tab.find.message = Some("Not in the loaded history".into());
                     }
@@ -1094,11 +1097,12 @@ mod tests {
     }
 
     #[test]
-    fn a_full_hash_is_forty_or_sixty_four_hex() {
-        assert!(is_full_hash(&"a".repeat(40)));
-        assert!(is_full_hash(&"0".repeat(64)));
-        assert!(!is_full_hash("abc"));
-        assert!(!is_full_hash(&"g".repeat(40)));
+    fn a_full_hash_is_as_long_as_the_repositorys_ids() {
+        assert!(is_full_hash(&"a".repeat(40), false));
+        assert!(is_full_hash(&"0".repeat(64), true));
+        assert!(!is_full_hash(&"0".repeat(40), true) && !is_full_hash(&"0".repeat(64), false));
+        assert!(!is_full_hash("abc", false));
+        assert!(!is_full_hash(&"g".repeat(40), false));
     }
 
     #[gpui::test]

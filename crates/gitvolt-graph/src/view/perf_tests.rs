@@ -16,7 +16,7 @@ const TRUNK_STEP: usize = 8;
 fn oid(n: usize) -> Oid {
     let mut b = [0u8; 20];
     b[..8].copy_from_slice(&(n as u64 + 1).to_be_bytes());
-    Oid(b)
+    Oid::Sha1(b)
 }
 
 /// Every branch forks from the trunk's tip of its time and holds `BRANCH_LEN` commits; the trunk

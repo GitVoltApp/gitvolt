@@ -7,6 +7,7 @@ use crate::commit::decode_text;
 use crate::diff::{BINARY_SNIFF_BYTES, LARGE_FILE_BYTES, LARGE_PREVIEW_BYTES, MAX_FORCED_BYTES};
 use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::git::{GitCli, GitInvocation};
+use crate::oid::full_oid;
 use crate::payload::{BlobPayload, DiffContentsPayload, Eol};
 use gix::ObjectId;
 use gix::bstr::ByteSlice;
@@ -90,12 +91,10 @@ pub fn is_binary_head(head: &[u8], declared: Option<&str>) -> bool {
     head[..head.len().min(BINARY_SNIFF_BYTES)].contains(&0)
 }
 
-/// The blob id of these bytes, as `hash-object` gives it with no filters: the working
-/// copy's save base and `WipBase.worktree`.
-pub fn worktree_id(bytes: &[u8]) -> String {
-    gix::objs::compute_hash(gix::hash::Kind::Sha1, gix::objs::Kind::Blob, bytes)
-        .map(|id| id.to_string())
-        .unwrap_or_default()
+/// The blob id of these bytes in a repository whose hash is `kind`, as `hash-object` gives it with
+/// no filters: the working copy's save base and `WipBase.worktree`.
+pub fn worktree_id(kind: gix::hash::Kind, bytes: &[u8]) -> String {
+    gix::objs::compute_hash(kind, gix::objs::Kind::Blob, bytes).map(|id| id.to_string()).unwrap_or_default()
 }
 
 fn text_result(text: String, encoding: String) -> Decoded {
@@ -383,8 +382,8 @@ fn open_submodule(repo: &gix::Repository, path: &str) -> Option<gix::Repository>
 }
 
 fn submodule_subject(repo: &gix::Repository, path: &str, oid: &str) -> Option<String> {
-    let id = ObjectId::from_hex(oid.as_bytes()).ok()?;
     let sub = open_submodule(repo, path)?;
+    let id = full_oid(sub.object_hash(), oid)?;
     let commit = sub.find_commit(id).ok()?;
     let summary = commit.message().ok()?.summary().to_str_lossy().trim().to_string();
     (!summary.is_empty()).then_some(summary)
@@ -644,7 +643,7 @@ pub fn diff_contents_renamed(
         };
         if let Some(l) = lfs.as_ref().filter(|l| !l.downloaded) {
             let hash = match &bytes {
-                Some(Some((raw, _))) => Some(worktree_id(raw)),
+                Some(Some((raw, _))) => Some(worktree_id(repo.object_hash(), raw)),
                 _ => None,
             };
             return Some(BlobPayload {
@@ -695,7 +694,7 @@ pub fn diff_contents_renamed(
             eol: d.eol,
             text,
             raw,
-            hash: Some(worktree_id(&bytes)),
+            hash: Some(worktree_id(repo.object_hash(), &bytes)),
             filtered: filtered || pointer_file,
             lfs,
         })

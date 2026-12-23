@@ -67,6 +67,8 @@ const RETRY_PAUSES: &[Duration] = &[
 ];
 #[cfg(test)]
 const RETRY_PAUSES: &[Duration] = &[Duration::from_millis(10), Duration::from_millis(20), Duration::from_millis(40)];
+/// The first agent that opens SHA-256 repositories.
+const SHA256_AGENT: &str = "0.3.0";
 /// How long a closed connection's agent has to exit (and remove itself, when it isn't kept).
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
 
@@ -642,7 +644,11 @@ impl Backends {
     /// Opens `path` on `conn`'s machine, as `openRepo` does here: the answer's `id` is the app's for it, the same each
     /// time, and the forge's requests on it read it through the agent.
     pub(crate) async fn open_remote(&self, conn: &Arc<Connection>, path: String) -> Result<Value, GbError> {
-        let mut v = conn.client().dispatch(&Request::OpenRepo { path }).await?;
+        let mut v = match conn.client().dispatch(&Request::OpenRepo { path: path.clone() }).await {
+            Ok(v) => v,
+            Err(e) if e.kind == GbErrorKind::NotFound => return Err(conn.too_old_for(&path).await.unwrap_or(e)),
+            Err(e) => return Err(e),
+        };
         let id =
             v["id"].as_u64().and_then(|i| u32::try_from(i).ok()).ok_or_else(|| GbError::other("openRepo: no id"))?;
         // Under the lock: two tabs opening the same repository at once get the same id, and a last tab's close
@@ -982,6 +988,31 @@ fn json_err(e: serde_json::Error) -> GbError {
 impl Connection {
     fn client(&self) -> AgentClient {
         self.client.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// An agent before `SHA256_AGENT` answers for a SHA-256 repository as for a folder without one: what to say
+    /// instead, when `path` holds a repository all the same.
+    async fn too_old_for(&self, path: &str) -> Option<GbError> {
+        use gitvolt_core::updates::version::Version;
+        let client = self.client();
+        let agent = client.hello().agent_version.clone();
+        if Version::parse(&agent)? >= Version::parse(SHA256_AGENT)? {
+            return None;
+        }
+        // A listing marks the folders that hold a repository: this one, in its parent's.
+        let list = async |path: String| client.dispatch(&Request::ListFolders { path }).await.ok();
+        let own = list(path.to_string()).await?;
+        let beside = list(own["parent"].as_str()?.to_string()).await?;
+        let repo = beside["folders"].as_array()?.iter().any(|f| f["path"] == own["path"] && f["repo"] == true);
+        repo.then(|| {
+            GbError::new(
+                GbErrorKind::InvalidInput,
+                format!(
+                    "The GitVolt agent on {} ({agent}) can't open {path}. If it's a SHA-256 repository, it needs agent {SHA256_AGENT} or newer.",
+                    self.label
+                ),
+            )
+        })
     }
 
     fn ids(&self) -> std::sync::MutexGuard<'_, Ids> {

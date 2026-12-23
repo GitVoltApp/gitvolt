@@ -410,6 +410,7 @@ mod tests {
                     head.size.width.as_f32(),
                     &hidden,
                     t.graph.as_ref().unwrap().max_lanes,
+                    false,
                 )
                 .in_order(v.column_order)
             })

@@ -18,7 +18,7 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
 #[test]
 fn orbital_ends_with_its_origin_teammate_stashes_working_tree_and_forge_data() {
     let dir = tempfile::tempdir().unwrap();
-    let r = TestRepo::init_at(dir.path());
+    let r = TestRepo::sha1_at(dir.path());
     gitvolt_harness::orbital::build(&r);
     let (repo, origin) = (r.path(), dir.path().join("origin.git"));
 

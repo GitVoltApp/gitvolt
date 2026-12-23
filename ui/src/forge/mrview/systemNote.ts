@@ -53,7 +53,7 @@ export function safeUrl(raw: string, base: string): string | null {
   }
 }
 
-const SHA = '[0-9a-f]{7,40}(?:(?:…|\\.{3})[0-9a-f]{7,40})?';
+const SHA = '[0-9a-f]{7,64}(?:(?:…|\\.{3})[0-9a-f]{7,64})?';
 const COMMIT_LINE = new RegExp(`^(${SHA}) - (.*)$`, 's');
 const MD_COMMIT_BULLET = new RegExp(`^[ \\t]*[*-] (${SHA} - .*)$`, 'gm');
 
@@ -181,4 +181,4 @@ export function noteRuns(text: string, flavor: MdFlavor): NoteRun[] {
 
 /** A commit list's id as a reference, when it's one commit's (not a `sha…sha` range). */
 export const commitRef = (sha: string): MdReferenceNode | null =>
-  /^[0-9a-f]{7,40}$/.test(sha) ? { type: 'reference', refKind: 'commit', project: null, number: null, sha, user: null, value: sha } : null;
+  /^[0-9a-f]{7,64}$/.test(sha) ? { type: 'reference', refKind: 'commit', project: null, number: null, sha, user: null, value: sha } : null;

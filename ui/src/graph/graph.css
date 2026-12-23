@@ -91,7 +91,7 @@
 /* On the selected row they light up to the row's own white, like its summary. --text-normal (75%) over the blue band read as barely brighter than 40% on
    the bare panel, next to a white summary. */
 .graph-row[aria-selected="true"] > .col-author, .graph-row[aria-selected="true"] > .col-date, .graph-row[aria-selected="true"] > .col-sha .sha { color: var(--text-selected); }
-/* The SHA button holds the whole hash; the column (SHORT_SHA_LEN = 6 to 40 characters wide, columns.ts) shows
+/* The SHA button holds the whole hash; the column (SHORT_SHA_LEN = 6 characters wide to a whole id, columns.ts) shows
    only as many WHOLE characters as fit: max-width snaps down to a multiple of 1ch (monospace). */
 .col-sha .sha { display: inline-block; vertical-align: top; max-width: round(down, 100%, 1ch); overflow: hidden; white-space: nowrap; }
 .sha:hover { color: var(--text-selected); text-decoration: underline; }

@@ -290,6 +290,23 @@ fn lib_source(r: &TestRepo) -> std::path::PathBuf {
     source
 }
 
+/// git takes no submodule of the other object format: its own words say why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_submodule_of_another_hash_is_refused_with_gits_reason() {
+    let [sha1, sha256] = TestRepo::both();
+    sha1.commit("one");
+    sha256.commit("one");
+    for (r, other) in [(&sha1, &sha256), (&sha256, &sha1)] {
+        let data = tempfile::tempdir().unwrap();
+        let api = api_with(data.path(), &[]);
+        let id = open(&api, r).await;
+        let url = other.path().display().to_string();
+        let add = json!({"repo": id, "worktree": wt(r.path()), "url": url, "path": "lib"});
+        let e = call(&api, "submoduleAdd", add).await.unwrap_err();
+        assert!(e.message == "cannot add a submodule of a different hash algorithm", "{e:?}");
+    }
+}
+
 /// A `post-checkout` hook (run in the new clone) with `body`, through `core.hooksPath`.
 #[cfg(unix)]
 fn checkout_hook(r: &TestRepo, data: &std::path::Path, body: &str) -> crate::api::Api {

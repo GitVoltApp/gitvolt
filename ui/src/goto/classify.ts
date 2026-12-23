@@ -14,7 +14,7 @@ export interface LineRange { start: number; end: number }
 export interface ForgeProjectRef { host: string; project: string; forge: ForgeKind }
 
 export type GotoTarget =
-  /** A commit by its hash (7–40 hex, lower-case). `ref`: the same text read as a ref name.
+  /** A commit by its hash (7 hex digits to a full id, lower-case). `ref`: the same text read as a ref name.
    * `loose`: all digits or all letters (a number, a word like `defaced`): not found, it's ignored. */
   | { kind: 'commit'; sha: string; ref: string | null; loose: boolean }
   /** An MR/PR: a forge URL (`at`), or `!12` / `#12` / `group/project!12` (`at` null, `sigil`). */
@@ -38,24 +38,26 @@ const NONE: GotoTarget = { kind: 'none' };
 /** Longer text isn't something to go to (a pasted document). */
 const MAX_TEXT = 4096;
 
-const HASH = /^(?:commit\s+)?([0-9a-f]{7,40})(?:\s+\([^)]*\))?$/i;
+const HASH = /^(?:commit\s+)?([0-9a-f]{7,64})(?:\s+\([^)]*\))?$/i;
 const SHORT_MR = /^(?:([\w.-]+(?:\/[\w.-]+)+))?([!#])(\d+)$/;
 
-/** What `text` names; the first non-empty line of several, if it names something on its own. */
-export function classify(text: string): GotoTarget {
+/** What `text` names; the first non-empty line of several, if it names something on its own.
+ * `idLength`: the longest ids of the open repositories (`shaLengthOf`); a longer run of digits
+ * names a file. */
+export function classify(text: string, idLength = 40): GotoTarget {
   if (text.length > MAX_TEXT) return NONE;
   const line = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== '');
-  return line === undefined ? NONE : classifyLine(line);
+  return line === undefined ? NONE : classifyLine(line, idLength);
 }
 
-function classifyLine(s: string): GotoTarget {
+function classifyLine(s: string, idLength: number): GotoTarget {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return classifyUrl(s);
   // Another scheme (`mailto:`); not a drive letter (`C:`) nor a line (`Makefile:12`).
   if (/^[a-z][a-z0-9+.-]+:(?!\d)/i.test(s)) return NONE;
   const mr = SHORT_MR.exec(s);
   if (mr) return { kind: 'mr', number: Number(mr[3]), url: null, at: null, project: mr[1] ?? null, sigil: mr[2] as '!' | '#' };
   const hash = HASH.exec(s);
-  if (hash) return { kind: 'commit', sha: hash[1].toLowerCase(), ref: refName(s), loose: /^(?:\d+|[a-f]+)$/i.test(hash[1]) };
+  if (hash && hash[1].length <= idLength) return { kind: 'commit', sha: hash[1].toLowerCase(), ref: refName(s), loose: /^(?:\d+|[a-f]+)$/i.test(hash[1]) };
   const path = classifyPath(s);
   if (path) return path;
   const ref = refName(s);
@@ -101,8 +103,8 @@ function classifyUrl(s: string): GotoTarget {
   // `…/pull/12/commits/<sha>`, Forgejo's `…/pulls/12/commits/<sha>`.
   const inMr = forge === 'gitlab'
     ? (/^-\/merge_requests\/\d+(?:\/|$)/.test(rest) ? u.searchParams.get('commit_id') : null)
-    : (forge === 'forgejo' ? /^pulls\/\d+\/commits\/([0-9a-f]{7,40})(?:\/|$)/i : /^pull\/\d+\/commits\/([0-9a-f]{7,40})(?:\/|$)/i).exec(rest)?.[1] ?? null;
-  if (inMr && /^[0-9a-f]{7,40}$/i.test(inMr)) return { kind: 'forgeCommit', sha: inMr.toLowerCase(), url: s, at };
+    : (forge === 'forgejo' ? /^pulls\/\d+\/commits\/([0-9a-f]{7,64})(?:\/|$)/i : /^pull\/\d+\/commits\/([0-9a-f]{7,64})(?:\/|$)/i).exec(rest)?.[1] ?? null;
+  if (inMr && /^[0-9a-f]{7,64}$/i.test(inMr)) return { kind: 'forgeCommit', sha: inMr.toLowerCase(), url: s, at };
   const page = forgePageOf(forge, rest);
   switch (page?.kind) {
     case 'mr': return { kind: 'mr', number: page.number, url: s, at, project: at.project, sigil: null };

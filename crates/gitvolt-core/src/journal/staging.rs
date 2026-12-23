@@ -427,9 +427,8 @@ impl StagingUndo {
             }
         }
         let mut info = Vec::new();
-        for (path, want, to, _, _) in &plan {
-            let oid_len = to.entries.iter().chain(&want.entries).map(|e| e.oid.len()).next().unwrap_or(40);
-            info.extend(resolve_step::index_info(path, &to.entries, oid_len));
+        for (path, _, to, _, _) in &plan {
+            info.extend(resolve_step::index_info(path, &to.entries, kind.len_in_hex()));
         }
         let inv = cx.git(["update-index", "-z", "--index-info"]).stdin(info);
         if let Err(e) = cx.run_git(inv).await {

@@ -7,6 +7,7 @@ use crate::events::{ChangeKind, OpKind};
 use crate::git::GitInvocation;
 use crate::journal::autostash::{AutostashRule, AutostashSpec};
 use crate::journal::{RefMove, UndoKind};
+use crate::oid::target_oid;
 use crate::write::names::branch_name_error;
 use crate::write::types::Confirm;
 use crate::write::{Plan, Pre, WriteCx, WriteIntent, config};
@@ -16,11 +17,6 @@ use ts_rs::TS;
 
 fn heads(name: &str) -> String {
     format!("refs/heads/{name}")
-}
-
-fn parse_oid(oid: &str) -> Result<gix::ObjectId, GbError> {
-    gix::ObjectId::from_hex(oid.as_bytes())
-        .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {oid}")))
 }
 
 /// `branch.autoSetupMerge` (a read): `true` or unset tracks remote-tracking starts, `always`
@@ -87,7 +83,7 @@ impl WriteIntent for CreateBranch {
                 format!("A branch named {} already exists", self.name),
             ));
         }
-        let target = parse_oid(&self.start)?;
+        let target = target_oid(pre.h.object_hash(), &self.start)?;
         let repo = gix::open(pre.root).map_err(gix_err)?;
         if !repo.find_object(target).is_ok_and(|o| o.kind == gix::object::Kind::Commit) {
             return Err(GbError::new(

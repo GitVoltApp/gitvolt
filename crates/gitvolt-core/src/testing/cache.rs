@@ -7,8 +7,8 @@
 //! not for the unit tests or the harness's `fixture` command. `cargo clean` clears it.
 //!
 //! The key hashes the `testing` module's source (embedded at build time) and `git --version`, so
-//! a changed fixture or git never reuses a stale entry. A fixture taking parameters would have
-//! to put them in its name. An entry is built once, under a file lock, into a temp folder that's
+//! a changed fixture or git never reuses a stale entry. The object format is in the entry's name; a
+//! fixture taking parameters would have to put them there too. An entry is built once, under a file lock, into a temp folder that's
 //! then renamed into place: concurrent tests wait on the lock, never on a half-built entry.
 //!
 //! `GITVOLT_FIXTURE_CACHE=0` builds every fixture fresh (to debug one).
@@ -39,7 +39,9 @@ pub(super) fn restore(r: &TestRepo, name: &str, build: fn(&TestRepo)) -> bool {
         return false;
     }
     let Some(dir) = cache_dir() else { return false };
-    let entry = entry(&dir, name, build);
+    // The two object formats' copies are separate fixtures.
+    let name = if r.hash() == gix::hash::Kind::Sha256 { format!("{name}-sha256") } else { name.to_string() };
+    let entry = entry(&dir, &name, r.format, build);
     let state = std::fs::read_to_string(entry.join("state")).expect("read the fixture's cached state");
     let mut lines = state.lines();
     let (Some(built_root), Some(clock), Some(counter)) = (lines.next(), lines.next(), lines.next()) else {
@@ -115,7 +117,7 @@ fn complete(entry: &Path) -> bool {
 }
 
 /// The complete entry for `name`, built first if missing or partial.
-fn entry(dir: &Path, name: &str, build: fn(&TestRepo)) -> PathBuf {
+fn entry(dir: &Path, name: &str, format: Option<&'static str>, build: fn(&TestRepo)) -> PathBuf {
     let entry = dir.join(format!("{name}-{}", key()));
     if complete(&entry) {
         return entry;
@@ -128,7 +130,7 @@ fn entry(dir: &Path, name: &str, build: fn(&TestRepo)) -> PathBuf {
         }
         let tmp = tempfile::Builder::new().prefix(".build-").tempdir_in(dir).expect("fixture build dir");
         let root = tmp.path().join("root");
-        let mut repo = TestRepo::init_at(&root);
+        let mut repo = TestRepo::init_in(&root, format);
         repo.building = true;
         build(&repo);
         let state = format!(
@@ -242,7 +244,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let partial = dir.path().join(format!("partial-{}", super::key()));
         std::fs::create_dir_all(partial.join("root")).unwrap();
-        let e = super::entry(dir.path(), "partial", |r| r.write("a.txt", "a\n"));
+        let e = super::entry(dir.path(), "partial", None, |r| r.write("a.txt", "a\n"));
         assert_eq!(e, partial);
         assert!(super::complete(&e), "rebuilt with its state");
         assert!(e.join("root/repo/a.txt").is_file(), "the fixture built anew");

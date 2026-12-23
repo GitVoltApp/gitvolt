@@ -273,7 +273,7 @@ async fn locates_commits_beyond_the_window() {
     assert_eq!(api.locate_commit(id, &c3).await.unwrap().limit, Some(3));
     let c5 = sha_of(&r, "c5");
     assert_eq!(api.locate_commit(id, &c5).await.unwrap().limit, None, "already loaded");
-    assert_eq!(api.locate_commit(id, &"d".repeat(40)).await.unwrap_err().kind, crate::error::GbErrorKind::NotFound);
+    assert_eq!(api.locate_commit(id, &r.made_up_oid('d')).await.unwrap_err().kind, crate::error::GbErrorKind::NotFound);
     let short = api.locate_commit(id, &c1[..7]).await.unwrap();
     assert_eq!((short.found, short.id.as_deref()), (true, Some(c1.as_str())), "a short hash resolves to the full id");
     assert_eq!(api.locate_commit(id, &c5[..7].to_uppercase()).await.unwrap().id.as_deref(), Some(c5.as_str()));
@@ -287,9 +287,14 @@ async fn an_ambiguous_short_hash_is_reported_not_picked() {
     // files go by short relative names: 2000 temp-dir paths overrun Windows' 32K command line.
     let dir = r.root().join("o");
     std::fs::create_dir(&dir).unwrap();
+    let tree = r.hash().empty_tree();
     let files: Vec<String> = (0..2000)
         .map(|i| {
-            std::fs::write(dir.join(format!("{i}")), format!("tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor A <a@example.com> 0 +0000\ncommitter A <a@example.com> 0 +0000\n\nc{i}\n")).unwrap();
+            std::fs::write(
+                dir.join(format!("{i}")),
+                format!("tree {tree}\nauthor A <a@example.com> 0 +0000\ncommitter A <a@example.com> 0 +0000\n\nc{i}\n"),
+            )
+            .unwrap();
             format!("../o/{i}")
         })
         .collect();

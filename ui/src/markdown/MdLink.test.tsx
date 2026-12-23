@@ -53,6 +53,12 @@ describe('MdLink', () => {
     expect(api.openUrl).toHaveBeenCalledWith('https://gitlab.example.com/group/project/-/merge_requests/5');
   });
 
+  it("a run of digits longer than the repository's ids (a checksum) is plain text", () => {
+    const sum = '12ab'.repeat(16);
+    const { container } = render(<MdReference ctx={ctx} node={{ type: 'reference', refKind: 'commit', project: null, number: null, sha: sum, user: null, value: sum }} />);
+    expect(container.innerHTML).toBe(sum);
+  });
+
   it('offers Open in GitVolt, Open in browser, Copy link and Copy text on a right-click', () => {
     render(<MdReference ctx={ctx} node={{ type: 'reference', refKind: 'mr', project: null, number: 5, sha: null, user: null, value: '!5' }} />);
     fireEvent.contextMenu(screen.getByRole('link', { name: '!5' }));

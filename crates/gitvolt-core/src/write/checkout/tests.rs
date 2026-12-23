@@ -342,12 +342,7 @@ async fn a_short_detached_oid_resolves_and_an_unknown_one_is_not_found() {
     let out = send(&env.api, checkout(id, &r, json!({"kind": "detached", "oid": &x[..7]}))).await.unwrap();
     assert_eq!(out["outcome"], json!({"status": "done", "branch": null}));
     assert_eq!(oid(&r, "HEAD"), x);
-    let e = send(
-        &env.api,
-        checkout(id, &r, json!({"kind": "detached", "oid": "0000000000000000000000000000000000000001"})),
-    )
-    .await
-    .unwrap_err();
+    let e = send(&env.api, checkout(id, &r, json!({"kind": "detached", "oid": r.made_up_oid('1')}))).await.unwrap_err();
     assert_eq!(e.kind, GbErrorKind::NotFound);
 }
 
@@ -762,7 +757,7 @@ async fn a_switch_never_deletes_a_clean_submodule_where_the_target_has_a_file() 
     assert!(r.path().join("sm/.git").is_dir());
     assert_eq!(
         r.git_in(&r.path().join("sm"), &["rev-parse", "--verify", "feat"]).len(),
-        40,
+        r.hash().len_in_hex(),
         "the local-only branch is still there"
     );
 }

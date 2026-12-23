@@ -35,6 +35,7 @@ pub mod me;
 pub mod message_refs;
 pub mod netops;
 pub mod network;
+pub mod oid;
 pub mod open_copy;
 pub mod openers;
 pub mod ops;

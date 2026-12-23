@@ -10,7 +10,7 @@ import { viewKindOf } from '../diff/markdownFiles';
 import { showSourceFor } from '../diff/markdownOverride';
 import { toGbError } from '../errors/describe';
 import { loadCommit } from '../find/findStore';
-import { shortSha } from '../format/sha';
+import { shaLengthOf, shortSha } from '../format/sha';
 import { useFileListPrefs } from '../files/fileListPrefs';
 import { revealInFileList } from '../files/reveal';
 import { mrLongNoun, mrRef } from '../forge/labels';
@@ -245,11 +245,14 @@ export async function runGoto(a: GotoAction, live: () => boolean = () => true): 
 /** Bumped by every paste: an older one still resolving gives way. */
 let pasteSeq = 0;
 
+/** The longest ids of the repositories shown. */
+const idLength = () => Math.max(40, ...Object.values(useRuntime.getState().tabs).map((t) => shaLengthOf(t?.graph)));
+
 /** Goes to what `text` names (spec: paste anywhere to go to it). */
 export async function gotoText(text: string, env: GotoEnv = liveEnv()): Promise<void> {
   const seq = ++pasteSeq;
   const live = () => seq === pasteSeq;
-  const action = await resolveGoto(classify(text), env);
+  const action = await resolveGoto(classify(text, idLength()), env);
   if (live()) await runGoto(action, live);
 }
 

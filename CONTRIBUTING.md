@@ -58,6 +58,11 @@ built once into `target/fixture-cache/`, keyed on the `testing` module's source 
 version, and every test (and `gitvolt-harness fixture`) gets a copy of it. Set
 `GITVOLT_FIXTURE_CACHE=0` to build them fresh, for instance while you debug a fixture.
 
+**Both object formats.** `TestRepo::both()` gives a SHA-1 repository and a SHA-256 one, for a test that
+must hold in both (`crates/gitvolt-core/src/api/tests/formats.rs`). The whole suite runs on SHA-256
+repositories with `GIT_DEFAULT_HASH=sha256`: spell an id a test makes up with `made_up_oid`, not as 40
+characters.
+
 **Pick the cheapest test layer that proves the behavior.** A rule in the core gets a Rust unit
 test. In the native UI, pure logic gets a unit test, a view or its input a GPUI test
 (`TestAppContext`), and a write a `#[tokio::test]` through a real `Api` on a throwaway repository

@@ -186,7 +186,7 @@ mod tests {
         let r = TestRepo::new();
         fixtures::details(&r);
         let repo = gix::open(r.path()).unwrap();
-        assert_eq!(commit_details(&repo, oid(&"1".repeat(40))).unwrap_err().kind, GbErrorKind::NotFound);
+        assert_eq!(commit_details(&repo, oid(&r.made_up_oid('1'))).unwrap_err().kind, GbErrorKind::NotFound);
         let blob = oid(&r.git(&["rev-parse", "HEAD:feature.txt"]));
         assert_eq!(commit_details(&repo, blob).unwrap_err().kind, GbErrorKind::InvalidInput);
     }

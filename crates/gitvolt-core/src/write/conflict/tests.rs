@@ -222,7 +222,7 @@ fn conflicts_of(f: &serde_json::Value) -> Vec<serde_json::Value> {
 async fn a_submodule_conflict_is_non_text_not_an_error() {
     let r = TestRepo::new();
     r.commit("Base");
-    let (a, b, c) = ("1".repeat(40), "2".repeat(40), "3".repeat(40));
+    let (a, b, c) = (r.made_up_oid('1'), r.made_up_oid('2'), r.made_up_oid('3'));
     let info = format!("160000 {a} 1\tsub\n160000 {b} 2\tsub\n160000 {c} 3\tsub\n");
     let mut child = std::process::Command::new("git")
         .current_dir(r.path())
@@ -697,7 +697,7 @@ async fn an_untouched_conflicted_file_never_asks() {
 /// The index-only conflict of a submodule: stages 1-3 of `sub` (commits that needn't exist).
 fn gitlink_conflict(r: &TestRepo) -> [String; 3] {
     r.commit("Base");
-    let (a, b, c) = ("1".repeat(40), "2".repeat(40), "3".repeat(40));
+    let (a, b, c) = (r.made_up_oid('1'), r.made_up_oid('2'), r.made_up_oid('3'));
     let info = format!("160000 {a} 1\tsub\n160000 {b} 2\tsub\n160000 {c} 3\tsub\n");
     let mut child = std::process::Command::new("git")
         .current_dir(r.path())

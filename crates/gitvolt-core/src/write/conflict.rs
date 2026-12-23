@@ -217,11 +217,6 @@ fn pane(segs: &[Segment], current: bool, full: &str) -> Pane {
     Pane { text: full.to_string(), regions }
 }
 
-/// The worktree bytes' hash, as `WipBase.worktree` spells it.
-pub(crate) fn file_hash(bytes: &[u8]) -> String {
-    worktree_id(bytes)
-}
-
 /// The labels: a GitVolt-started op's own target name first, then git's files.
 fn labels(
     repo: &gix::Repository,
@@ -231,9 +226,11 @@ fn labels(
     use crate::in_progress::InProgress;
     let short = |oid: &str| oid.get(..7).unwrap_or(oid).to_string();
     let subject = |oid: &str| {
-        repo.rev_parse_single(oid)
+        crate::oid::resolve(repo, oid)
             .ok()
-            .and_then(|id| Some(id.object().ok()?.try_into_commit().ok()?.message().ok()?.summary().to_string()))
+            .and_then(|id| {
+                Some(repo.find_object(id).ok()?.try_into_commit().ok()?.message().ok()?.summary().to_string())
+            })
             .unwrap_or_default()
     };
     match state {
@@ -323,10 +320,11 @@ pub(crate) async fn conflict_file(
         let state = crate::in_progress::read(&r)?;
         let labels = labels(&repo, state.as_ref(), paused_target);
         let on_disk = std::fs::read(r.join(&p)).ok();
-        Ok::<_, GbError>((stages, labels, on_disk, gitlink))
+        let base_hash = on_disk.as_deref().map(|b| worktree_id(repo.object_hash(), b));
+        Ok::<_, GbError>((stages, labels, on_disk, base_hash, gitlink))
     })
     .await?;
-    let ([base, current, incoming], labels, on_disk, gitlink) = read;
+    let ([base, current, incoming], labels, on_disk, base_hash, gitlink) = read;
     let Some(kind) = kind_of(base.is_some(), current.is_some(), incoming.is_some()) else { return Ok(None) };
     let disk = on_disk.as_deref().map(|b| decode_blob(b, None));
     let (encoding, eol) = disk
@@ -334,7 +332,6 @@ pub(crate) async fn conflict_file(
         .filter(|d| !d.binary)
         .map(|d| (d.encoding.clone(), d.eol))
         .unwrap_or_else(|| ("UTF-8".into(), Eol::Lf));
-    let base_hash = on_disk.as_deref().map(file_hash);
     let decoded =
         |b: &Option<Vec<u8>>| b.as_deref().map(|b| decode_blob(b, None)).filter(|d| !d.binary).and_then(|d| d.text);
     // A binary base next to text sides can't be merged as text either.
@@ -564,7 +561,7 @@ async fn git_conflicted_id(
     {
         return Ok(None);
     }
-    Ok(Some(worktree_id(&std::fs::read(&names[0])?)))
+    Ok(Some(worktree_id(cx.h.object_hash(), &std::fs::read(&names[0])?)))
 }
 
 /// Whether taking a side or deleting would throw away the user's own edits:
@@ -577,7 +574,7 @@ async fn hand_edited(cx: &WriteCx<'_>, path: &str, stages: &Stages, base: Option
         return Ok(false);
     }
     let bytes = std::fs::read(&file)?;
-    if base.is_some_and(|b| b != file_hash(&bytes)) {
+    if base.is_some_and(|b| b != worktree_id(cx.h.object_hash(), &bytes)) {
         return Ok(true);
     }
     let (text, size) = disk_text(cx, path).await?;
@@ -607,7 +604,7 @@ async fn write_text(cx: &WriteCx<'_>, path: &str, text: &str, base: Option<&str>
         return Err(GbError::new(GbErrorKind::InvalidInput, format!("{path} is read-only: make it writable first")));
     }
     let bytes = std::fs::read(&file)?;
-    if base != Some(file_hash(&bytes).as_str()) {
+    if base != Some(worktree_id(cx.h.object_hash(), &bytes).as_str()) {
         return Err(changed());
     }
     let declared = crate::blob::working_tree_encoding(&cx.api.cli, cx.root, path).await?;

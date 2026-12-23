@@ -113,17 +113,9 @@ fn keeps_the_full_message() {
     assert_eq!(c.message, "Title\nwrapped title line\n\nBody\n\nCo-authored-by: X <x@y>");
 }
 
-#[test]
-fn parse_oid_accepts_full_hex_only() {
-    assert!(parse_oid(P1).is_ok());
-    // SHA-256 repositories (64-hex ids) would need gix's `sha256` feature, which isn't enabled.
-    for bad in ["HEAD", "1111111", "--output=/tmp/x", "", &"g".repeat(40), &"ab".repeat(32)] {
-        assert_eq!(parse_oid(bad).unwrap_err().kind, crate::error::GbErrorKind::InvalidInput, "{bad}");
-    }
-}
-
 mod read {
     use super::super::*;
+    use crate::error::GbErrorKind;
     use crate::testing::{TestRepo, fixtures};
 
     fn open(r: &TestRepo) -> gix::Repository {
@@ -163,7 +155,7 @@ mod read {
         r.commit("Initial commit");
         let repo = open(&r);
         assert_eq!(read_commit_message(&repo, "not-hex").unwrap_err().kind, GbErrorKind::InvalidInput);
-        assert_eq!(read_commit_message(&repo, &"1".repeat(40)).unwrap_err().kind, GbErrorKind::NotFound);
+        assert_eq!(read_commit_message(&repo, &r.made_up_oid('1')).unwrap_err().kind, GbErrorKind::NotFound);
         let tree = r.git(&["rev-parse", "HEAD^{tree}"]);
         assert_eq!(read_commit_message(&repo, &tree).unwrap_err().kind, GbErrorKind::InvalidInput);
     }

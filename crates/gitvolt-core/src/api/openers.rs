@@ -2,7 +2,6 @@
 
 use super::{Api, RepoHandle, blocking};
 use crate::blob::{Side, is_dotgit, safe_join};
-use crate::commit::parse_oid;
 use crate::error::{GbError, GbErrorKind};
 use crate::links::validate_web_url;
 use crate::openers::{
@@ -198,11 +197,11 @@ impl Api {
         let (side, oid) = match source {
             BlobSource::Worktree { .. } => return Err(GbError::new(GbErrorKind::InvalidInput, "not a stored version")),
             BlobSource::Object { oid } => {
-                let oid = parse_oid(&oid)?;
+                let oid = h.oid(&oid)?;
                 (Side::Object(oid), oid)
             }
             BlobSource::AtCommit { commit } => {
-                let commit = parse_oid(&commit)?;
+                let commit = h.oid(&commit)?;
                 (Side::AtCommit(commit), commit)
             }
             BlobSource::Absent | BlobSource::Submodule { .. } => {

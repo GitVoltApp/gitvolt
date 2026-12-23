@@ -437,6 +437,8 @@ struct WinShaper<'a> {
 #[derive(Clone)]
 struct Prep {
     flavor: Flavor,
+    /// The repository's ids are SHA-256's (`LinkEnv`).
+    sha256: bool,
     frontmatter: bool,
     max_bytes: usize,
     params: Params,
@@ -551,6 +553,7 @@ impl MdView {
             (
                 Prep {
                     flavor: o.flavor,
+                    sha256: o.env.sha256,
                     frontmatter: o.frontmatter,
                     max_bytes: o.max_bytes,
                     params: o.params,

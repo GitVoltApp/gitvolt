@@ -453,7 +453,7 @@ fn sources(
     autostash: Option<&str>,
     made: &[String],
 ) -> Result<Sources, GbError> {
-    let rev = |h: &str| repo.rev_parse_single(h.trim()).ok().map(|i| i.detach());
+    let rev = |h: &str| crate::oid::resolve(repo, h.trim()).ok();
     let tree_of = |c: gix::ObjectId| repo.find_commit(c).ok().and_then(|c| c.tree_id().ok()).map(|t| t.detach());
     let orig = std::fs::read_to_string(repo.git_dir().join("rebase-merge/orig-head")).ok().and_then(|t| rev(&t));
     let (head, stop, stopped, onto) =

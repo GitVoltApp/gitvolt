@@ -9,7 +9,7 @@ use crate::walk::CommitMeta;
 use std::collections::HashMap;
 
 pub(crate) fn id(n: u8) -> Oid {
-    Oid([n; 20])
+    Oid::Sha1([n; 20])
 }
 
 /// Authored and committed at `time` by `email`, whose name is the part before the `@`.

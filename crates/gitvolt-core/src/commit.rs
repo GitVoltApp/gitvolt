@@ -1,6 +1,7 @@
 //! Minimal, version-proof parser for raw git commit objects.
 
-use crate::error::{GbError, GbErrorKind};
+use crate::error::GbError;
+use crate::oid::parse_oid;
 use crate::payload::CommitMessage;
 use gix::ObjectId;
 
@@ -61,18 +62,6 @@ fn parse_signature(raw: &[u8], encoding: Option<&str>) -> Signature {
     Signature { name, email, time }
 }
 
-/// A full 40-hex (SHA-1) object id sent by the UI: the only kind this gix build (without its
-/// `sha256` feature) can represent. Abbreviations and everything else (for example text starting
-/// with `-`, which git would read as an option) are rejected, so a parsed id is always safe to
-/// pass to git as an argument.
-pub fn parse_oid(s: &str) -> Result<ObjectId, GbError> {
-    if s.len() != 40 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(GbError::new(GbErrorKind::InvalidInput, format!("not a full object id: {s:?}")));
-    }
-    ObjectId::from_hex(s.as_bytes())
-        .map_err(|e| GbError::new(GbErrorKind::InvalidInput, format!("bad object id {s:?}: {e}")))
-}
-
 pub fn parse_commit(raw: &[u8]) -> Result<ParsedCommit, GbError> {
     let split = raw.windows(2).position(|w| w == b"\n\n");
     let (headers, message) = match split {
@@ -114,7 +103,7 @@ pub fn parse_commit(raw: &[u8]) -> Result<ParsedCommit, GbError> {
 
 /// The full message of commit `id` (a full hex object id), read in-process with gix (read-only).
 pub fn read_commit_message(repo: &gix::Repository, id: &str) -> Result<CommitMessage, GbError> {
-    let oid = parse_oid(id)?;
+    let oid = parse_oid(repo.object_hash(), id)?;
     let parsed = parse_commit(&crate::details::read_commit(repo, oid)?)?;
     // Everything after the first line: unlike `ParsedCommit::body`, this keeps the other lines of
     // a multi-line first paragraph.

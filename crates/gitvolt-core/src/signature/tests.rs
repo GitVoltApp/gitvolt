@@ -90,7 +90,7 @@ async fn gpg_signatures_are_verified_by_git() {
     assert_eq!(unknown.kind, SignatureKind::UnknownKey, "{unknown:?}");
 }
 
-/// F11: the throwaway repo's own config carries `gpg.format`/`user.signingkey`, never
+/// In both object formats (SHA-256 signs in `gpgsig-sha256`). F11: the throwaway repo's own config carries `gpg.format`/`user.signingkey`, never
 /// `-c user.signingkey=...` on the command line, and the user's global git config is never
 /// touched (`isolated_git_env` already points `GIT_CONFIG_GLOBAL` at `/dev/null`).
 #[cfg(unix)] // signing: the test's gpg/ssh-keygen wrappers are sh scripts (not yet on Windows)
@@ -100,51 +100,59 @@ async fn ssh_signatures_are_verified_by_git() {
         eprintln!("{reason}; skipping");
         return;
     }
-    let r = TestRepo::new();
-    r.commit("base");
-    r.git(&["config", "gpg.format", "ssh"]);
-    let (key, other) = (r.root().join("key"), r.root().join("other"));
-    for (k, comment) in [(&key, "trusted"), (&other, "stranger")] {
-        let out = std::process::Command::new("ssh-keygen")
-            .args(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f"])
-            .arg(k)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    for r in TestRepo::both() {
+        r.commit("base");
+        r.git(&["config", "gpg.format", "ssh"]);
+        let (key, other) = (r.root().join("key"), r.root().join("other"));
+        for (k, comment) in [(&key, "trusted"), (&other, "stranger")] {
+            let out = std::process::Command::new("ssh-keygen")
+                .args(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f"])
+                .arg(k)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+        let sign = |k: &std::path::Path, msg: &str| {
+            r.git(&["config", "user.signingkey", k.to_str().unwrap()]);
+            r.write(&format!("{msg}.txt"), msg);
+            r.git(&["add", "-A"]);
+            r.git(&["commit", "-q", "-S", "-m", msg]);
+            ObjectId::from_hex(r.git(&["rev-parse", "HEAD"]).as_bytes()).unwrap()
+        };
+        let trusted = sign(&key, "trusted");
+        let stranger = sign(&other, "stranger");
+        let cli = cli();
+
+        let unconfigured = signature_status(&cli, r.path(), r.root(), trusted, true).await.unwrap();
+        assert_eq!(
+            unconfigured.kind,
+            SignatureKind::UnknownKey,
+            "signed, but git can't verify without allowed signers"
+        );
+
+        let allowed = r.root().join("allowed_signers");
+        std::fs::write(
+            &allowed,
+            format!("ada@example.com {}", std::fs::read_to_string(key.with_extension("pub")).unwrap()),
+        )
+        .unwrap();
+        r.git(&["config", "gpg.ssh.allowedSignersFile", allowed.to_str().unwrap()]);
+        let ok = signature_status(&cli, r.path(), r.root(), trusted, true).await.unwrap();
+        assert_eq!((ok.kind, ok.signer.as_str()), (SignatureKind::Verified, "ada@example.com"));
+        assert!(ok.key.starts_with("SHA256:"));
+        assert_eq!(
+            signature_status(&cli, r.path(), r.root(), stranger, true).await.unwrap().kind,
+            SignatureKind::Unverified
+        );
+
+        let before = cli.log().entries().len();
+        let base = ObjectId::from_hex(r.git(&["rev-parse", "HEAD~2"]).as_bytes()).unwrap();
+        assert_eq!(
+            signature_status(&cli, r.path(), r.root(), base, false).await.unwrap().kind,
+            SignatureKind::Unsigned
+        );
+        assert_eq!(cli.log().entries().len(), before, "unsigned commits never run git");
     }
-    let sign = |k: &std::path::Path, msg: &str| {
-        r.git(&["config", "user.signingkey", k.to_str().unwrap()]);
-        r.write(&format!("{msg}.txt"), msg);
-        r.git(&["add", "-A"]);
-        r.git(&["commit", "-q", "-S", "-m", msg]);
-        ObjectId::from_hex(r.git(&["rev-parse", "HEAD"]).as_bytes()).unwrap()
-    };
-    let trusted = sign(&key, "trusted");
-    let stranger = sign(&other, "stranger");
-    let cli = cli();
-
-    let unconfigured = signature_status(&cli, r.path(), r.root(), trusted, true).await.unwrap();
-    assert_eq!(unconfigured.kind, SignatureKind::UnknownKey, "signed, but git can't verify without allowed signers");
-
-    let allowed = r.root().join("allowed_signers");
-    std::fs::write(
-        &allowed,
-        format!("ada@example.com {}", std::fs::read_to_string(key.with_extension("pub")).unwrap()),
-    )
-    .unwrap();
-    r.git(&["config", "gpg.ssh.allowedSignersFile", allowed.to_str().unwrap()]);
-    let ok = signature_status(&cli, r.path(), r.root(), trusted, true).await.unwrap();
-    assert_eq!((ok.kind, ok.signer.as_str()), (SignatureKind::Verified, "ada@example.com"));
-    assert!(ok.key.starts_with("SHA256:"));
-    assert_eq!(
-        signature_status(&cli, r.path(), r.root(), stranger, true).await.unwrap().kind,
-        SignatureKind::Unverified
-    );
-
-    let before = cli.log().entries().len();
-    let base = ObjectId::from_hex(r.git(&["rev-parse", "HEAD~2"]).as_bytes()).unwrap();
-    assert_eq!(signature_status(&cli, r.path(), r.root(), base, false).await.unwrap().kind, SignatureKind::Unsigned);
-    assert_eq!(cli.log().entries().len(), before, "unsigned commits never run git");
 }
 
 #[test]
@@ -353,14 +361,15 @@ fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     path
 }
 
-/// A commit carrying an OpenPGP-armored gpgsig header (not a real signature: the stub
+/// A commit carrying an OpenPGP-armored signature header (not a real signature: the stub
 /// programs below never read it).
 #[cfg(unix)] // helper of Unix-only tests
 fn pgp_signed_commit(r: &TestRepo) -> ObjectId {
     let raw = r.git(&["cat-file", "commit", "HEAD"]);
     let (head, msg) = raw.split_once("\n\n").unwrap();
+    let header = std::str::from_utf8(super::signature_header(r.hash())).unwrap();
     let signed = format!(
-        "{head}\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n iHUEABYKAB0WIQ==\n -----END PGP SIGNATURE-----\n\n{msg}\n"
+        "{head}\n{header} -----BEGIN PGP SIGNATURE-----\n \n iHUEABYKAB0WIQ==\n -----END PGP SIGNATURE-----\n\n{msg}\n"
     );
     commit_object(r, signed.as_bytes())
 }

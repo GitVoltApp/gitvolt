@@ -112,7 +112,7 @@ pub(crate) async fn reword_commit(
     let at = oid.clone();
     let (branch, root_commit, on_trunk) = blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
-        let commit = gix::ObjectId::from_hex(at.as_bytes()).ok().and_then(|o| repo.find_commit(o).ok());
+        let commit = crate::oid::full_oid(repo.object_hash(), &at).and_then(|o| repo.find_commit(o).ok());
         let root_commit = commit.as_ref().is_some_and(|c| c.parent_ids().next().is_none());
         let branch = head_branch(&repo);
         // A commit the trunk has too, reworded from another branch,

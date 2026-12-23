@@ -70,7 +70,7 @@ impl World {
         self.next += 1;
         let mut b = [0x5a; 20];
         b[..4].copy_from_slice(&self.next.to_be_bytes());
-        Oid(b)
+        Oid::Sha1(b)
     }
 
     fn commit(&mut self, rng: &mut Rng, parents: &[Oid], summary: &str) -> Oid {

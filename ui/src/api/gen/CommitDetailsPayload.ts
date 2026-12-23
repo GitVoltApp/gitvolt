@@ -8,6 +8,6 @@ import type { PersonPayload } from "./PersonPayload";
  */
 export type CommitDetailsPayload = { id: string, parents: Array<string>, author: PersonPayload, committer: PersonPayload, coAuthors: Array<CoAuthor>, 
 /**
- * The raw commit has a signature header (`gpgsig`). Verification is lazy (`signature`).
+ * The raw commit has a signature header (`gpgsig`, `gpgsig-sha256`). Verification is lazy (`signature`).
  */
 signed: boolean, };

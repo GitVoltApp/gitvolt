@@ -436,7 +436,7 @@ mod tests {
             got,
             [("a.txt", "a.txt", 4, false), ("logo.bin", "logo.bin", 0, true), ("new.rs", "old.rs", 5, false)]
         );
-        assert!(files_here(&cli, r.path(), &"0".repeat(40), &head).await.is_none(), "a commit that isn't here");
+        assert!(files_here(&cli, r.path(), &r.made_up_oid('0'), &head).await.is_none(), "a commit that isn't here");
         // A file that became a symlink is two sections of the diff to git.
         #[cfg(unix)]
         {

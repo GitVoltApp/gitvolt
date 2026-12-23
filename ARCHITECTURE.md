@@ -217,6 +217,12 @@ CLI, where git's own output is the reference: `git status --porcelain=v2`, chang
 (`diff-tree` / `diff --raw --numstat`), the hunks used for staging, blame, file history
 (`log --follow`), signature verification and commit search.
 
+A repository's ids are SHA-1 (40 hex digits) or SHA-256 (64, `extensions.objectFormat`), and the hash
+always comes from the repository (`RepoHandle::object_hash`, `oid::hash_of` where none is open). An
+id from outside is checked against it before a lookup (`oid::parse_oid`), and a short one goes
+through `oid::by_prefix` or `oid::resolve`, never gix's own parsing: that finds no loose object by a
+short id in a SHA-256 repository.
+
 Every git CLI run goes through one runner, `GitCli` (`git.rs`). It requires git 2.40 or newer,
 applies timeouts and cancellation, redacts secrets from what it records, and keeps the last 1000
 commands for Help → Debug. Git runs with the user's login-shell environment (captured once at

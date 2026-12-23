@@ -6,6 +6,7 @@ import { revealCommit } from '../presets/reveal';
 import { beginOlder, useRuntime } from '../app/runtime';
 import { onTabClosed } from '../app/closedTabs';
 import { tabStore, tabView } from '../app/tabStores';
+import { shaLengthOf } from '../format/sha';
 
 /**
  * Find in the graph (Ctrl+F), per tab. One query matches a commit's message
@@ -37,7 +38,8 @@ const CLOSED: FindState = { open: false, query: '', matches: [], rowIndexes: [],
 /** Find timing and size limits. */
 export const DEBOUNCE_MS = 50;
 export const PATH_MIN_CHARS = 2;
-const FULL_HASH = /^([0-9a-f]{40}|[0-9a-f]{64})$/i;
+/** A whole id of the tab's repository. */
+const isFullHash = (tabId: string, q: string) => /^[0-9a-f]+$/i.test(q) && q.length === shaLengthOf(tabStore(tabId)?.getState().graph);
 
 export const useFind = create<{ byTab: Record<string, FindState> }>(() => ({ byTab: {} }));
 
@@ -166,7 +168,7 @@ async function run(tabId: string, q: string, seq: number, select: boolean): Prom
     // Even when other matches exist (a revert's message naming it): the commit itself is the
     // one asked for. Loaded, its own SHA would have matched.
     const sha = q.toLowerCase();
-    if (select && FULL_HASH.test(q) && !get(tabId).matches.includes(sha)) {
+    if (select && isFullHash(tabId, q) && !get(tabId).matches.includes(sha)) {
       const loc = await api.locateCommit(repo, q).catch(() => null);
       if (!live()) return;
       if (!loc?.found || !loc.limit) {

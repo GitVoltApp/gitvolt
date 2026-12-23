@@ -197,7 +197,7 @@ async fn create_refuses_a_start_that_is_not_a_commit() {
     let r = repo();
     let id = open(&env.api, &r).await;
     let before = RepoState::capture(&r);
-    let e = send(&env.api, json!({"method": "createBranch", "params": {"repo": id, "worktree": wt(&r), "name": "x", "start": "1234567890123456789012345678901234567890", "checkout": false}})).await.unwrap_err();
+    let e = send(&env.api, json!({"method": "createBranch", "params": {"repo": id, "worktree": wt(&r), "name": "x", "start": r.made_up_oid('1'), "checkout": false}})).await.unwrap_err();
     assert_eq!(e.kind, crate::error::GbErrorKind::InvalidInput);
     assert_eq!(RepoState::capture(&r), before);
 }

@@ -145,7 +145,7 @@ async fn a_git_failure_turns_prediction_off() {
     fixtures::irebase(&r);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let rows = vec![json!({ "oid": "1".repeat(40), "action": "pick" })];
+    let rows = vec![json!({ "oid": r.made_up_oid('1'), "action": "pick" })];
     let pred = predict_rows(&api, id, &r, &rows).await;
     assert_eq!(pred.off.as_deref(), Some("Couldn't predict conflicts"));
     assert!(pred.rows.is_empty());
@@ -195,7 +195,7 @@ async fn over_300_rows_prediction_is_off() {
     fixtures::irebase(&r);
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let rows: Vec<Value> = (0..301).map(|_| json!({ "oid": "0".repeat(40), "action": "pick" })).collect();
+    let rows: Vec<Value> = (0..301).map(|_| json!({ "oid": r.made_up_oid('0'), "action": "pick" })).collect();
     let pred = predict_rows(&api, id, &r, &rows).await;
     assert_eq!(pred.off.as_deref(), Some("Prediction is off for ranges over 300 commits"));
     assert!(pred.rows.is_empty());

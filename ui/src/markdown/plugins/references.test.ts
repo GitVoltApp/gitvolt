@@ -32,12 +32,16 @@ describe('the references plugin', () => {
     ]);
   });
 
-  it('takes a SHA as a whole word of 7 to 40 hex digits with a letter and a digit, or 40 digits', () => {
+  it('takes a SHA as a whole word of 7 to 64 hex digits with a letter and a digit, or 40 or 64 digits', () => {
     const forty = '1234567890123456789012345678901234567890';
     expect(refs(`abc1234 and ${forty} but not 1234567, deadbeef, abc12345z, 0xabc1234 or #abc1234`)).toEqual([
       ref('commit', 'abc1234', { sha: 'abc1234' }),
       ref('commit', forty, { sha: forty }),
     ]);
+    const long = '12ab'.repeat(17);
+    for (const n of [40, 41, 64]) expect(refs(`at ${long.slice(0, n)}.`)).toEqual([ref('commit', long.slice(0, n), { sha: long.slice(0, n) })]);
+    expect(refs(long.slice(0, 65))).toEqual([]);
+    expect(refs(`${'1'.repeat(41)} ${'1'.repeat(64)}`)).toEqual([ref('commit', '1'.repeat(64), { sha: '1'.repeat(64) })]);
   });
 
   it('finds @user, not an email address', () => {

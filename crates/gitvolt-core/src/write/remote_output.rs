@@ -64,7 +64,7 @@ fn is_git_echo(t: &str) -> bool {
     static ECHO: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let re = ECHO.get_or_init(|| {
         regex::Regex::new(
-            r"^(HEAD is now at [0-9a-f]{7,40}\b|\+?\s*[0-9a-f]{7,40}\.{2,3}[0-9a-f]{7,40}\s.*->|\*\s+\[(new|deleted)\b.*->|(From|To) \S+$|Already up[ -]to[ -]date|Fast-forward$|Updating [0-9a-f]{7,40}\.\.[0-9a-f]{7,40}$|\S.*\|\s+\d+(\s|$)|\d+ files? changed\b)",
+            r"^(HEAD is now at [0-9a-f]{7,64}\b|\+?\s*[0-9a-f]{7,64}\.{2,3}[0-9a-f]{7,64}\s.*->|\*\s+\[(new|deleted)\b.*->|(From|To) \S+$|Already up[ -]to[ -]date|Fast-forward$|Updating [0-9a-f]{7,64}\.\.[0-9a-f]{7,64}$|\S.*\|\s+\d+(\s|$)|\d+ files? changed\b)",
         )
         .expect("valid regex")
     });

@@ -284,7 +284,7 @@ async fn fetch_reports_changes_and_emits_refs_updated_only_when_something_moved(
     assert!(kinds.iter().any(|e| matches!(e, AppEvent::OpStarted { kind: crate::events::OpKind::Fetch, repo: Some(rid), label, .. } if *rid == id && label == "repo")));
     assert!(kinds.contains(&AppEvent::RefsUpdated { repo: id }));
     assert!(kinds.iter().any(|e| matches!(e, AppEvent::OpFinished { outcome: crate::events::OpOutcome::Ok, .. })));
-    assert!(r.git(&["rev-parse", "--verify", "refs/remotes/origin/from-elsewhere"]).len() == 40);
+    assert!(r.git(&["rev-parse", "--verify", "refs/remotes/origin/from-elsewhere"]).len() == r.hash().len_in_hex());
     assert!(api.ops().get(1).is_none(), "the op is unregistered once it's done");
 
     let out = api.fetch(id, true).await.unwrap();

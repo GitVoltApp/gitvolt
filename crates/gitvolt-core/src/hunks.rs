@@ -88,9 +88,9 @@ pub(crate) fn base_of(root: &Path, path: &str) -> Result<WipBase, GbError> {
     };
     let worktree = match file.as_ref().map(|f| (f, std::fs::symlink_metadata(f))) {
         Some((f, Ok(m))) if m.file_type().is_symlink() => {
-            std::fs::read_link(f).ok().map(|t| worktree_id(t.as_os_str().as_encoded_bytes()))
+            std::fs::read_link(f).ok().map(|t| worktree_id(repo.object_hash(), t.as_os_str().as_encoded_bytes()))
         }
-        Some((f, Ok(m))) if m.is_file() => Some(worktree_id(&std::fs::read(f)?)),
+        Some((f, Ok(m))) if m.is_file() => Some(worktree_id(repo.object_hash(), &std::fs::read(f)?)),
         _ => None,
     };
     Ok(WipBase { head, index, worktree })

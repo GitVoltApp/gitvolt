@@ -95,8 +95,6 @@ pub async fn git_signature_status(cli: &GitCli, cwd: &Path, id: ObjectId) -> Res
 
 /// The header that carries this object format's signature (git's `gpg_sig_headers`).
 fn signature_header(hash: gix::hash::Kind) -> &'static [u8] {
-    // gix is built for SHA-1 only here; a SHA-256 repository would sign in `gpgsig-sha256`.
-    #[allow(unreachable_patterns)]
     match hash {
         gix::hash::Kind::Sha1 => b"gpgsig",
         _ => b"gpgsig-sha256",

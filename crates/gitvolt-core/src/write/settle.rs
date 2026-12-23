@@ -252,9 +252,7 @@ async fn completed(
             }
             PausedKind::Rebase => {
                 // Without one: the target ref as it is now.
-                let Some(target) =
-                    target_oid.or_else(|| repo.rev_parse_single(target.as_str()).ok().map(|t| t.detach()))
-                else {
+                let Some(target) = target_oid.or_else(|| crate::oid::resolve(&repo, &target).ok()) else {
                     return Ok(false);
                 };
                 if !((inside || new != target) && is_ancestor(&repo, target, new) && !is_ancestor(&repo, old, new)) {

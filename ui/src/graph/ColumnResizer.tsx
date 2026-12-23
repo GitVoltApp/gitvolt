@@ -15,6 +15,8 @@ interface Props {
   available: number;
   /** The widest the Graph column may get: every lane plus padding (F2). */
   graphMax?: number;
+  /** The widest SHA may get: a whole id of the repository's. */
+  shaWidest?: number;
 }
 
 /**
@@ -23,17 +25,17 @@ interface Props {
  * `resizeColumn` decides what that does to the widths. Every gesture goes beginResize →
  * resizeBy… → endResize.
  */
-export function ColumnResizer({ col, name, cols, available, graphMax }: Props) {
+export function ColumnResizer({ col, name, cols, available, graphMax, shaWidest }: Props) {
   const drag = useRef<{ pointerId: number; x: number } | null>(null);
   const width = cols[col];
-  const range = handleRange(col, cols, available, graphMax);
+  const range = handleRange(col, cols, available, graphMax, shaWidest);
   const store = () => useColumnPrefs.getState();
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    store().beginResize(col, cols, available, graphMax);
+    store().beginResize(col, cols, available, graphMax, shaWidest);
     drag.current = { pointerId: e.pointerId, x: e.clientX };
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
@@ -53,7 +55,7 @@ export function ColumnResizer({ col, name, cols, available, graphMax }: Props) {
     if (!dir) return;
     e.preventDefault();
     const s = store();
-    s.beginResize(col, cols, available, graphMax);
+    s.beginResize(col, cols, available, graphMax, shaWidest);
     s.resizeBy(dir * RESIZE_STEP);
     s.endResize();
   };

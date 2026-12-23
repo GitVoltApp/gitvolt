@@ -39,6 +39,18 @@ pub(crate) struct RepoHandle {
     pub(crate) config: Option<FileStamp>,
 }
 
+impl RepoHandle {
+    /// The repository's hash: SHA-1 or SHA-256.
+    pub(crate) fn object_hash(&self) -> gix::hash::Kind {
+        self.repo.objects.object_hash()
+    }
+
+    /// A full id from the UI (`oid::parse_oid`).
+    pub(crate) fn oid(&self, hex: &str) -> Result<gix::ObjectId, GbError> {
+        crate::oid::parse_oid(self.object_hash(), hex)
+    }
+}
+
 /// A file's modification time and length, and on Unix its inode: git writes its config through a
 /// lock file renamed over it, so even an edit that keeps the length within the clock's tick shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,7 +171,9 @@ impl Api {
         // --- a recorded stash's commit, listed or not ---
         let objects = gix::open(common_dir).ok();
         let exists = |oid: &str| {
-            objects.as_ref().zip(gix::ObjectId::from_hex(oid.as_bytes()).ok()).is_some_and(|(r, id)| r.has_object(id))
+            objects
+                .as_ref()
+                .is_some_and(|r| crate::oid::full_oid(r.object_hash(), oid).is_some_and(|id| r.has_object(id)))
         };
         for (git_dir, root) in worktrees {
             let store = crate::journal::JournalStore::new(&data, &git_dir, &root);

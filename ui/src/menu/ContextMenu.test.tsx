@@ -27,7 +27,7 @@ describe('ContextMenu', () => {
     const short = vi.fn();
     const menu = open([{ kind: 'action', id: 'sha', label: 'Copy SHA', icon: Copy, tooltip: 'Copy the commit id', run: full, variants: [
       { id: 'short', label: 'Short', tooltip: 'Copy the 7-character short SHA', run: short },
-      { id: 'full', label: 'Full', tooltip: 'Copy the full 40-character SHA', run: full },
+      { id: 'full', label: 'Full', tooltip: 'Copy the full SHA', run: full },
     ] }]);
     expect(menu.querySelector('[data-row-id="sha"] svg')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Copy the 7-character short SHA' }));

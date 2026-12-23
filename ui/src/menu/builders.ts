@@ -263,7 +263,7 @@ registerMenu<CommitTarget, MenuEnv>({
       id: 'commit.copySha', label: 'Copy SHA', icon: ICONS.sha, tooltip: 'Copy the full commit id', run: () => env.act.copy(t.sha), defaultVariant: 'full',
       variants: [
         { id: 'short', label: 'Short', tooltip: `Copy the short id (${shortSha(t.sha)})`, run: () => env.act.copy(shortSha(t.sha)) },
-        { id: 'full', label: 'Full', tooltip: 'Copy the full 40-character id', run: () => env.act.copy(t.sha) },
+        { id: 'full', label: 'Full', tooltip: 'Copy the full id', run: () => env.act.copy(t.sha) },
       ],
     }));
     out.push(row({ id: 'commit.copyMessage', label: 'Copy message', icon: ICONS.message, tooltip: 'Copy the full commit message', run: () => env.act.copyMessage(t.sha) }));
@@ -359,7 +359,7 @@ const copySha = (id: string, sha: string, env: MenuEnv): MenuRow => row({
   id, label: 'Copy SHA', icon: ICONS.sha, tooltip: 'Copy the full commit id', run: () => env.act.copy(sha),
   variants: [
     { id: 'short', label: 'Short', tooltip: `Copy the short id (${shortSha(sha)})`, run: () => env.act.copy(shortSha(sha)) },
-    { id: 'full', label: 'Full', tooltip: 'Copy the full 40-character id', run: () => env.act.copy(sha) },
+    { id: 'full', label: 'Full', tooltip: 'Copy the full id', run: () => env.act.copy(sha) },
   ],
 });
 

@@ -187,7 +187,7 @@ async fn adding_is_refused_off_the_stashs_base_or_without_it() {
     let id = open(&env.api, &r).await;
     let held = RepoState::capture(&r);
     let into = |oid: &str| json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "", "paths": ["o.txt"], "part": "staged", "into": oid}});
-    let e = send(&env.api, into("0".repeat(40).as_str())).await.unwrap_err();
+    let e = send(&env.api, into(r.made_up_oid('0').as_str())).await.unwrap_err();
     assert_eq!((e.kind, e.message.as_str()), (GbErrorKind::NotFound, "That stash is gone"));
     assert_eq!(RepoState::capture(&r), held);
     stash_part(&env.api, id, &r, &["s.txt"], "staged").await.unwrap();

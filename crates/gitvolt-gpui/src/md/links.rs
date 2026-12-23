@@ -47,6 +47,8 @@ pub(crate) struct LinkEnv {
     pub(crate) kind: Option<ForgeKind>,
     pub(crate) project: Option<Project>,
     pub(crate) full_sha: Option<FullSha>,
+    /// The repository's ids are SHA-256's.
+    pub(crate) sha256: bool,
     /// The repository and remote `@user`'s card is looked up on.
     pub(crate) users: Option<(u32, String)>,
 }
@@ -54,6 +56,11 @@ pub(crate) struct LinkEnv {
 impl LinkEnv {
     fn sha(&self, prefix: &str) -> Option<String> {
         self.full_sha.as_ref().and_then(|f| f(prefix))
+    }
+
+    /// `node` is a run of digits longer than this repository's ids (a file's checksum): plain text.
+    pub(crate) fn no_id(&self, node: &RefNode) -> bool {
+        !self.sha256 && node.sha.as_ref().is_some_and(|s| s.len() > 40)
     }
 }
 
@@ -221,6 +228,9 @@ fn encode_component(s: &str) -> String {
 }
 
 pub(crate) fn target_of_reference(env: &LinkEnv, node: &RefNode) -> LinkTarget {
+    if env.no_id(node) {
+        return LinkTarget::Inert;
+    }
     let (Some(kind), Some(p)) = (env.kind, env.project.as_ref()) else {
         if node.kind == RefKind::Commit
             && let Some(full) = node.sha.as_deref().and_then(|s| env.sha(s))
@@ -273,7 +283,7 @@ enum ForgePage {
 
 fn hex_sha(s: &str) -> Option<String> {
     let s = s.split('/').next().unwrap_or("");
-    ((7..=40).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_hexdigit())).then(|| s.to_ascii_lowercase())
+    ((7..=64).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_hexdigit())).then(|| s.to_ascii_lowercase())
 }
 
 fn number_then_end(s: &str) -> Option<u64> {
@@ -498,6 +508,7 @@ mod tests {
 
     fn forge() -> LinkEnv {
         LinkEnv {
+            sha256: false,
             users: None,
             kind: Some(ForgeKind::Github),
             project: Some(Project {
@@ -586,6 +597,28 @@ mod tests {
         };
         let env = LinkEnv { full_sha: Some(Rc::new(|p| Some(format!("{p}000")))), ..Default::default() };
         assert_eq!(target_of_reference(&env, &c), LinkTarget::Commit { sha: "abc1234000".into(), web_url: None });
+    }
+
+    #[test]
+    fn a_64_digit_id_is_a_commit_in_a_sha_256_repository_alone() {
+        let sha = "12ab".repeat(16);
+        let c = |sha: &str| RefNode {
+            kind: RefKind::Commit,
+            project: None,
+            number: None,
+            sha: Some(sha.into()),
+            user: None,
+            value: sha.into(),
+        };
+        let sha256 = LinkEnv { sha256: true, ..forge() };
+        assert_eq!(target_of_reference(&forge(), &c(&sha)), LinkTarget::Inert);
+        for id in [&sha[..], &sha[..50], &sha[..7]] {
+            let web_url = Some(format!("https://github.example/o/r/commit/{id}"));
+            assert_eq!(target_of_reference(&sha256, &c(id)), LinkTarget::Commit { sha: id.into(), web_url });
+        }
+        let href = format!("https://github.example/o/r/commit/{sha}");
+        let target = target_of_href(&sha256, &MdContext::Forge { repo: 1 }, &href);
+        assert_eq!(target, LinkTarget::Commit { sha, web_url: Some(href) });
     }
 
     #[test]

@@ -287,6 +287,14 @@ impl Drop for Timed {
     }
 }
 
+/// In a SHA-1 repository, a run of digits longer than its ids (a checksum) is no commit.
+fn to_dom(mut root: Vec<ast::Node>, sha256: bool) -> Vec<safe::Dom> {
+    if !sha256 {
+        ast::drop_long_ids(&mut root);
+    }
+    safe::to_dom(&root)
+}
+
 /// Parse to boxes, off the UI thread when it's long.
 pub(super) fn prepare(content: &Content, opts: &Prep) -> Result<(Arc<Vec<safe::Dom>>, Built), bool> {
     let dom = match content {
@@ -298,7 +306,7 @@ pub(super) fn prepare(content: &Content, opts: &Prep) -> Result<(Arc<Vec<safe::D
             if parsed.too_large {
                 return Err(true);
             }
-            safe::to_dom(&parsed.root)
+            to_dom(parsed.root, opts.sha256)
         }
         Content::Diff { old, new, split } => {
             if utf8_over(old, opts.max_bytes) || utf8_over(new, opts.max_bytes) {
@@ -309,7 +317,7 @@ pub(super) fn prepare(content: &Content, opts: &Prep) -> Result<(Arc<Vec<safe::D
                 return Err(true);
             }
             let root = if *split { crate::md::diff::split_tree(result.root) } else { result.root };
-            safe::to_dom(&root)
+            to_dom(root, opts.sha256)
         }
     };
     let built = boxes::build(&dom, opts.params, opts.base.clone());

@@ -313,7 +313,7 @@ mod tests {
 
     fn columns(hidden: &[Col], order: ColumnOrder) -> Columns {
         let hidden: HashSet<Col> = hidden.iter().copied().collect();
-        allocate_columns(&ColumnPrefs::default(), 1400., &hidden, 2).in_order(order)
+        allocate_columns(&ColumnPrefs::default(), 1400., &hidden, 2, false).in_order(order)
     }
 
     #[test]

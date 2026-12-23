@@ -2,6 +2,7 @@ import type { ForgeKind } from '../api/gen/ForgeKind';
 import { tabStore } from '../app/tabStores';
 import { mrRef } from '../forge/labels';
 import { forgeOf } from '../forge/mrStore';
+import { shaLengthOf } from '../format/sha';
 import { resolveRepoPath } from './fileContext';
 import type { LinkTarget, MarkdownContext, MdReferenceNode } from './types';
 
@@ -11,7 +12,13 @@ export interface LinkEnv {
   project: { path: string; webUrl: string; defaultBranch: string | null } | null;
   /** The full id of a loaded commit whose id starts with `prefix`, or null. */
   fullSha(prefix: string): string | null;
+  /** The length of the repository's ids (`shaLengthOf`); absent: SHA-1's. */
+  shaLength?: number;
 }
+
+/** Whether `node` can name one of the repository's commits: a longer run of digits (a file's
+ * checksum, in a SHA-1 repository) is plain text. */
+export const isIdOf = (env: LinkEnv, node: MdReferenceNode): boolean => (node.sha?.length ?? 0) <= (env.shaLength ?? 40);
 
 const shaMemo = new WeakMap<Map<string, number>, Map<string, string | null>>();
 
@@ -32,11 +39,13 @@ export function fullShaIn(index: Map<string, number> | undefined, prefix: string
 
 export function linkEnvOf(ctx: MarkdownContext): LinkEnv {
   const f = forgeOf(ctx.tabId);
-  const index = tabStore(ctx.tabId)?.getState().indexById;
+  const s = tabStore(ctx.tabId)?.getState();
+  const index = s?.indexById;
   return {
     kind: f.kind,
     project: f.project ? { path: f.project.path, webUrl: f.project.webUrl.replace(/\/+$/, ''), defaultBranch: f.project.defaultBranch } : null,
     fullSha: (p) => fullShaIn(index, p),
+    shaLength: shaLengthOf(s?.graph),
   };
 }
 
@@ -55,6 +64,7 @@ export const commitUrl = (kind: ForgeKind, web: string, sha: string) => `${web}$
 export const blobUrl = (kind: ForgeKind, web: string, branch: string, path: string) => `${web}${kind === 'forgejo' ? '/src/branch' : `${dash(kind)}/blob`}/${encodeURIComponent(branch)}/${path.replace(/^(\.\/)+/, '').replace(/^\/+/, '')}`;
 
 export function targetOfReference(env: LinkEnv, node: MdReferenceNode): LinkTarget {
+  if (!isIdOf(env, node)) return { kind: 'inert' };
   const { kind, project: p } = env;
   if (!kind || !p) {
     if (node.refKind === 'commit' && node.sha) { const full = env.fullSha(node.sha); return full ? { kind: 'commit', sha: full, webUrl: null } : { kind: 'inert' }; }
@@ -88,10 +98,10 @@ export function targetOfReference(env: LinkEnv, node: MdReferenceNode): LinkTarg
 export type ForgePage = { kind: 'mr'; number: number } | { kind: 'commit'; sha: string } | { kind: 'blob'; refPath: string };
 
 const PAGES: Record<ForgeKind, { mr: RegExp; commit: RegExp; blob: RegExp }> = {
-  gitlab: { mr: /^-\/merge_requests\/(\d+)(?:\/|$)/, commit: /^-\/commit\/([0-9a-f]{7,40})(?:\/|$)/i, blob: /^-\/blob\/([^/]+\/.+)$/ },
-  github: { mr: /^pull\/(\d+)(?:\/|$)/, commit: /^commit\/([0-9a-f]{7,40})(?:\/|$)/i, blob: /^blob\/([^/]+\/.+)$/ },
+  gitlab: { mr: /^-\/merge_requests\/(\d+)(?:\/|$)/, commit: /^-\/commit\/([0-9a-f]{7,64})(?:\/|$)/i, blob: /^-\/blob\/([^/]+\/.+)$/ },
+  github: { mr: /^pull\/(\d+)(?:\/|$)/, commit: /^commit\/([0-9a-f]{7,64})(?:\/|$)/i, blob: /^blob\/([^/]+\/.+)$/ },
   // Forgejo's file pages name the ref's type: `src/branch/main/…`, `src/commit/<sha>/…`, `src/tag/v1/…`.
-  forgejo: { mr: /^pulls\/(\d+)(?:\/|$)/, commit: /^commit\/([0-9a-f]{7,40})(?:\/|$)/i, blob: /^src\/(?:branch|commit|tag)\/([^/]+\/.+)$/ },
+  forgejo: { mr: /^pulls\/(\d+)(?:\/|$)/, commit: /^commit\/([0-9a-f]{7,64})(?:\/|$)/i, blob: /^src\/(?:branch|commit|tag)\/([^/]+\/.+)$/ },
 };
 
 /** The page `rest` is: the path below a project's web URL, with no query or anchor. */

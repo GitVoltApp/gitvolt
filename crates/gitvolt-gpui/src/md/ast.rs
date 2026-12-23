@@ -887,7 +887,7 @@ fn mr_re() -> &'static onig::Regex {
 
 fn sha_re() -> &'static onig::Regex {
     static RE: OnceLock<onig::Regex> = OnceLock::new();
-    regex(&RE, "(?<![A-Za-z0-9_@/.#\\-])[0-9a-f]{7,40}(?![A-Za-z0-9_\\-])")
+    regex(&RE, "(?<![A-Za-z0-9_@/.#\\-])[0-9a-f]{7,64}(?![A-Za-z0-9_\\-])")
 }
 
 fn mention_re() -> &'static onig::Regex {
@@ -970,7 +970,7 @@ fn references(list: Vec<Node>, flavor: Flavor) -> Vec<Node> {
     }
     replace_refs(list, sha_re(), &|whole, _| {
         let lettered = whole.bytes().any(|c| (b'a'..=b'f').contains(&c)) && whole.bytes().any(|c| c.is_ascii_digit());
-        (lettered || whole.len() == 40).then(|| RefNode {
+        (lettered || matches!(whole.len(), 40 | 64)).then(|| RefNode {
             kind: RefKind::Commit,
             project: None,
             number: None,
@@ -979,6 +979,30 @@ fn references(list: Vec<Node>, flavor: Flavor) -> Vec<Node> {
             value: whole.to_string(),
         })
     })
+}
+
+/// The commit references longer than a SHA-1 id, back in the text around them (`LinkEnv::no_id`).
+pub(crate) fn drop_long_ids(nodes: &mut Vec<Node>) {
+    let mut i = 0;
+    while i < nodes.len() {
+        drop_long_ids(&mut nodes[i].children);
+        if let Kind::Reference(r) = &mut nodes[i].kind
+            && r.sha.as_ref().is_some_and(|s| s.len() > 40)
+        {
+            let mut text = std::mem::take(&mut r.value);
+            if let Some(Kind::Text(after)) = nodes.get(i + 1).map(|n| &n.kind) {
+                text.push_str(after);
+                nodes.remove(i + 1);
+            }
+            if let Some(Kind::Text(before)) = i.checked_sub(1).map(|b| &mut nodes[b].kind) {
+                before.push_str(&text);
+                nodes.remove(i);
+                continue;
+            }
+            nodes[i].kind = Kind::Text(text);
+        }
+        i += 1;
+    }
 }
 
 /// A run of plain text, or a reference in it.
@@ -1107,6 +1131,24 @@ mod tests {
     }
 
     #[test]
+    fn a_checksum_in_a_sha_1_repository_is_text() {
+        let sum = "12ab".repeat(16);
+        let text = format!("sum {sum} of abc1234def, {sum}{}", "\n\n- ".to_string() + &sum);
+        let mut root = parse(&text, Flavor::Github, false).root;
+        drop_long_ids(&mut root);
+        let kinds: Vec<&Kind> = root[0].children.iter().map(|n| &n.kind).collect();
+        let [Kind::Text(a), Kind::Reference(r), Kind::Text(b)] = kinds[..] else { panic!("{kinds:?}") };
+        assert_eq!(
+            (a.as_str(), r.value.as_str(), b.as_str()),
+            (&*format!("sum {sum} of "), "abc1234def", &*format!(", {sum}"))
+        );
+        fn any_ref(n: &Node) -> bool {
+            matches!(n.kind, Kind::Reference(_)) || n.children.iter().any(any_ref)
+        }
+        assert!(!any_ref(&root[1]));
+    }
+
+    #[test]
     fn references_match_the_web_plugins() {
         let refs = |s: &str, f| {
             inline(s, f)
@@ -1118,6 +1160,14 @@ mod tests {
         assert_eq!(refs("x!5 !5 group/sub/p!9", Flavor::Github), Vec::<String>::new(), "only GitLab has !n");
         assert_eq!(refs("!5 group/sub/p!9", Flavor::Gitlab), ["!5", "group/sub/p!9"]);
         assert_eq!(refs("abc1234def 1234567 deadbeef", Flavor::Github), ["abc1234def"], "a letter and a digit");
+        let long = "12ab".repeat(17);
+        for n in [40, 41, 64] {
+            assert_eq!(refs(&format!("at {}.", &long[..n]), Flavor::Github), [&long[..n]]);
+        }
+        assert_eq!(refs(&long[..65], Flavor::Github), Vec::<String>::new());
+        for (n, id) in [(40, true), (41, false), (64, true)] {
+            assert_eq!(refs(&"1".repeat(n), Flavor::Github).len(), usize::from(id), "{n} digits, no letter");
+        }
         assert_eq!(refs("@someone a@b.c `@no` (@yes)", Flavor::Github), ["@someone", "@yes"]);
         assert!(refs("[#1](http://a.example)", Flavor::Github).is_empty(), "never in a link");
     }

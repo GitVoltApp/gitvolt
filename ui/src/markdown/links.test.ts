@@ -6,7 +6,7 @@ vi.mock('./fileContext', async (orig) => {
   fc.resolveRepoPath = vi.fn(m.resolveRepoPath);
   return { resolveRepoPath: (...a: Parameters<typeof m.resolveRepoPath>) => fc.resolveRepoPath(...a) };
 });
-import { blobUrl, forgePageOf, targetOfHref, targetOfReference, type LinkEnv } from './links';
+import { blobUrl, forgePageOf, isIdOf, targetOfHref, targetOfReference, type LinkEnv } from './links';
 import type { MarkdownContext, MdReferenceNode } from './types';
 
 const SHA = 'abc1234def5678abc1234def5678abc1234def56';
@@ -45,6 +45,16 @@ describe('where a reference goes', () => {
     expect(targetOfReference(gl, ref('commit', 'abc1234', { sha: 'abc1234' }))).toEqual({ kind: 'commit', sha: SHA, webUrl: null });
     expect(targetOfReference(gl, ref('commit', 'fed9876', { sha: 'fed9876' }))).toEqual({ kind: 'commit', sha: 'fed9876', webUrl: 'https://gitlab.example.com/group/project/-/commit/fed9876' });
     expect(targetOfReference(none, ref('commit', 'fed9876', { sha: 'fed9876' }))).toEqual({ kind: 'inert' });
+  });
+
+  it('a 64-digit id is a commit in a SHA-256 repository alone (a checksum elsewhere)', () => {
+    const id = '12ab'.repeat(16);
+    expect(targetOfReference(gl, ref('commit', id, { sha: id }))).toEqual({ kind: 'inert' });
+    expect(isIdOf(gl, ref('commit', id, { sha: id }))).toBe(false);
+    for (const sha of [id, id.slice(0, 50), id.slice(0, 7)]) {
+      expect(targetOfReference({ ...gh, shaLength: 64 }, ref('commit', sha, { sha }))).toEqual({ kind: 'commit', sha, webUrl: `https://github.com/octo-org/widget/commit/${sha}` });
+    }
+    expect(forgePageOf('gitlab', `-/commit/${id}`)).toEqual({ kind: 'commit', sha: id });
   });
 
   it('@user opens the profile on the forge', () => {

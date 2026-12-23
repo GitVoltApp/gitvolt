@@ -9,6 +9,7 @@ use ts_rs::TS;
 mod avatars;
 mod dispatch;
 mod forge;
+mod formats;
 mod logs;
 mod never_writes;
 mod openers;

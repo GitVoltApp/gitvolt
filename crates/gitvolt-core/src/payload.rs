@@ -63,7 +63,7 @@ pub struct CommitDetailsPayload {
     pub author: PersonPayload,
     pub committer: PersonPayload,
     pub co_authors: Vec<CoAuthor>,
-    /// The raw commit has a signature header (`gpgsig`). Verification is lazy (`signature`).
+    /// The raw commit has a signature header (`gpgsig`, `gpgsig-sha256`). Verification is lazy (`signature`).
     pub signed: bool,
 }
 

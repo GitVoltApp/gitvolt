@@ -1022,7 +1022,7 @@ fn first_message_line(stderr: &str) -> Option<String> {
 
 /// Not a message: a hint, progress (`Fetching origin`, a `\r`-rewritten percentage, a rebase's
 /// counter), a transfer count (`remote: Enumerating objects: 824, done.`, `remote: Total 824
-/// (delta 412), …`), an empty `remote:` line, `From <url>`, `Cloning into …`, `POST
+/// (delta 412), …`), an empty `remote:` line, `From <url>`, `Cloning into …` and its `done.`, `POST
 /// git-upload-pack (…)`, or a fetch's ref summary (`   a..b  dev -> origin/dev`, `* [new
 /// branch] …`; a rejected ` ! …` one is kept), or ssh's `** ` banner (OpenSSH 10's post-quantum
 /// warning).
@@ -1032,6 +1032,7 @@ fn is_chatter(l: &str) -> bool {
         || l.starts_with("hint:")
         || l.starts_with("From ")
         || l.starts_with("Cloning into ")
+        || l == "done."
         || l.starts_with("POST git-")
         || l.starts_with("** ")
         || is_rebase_step(l)

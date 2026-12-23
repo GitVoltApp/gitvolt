@@ -184,7 +184,7 @@ pub(crate) fn copy_sha_row(id: &str, sha: &str, this: &WeakEntity<GitVolt>) -> M
         .variants(
             vec![
                 variant("short", "Short", format!("Copy the short id ({})", short(sha)), copier(this, short(sha))),
-                variant("full", "Full", "Copy the full 40-character id", copier(this, sha.to_string())),
+                variant("full", "Full", "Copy the full id", copier(this, sha.to_string())),
             ],
             None,
         )

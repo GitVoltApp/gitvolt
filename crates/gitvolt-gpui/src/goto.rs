@@ -29,12 +29,13 @@ enum Target {
     None,
 }
 
-fn is_hash(s: &str) -> bool {
-    (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+/// `sha256`: a repository with 64-digit ids is open; without one, a longer run of digits names a file.
+fn is_hash(s: &str, sha256: bool) -> bool {
+    (7..=if sha256 { 64 } else { 40 }).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The hash of `abc1234`, `commit abc1234`, or `git log`'s `commit abc1234 (HEAD -> main)`.
-fn hash_of(s: &str) -> Option<&str> {
+fn hash_of(s: &str, sha256: bool) -> Option<&str> {
     let rest = match s.get(..6) {
         Some(w) if w.eq_ignore_ascii_case("commit") && s[6..].starts_with(char::is_whitespace) => s[6..].trim_start(),
         _ => s,
@@ -44,7 +45,7 @@ fn hash_of(s: &str) -> Option<&str> {
     let tail = tail.trim_start();
     let decorated =
         tail.is_empty() || (tail.starts_with('(') && tail.ends_with(')') && !tail[1..tail.len() - 1].contains(')'));
-    (is_hash(word) && decorated).then_some(word)
+    (is_hash(word, sha256) && decorated).then_some(word)
 }
 
 fn ref_name(s: &str) -> Option<String> {
@@ -159,8 +160,8 @@ fn url_scheme(s: &str) -> Option<&str> {
         .then_some(scheme)
 }
 
-/// `classify`: what the clipboard's first line names.
-fn classify(text: &str) -> Target {
+/// `classify`: what the clipboard's first line names. `sha256`: as `is_hash`'s.
+fn classify(text: &str, sha256: bool) -> Target {
     if text.len() > 4096 {
         return Target::None;
     }
@@ -184,7 +185,7 @@ fn classify(text: &str) -> Target {
     if let Some(t) = crate::forge::goto::classify_short(s) {
         return Target::Forge(t);
     }
-    if let Some(word) = hash_of(s) {
+    if let Some(word) = hash_of(s, sha256) {
         let digits = word.bytes().all(|b| b.is_ascii_digit());
         let letters = word.bytes().all(|b| matches!(b, b'a'..=b'f' | b'A'..=b'F'));
         return Target::Commit { sha: word.to_lowercase(), ref_name: ref_name(s), loose: digits || letters };
@@ -204,7 +205,8 @@ impl GitVolt {
     /// Goes to what `text` names; a newer one meanwhile takes over (each step's answer checks `paste_seq`).
     pub(crate) fn go_to_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.paste_seq += 1;
-        match classify(text) {
+        let sha256 = self.tabs.iter().filter_map(|t| t.graph.as_ref()).any(|g| g.sha256());
+        match classify(text, sha256) {
             Target::None => {}
             Target::Forge(t) => self.go_to_forge(t, cx),
             Target::Ref(name) => {
@@ -536,6 +538,12 @@ mod tests {
     use std::prelude::v1::test;
 
     const SHA: &str = "3f2a9c1d4e5b6a7980c1d2e3f4a5b6c7d8e9f001";
+    const SHA256: &str = "3f2a9c1d4e5b6a7980c1d2e3f4a5b6c7d8e9f0013f2a9c1d4e5b6a7980c1d2e3";
+
+    /// With SHA-1 repositories open.
+    fn classify(text: &str) -> Target {
+        super::classify(text, false)
+    }
 
     /// The path `classify` reads in `text`, and its lines.
     fn path(text: &str) -> (String, bool, Option<(u32, u32)>) {
@@ -570,6 +578,16 @@ mod tests {
         ));
         assert!(matches!(classify("3f2a9c"), Target::Path { loose: true, .. }), "too short");
         assert!(!matches!(classify(&format!("{SHA}0")), Target::Commit { .. }), "too long");
+    }
+
+    #[test]
+    fn it_reads_hashes_of_up_to_64_characters_once_a_sha_256_repository_is_open() {
+        for n in [7, 40, 41, 63, 64] {
+            let text = format!("commit {}", &SHA256[..n]);
+            assert!(matches!(super::classify(&text, true), Target::Commit { sha, .. } if sha == SHA256[..n]), "{n}");
+        }
+        assert!(!matches!(super::classify(&format!("{SHA256}0"), true), Target::Commit { .. }), "too long");
+        assert!(matches!(classify(SHA256), Target::Path { loose: true, .. }), "a checksum, or a file named by one");
     }
 
     #[test]

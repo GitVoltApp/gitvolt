@@ -39,8 +39,11 @@ fn decodes_utf16_bom_and_latin1_and_flags_eol_only() {
 
 #[test]
 fn worktree_id_is_the_blob_id_of_the_raw_bytes() {
-    assert_eq!(worktree_id(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
-    assert_eq!(worktree_id(b"hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a");
+    use gix::hash::Kind::{Sha1, Sha256};
+    assert_eq!(worktree_id(Sha1, b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+    assert_eq!(worktree_id(Sha1, b"hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a");
+    assert_eq!(worktree_id(Sha256, b""), "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813");
+    assert_eq!(worktree_id(Sha256, b"hello\n"), "2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4");
 }
 
 #[test]
@@ -239,7 +242,7 @@ fn submodule_sides_name_their_commits_subjects() {
     let head = ObjectId::from_hex(r.git(&["rev-parse", "HEAD"]).as_bytes()).unwrap();
     let c = diff_contents(&repo, "vendor/parser", &Side::Absent, &Side::AtCommit(head), false).unwrap();
     assert_eq!(c.new.unwrap().text, Some(format!("Subproject commit {new}\nParse the header\n")));
-    let missing = "c".repeat(40);
+    let missing = r.made_up_oid('c');
     let c = diff_contents(&repo, "vendor/parser", &Side::Submodule(missing.clone()), &Side::Absent, false).unwrap();
     assert_eq!(c.old.unwrap().text, Some(format!("Subproject commit {missing}\n")));
     let theme = r.git(&["rev-parse", "HEAD:vendor/theme"]);
@@ -386,7 +389,7 @@ mod clean {
         assert_eq!(c["new"]["text"], lines("\n", true));
         assert_eq!((c["new"]["eol"].as_str(), c["eolOnly"].as_bool()), (Some("crlf"), Some(false)));
         let raw = std::fs::read(r.path().join("auto.txt")).unwrap();
-        assert_eq!(c["new"]["hash"], super::worktree_id(&raw));
+        assert_eq!(c["new"]["hash"], super::worktree_id(r.hash(), &raw));
         assert_eq!(c["new"].get("filtered"), None, "only line endings were converted: still editable");
         let same = wip_contents(&r, "same.txt").await;
         assert_eq!(same["new"]["text"], same["old"]["text"], "CRLF alone isn't a change");

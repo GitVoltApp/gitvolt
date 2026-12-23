@@ -206,6 +206,7 @@ pub(crate) fn link_env(tab: &Tab) -> LinkEnv {
     let graph = tab.graph.clone();
     let users = tab.forge.remote.clone().map(|r| (crate::app::core_repo(tab.id), r));
     LinkEnv {
+        sha256: graph.as_ref().is_some_and(|g| g.sha256()),
         users,
         kind: Some(md_kind),
         project,

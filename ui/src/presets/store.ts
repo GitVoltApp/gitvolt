@@ -123,7 +123,7 @@ export const showTagFolder = (tabId: string, folder: string): void => pickTags(t
 
 /** The `expanded` key that unfolds what `key` names: a collapsed run's own key
  * ("branch:<name>@<newest sha>", one per line of history) unfolds its whole branch. */
-export const expandKeyOf = (key: string): string => (key.startsWith('branch:') ? key.replace(/@[0-9a-f]{40}$/, '') : key);
+export const expandKeyOf = (key: string): string => (key.startsWith('branch:') ? key.replace(/@(?:[0-9a-f]{40}|[0-9a-f]{64})$/, '') : key);
 
 /** Whether `key` (any of a branch's run keys, or its own) is unfolded in this tab. */
 export const isExpanded = (tabId: string, key: string): boolean => (usePresetSession.getState().expanded[tabId] ?? []).includes(expandKeyOf(key));

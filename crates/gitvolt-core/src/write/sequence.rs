@@ -79,8 +79,7 @@ pub(crate) fn what(oids: &[String]) -> String {
 /// out of scope).
 fn pickable(repo: &gix::Repository, hex: &str) -> Result<ObjectId, GbError> {
     let short: String = hex.chars().take(7).collect();
-    let id = ObjectId::from_hex(hex.as_bytes())
-        .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {hex}")))?;
+    let id = crate::oid::target_oid(repo.object_hash(), hex)?;
     let commit = repo
         .find_commit(id)
         .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{short} isn't a commit in this repository")))?;

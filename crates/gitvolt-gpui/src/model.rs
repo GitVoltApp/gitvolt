@@ -133,6 +133,8 @@ pub(crate) struct Columns {
     pub(crate) author: f32,
     pub(crate) date: f32,
     pub(crate) sha: f32,
+    /// The widest SHA gets: a whole id of the repository's.
+    sha_max: f32,
     total: f32,
     pub(crate) clipped: bool,
     pub(crate) order: ColumnOrder,
@@ -172,7 +174,12 @@ pub(crate) fn date_column_name() -> (&'static str, &'static str) {
 const MIN_LABELS: f32 = 80.;
 const MIN_AUTHOR: f32 = 60.;
 const MIN_DATE: f32 = 90.;
-const SHA_MAX: f32 = 326.;
+
+/// A whole id: 40 characters, or a SHA-256 repository's 64 (web: `shaMax`).
+fn sha_max(sha256: bool) -> f32 {
+    if sha256 { 514. } else { 326. }
+}
+
 const AUTHOR_DATE_MAX: f32 = 800.;
 const MESSAGE_MAX: f32 = 4000.;
 
@@ -228,11 +235,13 @@ pub(crate) fn allocate_columns(
     available: f32,
     hidden: &std::collections::HashSet<Col>,
     max_lanes: u16,
+    sha256: bool,
 ) -> Columns {
     let off = |c: Col| hidden.contains(&c);
+    let sha_max = sha_max(sha256);
     let labels = if off(Col::Labels) { 0. } else { prefs.labels.max(MIN_LABELS) };
     let pipeline = if off(Col::Pipeline) { 0. } else { PIPELINE_W };
-    let sha = if off(Col::Sha) { 0. } else { prefs.sha.clamp(SHA_W, SHA_MAX) };
+    let sha = if off(Col::Sha) { 0. } else { prefs.sha.clamp(SHA_W, sha_max) };
     let mut author = if off(Col::Author) { 0. } else { prefs.author.max(MIN_AUTHOR) };
     let mut date = if off(Col::Date) { 0. } else { prefs.date.max(MIN_DATE) };
     let wanted = auto_graph_width(max_lanes);
@@ -253,6 +262,7 @@ pub(crate) fn allocate_columns(
             author,
             date,
             sha,
+            sha_max,
             total: labels + graph + pipeline + message + author + date + sha,
             clipped,
             order,
@@ -268,6 +278,7 @@ pub(crate) fn allocate_columns(
             author,
             date,
             sha,
+            sha_max,
             total: available,
             clipped,
             order,
@@ -296,6 +307,7 @@ pub(crate) fn allocate_columns(
         author,
         date,
         sha,
+        sha_max,
         total: labels + graph + pipeline + MESSAGE_MIN + author + date + sha,
         clipped,
         order,
@@ -305,7 +317,7 @@ pub(crate) fn allocate_columns(
 /// The default widths' columns for a table `total` px wide.
 #[cfg(test)]
 fn columns(total: f32, max_lanes: u16) -> Columns {
-    allocate_columns(&ColumnPrefs::default(), total, &no_pipelines(), max_lanes)
+    allocate_columns(&ColumnPrefs::default(), total, &no_pipelines(), max_lanes, false)
 }
 
 /// The columns of a repository without a forge.
@@ -326,7 +338,7 @@ fn handle_range(col: Col, w: &Columns, available: f32, graph_max: f32) -> (f32, 
         Col::Message => (MESSAGE_MIN, w.message.max(MESSAGE_MAX)),
         Col::Author => (MIN_AUTHOR, w.author.max(AUTHOR_DATE_MAX)),
         Col::Date => (MIN_DATE, w.date.max(AUTHOR_DATE_MAX)),
-        Col::Sha => (SHA_W, w.sha.max(SHA_MAX)),
+        Col::Sha => (SHA_W, w.sha.max(w.sha_max)),
     }
 }
 
@@ -676,6 +688,15 @@ pub(crate) struct GraphView {
 pub(crate) type RewordAsked = (String, Option<String>, Option<String>, bool);
 
 impl GraphView {
+    /// The repository's ids are SHA-256's, 64 digits long (web: `shaLengthOf`).
+    pub(crate) fn sha256(&self) -> bool {
+        let hex = |id: &&str| id.bytes().all(|b| b.is_ascii_hexdigit());
+        self.head_sha
+            .as_deref()
+            .or_else(|| self.rows.iter().map(|r| r.id.as_ref()).find(hex))
+            .is_some_and(|id| id.len() == 64)
+    }
+
     /// The commit that took `worktree`'s WIP row's place across a reload (`commitAfterWip`): its HEAD moved on, on the
     /// same branch, to a commit whose parent was the old HEAD (a commit) or the old HEAD's parent (an amend). Its row in
     /// `next`. `open`: the tab's own worktree, whose HEAD is the graph's for a graph that lists no worktrees.
@@ -872,8 +893,8 @@ mod tests {
         assert!(!columns(1349., 1).clipped);
         let prefs = ColumnPrefs { graph: Some(300.), ..ColumnPrefs::default() };
         let hidden = std::collections::HashSet::new();
-        assert_eq!(allocate_columns(&prefs, 1349., &hidden, 1).graph, 64.);
-        assert_eq!(allocate_columns(&prefs, 1349., &hidden, 22).graph, 300.);
+        assert_eq!(allocate_columns(&prefs, 1349., &hidden, 1, false).graph, 64.);
+        assert_eq!(allocate_columns(&prefs, 1349., &hidden, 22, false).graph, 300.);
     }
 
     #[test]
@@ -903,12 +924,14 @@ mod tests {
     #[test]
     fn message_fills_then_squeezes_author_and_date_by_their_room() {
         let none = no_pipelines();
-        let c = allocate_columns(&ColumnPrefs { graph: Some(100.), ..ColumnPrefs::default() }, 1000., &none, 8);
+        let c = allocate_columns(&ColumnPrefs { graph: Some(100.), ..ColumnPrefs::default() }, 1000., &none, 8, false);
         assert_eq!((c.message, c.author, c.date), (310., 160., 170.));
-        let tight = allocate_columns(&ColumnPrefs { graph: Some(100.), ..ColumnPrefs::default() }, 700., &none, 8);
+        let tight =
+            allocate_columns(&ColumnPrefs { graph: Some(100.), ..ColumnPrefs::default() }, 700., &none, 8, false);
         assert_eq!(tight.message, 160.);
         assert_eq!(tight.author + tight.date, 180. + 0., "what's left past the fixed columns");
-        let floor = allocate_columns(&ColumnPrefs { graph: Some(100.), ..ColumnPrefs::default() }, 300., &none, 8);
+        let floor =
+            allocate_columns(&ColumnPrefs { graph: Some(100.), ..ColumnPrefs::default() }, 300., &none, 8, false);
         assert_eq!((floor.author, floor.date), (60., 90.));
     }
 
@@ -917,13 +940,15 @@ mod tests {
         let mut hidden = no_pipelines();
         hidden.insert(Col::Author);
         hidden.insert(Col::Labels);
-        let c = allocate_columns(&ColumnPrefs { graph: Some(100.), ..ColumnPrefs::default() }, 1000., &hidden, 8);
+        let c =
+            allocate_columns(&ColumnPrefs { graph: Some(100.), ..ColumnPrefs::default() }, 1000., &hidden, 8, false);
         assert_eq!((c.labels, c.author, c.message), (0., 0., 670.));
         let set = allocate_columns(
             &ColumnPrefs { message: Some(900.), graph: Some(100.), ..ColumnPrefs::default() },
             800.,
             &no_pipelines(),
             8,
+            false,
         );
         assert_eq!(set.message, 900.);
         assert!(set.total > 800., "the table runs past the window");
@@ -932,7 +957,7 @@ mod tests {
     #[test]
     fn the_pipeline_status_column_takes_its_icons_room_from_the_message() {
         let without = columns(1400., 2);
-        let with = allocate_columns(&ColumnPrefs::default(), 1400., &std::collections::HashSet::new(), 2);
+        let with = allocate_columns(&ColumnPrefs::default(), 1400., &std::collections::HashSet::new(), 2, false);
         assert_eq!((without.pipeline, with.pipeline, with.total), (0., PIPELINE_W, 1400.));
         assert_eq!(with.message, without.message - PIPELINE_W);
         assert_eq!((with.author, with.date, with.sha), (without.author, without.date, without.sha));
@@ -942,11 +967,13 @@ mod tests {
     fn a_drag_stops_at_a_columns_limits() {
         let none = no_pipelines();
         let prefs = ColumnPrefs::default();
-        let c = allocate_columns(&prefs, 1400., &none, 2);
+        let c = allocate_columns(&prefs, 1400., &none, 2, false);
         assert_eq!(resize_column(Col::Labels, &c, &prefs, 40., 1400., 66.).labels, 240.);
         assert_eq!(resize_column(Col::Labels, &c, &prefs, -500., 1400., 66.).labels, 80.);
         assert_eq!(resize_column(Col::Graph, &c, &prefs, 500., 1400., 88.).graph, Some(88.), "never past its lanes");
         assert_eq!(resize_column(Col::Sha, &c, &prefs, 900., 1400., 66.).sha, 326.);
+        let wide = allocate_columns(&prefs, 1400., &none, 2, true);
+        assert_eq!(resize_column(Col::Sha, &wide, &prefs, 900., 1400., 66.).sha, 514., "a SHA-256 id's 64 characters");
         let grown = resize_column(Col::Author, &c, &prefs, 30., 1400., 66.);
         assert_eq!((grown.author, grown.message), (190., None), "Message keeps filling");
         assert_eq!(resize_column(Col::Message, &c, &prefs, 10., 1400., 66.).message, Some(c.message + 10.));

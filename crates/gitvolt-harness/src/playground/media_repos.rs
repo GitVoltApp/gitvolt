@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn previews_changes_every_kind_of_file_and_stays_small() {
-        let r = TestRepo::new();
+        let r = TestRepo::sha1();
         previews(&r);
         assert_eq!(r.git(&["log", "--format=%s"]), "Refresh the press kit for 1.1\nAdd the press kit");
         let changed = r.git(&["diff", "--name-only", "HEAD~1", "HEAD"]);
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn submodules_have_relative_urls_a_moved_pointer_a_dirty_checkout_and_an_uninitialised_one() {
-        let r = TestRepo::new();
+        let r = TestRepo::sha1();
         submodules(&r);
         let status = r.git(&["submodule", "status"]);
         assert!(status.lines().any(|l| l.starts_with('+') && l.contains("libs/netcode")), "{status}");
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn lfs_has_stored_and_missing_objects() {
-        let r = TestRepo::new();
+        let r = TestRepo::sha1();
         lfs(&r);
         let pointer = |rev: &str, path: &str| {
             gitvolt_core::lfs::parse_pointer(r.git(&["show", &format!("{rev}:{path}")]).as_bytes()).expect("a pointer")

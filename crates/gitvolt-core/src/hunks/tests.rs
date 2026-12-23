@@ -17,7 +17,7 @@ async fn hunks_and_bases_for_each_side() {
     assert_eq!((staged.hunks[0].del.clone(), staged.hunks[0].add.clone()), (vec![1], vec![1]));
     let unstaged = wip_hunks(&cli(), r.path(), "a.txt", false).await.unwrap();
     assert_eq!(unstaged.hunks[0].add, [2]);
-    assert_eq!(unstaged.base.worktree.as_deref(), Some(worktree_id(b"A\nmore\n").as_str()));
+    assert_eq!(unstaged.base.worktree.as_deref(), Some(worktree_id(r.hash(), b"A\nmore\n").as_str()));
     assert_eq!(unstaged.base.index, staged.base.index);
     let untracked = wip_hunks(&cli(), r.path(), "n.txt", false).await.unwrap();
     assert_eq!(

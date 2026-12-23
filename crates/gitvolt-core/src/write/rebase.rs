@@ -21,6 +21,7 @@ use crate::git::{GitInvocation, GitOutput};
 use crate::in_progress::InProgress;
 use crate::journal::autostash::{AutostashRule, AutostashSpec};
 use crate::journal::{PausedKind, RefMove, UndoKind};
+use crate::oid::resolve;
 use crate::write::integrate::{BranchLabel, IntegrateOutcome, branch_sets, lossy_among, lossy_message, merges_in};
 use crate::write::progress;
 use crate::write::types::{Confirm, WriteResult};
@@ -60,8 +61,9 @@ fn head_ticker(
 /// HEAD's commit from its file: detached (as through a rebase) it's the oid itself, on a
 /// branch the branch's loose ref. `None` for anything else (a packed ref): ask gix.
 fn read_head(git_dir: &Path, common: &Path) -> Option<String> {
-    let hex =
-        |s: &str| Some(s.trim().to_string()).filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
+    let hex = |s: &str| {
+        Some(s.trim().to_string()).filter(|s| matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
     match head.trim().strip_prefix("ref: ") {
         Some(name) => hex(&std::fs::read_to_string(common.join(name)).ok()?),
@@ -112,7 +114,7 @@ pub(crate) async fn run_rebase_stop(
             Some(InProgress::Rebase { onto, .. }) => oid(&onto),
             _ => None,
         },
-        None => gix::open(cx.root).ok().and_then(|r| r.rev_parse_single(target).ok().map(|t| t.detach())),
+        None => gix::open(cx.root).ok().and_then(|r| resolve(&r, target).ok()),
     };
     let ticker = head_ticker(cx.api.bus.clone(), cx.api.repo_writes(cx.h).ids(), cx.root, head_before.clone());
     // The branch the status bar names: HEAD's, or (a Continue, HEAD detached) the one being rebased.
@@ -579,7 +581,7 @@ async fn head_is_pick_of(cx: &WriteCx<'_>, oid: &str) -> bool {
             let a = c.author().map_err(gix_err)?;
             Ok(format!("{} <{}> {}", a.name, a.email, a.time))
         };
-        let picked = repo.rev_parse_single(id.as_str()).map_err(gix_err)?.detach();
+        let picked = resolve(&repo, &id)?;
         let head = repo.head_id().map_err(gix_err)?.detach();
         Ok(author(head)? == author(picked)?)
     })
@@ -854,10 +856,8 @@ impl WriteIntent for RebaseIntent {
         // One open and one `y..x` walk, shared with `run`; the merge check runs only
         // on merges that walk found.
         let repo = gix::open(pre.root).map_err(gix_err)?;
-        let target = repo
-            .rev_parse_single(self.target.as_str())
-            .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{}: {e}", self.target)))?
-            .detach();
+        let target = resolve(&repo, &self.target)
+            .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{}: {}", self.target, e.message)))?;
         let merges = match pre.before.head.oid.as_deref().and_then(oid) {
             Some(tip) => merges_in(&pre.api.cli, pre.root, tip, target).await?,
             None => Vec::new(),

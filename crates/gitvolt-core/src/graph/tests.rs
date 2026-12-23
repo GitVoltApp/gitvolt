@@ -726,7 +726,7 @@ fn beyond(row: u32) -> ObjectId {
 }
 
 fn beyond_row(id: &ObjectId) -> Option<u32> {
-    let b = &id.0;
+    let b = id.as_bytes();
     (b[4..] == [0xEEu8; 16]).then(|| u32::from_le_bytes(b[..4].try_into().unwrap()))
 }
 

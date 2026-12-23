@@ -145,12 +145,9 @@ pub(crate) async fn read_range(
                 .peel_to_id()
                 .map_err(gix_err)?
                 .detach();
-            let commit = repo
-                .rev_parse_single(format!("{s}^{{commit}}").as_str())
-                .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{s}: {e}")))?
-                .object()
-                .map_err(gix_err)?
-                .into_commit();
+            let commit = crate::oid::resolve(&repo, &format!("{s}^{{commit}}"))
+                .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{s}: {}", e.message)))?;
+            let commit = repo.find_commit(commit).map_err(gix_err)?;
             let base_summary =
                 commit.message_raw_sloppy().lines().next().map(|l| l.to_str_lossy().to_string()).unwrap_or_default();
             let base = commit.id;

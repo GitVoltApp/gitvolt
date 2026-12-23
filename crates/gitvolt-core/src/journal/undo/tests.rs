@@ -996,7 +996,7 @@ async fn undo_entry(api: &Api, id: u32, r: &TestRepo, entry: u64) -> Result<serd
 }
 
 async fn save(api: &Api, id: u32, r: &TestRepo, path: &str, text: &str) -> u64 {
-    let base = crate::blob::worktree_id(&std::fs::read(r.path().join(path)).unwrap());
+    let base = crate::blob::worktree_id(r.hash(), &std::fs::read(r.path().join(path)).unwrap());
     let res = api
         .dispatch(Request::WriteWorktreeFile { repo: id, worktree: wt(r), path: path.into(), text: text.into(), base })
         .await

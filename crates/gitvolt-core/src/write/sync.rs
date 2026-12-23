@@ -264,6 +264,9 @@ pub(crate) async fn push(
     expect: Expect,
 ) -> Result<WriteResult<PushOutcome>, GbError> {
     let h = api.handle(repo)?;
+    if let Some(oid) = lease.as_ref().and_then(|l| l.oid.as_deref()) {
+        crate::oid::target_oid(h.object_hash(), oid)?;
+    }
     let root = api.worktree_dir(&h, worktree).await?;
     let (b, t, wroot) = (branch.clone(), target.clone(), root.clone());
     let shown = crate::api::blocking(move || {

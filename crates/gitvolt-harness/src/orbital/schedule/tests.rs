@@ -73,12 +73,7 @@ ice,Water ice,12,2.0
 const FEATURES_T: &str = "start | chore | ilse | 1 | main | direct | Start\nbee | feature | teodor | 2 | main | merged | Add b\nsea | feature | wen | 2 | main | open | Add c\ndee | feature | noor | 3 | main | unpushed:1 | Add d\neel | feature | kasimir | 3 | main | remote-ahead:1 | Add e\neff | feature | rafe | 3 | main | draft | Add f\ngee | feature | wen | 4 | main | diverged | Add g\nlong | experiment | teodor | 2 | main | long-lived | Prototype h\n";
 
 fn git(dir: &std::path::Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .envs(gitvolt_core::testing::isolated_git_env())
-        .output()
-        .unwrap();
+    let out = Command::new("git").current_dir(dir).args(args).envs(crate::orbital::people::git_env()).output().unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap().trim_end().to_string()
 }

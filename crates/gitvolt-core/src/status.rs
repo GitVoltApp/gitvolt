@@ -235,7 +235,8 @@ fn status_slots(active: bool) -> &'static Semaphore {
 /// can't change what status says. `None` when the index can't be read.
 pub(crate) fn index_digest(worktree: &Path) -> Option<u64> {
     use std::hash::{Hash, Hasher};
-    let index = gix::index::File::at(index_file(worktree), gix::hash::Kind::Sha1, false, Default::default()).ok()?;
+    let hash = crate::oid::hash_of(worktree).unwrap_or(gix::hash::Kind::Sha1);
+    let index = gix::index::File::at(index_file(worktree), hash, false, Default::default()).ok()?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for e in index.entries() {
         e.path(&index).hash(&mut h);

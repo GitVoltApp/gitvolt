@@ -22,7 +22,7 @@ async fn save(
 }
 
 fn base(r: &TestRepo, path: &str) -> String {
-    crate::blob::worktree_id(&std::fs::read(r.path().join(path)).unwrap())
+    crate::blob::worktree_id(r.hash(), &std::fs::read(r.path().join(path)).unwrap())
 }
 
 #[test]
@@ -181,7 +181,7 @@ async fn an_applied_suggestion_is_its_own_undo_step() {
     let applied = apply("two\n", base(&r, "a.txt")).await.unwrap();
     assert_eq!(applied["journal"]["undo"]["label"], "apply the suggestion to a.txt");
     assert_ne!(undo_depth(&applied["journal"]), undo_depth(&saved["journal"]), "not merged into the save");
-    assert_eq!(applied["outcome"]["hash"], crate::blob::worktree_id(b"two\n"));
+    assert_eq!(applied["outcome"]["hash"], crate::blob::worktree_id(r.hash(), b"two\n"));
     let again = apply("three\n", base(&r, "a.txt")).await.unwrap();
     assert_ne!(undo_depth(&again["journal"]), undo_depth(&applied["journal"]), "nor into the last suggestion");
     let after = save(&api, id, &r, "a.txt", "four\n", &base(&r, "a.txt")).await.unwrap();
@@ -204,7 +204,7 @@ async fn an_applied_suggestion_is_refused_once_head_moved() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let params = |head: String| json!({ "repo": id, "worktree": wt(r.path()), "path": "a.txt", "text": "x\n", "base": base(&r, "a.txt"), "expect": { "head": head, "refs": {} } });
-    let err = call(&api, "applySuggestion", params("1".repeat(40))).await.unwrap_err();
+    let err = call(&api, "applySuggestion", params(r.made_up_oid('1'))).await.unwrap_err();
     assert_eq!(err.kind, crate::error::GbErrorKind::RefMoved, "{}", err.message);
     assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "a\n");
     call(&api, "applySuggestion", params(r.git(&["rev-parse", "HEAD"]))).await.unwrap();
@@ -244,7 +244,7 @@ async fn a_symlink_or_a_binary_file_is_never_written() {
     r.write_bytes("b.bin", b"\0\x01binary");
     let api = api(data.path());
     let id = open(&api, &r).await;
-    let link_base = crate::blob::worktree_id(b"a.txt");
+    let link_base = crate::blob::worktree_id(r.hash(), b"a.txt");
     assert_eq!(
         save(&api, id, &r, "link.txt", "x", &link_base).await.unwrap_err().kind,
         crate::error::GbErrorKind::InvalidInput
@@ -290,7 +290,7 @@ async fn paths_outside_the_worktree_or_into_dot_git_are_refused() {
     let api = api(data.path());
     let id = open(&api, &r).await;
     let abs = outside.path().join("x").display().to_string();
-    let b = crate::blob::worktree_id(b"out\n");
+    let b = crate::blob::worktree_id(r.hash(), b"out\n");
     for p in ["../x", abs.as_str(), ".git/config", "linkdir/x"] {
         assert!(save(&api, id, &r, p, "pwned\n", &b).await.is_err(), "{p}");
     }
@@ -328,7 +328,7 @@ async fn a_created_file_and_its_new_folders_undo_and_redo() {
     let id = open(&api, &r).await;
     let res = create(&api, id, &r, "docs/new/deep/x.md").await.unwrap();
     assert_eq!(std::fs::read(r.path().join("docs/new/deep/x.md")).unwrap(), b"");
-    assert_eq!(res["outcome"]["hash"], crate::blob::worktree_id(b""));
+    assert_eq!(res["outcome"]["hash"], crate::blob::worktree_id(r.hash(), b""));
     assert_eq!(res["journal"]["undo"]["label"], "create docs/new/deep/x.md");
     let unstaged: Vec<&str> =
         res["wip"]["unstaged"]["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();

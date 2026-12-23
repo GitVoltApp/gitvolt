@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { classify } from './classify';
 
 const SHA = '3f2a9c1d4e5b6a7980c1d2e3f4a5b6c7d8e9f001';
+const SHA256 = `${SHA}3f2a9c1d4e5b6a7980c1d2e3`;
 const GL = { host: 'gitlab.example.test', project: 'harbor/tools/dock', forge: 'gitlab' } as const;
 const GH = { host: 'github.com', project: 'octo-org/dock', forge: 'github' } as const;
 const FJ = { host: 'forgejo.example.org', project: 'harbor/dock', forge: 'forgejo' } as const;
@@ -16,6 +17,15 @@ describe('classify', () => {
     expect(classify(`commit ${SHA} (HEAD -> main, origin/main)`)).toMatchObject({ kind: 'commit', sha: SHA });
     expect(classify('3f2a9c')).toMatchObject({ kind: 'path', loose: true });
     expect(classify(`${SHA}0`)).not.toMatchObject({ kind: 'commit' });
+  });
+
+  it('reads hashes of up to 64 characters once a SHA-256 repository is open', () => {
+    for (const n of [7, 40, 41, 63, 64]) expect(classify(`commit ${SHA256.slice(0, n)}`, 64)).toMatchObject({ kind: 'commit', sha: SHA256.slice(0, n) });
+    expect(classify(`${SHA256}0`, 64)).not.toMatchObject({ kind: 'commit' });
+    // A checksum, or a file named by one.
+    expect(classify(SHA256)).toMatchObject({ kind: 'path', loose: true });
+    expect(classify(`https://github.com/octo-org/dock/commit/${SHA256}`)).toMatchObject({ kind: 'forgeCommit', sha: SHA256, at: GH });
+    expect(classify(`https://github.com/octo-org/dock/pull/7/commits/${SHA256}`)).toMatchObject({ kind: 'forgeCommit', sha: SHA256, at: GH });
   });
 
   it('reads GitLab MR URLs, whatever follows the number', () => {

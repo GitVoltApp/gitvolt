@@ -3,7 +3,7 @@
 
 use super::{Api, Bytes, RepoHandle, blocking};
 use crate::blob::{Side, diff_contents_renamed, safe_join, worktree_attrs};
-use crate::commit::{parse_commit, parse_oid, read_commit_message};
+use crate::commit::{parse_commit, read_commit_message};
 use crate::details::{commit_details, read_commit, remotes};
 use crate::diff::{DiffSpec, file_list_kept};
 use crate::error::{GbError, GbErrorKind, gix_err};
@@ -129,8 +129,8 @@ fn commit_oid(repo: &gix::Repository, s: &str) -> Result<gix::ObjectId, GbError>
             .map(|id| id.detach())
             .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("{s} doesn't point at a commit")));
     }
-    gix::ObjectId::from_hex(s.as_bytes())
-        .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("{s} isn't a commit id")))
+    crate::oid::full_oid(repo.object_hash(), s)
+        .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, format!("{s} isn't a commit id")))
 }
 
 impl Api {
@@ -195,9 +195,9 @@ impl Api {
     pub(super) async fn resolve_side(&self, h: &RepoHandle, path: &str, src: BlobSource) -> Result<Side, GbError> {
         Ok(match src {
             BlobSource::Absent => Side::Absent,
-            BlobSource::Object { oid } => Side::Object(parse_oid(&oid)?),
-            BlobSource::Submodule { oid } => Side::Submodule(parse_oid(&oid)?.to_string()),
-            BlobSource::AtCommit { commit } => Side::AtCommit(parse_oid(&commit)?),
+            BlobSource::Object { oid } => Side::Object(h.oid(&oid)?),
+            BlobSource::Submodule { oid } => Side::Submodule(h.oid(&oid)?.to_string()),
+            BlobSource::AtCommit { commit } => Side::AtCommit(h.oid(&commit)?),
             BlobSource::Worktree { worktree } => {
                 let root = self.worktree_dir(h, &worktree).await?;
                 // Reject escaping paths before git sees them (`check-attr` would fail with a
@@ -353,7 +353,7 @@ impl Api {
 
     pub(super) async fn commit_details(&self, repo: u32, id: String) -> Result<CommitDetailsPayload, GbError> {
         let h = self.handle(repo)?;
-        let id = parse_oid(&id)?;
+        let id = h.oid(&id)?;
         blocking(move || commit_details(&h.repo.to_thread_local(), id)).await
     }
 
@@ -439,7 +439,7 @@ impl Api {
 
     pub(super) async fn tree_files(&self, repo: u32, id: String) -> Result<Vec<String>, GbError> {
         let h = self.handle(repo)?;
-        let id = parse_oid(&id)?;
+        let id = h.oid(&id)?;
         blocking(move || tree_files(&h.repo.to_thread_local(), id)).await
     }
 
@@ -462,7 +462,7 @@ impl Api {
 
     pub(super) async fn signature(&self, repo: u32, id: String) -> Result<SignaturePayload, GbError> {
         let h = self.handle(repo)?;
-        let id = parse_oid(&id)?;
+        let id = h.oid(&id)?;
         let cache_key = (h.repo.git_dir().to_path_buf(), id);
         let (repo_handle, include) = (h.repo.clone(), self.cli.include_path());
         let stamp = blocking(move || {

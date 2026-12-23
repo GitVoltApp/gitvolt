@@ -191,7 +191,7 @@ impl WriteIntent for WriteWorktreeFile {
             ));
         }
         let bytes = std::fs::read(&file)?;
-        if worktree_id(&bytes) != self.base {
+        if worktree_id(pre.h.object_hash(), &bytes) != self.base {
             return Err(self.changed());
         }
         let declared = working_tree_encoding(&pre.api.cli, pre.root, &self.path).await?;
@@ -216,14 +216,14 @@ impl WriteIntent for WriteWorktreeFile {
         let file = file.ok_or_else(|| GbError::other("the save has no plan"))?;
         // Changed since the plan (another program): the snapshot may not hold what the user
         // loaded, so nothing is written.
-        if std::fs::read(&file).map(|b| worktree_id(&b) != self.base).unwrap_or(true) {
+        if std::fs::read(&file).map(|b| worktree_id(cx.h.object_hash(), &b) != self.base).unwrap_or(true) {
             return Err(self.changed());
         }
         cx.partial = true;
         write_atomic(&file, &bytes)?;
         cx.after = Some(snapshot::create(&cx.snapshots(), &self.label(), &snap.paths, &snap.untracked).await?);
         cx.touch(ChangeKind::Worktree);
-        Ok(SaveOutcome { hash: worktree_id(&bytes) })
+        Ok(SaveOutcome { hash: worktree_id(cx.h.object_hash(), &bytes) })
     }
 }
 
@@ -348,7 +348,7 @@ impl WriteIntent for CreateWorktreeFile {
         })?;
         cx.after = Some(snapshot::create(&cx.snapshots(), &self.label(), &snap.paths, &snap.untracked).await?);
         cx.touch(ChangeKind::Worktree);
-        Ok(SaveOutcome { hash: worktree_id(b"") })
+        Ok(SaveOutcome { hash: worktree_id(cx.h.object_hash(), b"") })
     }
 }
 

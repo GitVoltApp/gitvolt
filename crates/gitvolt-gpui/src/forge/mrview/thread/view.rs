@@ -75,6 +75,22 @@ struct NoteLinks {
     flavor: Flavor,
 }
 
+impl NoteLinks {
+    /// `note_runs`, without what can't be one of the repository's commits.
+    fn runs(&self, text: &str) -> Vec<Run> {
+        let mut out: Vec<Run> = Vec::new();
+        for r in note_runs(text, self.flavor) {
+            match (out.last_mut(), r) {
+                (Some(Run::Text(t)), Run::Ref(n)) if self.env.no_id(&n) => t.push_str(&n.value),
+                (_, Run::Ref(n)) if self.env.no_id(&n) => out.push(Run::Text(n.value)),
+                (Some(Run::Text(t)), Run::Text(more)) => t.push_str(&more),
+                (_, r) => out.push(r),
+            }
+        }
+        out
+    }
+}
+
 fn note_links(this: &GitVolt, tab: u32, kind: ForgeKind) -> NoteLinks {
     NoteLinks {
         env: this.tabs.iter().find(|t| t.id == tab).map(link_env).unwrap_or_default(),
@@ -162,7 +178,7 @@ fn ref_link(key: String, node: &RefNode, links: &NoteLinks, cx: &mut Context<Git
 
 /// A note's text, its references links (`NoteText`).
 fn note_text(t: &str, key: &str, links: &NoteLinks, cx: &mut Context<GitVolt>) -> AnyElement {
-    let runs = note_runs(t, links.flavor);
+    let runs = links.runs(t);
     if !runs.iter().any(|r| matches!(r, Run::Ref(_))) {
         return div().child(crate::md::emoji::emojify(t)).into_any_element();
     }
@@ -196,7 +212,7 @@ fn note_parts(parts: &[NotePart], key: &str, links: &NoteLinks, cx: &mut Context
                 div().text_color(theme::red()).opacity(0.85).line_through().child(t.clone()).into_any_element()
             }
             NotePart::Ins(t) => div().text_color(theme::green()).child(t.clone()).into_any_element(),
-            NotePart::Link { text, url } => match note_runs(text, links.flavor).as_slice() {
+            NotePart::Link { text, url } => match links.runs(text).as_slice() {
                 // `[!1204](…)`: where the reference goes.
                 [Run::Ref(n)] => ref_link(format!("{key}:link:{i}"), n, links, cx),
                 _ => {

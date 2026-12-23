@@ -80,7 +80,7 @@ pub(crate) fn line_range(a: &str, b: Option<&str>) -> Option<(u32, u32)> {
 }
 
 fn hex_sha(s: &str) -> bool {
-    (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+    (7..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn number_after(rest: &str, prefix: &str) -> Option<u64> {

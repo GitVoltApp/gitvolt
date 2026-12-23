@@ -55,6 +55,10 @@ struct Fake {
 
 impl Fake {
     async fn connect(backends: &Backends, label: &str) -> (Arc<Connection>, Fake) {
+        Self::connect_as(backends, label, "9.9.9").await
+    }
+
+    async fn connect_as(backends: &Backends, label: &str, version: &str) -> (Arc<Connection>, Fake) {
         let (agent, app) = tokio::io::duplex(1 << 20);
         let (r, mut w) = tokio::io::split(agent);
         let facts = RemoteFacts {
@@ -66,7 +70,7 @@ impl Fake {
             folder_exec: true,
             pid: 1,
         };
-        let hello = Hello { protocol: PROTOCOL, agent_version: "9.9.9".into(), facts };
+        let hello = Hello { protocol: PROTOCOL, agent_version: version.into(), facts };
         let mut wire = Vec::new();
         put_frame(&mut wire, Kind::Hello as u8, 0, &serde_json::to_vec(&hello).unwrap());
         w.write_all(&wire).await.unwrap();
@@ -120,6 +124,42 @@ impl Fake {
         let mut wire = Vec::new();
         put_frame(&mut wire, kind as u8, id, &serde_json::to_vec(&v).unwrap());
         self.w.write_all(&wire).await.unwrap();
+    }
+}
+
+/// An agent from before SHA-256 repositories says there's none at the folder: the app says what it needs, when the
+/// folder does hold one.
+#[tokio::test]
+async fn an_older_agent_that_cant_read_a_sha_256_repository_says_so() {
+    let backends = Arc::new(Backends::new(local()));
+    let refused =
+        || serde_json::to_value(GbError::new(GbErrorKind::NotFound, "Not a git repository: /srv/shop")).unwrap();
+    for (version, repo) in [("0.2.0", true), ("0.2.0", false), ("0.3.0", true)] {
+        let (conn, mut agent) = Fake::connect_as(&backends, &format!("box {version} {repo}"), version).await;
+        let open = tokio::spawn({
+            let (b, c) = (backends.clone(), conn.clone());
+            async move { b.open_remote(&c, "/srv/shop".into()).await }
+        });
+        let (id, _) = agent.request().await;
+        agent.send(Kind::Error, id, refused()).await;
+        if version == "0.2.0" {
+            let (id, req) = agent.request().await;
+            assert_eq!(req, json!({"method": "listFolders", "params": {"path": "/srv/shop"}}));
+            agent
+                .send(Kind::Json, id, json!({"path": "/srv/shop", "parent": "/srv", "folders": [], "more": false}))
+                .await;
+            let (id, req) = agent.request().await;
+            assert_eq!(req["params"]["path"], "/srv");
+            let shop = json!({"name": "shop", "path": "/srv/shop", "repo": repo});
+            agent.send(Kind::Json, id, json!({"path": "/srv", "parent": "/", "folders": [shop], "more": false})).await;
+        }
+        let e = open.await.unwrap().unwrap_err().message;
+        if version == "0.2.0" && repo {
+            let want = "The GitVolt agent on box 0.2.0 true (0.2.0) can't open /srv/shop. If it's a SHA-256 repository, it needs agent 0.3.0 or newer.";
+            assert_eq!(e, want);
+        } else {
+            assert_eq!(e, "Not a git repository: /srv/shop");
+        }
     }
 }
 

@@ -171,10 +171,9 @@ async fn commit_oid(pre: &Pre<'_>, given: &str) -> Result<String, GbError> {
     let (root, spec) = (pre.root.to_path_buf(), given.to_ascii_lowercase());
     blocking(move || {
         let repo = gix::open(&root).map_err(gix_err)?;
-        let found = repo
-            .rev_parse_single(spec.as_str())
+        let found = crate::oid::resolve(&repo, &spec)
             .ok()
-            .and_then(|id| id.object().ok()?.peel_to_commit().ok().map(|c| c.id.to_string()));
+            .and_then(|id| repo.find_object(id).ok()?.peel_to_commit().ok().map(|c| c.id.to_string()));
         found.ok_or_else(|| GbError::new(GbErrorKind::NotFound, format!("No commit {}", short(&spec))))
     })
     .await

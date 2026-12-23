@@ -5,6 +5,7 @@ use crate::error::{GbError, GbErrorKind, gix_err, short_ref};
 use crate::events::{ChangeKind, OpKind};
 use crate::journal::autostash::{AutostashRule, AutostashSpec};
 use crate::journal::{PausedKind, RefMove, UndoKind};
+use crate::oid::resolve;
 use crate::write::is_ancestor;
 use crate::write::rebase::RebaseIntent;
 use crate::write::run_write;
@@ -370,10 +371,8 @@ impl WriteIntent for MergeIntent {
             .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Check out a branch to merge into it"))?;
         self.label.settle(branch);
         let repo = gix::open(pre.root).map_err(gix_err)?;
-        let target = repo
-            .rev_parse_single(self.target.as_str())
-            .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{}: {e}", self.target)))?
-            .detach();
+        let target = resolve(&repo, &self.target)
+            .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{}: {}", self.target, e.message)))?;
         // The merge checks its result out as a two-way move: a file of the target written where
         // a populated submodule or an embedded clone sits deletes it whole,
         // refused first; the same check says what the move sweeps away.
@@ -409,7 +408,7 @@ pub(crate) async fn run_merge(
     mode: MergeMode,
 ) -> Result<IntegrateOutcome, GbError> {
     let repo = gix::open(cx.root).map_err(gix_err)?;
-    let theirs = repo.rev_parse_single(target).map_err(gix_err)?.detach();
+    let theirs = resolve(&repo, target)?;
     let before = repo.head_id().map_err(gix_err)?.detach();
     let inv = match mode {
         MergeMode::Default => cx.git(["merge", "--no-edit", target]),
@@ -473,7 +472,7 @@ impl WriteIntent for FastForwardIntent {
             ));
         }
         let repo = gix::open(cx.root).map_err(gix_err)?;
-        let to = repo.rev_parse_single(self.to.as_str()).map_err(gix_err)?.detach();
+        let to = resolve(&repo, &self.to)?;
         let old = cx
             .before
             .refs
@@ -670,10 +669,7 @@ pub(crate) async fn preview(
     let (mut payload, head, y, rebasing) = blocking(move || {
         let r = gix::open(&rt).map_err(gix_err)?;
         let head = r.head_id().map_err(gix_err)?.detach();
-        let y = r
-            .rev_parse_single(tn.as_str())
-            .map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{tn}: {e}")))?
-            .detach();
+        let y = resolve(&r, &tn).map_err(|e| GbError::new(GbErrorKind::NotFound, format!("{tn}: {}", e.message)))?;
         let (ahead, behind) = relation(&r, head, y)?;
         let (stacked, rebasing) = match (kind, head_branch(&r)) {
             (IntegrateKind::Rebase, Some(x)) => (stacked_branches(&r, &x, y, &elsewhere)?, Some(x)),

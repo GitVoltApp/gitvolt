@@ -182,7 +182,7 @@ async fn a_rejected_push_is_non_fast_forward_and_force_with_the_lease_replaces()
     let e = f.send(body(Value::Null)).await.unwrap_err();
     assert_eq!(e.kind, GbErrorKind::NonFastForward);
     // A stale lease refuses it too, as the remote having commits nobody fetched: not the force question.
-    let stale = f.send(body(json!({ "oid": "0000000000000000000000000000000000000001" }))).await.unwrap_err();
+    let stale = f.send(body(json!({ "oid": "1".repeat(tracking.len()) }))).await.unwrap_err();
     assert_eq!(
         (stale.kind, stale.detail),
         (GbErrorKind::NonFastForward, Some(gitvolt_core::error::ErrorDetail::Unfetched))

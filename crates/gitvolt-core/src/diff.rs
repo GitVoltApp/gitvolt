@@ -4,10 +4,11 @@
 
 use crate::api::{FileStamp, file_stamp};
 use crate::blob::{read_bounded, safe_join};
-use crate::commit::{parse_commit, parse_oid};
+use crate::commit::parse_commit;
 use crate::details::read_commit;
 use crate::error::{GbError, GbErrorKind};
 use crate::git::{GitCli, GitInvocation};
+use crate::oid::parse_oid;
 use crate::payload::{BlobSource, FileChange, FileListPayload, SubmoduleState};
 use crate::status::{EntryKind, StatusEntry, SubmoduleFlags, status, status_of};
 use crate::write::queue::RefreshPermit;
@@ -790,9 +791,10 @@ pub(crate) async fn file_list_kept(
     worktree: Option<&Path>,
     memo: Option<&WipMemo>,
 ) -> Result<FileListPayload, GbError> {
+    let oid = |s: &str| parse_oid(repo.objects.object_hash(), s);
     let files = match spec {
         DiffSpec::Commit { id, parent } => {
-            let id = parse_oid(id)?;
+            let id = oid(id)?;
             // The thread-local repo is dropped at the end of this statement, before any await.
             let parents = parse_commit(&read_commit(&repo.to_thread_local(), id)?)?.parents;
             let tail = match parents.get(*parent as usize) {
@@ -813,13 +815,13 @@ pub(crate) async fn file_list_kept(
             changes(repo, raw, None).await?
         }
         DiffSpec::Compare { from, to } => {
-            let tail = vec![parse_oid(from)?.to_string(), parse_oid(to)?.to_string()];
+            let tail = vec![oid(from)?.to_string(), oid(to)?.to_string()];
             let raw = run(cli, workdir, diff_tree(&tail)).await?;
             changes(repo, raw, None).await?
         }
         DiffSpec::Worktree { from, .. } => {
             let wt = resolved(worktree)?;
-            let from = parse_oid(from)?.to_string();
+            let from = oid(from)?.to_string();
             let name = wt.to_string_lossy().into_owned();
             let raw = run(cli, wt, diff_porcelain(&["-M", from.as_str(), "--"])).await?;
             // Only the records that may be phantoms are checked, against their paths' status and

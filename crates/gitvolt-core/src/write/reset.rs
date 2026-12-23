@@ -239,9 +239,7 @@ impl WriteIntent for Reset {
 
     /// Under the lock: a hard reset over changes asks first, from what's dirty now.
     async fn plan(&self, pre: &Pre<'_>) -> Result<Plan, GbError> {
-        if self.to.len() < 40 || gix::ObjectId::from_hex(self.to.as_bytes()).is_err() {
-            return Err(GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {}", self.to)));
-        }
+        crate::oid::target_oid(pre.h.object_hash(), &self.to)?;
         if pre.before.head.oid.is_none() {
             return Err(GbError::new(GbErrorKind::InvalidInput, format!("Nothing is committed on {} yet", self.x)));
         }

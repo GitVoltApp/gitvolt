@@ -506,7 +506,7 @@ async fn commit_message_is_loaded_on_demand() {
         api.dispatch(req(serde_json::json!({"method": "graph", "params": {"repo": id, "limit": null}}))).await.unwrap();
     assert!(graph["rows"][0].get("body").is_none(), "graph rows don't carry full bodies");
     let err = api
-        .dispatch(req(serde_json::json!({"method": "commitMessage", "params": {"repo": id, "id": "1".repeat(40)}})))
+        .dispatch(req(serde_json::json!({"method": "commitMessage", "params": {"repo": id, "id": r.made_up_oid('1')}})))
         .await
         .unwrap_err();
     assert_eq!(err.kind, GbErrorKind::NotFound);

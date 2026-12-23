@@ -42,7 +42,7 @@ function seed() {
   rows = [{ id: SHA }];
   const store = { subscribe: () => () => {}, getState: () => ({ indexById: new Map([[SHA, 0]]), graph: { rows }, selection: { kind: 'none' } }) };
   useAppState.setState({ profile: { ...useAppState.getState().profile, tabs: [{ id: 't1', kind: 'repo', path: WT, alias: null }, { id: 't2', kind: 'repo', path: '/home/ada/lighthouse', alias: null }], activeTab: 't1' } });
-  useRuntime.setState({ tabs: { t1: { repo: { id: 1, path: WT, name: 'harbor', worktree: WT }, worktree: WT, graph: { worktrees: [{ path: WT, head: SHA }] } } } } as never);
+  useRuntime.setState({ tabs: { t1: { repo: { id: 1, path: WT, name: 'harbor', worktree: WT }, worktree: WT, graph: { rows: [], head: { target: SHA }, worktrees: [{ path: WT, head: SHA }] } } } } as never);
   useTabViews.setState({ views: { t1: { repo: 1, services: {}, store } } as never });
 }
 const file = (over: object = {}) => ({ kind: 'file' as const, tabId: 't1', worktree: WT, path: 'src/app.php', lines: null, note: null, ...over });

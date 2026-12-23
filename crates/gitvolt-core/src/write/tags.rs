@@ -62,8 +62,7 @@ impl WriteIntent for CreateTag {
         if self.message.as_deref().is_some_and(|m| m.trim().is_empty()) {
             return Err(GbError::new(GbErrorKind::InvalidInput, "Enter a tag message"));
         }
-        let target = gix::ObjectId::from_hex(self.target.as_bytes())
-            .map_err(|_| GbError::new(GbErrorKind::InvalidInput, format!("not an object id: {}", self.target)))?;
+        let target = crate::oid::target_oid(pre.h.object_hash(), &self.target)?;
         let repo = gix::open(pre.root).map_err(gix_err)?;
         if !repo.find_object(target).is_ok_and(|o| o.kind == gix::object::Kind::Commit) {
             return Err(GbError::new(

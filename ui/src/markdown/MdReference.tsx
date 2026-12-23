@@ -4,7 +4,7 @@ import type { ForgeUser } from '../api/gen/ForgeUser';
 import { useRuntime } from '../app/runtime';
 import { ForgeAvatar } from '../avatars/Avatar';
 import { forgeOf } from '../forge/mrStore';
-import { browserUrlFor, resolveReference } from './links';
+import { browserUrlFor, isIdOf, linkEnvOf, resolveReference } from './links';
 import { LinkView } from './MdLink';
 import type { MarkdownContext, MdReferenceProps } from './types';
 
@@ -28,6 +28,7 @@ export function userCard(ctx: MarkdownContext, username: string): Promise<ReactN
 }
 
 export function MdReference({ ctx, node }: MdReferenceProps) {
+  if (!isIdOf(linkEnvOf(ctx), node)) return <>{node.value}</>;
   const target = resolveReference(ctx, node);
   const href = browserUrlFor(ctx, target) ?? '';
   if (node.refKind === 'mention' && node.user) {

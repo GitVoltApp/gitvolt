@@ -54,7 +54,7 @@ async fn harness_main() {
                 eprintln!("unknown showcase {}: one of {}", args[1], gitvolt_harness::showcase::NAMES.join(", "));
                 std::process::exit(2);
             }
-            let repo = TestRepo::init_at(&root);
+            let repo = TestRepo::sha1_at(&root);
             assert!(gitvolt_harness::showcase::build(&args[1], &repo), "showcase {} isn't built yet", args[1]);
             std::fs::write(root.join(FIXTURE_MARKER), "").expect("write fixture marker");
             println!("{}", repo.path().display());
@@ -65,7 +65,9 @@ async fn harness_main() {
                 eprintln!("{e}");
                 std::process::exit(2);
             }
-            let repo = TestRepo::init_at(&root);
+            // The showcase repositories, SHA-1 as `showcase` makes them.
+            let showcase = ["orbital", "previews", "submodules", "lfs"].contains(&args[1].as_str());
+            let repo = if showcase { TestRepo::sha1_at(&root) } else { TestRepo::init_at(&root) };
             match args[1].as_str() {
                 "basic" => fixtures::basic(&repo),
                 "unborn" => fixtures::unborn(&repo),
@@ -88,10 +90,7 @@ async fn harness_main() {
                 "file_history" => fixtures::file_history(&repo),
                 "presets" => fixtures::presets(&repo),
                 "forge_lab" => gitvolt_harness::forge_lab::build(&repo),
-                // The showcase repositories (previews, submodules, lfs).
-                other
-                    if ["orbital", "previews", "submodules", "lfs"].contains(&other)
-                        && gitvolt_harness::showcase::build(other, &repo) => {}
+                other if showcase && gitvolt_harness::showcase::build(other, &repo) => {}
                 other => panic!("unknown fixture {other}"),
             }
             std::fs::write(root.join(FIXTURE_MARKER), "").expect("write fixture marker");

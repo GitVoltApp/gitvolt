@@ -200,7 +200,8 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
     let gutter = if scrolls { SCROLLBAR_W } else { 0. };
     let available = width - gutter;
     let hidden = crate::forge::pipelines::hidden_columns(tab, &this.profile, &this.settings);
-    let cols = allocate_columns(&tab.column_prefs, available, &hidden, graph.max_lanes).in_order(this.column_order);
+    let cols = allocate_columns(&tab.column_prefs, available, &hidden, graph.max_lanes, graph.sha256())
+        .in_order(this.column_order);
     let head = HeadContext {
         cols,
         available,
@@ -999,7 +1000,7 @@ mod tests {
             window
                 .update(cx, |v, _, cx| {
                     let prefs = v.tabs[0].column_prefs.clone();
-                    let start = allocate_columns(&prefs, 1000., &no_pipelines(), 1);
+                    let start = allocate_columns(&prefs, 1000., &no_pipelines(), 1, false);
                     v.column_drag =
                         Some(ColumnDrag { col: Col::Graph, x: 0., start, prefs, available: 1000., graph_max: 60. });
                     v.tabs[0].column_prefs.graph = Some(width);

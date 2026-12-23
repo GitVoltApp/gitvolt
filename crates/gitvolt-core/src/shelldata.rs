@@ -254,13 +254,14 @@ pub(crate) struct RefRow {
     pub upstream: Option<Upstream>,
 }
 
-impl Default for RefRow {
-    fn default() -> Self {
+impl RefRow {
+    /// A symbolic ref's row: its other fields stay empty (`hash`: the repository's).
+    fn symbolic(hash: gix::hash::Kind, full: String, to: String) -> Self {
         Self {
-            full: String::new(),
-            symref: None,
+            full,
+            symref: Some(to),
             tag_object: None,
-            target: gix::ObjectId::null(gix::hash::Kind::Sha1),
+            target: hash.null(),
             tip_time: 0,
             summary: String::new(),
             author: String::new(),
@@ -526,11 +527,8 @@ pub(crate) fn ref_rows(repo: &gix::Repository) -> Result<Vec<RefRow>, GbError> {
             let full = reference.name().as_bstr().to_str_lossy().into_owned();
             let direct = match reference.target() {
                 gix::refs::TargetRef::Symbolic(t) => {
-                    rows.push(RefRow {
-                        full,
-                        symref: Some(t.as_bstr().to_str_lossy().into_owned()),
-                        ..Default::default()
-                    });
+                    let to = t.as_bstr().to_str_lossy().into_owned();
+                    rows.push(RefRow::symbolic(repo.object_hash(), full, to));
                     continue;
                 }
                 gix::refs::TargetRef::Object(id) => id.to_owned(),
@@ -598,7 +596,8 @@ pub(crate) async fn ref_rows_cli(cli: &GitCli, workdir: &Path) -> Result<Vec<Ref
             continue;
         }
         if !f[1].is_empty() {
-            rows.push(RefRow { full: f[0].to_string(), symref: Some(f[1].to_string()), ..Default::default() });
+            let hash = crate::oid::hash_of(workdir).unwrap();
+            rows.push(RefRow::symbolic(hash, f[0].to_string(), f[1].to_string()));
             continue;
         }
         let peeled = !f[5].is_empty();

@@ -225,7 +225,7 @@ fn squash(s: &str) -> String {
 
 fn is_sha_range(s: &str) -> bool {
     let one =
-        |p: &str| (7..=40).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        |p: &str| (7..=64).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
     for sep in ["…", "..."] {
         if let Some((a, b)) = s.split_once(sep) {
             return one(a) && one(b);
@@ -486,7 +486,7 @@ pub(crate) fn note_runs(text: &str, flavor: Flavor) -> Vec<Run> {
 
 /// A commit list's id as a reference, when it's one commit's (not a `sha…sha` range).
 pub(crate) fn commit_ref(sha: &str) -> Option<RefNode> {
-    ((7..=40).contains(&sha.len()) && sha.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))).then(
+    ((7..=64).contains(&sha.len()) && sha.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))).then(
         || RefNode {
             kind: RefKind::Commit,
             project: None,
@@ -592,6 +592,7 @@ mod tests {
     /// The runs, each reference as its text and where a click goes (`systemNote.test.ts`).
     fn links(text: &str, kind: ForgeKind, path: &str, web: &str) -> Vec<Result<(String, LinkTarget), String>> {
         let env = LinkEnv {
+            sha256: false,
             users: None,
             kind: Some(kind),
             project: Some(Project {

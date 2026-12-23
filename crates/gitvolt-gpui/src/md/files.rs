@@ -173,6 +173,7 @@ impl GitVolt {
         let (id, worktree) = (tab.id, tab.worktree.clone());
         let by_sha: Rc<Vec<String>> =
             Rc::new(tab.graph.as_ref().map_or(Vec::new(), |g| g.by_sha.keys().map(|k| k.to_string()).collect()));
+        let sha256 = tab.graph.as_ref().is_some_and(|g| g.sha256());
         let forge = tab.forge.kind.map(|k| (crate::forge::mrview::link_env(tab), k));
         let commits = tab.diff.as_ref().map(|d| {
             let (old, new) = crate::diff::edit::sides_for(&d.file, d.view);
@@ -217,6 +218,7 @@ impl GitVolt {
                 let p = prefix.to_ascii_lowercase();
                 by_sha.iter().find(|s| s.starts_with(&p)).cloned()
             })),
+            sha256,
         };
         // On a forge, a file's references and flavour are its; loaded commits as ever.
         let (env, flavor) = match forge {

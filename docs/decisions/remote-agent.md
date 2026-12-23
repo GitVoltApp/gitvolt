@@ -43,6 +43,9 @@ These are the maintainer's decisions; the rest of this file works them out.
   spike showed it holds ([Windows machines](#windows-machines)). The app offers Windows only while the
   agent it pins has Windows builds: with 0.1.0 it says "Windows machines aren't supported as remotes
   yet". macOS is still out.
+- **SHA-256 repositories since agent 0.3.0** (#50). An older agent answers "Not a git repository" for one; the
+  app then asks it for the folder's listing, and when that marks a repository there, says that a SHA-256
+  one needs a newer agent (`Connection::too_old_for`).
 - **The agent is an optional download, not bundled** (decided after the spike measured it at 3.8 MB
   with xz per architecture, [Size](#size)). It's published in its own GitHub releases, and the
   app downloads the one for the remote's architecture when the user first sets up a remote, checked

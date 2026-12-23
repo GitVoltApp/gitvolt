@@ -299,7 +299,7 @@ async fn a_commit_runs_with_its_message_and_a_stale_head_refuses() {
             json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "summary": summary, "description": "body", "amend": amend, "stageAll": stage_all, "expect": { "head": h, "refs": {} } }),
         )
     };
-    let wrong = f.send(body("0000000000000000000000000000000000000000", false, true, "x")).await;
+    let wrong = f.send(body(&"0".repeat(head.len()), false, true, "x")).await;
     assert!(wrong.is_err());
     let r = f.ok(body(&head, false, true, "A commit")).await;
     assert_eq!(f.git(&["log", "-1", "--format=%B"]), "A commit\n\nbody");

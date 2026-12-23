@@ -17,9 +17,10 @@ import { isEditableTarget } from '../ui/keys';
 import { hideTooltip, showTooltip } from '../ui/tooltipStore';
 import { useToast } from '../ui/toastStore';
 import { usePipelineColumn } from '../forge/usePipelineColumn';
+import { shaLengthOf } from '../format/sha';
 import { GraphHeader } from './GraphHeader';
 import './columnMenu';
-import { allocateColumns, autoGraphWidth, lanesWidth, useColumnPrefs } from './columns';
+import { allocateColumns, autoGraphWidth, lanesWidth, shaMax, useColumnPrefs } from './columns';
 import { cancelColumnDrag } from './columnDrag';
 import { placeColumns, readOrder } from './columnOrder';
 import { graphLayout, nodeAt, nodeCentre, nodeRadius } from './draw';
@@ -214,9 +215,10 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
   // only clamped while it exceeds the current graph's max (a refresh or load more changes it).
   const graphMax = autoGraphWidth(graph.maxLanes, metrics);
   const graphW = Math.min(prefs.graph ?? graphMax, graphMax);
+  const shaWidest = shaMax(shaLengthOf(graph));
   const savedOrder = useAppState((s) => s.settings.columnOrder);
   const order = useMemo(() => readOrder(savedOrder), [savedOrder]);
-  const cols = useMemo(() => placeColumns(allocateColumns({ ...prefs, graph: graphW }, viewportW, hidden), order), [prefs, graphW, viewportW, hidden, order]);
+  const cols = useMemo(() => placeColumns(allocateColumns({ ...prefs, graph: graphW }, viewportW, hidden, shaWidest), order), [prefs, graphW, viewportW, hidden, shaWidest, order]);
   // Where the Graph column starts in the scrolled content: the canvas's x.
   const graphX = cols.left.graph;
   // Narrower than its lanes: the collapse zone packs the lanes that don't fit, and the
@@ -478,7 +480,7 @@ export function GraphView({ graph, repoId, messages, selected: controlled, alsoS
 
   return (
     <div className="graph-panel">
-      <GraphHeader cols={cols} viewportW={viewportW} scrollLeft={scrollLeft} graphMax={graphMax} pipelines={pipelines.offered} />
+      <GraphHeader cols={cols} viewportW={viewportW} scrollLeft={scrollLeft} graphMax={graphMax} shaWidest={shaWidest} pipelines={pipelines.offered} />
       <div className="graph-body">
         <div {...gridProps} ref={scrollRef} className="graph-scroll" role="grid" aria-label="Commit graph" aria-rowcount={graph.rows.length} tabIndex={0} onKeyDown={onKeyDown} onPointerMove={onGridPointerMove} onPointerLeave={() => { hideNodeTip(); reveal.leave(); }} onPointerDown={(e) => { reveal.down(e); onGridPointerDown(e); }} onScroll={(e) => {
           // The canvas's band first: redrawn here, imperatively, if the scroll left it (band.ts).

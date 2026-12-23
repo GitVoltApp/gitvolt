@@ -16,8 +16,9 @@ const issueOrMr = (refKind: 'issue' | 'mr'): ReplaceFunction => (value: string, 
   return n > 0 && Number.isSafeInteger(n) ? node(refKind, value, { project: project ?? null, number: n }) : false;
 };
 
-/** 7–40 hex digits with a letter and a digit, or 40 digits. */
-const sha: ReplaceFunction = (value: string) => ((/[a-f]/.test(value) && /\d/.test(value)) || value.length === 40 ? node('commit', value, { sha: value }) : false);
+/** 7–64 hex digits with a letter and a digit, or a whole id (40 or 64) of digits alone. What's longer
+ * than the repository's ids shows as text (`isIdOf`). */
+const sha: ReplaceFunction = (value: string) => ((/[a-f]/.test(value) && /\d/.test(value)) || value.length === 40 || value.length === 64 ? node('commit', value, { sha: value }) : false);
 const mention: ReplaceFunction = (value: string, user: string) => node('mention', value, { user });
 
 /** `#123`, `owner/repo#123`, GitLab's `!45` / `group/project!45` (gitlab flavor), SHAs and
@@ -28,7 +29,7 @@ export function remarkReferences({ flavor }: { flavor: MdFlavor }) {
     // Fresh global regexes per run: a shared one would carry its lastIndex across documents.
     const issue = new RegExp(`(?<![\\w/#&.-])(?:(${PROJECT[flavor]}))?#(\\d+)(?![\\w#])`, 'g');
     const mr = new RegExp(`(?<![\\w/!.-])(?:(${PROJECT.gitlab}))?!(\\d+)(?![\\w!])`, 'g');
-    const shas = /(?<![\w@/.#-])[0-9a-f]{7,40}(?![\w-])/g;
+    const shas = /(?<![\w@/.#-])[0-9a-f]{7,64}(?![\w-])/g;
     const mentions = /(?<![\w`@/.+-])@([A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)(?![\w@])/g;
     const list: FindAndReplaceList = [[issue, issueOrMr('issue')], [mentions, mention], [shas, sha]];
     if (flavor === 'gitlab') list.unshift([mr, issueOrMr('mr')]);
