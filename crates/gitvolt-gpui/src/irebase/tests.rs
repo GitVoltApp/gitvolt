@@ -140,6 +140,30 @@ fn a_file_opened_over_the_editor_shows_and_closing_it_brings_the_editor_back(cx:
         .unwrap();
 }
 
+/// File History closes on its own, not as a file does.
+#[gpui::test]
+fn closing_file_history_over_the_editor_gives_it_the_keyboard_back(cx: &mut TestAppContext) {
+    let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
+    open_plan(&window, &mut vcx);
+    window.update(&mut vcx, |v, _, cx| v.open_history_at("a.txt", None, "/w", false, cx)).unwrap();
+    vcx.run_until_parked();
+    window.read_with(&vcx, |v, _| assert!(v.tabs[0].rebase_shown().is_none(), "File History's on top")).unwrap();
+    vcx.simulate_keystrokes("escape");
+    window
+        .read_with(&vcx, |v, _| {
+            assert!(v.tabs[0].history.is_none(), "Esc closes File History");
+            assert!(v.tabs[0].rebase_shown().is_some(), "the editor's back");
+        })
+        .unwrap();
+    vcx.simulate_keystrokes("down d");
+    window
+        .read_with(&vcx, |v, _| {
+            let rows = &v.tabs[0].rebase.as_ref().unwrap().state.rows;
+            assert_eq!(rows[0].action, RowAction::Drop, "with the keyboard");
+        })
+        .unwrap();
+}
+
 #[gpui::test]
 fn the_keys_walk_the_rows_set_their_actions_and_esc_cancels(cx: &mut TestAppContext) {
     let (window, mut vcx, _rt) = crate::app::tests::with_rows(cx, 1);
