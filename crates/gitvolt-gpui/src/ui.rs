@@ -170,7 +170,7 @@ impl Ui {
     }
 
     /// Something floats that wants the keyboard: the app's shortcuts stay out of it.
-    fn captures_keys(&self) -> bool {
+    pub(crate) fn captures_keys(&self) -> bool {
         self.menu.is_some()
             || self.popover.is_some()
             || self.picker.is_some()

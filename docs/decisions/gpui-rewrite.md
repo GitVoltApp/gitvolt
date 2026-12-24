@@ -675,6 +675,8 @@ Known, in the area that's there:
   for the key's release too.
 - **Quit on macOS:** ⌘Q runs the app's Quit action, including its unsaved-changes check; settings and profile saves are
   awaited before it exits. The browser UI cannot quit its host application, so it has no equivalent.
+- **The macOS menu bar** (`mac_menu_bar.rs`): the app menu, Edit, Window and Help. A page has no menu bar of its own, so
+  the web UI has no equivalent.
 - **The UI font** is `system-ui` as Chromium has it: GTK's `gtk-font-name` (GNOME's `font-name`, or `settings.ini`),
   fontconfig's `system-ui` only without one. Chromium draws it with the desktop's subpixel (LCD) antialiasing and slight
   hinting; GPUI's Linux renderer draws grayscale and unhinted, which reads heavier, and has no setting for either.
