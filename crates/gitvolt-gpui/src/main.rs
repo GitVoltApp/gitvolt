@@ -36,6 +36,7 @@ mod layout;
 mod lfs;
 mod lightbox;
 mod local_storage;
+mod mac_menu_bar;
 mod manage;
 mod md;
 mod media;
@@ -663,6 +664,9 @@ fn main() {
                     }
                     v
                 });
+                if cfg!(target_os = "macos") {
+                    mac_menu_bar::set(window.window_handle(), view.downgrade(), cx);
+                }
                 view.update(cx, |v, cx| {
                     window.focus(&v.focus, cx);
                     v.load_layout();
