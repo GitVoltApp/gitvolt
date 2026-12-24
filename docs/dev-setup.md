@@ -185,8 +185,8 @@ website the way its deploy does and checks it ([docs/website.md](website.md)).
   ([SECURITY.md](../SECURITY.md)).
 - **Leave `CARGO_INCREMENTAL` unset.** Incremental builds are the default for dev builds; with them
   a one-line change in core or the app rebuilds the app's test binary in about a quarter of the time a
-  `CARGO_INCREMENTAL=0` build takes (18-20 s against 76 s), and clippy reruns in seconds. Never set it to `1`: sccache
-  (below) refuses to run at all when it's `1`. Unset, incremental crates simply bypass sccache.
+  `CARGO_INCREMENTAL=0` build takes (18-20 s against 76 s), and clippy reruns in seconds. Never set it to `1`:
+  sccache, where someone uses it, refuses to run at all then.
 - **Release builds are incremental too** (`[profile.release] incremental = true`; still
   opt-level 3), so `just package` after a small change rebuilds what changed instead of
   re-optimising all of core. `just package`, `just package-macos` and `just build-app` unset
@@ -200,13 +200,12 @@ website the way its deploy does and checks it ([docs/website.md](website.md)).
   `.config/nextest.toml`. There are no doctests, so nothing is skipped.
 - **Vitest** keeps its default pool (forks) and worker count. `just test-ui-changed` runs only
   the files related to what this branch changed; `just test-ui` stays the full gate.
-- **sccache and mold** are optional and not configured by this repo: set them up yourself in
-  `~/.cargo/config.toml`. sccache caches dependency builds across worktrees, though about a third of them
-  still miss in a new worktree (their cache key includes the worktree's own paths), and it never
-  caches our own incremental crates, build scripts, proc macros or test binaries. mold links a
+- **mold** is optional and not configured by this repo: set it up yourself in `~/.cargo/config.toml`. It links a
   test binary in about 0.3 s, where GNU ld took about 10 s. On Windows, `linker = "rust-lld"` under
   `[target.x86_64-pc-windows-msvc]` (it comes with rustup) links the app's test binary in 2.7 s, where `link.exe` took
   3.7 s; the packages are built with `link.exe`.
+- **sccache isn't worth it here:** about 1 compile in 10 came from its 40 GB cache. It never caches our own incremental
+  crates, build scripts, proc macros or test binaries, and a dependency's key includes the worktree's own paths.
 - **What's left.** After a one-line change most of the wait for the app's tests is rustc on the one crate
   `gitvolt-gpui` (expansion, resolution, partitioning, the dependency graph), whatever changed; a smaller crate is what
   would shorten it. `target/` only grows: cargo keeps the build of every version, feature set and toolchain, so
