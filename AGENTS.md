@@ -33,7 +33,8 @@ substantial:
   show, as a `test.step` of an existing test rather than a new page load. Run `just e2e` when
   `ui/` changed.
 - **Run the narrow checks while iterating, the full ones before you finish:**
-  - `just test-ui-changed`, `cargo nextest run -p <crate>`;
+  - `just test-ui-changed`; `cargo nextest run --workspace` with `--bin gitvolt-gpui` (the app), `--lib -E
+    'package(gitvolt-core)'` or `--test it` (the harness): `-p <crate>` rebuilds the dependencies with other features;
   - then `cargo fmt --all`, `just test`, `cargo clippy --workspace --all-targets -- -D warnings`, and
     `cd ui && npx tsc --noEmit`.
 - **Changed a Rust type the UI uses?** Run `just gen-types` and commit the regenerated

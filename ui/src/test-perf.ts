@@ -13,6 +13,12 @@ export function cpuMs(fn: () => void): number {
   return (d.user + d.system) / 1000;
 }
 
+function wallMs(fn: () => void): number {
+  const t0 = performance.now();
+  fn();
+  return performance.now() - t0;
+}
+
 export interface Growth {
   /** Best CPU ms at n, and at factor·n. */
   small: number;
@@ -37,25 +43,32 @@ let step: number | undefined;
 /** How a job's cost grows from size `n` to `factor`·n. `prepare(size)` builds the input (not
  * timed) and returns the timed work; it's called afresh for every run, so caches keyed on the
  * input don't carry over. One untimed warm-up run (the JIT, the regex engine), then `rounds`
- * interleaved samples, each size keeping its fastest. A sample's runs are timed together; while
- * the fastest at n lasts under `minMs` (or 5 steps of a coarse CPU clock), the samples are taken
- * again with more runs, so a sub-millisecond job isn't all noise. */
-export function growth(prepare: (size: number) => () => void, n: number, { factor = 4, rounds = 2, minMs = 10 } = {}): Growth {
+ * interleaved samples, each size keeping its fastest. A sample's runs are timed together, as many
+ * as it takes for a sample at n to last `minMs` (or 5 steps of a coarse CPU clock), so a
+ * sub-millisecond job isn't all noise. Only the cheap size is run to find that number, on the wall
+ * clock: the CPU clock's coarse step would overshoot it. A ratio half as much again as the `expect`ed one
+ * (`factor`, a linear job's) gets up to four more rounds: a loaded machine's noise goes, a quadratic
+ * job's 16 stays. */
+export function growth(prepare: (size: number) => () => void, n: number, { factor = 4, rounds = 2, minMs = 10, expect = factor }: { factor?: number; rounds?: number; minMs?: number; expect?: number } = {}): Growth {
   step ??= clockStepMs();
   const floor = Math.max(minMs, 5 * step);
-  const sample = (size: number, reps: number) => {
+  const sample = (size: number, reps: number, clock = cpuMs) => {
     const jobs = Array.from({ length: reps }, () => prepare(size));
-    return cpuMs(() => { for (const job of jobs) job(); });
+    return clock(() => { for (const job of jobs) job(); });
   };
+  const more = (reps: number, ms: number) => Math.min(4096, reps * Math.max(2, Math.ceil(floor / Math.max(ms, 0.001))));
   prepare(n)();
-  for (let reps = 1; ; ) {
+  let reps = 1;
+  for (let ms: number; reps < 4096 && (ms = sample(n, reps, wallMs)) < floor; ) reps = more(reps, ms);
+  for (;;) {
     let small = Infinity;
     let large = Infinity;
-    for (let r = 0; r < rounds; r++) {
+    for (let r = 0; r < rounds || (r < rounds + 4 && large / Math.max(small, 0.001) > expect * 1.5); r++) {
       small = Math.min(small, sample(n, reps));
       large = Math.min(large, sample(n * factor, reps));
     }
-    if (small >= floor || reps >= 4096) return { small, large, ratio: large / Math.max(small, 0.001) };
-    reps = Math.min(4096, reps * Math.max(2, Math.ceil(floor / Math.max(small, step))));
+    // The JIT may have sped the job up since the probe: then again, with more runs.
+    if (small >= floor / 2 || reps >= 4096) return { small, large, ratio: large / Math.max(small, 0.001) };
+    reps = more(reps, Math.max(small, step));
   }
 }

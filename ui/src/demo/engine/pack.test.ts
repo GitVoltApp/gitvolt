@@ -50,8 +50,12 @@ function tinyFixture(alternates = false, originOnly = false): string {
 
 const text = (b: ReturnType<typeof parseBundle>, path: string) => new TextDecoder().decode(b.files.find((f) => f.path === path)?.data);
 
+// Bundles are only packed on Linux and macOS (`just demo-data`): the packer looks for paths with `/`, which on Windows git
+// writes with escaped backslashes.
+const testPosixPaths = test.skipIf(process.platform === 'win32');
+
 describe('packFixture', () => {
-  test('packs a compacted copy with the demo’s paths and leaves the fixture alone', () => {
+  testPosixPaths('packs a compacted copy with the demo’s paths and leaves the fixture alone', () => {
     const dir = tinyFixture();
     const b = parseBundle(new Uint8Array(gunzipSync(packFixture(dir, 'tiny'))));
     const paths = b.files.map((f) => f.path);
@@ -72,7 +76,7 @@ describe('packFixture', () => {
     expect(gitIn(join(dir, 'repo'), 'count-objects', '-v')).toMatch(/^count: [1-9]/m);
   });
 
-  test('--in-place compacts the fixture itself', () => {
+  testPosixPaths('--in-place compacts the fixture itself', () => {
     const dir = tinyFixture();
     packFixture(dir, 'tiny', { inPlace: true });
     expect(gitIn(join(dir, 'repo'), 'count-objects', '-v')).toMatch(/^count: 0$/m);
@@ -101,7 +105,7 @@ describe('packFixture', () => {
     expect(b.files.some((f) => /^repo\/\.git\/objects\/pack\/.*\.pack$/.test(f.path) && f.data.length > 100)).toBe(true);
   });
 
-  test('objects only a borrowing origin reaches survive the repo’s compaction', () => {
+  testPosixPaths('objects only a borrowing origin reaches survive the repo’s compaction', () => {
     const dir = tinyFixture(true, true);
     const b = parseBundle(new Uint8Array(gunzipSync(packFixture(dir, 'tiny'))));
     const out = realpathSync(mkdtempSync(join(tmpdir(), 'gitvolt-unpacked-')));

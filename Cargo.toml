@@ -102,6 +102,11 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Tests without line tables: a test binary then compiles and links about a tenth faster after a change. A panic's
+# message still has its line; a backtrace has the functions only (CARGO_PROFILE_TEST_DEBUG=line-tables-only for lines).
+[profile.test]
+debug = false
+
 # Release builds (`just package`) are only ever built on the dev machine. Our own
 # crates build incrementally, so a one-line change in core re-optimises only what it touched; the
 # dependencies stay non-incremental (and cached by sccache). Still opt-level 3, no LTO.

@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 const src = join(dirname(fileURLToPath(import.meta.url)), '..');
 const sheets = readdirSync(src, { recursive: true, encoding: 'utf8' })
   .filter((f) => f.endsWith('.css'))
-  .map((f) => ({ file: f, css: readFileSync(join(src, f), 'utf8') }));
+  .map((f) => ({ file: f.split(sep).join('/'), css: readFileSync(join(src, f), 'utf8') }));
 
 /** `@keyframes name { … }`: the properties its frames set. */
 function keyframes(): Map<string, Set<string>> {

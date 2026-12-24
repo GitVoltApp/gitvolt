@@ -1,4 +1,5 @@
 import { afterEach, beforeAll } from 'vitest';
+import type { WorkerGlobalState } from 'vitest';
 
 // Dates format in en-US when the code asks for the default locale, so a test sees the same text on
 // every machine ("8:56 AM", never en-CA's "8:56 a.m."). LANG can't pin it: Windows ignores it.
@@ -8,6 +9,24 @@ for (const m of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString'] a
     const fallback = locales === undefined || (Array.isArray(locales) && locales.length === 0);
     return format.call(this, fallback ? 'en-US' : locales, options);
   };
+}
+
+// Node hands each `crypto.subtle` digest to its thread pool, and a demo test's repository takes thousands
+// (isomorphic-git's object ids). With a test worker on every core Windows gets to that thread up to 50 ms
+// later, each time. The same digests, on this thread.
+if (typeof process !== 'undefined' && typeof document === 'undefined') {
+  const { createHash } = await import('node:crypto');
+  const names: Record<string, string> = { 'SHA-1': 'sha1', 'SHA-256': 'sha256' };
+  const subtle = crypto.subtle.digest.bind(crypto.subtle);
+  Object.defineProperty(crypto.subtle, 'digest', {
+    configurable: true,
+    value: async (algorithm: AlgorithmIdentifier, data: BufferSource) => {
+      const name = names[typeof algorithm === 'string' ? algorithm : algorithm.name];
+      if (!name) return subtle(algorithm, data);
+      const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+      return new Uint8Array(createHash(name).update(bytes).digest()).buffer;
+    },
+  });
 }
 
 // The rest is for tests in a DOM (jsdom: every .tsx test, and a .ts one that asks for it); the
@@ -21,12 +40,15 @@ if (typeof document !== 'undefined') {
   // piles onto the previous one's DOM, and later `getByRole` queries see duplicates.
   afterEach(() => cleanup());
 
-  // Every test file starts with the lazy Markdown chunk loaded: its first import in a worker
+  // A test file whose imports reach `<Markdown>` starts with its lazy chunk loaded: its first import in a worker
   // (remark, rehype, Shiki, the forge stores) outlasted findBy*'s timeout in loaded full runs, and
   // `<Markdown>` then renders its body on the first paint. In beforeAll, not at the top level: the
   // test file's vi.mock calls are registered by then, so the chunk's modules see its mocks. A file
-  // that mocks the chunk (or a module it needs) just skips the warm-up.
+  // that mocks the chunk (or a module it needs) just skips the warm-up. The other files, most of them,
+  // don't pay for it (a second of CPU each): the worker knows what the file has imported by now.
   beforeAll(async () => {
+    const imported = (globalThis as { __vitest_worker__?: WorkerGlobalState }).__vitest_worker__?.evaluatedModules?.fileToModulesMap;
+    if (imported && ![...imported.keys()].some((f) => /[\\/]markdown[\\/]lazy\.tsx$/.test(f))) return;
     try { await (await import('./markdown/lazy')).preloadMarkdown(); } catch { /* not preloaded */ }
   }, 30_000);
 

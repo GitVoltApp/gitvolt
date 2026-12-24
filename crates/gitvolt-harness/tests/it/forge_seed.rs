@@ -60,6 +60,7 @@ fn a_diff_is_split_per_file_from_its_first_hunk() {
 }
 
 #[tokio::test]
+#[cfg_attr(windows, ignore = "the demo's answers are recorded on Linux or macOS: the recorder joins paths with `/`")]
 async fn a_recording_on_forge_lab_answers_from_its_fake_gitlab_and_never_the_network() {
     use serde_json::json;
     let tmp = tempfile::tempdir().unwrap();

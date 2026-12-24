@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
@@ -29,7 +29,7 @@ const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, en
 
 export function demoPaths(buildDir: string, name: string, pieces: string[]): [string, string][] {
   const to = (p: string) => (p === 'repo' ? `/demo/${name}` : p === 'origin.git' ? `/demo/.origins/${name}.git` : `/demo/.extra/${name}/${p}`);
-  return pieces.map((p): [string, string] => [join(buildDir, p), to(p)]).sort((a, b) => b[0].length - a[0].length);
+  return pieces.map((p): [string, string] => [`${buildDir}/${p}`, to(p)]).sort((a, b) => b[0].length - a[0].length);
 }
 
 export function rewritePaths(text: string, pairs: [string, string][]): string {
@@ -56,8 +56,8 @@ export function fixtureDigest(dir: string, pairs: [string, string][] = []): stri
   h.update(readFileSync(PACKER));
   const files = walk(dir).sort();
   for (const file of files) {
-    const rel = relative(dir, file);
-    const segs = rel.split('/');
+    const segs = relative(dir, file).split(sep);
+    const rel = segs.join('/');
     if (segs.some(isGitSeg)) {
       const last = segs.at(-1)!;
       if (!segs.includes('logs') && (['config', 'HEAD', 'packed-refs', 'alternates', 'gitdir'].includes(last) || segs.includes('refs'))) h.update(`${rel}\n${rewritePaths(readFileSync(file, 'latin1'), pairs)}\n`);
@@ -66,8 +66,8 @@ export function fixtureDigest(dir: string, pairs: [string, string][] = []): stri
     const bytes = lstatSync(file).isSymbolicLink() ? Buffer.from(readlinkSync(file)) : readFileSync(file);
     h.update(`${rel} ${createHash('sha256').update(bytes).digest('hex')}\n`);
   }
-  const workTrees = [...new Set(files.filter((f) => relative(dir, f).split('/').includes('.git')).map((f) => { const segs = relative(dir, f).split('/'); return join(dir, ...segs.slice(0, segs.indexOf('.git'))); }))].sort();
-  for (const wt of workTrees.filter((w) => !relative(dir, w).split('/').includes('modules'))) {
+  const workTrees = [...new Set(files.filter((f) => relative(dir, f).split(sep).includes('.git')).map((f) => { const segs = relative(dir, f).split(sep); return join(dir, ...segs.slice(0, segs.indexOf('.git'))); }))].sort();
+  for (const wt of workTrees.filter((w) => !relative(dir, w).split(sep).includes('modules'))) {
     h.update(git(wt, ['for-each-ref', '--format=%(objectname) %(refname)']));
     h.update(git(wt, ['stash', 'list', '--format=%H']));
     h.update(git(wt, ['ls-files', '-s']));

@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 import { acceptedLicenses, FONT_PACKAGES, fontLicenses } from './fonts.ts';
 
@@ -32,5 +33,5 @@ test('a font under a license outside the allow-list fails the build, naming it',
 });
 
 test('the installed font packages are OFL-1.1', () => {
-  expect(() => fontLicenses(new URL('..', import.meta.url).pathname, ['OFL-1.1'])).not.toThrow();
+  expect(() => fontLicenses(fileURLToPath(new URL('..', import.meta.url)), ['OFL-1.1'])).not.toThrow();
 });

@@ -676,8 +676,8 @@ Tests live in layers. Use the cheapest one that proves the behavior.
   fixed dates and an environment isolated from your git config and ssh agent). Each fixture is
   built once into `target/fixture-cache/` and copied for each test (`testing/cache.rs`). The
   harness's integration tests are one test binary, `crates/gitvolt-harness/tests/it/`, one module
-  per area: `cargo nextest run -p gitvolt-harness -E 'test(/^forge_stacks::/)'`.
-- **The native UI** (`cargo nextest run -p gitvolt-gpui`): pure logic in plain unit tests, views
+  per area: `cargo nextest run --workspace --test it -E 'test(/^forge_stacks::/)'`.
+- **The native UI** (`cargo nextest run --workspace --bin gitvolt-gpui`): pure logic in plain unit tests, views
   and input in GPUI's `TestAppContext`, writes in a `#[tokio::test]` through a real `Api` on a
   throwaway repository (`write::testing::Fixture`). Scripted and real-input runs of the app
   (`GITVOLT_SCRIPT`, `tools/flows/`) are for what a test can't show; the crate's README has them.

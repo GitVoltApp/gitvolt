@@ -239,15 +239,21 @@ mod tests {
     use crate::diff::model::RowKind;
     use std::prelude::v1::test;
 
-    /// Device pixels, BGRA, `w` wide.
+    /// Device pixels, BGRA: the `w` columns from `left` on, where the map is.
     struct Canvas {
+        left: usize,
         w: usize,
         px: Vec<[u8; 4]>,
     }
 
     impl Canvas {
-        fn new(w: usize, h: usize) -> Self {
-            Canvas { w, px: vec![[0; 4]; w * h] }
+        fn new(left: usize, right: usize, h: usize) -> Self {
+            Canvas { left, w: right - left, px: vec![[0; 4]; (right - left) * h] }
+        }
+
+        fn at(&mut self, x: usize, y: usize) -> &mut [u8; 4] {
+            assert!((self.left..self.left + self.w).contains(&x), "{x} is off the canvas");
+            &mut self.px[y * self.w + x - self.left]
         }
     }
 
@@ -283,8 +289,7 @@ mod tests {
                     let byte = |v: f32| (v * 255.).round() as u8;
                     for yy in y0..y1 {
                         for xx in x0..x1 {
-                            c.px[yy as usize * c.w + xx as usize] =
-                                [byte(rgba.b), byte(rgba.g), byte(rgba.r), byte(rgba.a)];
+                            *c.at(xx as usize, yy as usize) = [byte(rgba.b), byte(rgba.g), byte(rgba.r), byte(rgba.a)];
                         }
                     }
                     at = end;
@@ -312,7 +317,7 @@ mod tests {
             for (k, p) in bytes.as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (x0 + k % w, y0 as i64 + (k / w) as i64);
                 if y >= top && y < end && p[3] > 0 {
-                    c.px[y as usize * c.w + x] = *p;
+                    *c.at(x, y as usize) = *p;
                 }
             }
         }
@@ -348,13 +353,19 @@ mod tests {
                 for first in [0, 1, 2, 3, 127, 128, 129, 300, 555] {
                     let origin = point(px(x), px(y));
                     let shown = 211;
-                    let size = (((x + 40.) * scale) as usize, ((y + 600.) * scale) as usize);
-                    let (mut want, mut got) = (Canvas::new(size.0, size.1), Canvas::new(size.0, size.1));
+                    let canvas = || {
+                        Canvas::new(
+                            ((x - 8.) * scale) as usize,
+                            ((x + 40.) * scale) as usize,
+                            ((y + 600.) * scale) as usize,
+                        )
+                    };
+                    let (mut want, mut got) = (canvas(), canvas());
                     quads(&source, first, shown, origin, scale, &mut want);
                     bands(&source, first, shown, origin, scale, &mut got);
                     let off = want.px.iter().zip(&got.px).position(|(a, b)| a != b);
                     assert_eq!(
-                        off.map(|k| (k % want.w, k / want.w, want.px[k], got.px[k])),
+                        off.map(|k| (want.left + k % want.w, k / want.w, want.px[k], got.px[k])),
                         None,
                         "at {scale}x, ({x}, {y}), from row {first}"
                     );

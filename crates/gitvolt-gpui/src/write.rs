@@ -802,6 +802,7 @@ pub(crate) mod testing {
     use gitvolt_core::log::CommandLog;
     use serde_json::Value;
     use std::ffi::OsString;
+    use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::Arc;
@@ -848,16 +849,16 @@ pub(crate) mod testing {
             let path = root.join("work");
             std::fs::create_dir_all(&path).expect("a repo folder");
             git(&path, &["init", "-q", "-b", "main"]);
-            git(&path, &["config", "user.name", "Ada Fixture"]);
-            git(&path, &["config", "user.email", "ada@example.com"]);
+            // Written, not two `git config` runs: starting a git is most of a fixture's time on Windows.
+            let mut config = std::fs::OpenOptions::new().append(true).open(path.join(".git/config")).expect("a config");
+            config.write_all(b"[user]\n\tname = Ada Fixture\n\temail = ada@example.com\n").expect("the identity");
             let lines: String = (1..=10).map(|i| format!("line {i}\n")).collect();
             std::fs::write(path.join("a.txt"), lines).expect("a file");
             std::fs::write(path.join("b.txt"), "b\n").expect("a file");
             git(&path, &["add", "."]);
             git(&path, &["commit", "-qm", "Base"]);
             std::fs::write(path.join("b.txt"), "b\nb2\n").expect("a file");
-            git(&path, &["add", "."]);
-            git(&path, &["commit", "-qm", "Second"]);
+            git(&path, &["commit", "-qam", "Second"]);
             let env: Vec<(OsString, OsString)> =
                 vec![("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()), ("GIT_CONFIG_NOSYSTEM".into(), "1".into())];
             let api = Arc::new(

@@ -49,7 +49,7 @@ fn image_of<R>(window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext, f: im
 #[gpui::test]
 fn a_drag_pans_where_the_image_is_larger_and_ends_on_release(cx: &mut TestAppContext) {
     let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
-    window.update(&mut cx, |v, _, cx| opened(v, cx, view(side(4000, 3000), side(4000, 3000)))).unwrap();
+    window.update(&mut cx, |v, _, cx| opened(v, cx, view(side(2400, 1800), side(2400, 1800)))).unwrap();
     cx.run_until_parked();
     let before = image_of(&window, &mut cx, |i| i.view);
     assert_eq!((before.x, before.y), (0., 0.), "it opens at its top left");
@@ -85,7 +85,7 @@ fn a_press_in_swipe_jumps_the_handle_there(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ctrl_and_the_wheel_zoom_around_the_pointer_and_a_plain_wheel_doesnt(cx: &mut TestAppContext) {
     let (window, mut cx, _runtime) = crate::app::tests::with_rows(cx, 1);
-    window.update(&mut cx, |v, _, cx| opened(v, cx, view(Side::None, side(4000, 4000)))).unwrap();
+    window.update(&mut cx, |v, _, cx| opened(v, cx, view(Side::None, side(2400, 1800)))).unwrap();
     cx.run_until_parked();
     let at = point(px(300.), px(400.));
     cx.simulate_event(ScrollEvent {

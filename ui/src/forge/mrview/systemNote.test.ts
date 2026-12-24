@@ -113,7 +113,7 @@ describe('system notes as structured parts (never HTML)', () => {
     // The body is capped at 20 kB, so 10x past the cap costs about the same (1-2.4x measured,
     // idle or loaded); uncapped, 10x.
     for (const unit of UNITS) {
-      const g = growth(unitCost(unit), 20_000, { factor: 10 });
+      const g = growth(unitCost(unit), 20_000, { factor: 10, expect: 2.5 });
       expect(g.ratio, `${unit}: 20 kB ${g.small.toFixed(1)} ms, 200 kB ${g.large.toFixed(1)} ms`).toBeLessThan(5);
       const body = unit.repeat(Math.ceil(200_000 / unit.length));
       expect(JSON.stringify(parse(body).parts).length, unit).toBeLessThan(100_000);

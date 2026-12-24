@@ -170,17 +170,29 @@ website the way its deploy does and checks it ([docs/website.md](website.md)).
 - **Debug info.** Dev and test builds keep line tables only for our crates (backtraces and panic
   locations still give file:line) and none for dependencies (`[profile.dev]` in `Cargo.toml`):
   a worktree's `target/` is about a third the size, and links are cheaper. Run a debugger on a
-  build with `CARGO_PROFILE_DEV_DEBUG=true` if you need full debug info.
+  build with `CARGO_PROFILE_DEV_DEBUG=true` if you need full debug info. Test builds have no line tables
+  (`[profile.test]`): a panic's message keeps its line, a backtrace names functions only
+  (`CARGO_PROFILE_TEST_DEBUG=line-tables-only` for the lines).
+- **Test with `--workspace` and a target, not `-p`.** `-p gitvolt-core` resolves the dependencies' features for that
+  crate alone, `--workspace` for all of them, so each `-p` builds and keeps its own copy of most dependencies
+  and of our crates: after a full build the first `-p gitvolt-core` took 111 s, the first `-p gitvolt-gpui` 188 s. With
+  the workspace's features they're there already:
+  - the app: `cargo nextest run --workspace --bin gitvolt-gpui [filter]`;
+  - the core: `cargo nextest run --workspace --lib -E 'package(gitvolt-core)'`;
+  - the harness's integration tests: `cargo nextest run --workspace --test it [filter]`.
+
+  The app itself still builds with `-p gitvolt-gpui`: the workspace's features have the core's `testing` one on
+  ([SECURITY.md](../SECURITY.md)).
 - **Leave `CARGO_INCREMENTAL` unset.** Incremental builds are the default for dev builds; with them
-  a one-line change in core rebuilds the test binaries in about a third of the time a
-  `CARGO_INCREMENTAL=0` build takes, and clippy reruns in seconds. Never set it to `1`: sccache
+  a one-line change in core or the app rebuilds the app's test binary in about a quarter of the time a
+  `CARGO_INCREMENTAL=0` build takes (18-20 s against 76 s), and clippy reruns in seconds. Never set it to `1`: sccache
   (below) refuses to run at all when it's `1`. Unset, incremental crates simply bypass sccache.
 - **Release builds are incremental too** (`[profile.release] incremental = true`; still
   opt-level 3), so `just package` after a small change rebuilds what changed instead of
   re-optimising all of core. `just package`, `just package-macos` and `just build-app` unset
   `CARGO_INCREMENTAL` for their build so a caller's `=0` can't undo that.
 - **One harness test binary.** The harness's integration tests are modules of `tests/it/`:
-  `cargo test -p gitvolt-harness --test it forge_stacks::` runs one old file's tests.
+  `cargo test --workspace --test it forge_stacks::` runs one old file's tests.
 - **cargo-nextest** (`cargo install --locked cargo-nextest`, or the prebuilt binary from
   nexte.st into `~/.cargo/bin`) runs the workspace's tests in under half the time of
   `cargo test` here: every test is its own process, and all the test binaries run at once instead
@@ -192,7 +204,13 @@ website the way its deploy does and checks it ([docs/website.md](website.md)).
   `~/.cargo/config.toml`. sccache caches dependency builds across worktrees, though about a third of them
   still miss in a new worktree (their cache key includes the worktree's own paths), and it never
   caches our own incremental crates, build scripts, proc macros or test binaries. mold links a
-  test binary in about 0.3 s, where GNU ld took about 10 s.
+  test binary in about 0.3 s, where GNU ld took about 10 s. On Windows, `linker = "rust-lld"` under
+  `[target.x86_64-pc-windows-msvc]` (it comes with rustup) links the app's test binary in 2.7 s, where `link.exe` took
+  3.7 s; the packages are built with `link.exe`.
+- **What's left.** After a one-line change most of the wait for the app's tests is rustc on the one crate
+  `gitvolt-gpui` (expansion, resolution, partitioning, the dependency graph), whatever changed; a smaller crate is what
+  would shorten it. `target/` only grows: cargo keeps the build of every version, feature set and toolchain, so
+  `cargo clean` one that's old.
 
 ## How the app behaves at runtime
 

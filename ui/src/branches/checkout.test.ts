@@ -16,7 +16,7 @@ const expectNone = { head: null, refs: {} };
 const diverged = { status: 'diverged', local: 'feature/x', remote: 'origin/feature/x', ahead: 2, behind: 3, localOid: 'l1', remoteOid: 'r1' };
 
 describe('checkout', () => {
-  beforeEach(() => vi.restoreAllMocks());
+  beforeEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
   it('asks on divergence and resets on Reset, pinning both refs to the oids shown', async () => {
     const call = vi.spyOn(api, 'checkout')
       .mockResolvedValueOnce(done(diverged) as never)
@@ -77,12 +77,16 @@ describe('checkout', () => {
     const call = vi.spyOn(api, 'checkout').mockResolvedValue(done({ status: 'done', branch: 'dev' }) as never);
     const dev = { kind: 'remote' as const, remote: 'origin', branch: 'dev' };
     const refs = { 'refs/remotes/origin/dev': 'r2' };
-    await checkout({ ...ctx, worktree: '/r-x' }, dev, { head: 'hx', refs });
+    // No refresh comes here: the spinner's wait for one runs out, on a fake clock.
+    vi.useFakeTimers();
+    const toTheEnd = async (run: Promise<boolean>) => { await vi.runAllTimersAsync(); await run; };
+    await toTheEnd(checkout({ ...ctx, worktree: '/r-x' }, dev, { head: 'hx', refs }));
     expect(sw).toHaveBeenCalledWith('t', '/r');
     expect(call).toHaveBeenCalledWith(1, '/r', dev, { head: 'h1', refs }, expect.anything(), undefined);
     // Already there: no switch.
     sw.mockClear();
-    await checkout(ctx, dev, { head: 'h1', refs });
+    await toTheEnd(checkout(ctx, dev, { head: 'h1', refs }));
+    vi.useRealTimers();
     expect(sw).not.toHaveBeenCalled();
   });
   it('double-clicking a branch checked out in another worktree switches to that worktree, with no checkout', () => {

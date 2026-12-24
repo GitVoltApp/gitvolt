@@ -5,7 +5,7 @@
 // previews' image (an absolute URL to a file in the build), and the weight of the first screen, which paints before the demo loads (spec §4.5). Text is counted
 // gzipped, as GitHub Pages serves it.
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, extname, join, normalize } from 'node:path';
+import { extname, join, posix } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { pendingMethods } from './pending.ts';
 import { SHOTS, type ShotId } from './shots.ts';
@@ -27,7 +27,7 @@ export function wireSize(path: string): number {
 }
 
 const isLocal = (u: string) => u !== '' && !/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(u);
-const clean = (u: string) => normalize(u.split(/[?#]/)[0]).replace(/^\.\//, '');
+const clean = (u: string) => posix.normalize(u.split(/[?#]/)[0]).replace(/^\.\//, '');
 const attr = (tag: string, name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1];
 const lastSrcset = (srcset: string) => srcset.split(',').map((c) => c.trim().split(/\s+/)[0]).filter(Boolean).at(-1);
 
@@ -48,7 +48,7 @@ export function firstLoadFiles(dist: string, html: string): string[] {
   for (const css of [...files].filter((f) => f.endsWith('.css') && existsSync(join(dist, f)))) {
     for (const m of readFileSync(join(dist, css), 'utf8').matchAll(/url\(([^)]+)\)/g)) {
       const u = m[1].trim().replace(/^["']|["']$/g, '');
-      if (isLocal(u) && !u.endsWith('.woff')) files.add(normalize(join(dirname(css), clean(u))));
+      if (isLocal(u) && !u.endsWith('.woff')) files.add(posix.join(posix.dirname(css), clean(u)));
     }
   }
   return [...files];

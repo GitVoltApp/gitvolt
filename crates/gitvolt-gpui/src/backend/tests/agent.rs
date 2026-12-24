@@ -46,6 +46,7 @@ fn wait<T>(rt: &tokio::runtime::Runtime, f: impl std::future::Future<Output = T>
 /// delta; the agent's watcher reaches the tab in the app's ids; the forge here reads the repository's remotes through it;
 /// and what needs its files on this machine says why it can't, while the local tab beside it is as it was.
 #[gpui::test]
+#[cfg_attr(target_os = "macos", ignore = "the agent runs on Linux and Windows only")]
 fn a_remote_tab_reads_writes_and_hears_its_agent(cx: &mut TestAppContext) {
     let (window, mut cx, rt) = crate::app::tests::with_rows(cx, 0);
     let f = rt.block_on(Fixture::new());

@@ -49,9 +49,10 @@ drives. A user-facing change lands in both, each with its own tests ([AGENTS.md]
 | `just gen-types` | Regenerates the TypeScript types in `ui/src/api/gen/` and `ui/src/demo/gen/` from the Rust types |
 
 With [cargo-nextest](https://nexte.st) installed, you can run part of the Rust suite:
-`cargo nextest run -p gitvolt-core`, the native UI's tests with `cargo nextest run -p gitvolt-gpui`,
-or one area of the harness's integration tests with
-`cargo nextest run -p gitvolt-harness -E 'test(/^forge_stacks::/)'`.
+`cargo nextest run --workspace --lib -E 'package(gitvolt-core)'`, the native UI's tests with
+`cargo nextest run --workspace --bin gitvolt-gpui`, or one area of the harness's integration tests with
+`cargo nextest run --workspace --test it -E 'test(/^forge_stacks::/)'`. `--workspace` with a target rather than `-p`:
+[Build and test speed](docs/dev-setup.md#build-and-test-speed) says why.
 
 **Fixture repositories are cached.** Each named fixture (`gitvolt_core::testing::fixtures`) is
 built once into `target/fixture-cache/`, keyed on the `testing` module's source and the git

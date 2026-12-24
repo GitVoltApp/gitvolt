@@ -60,6 +60,7 @@ fn large_base64_and_dumps_are_digested() {
 }
 
 #[tokio::test]
+#[cfg_attr(windows, ignore = "the demo's answers are recorded on Linux or macOS: the recorder joins paths with `/`")]
 async fn records_the_cores_answers_with_the_demos_paths() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("basic");

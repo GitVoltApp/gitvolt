@@ -489,8 +489,8 @@ fn module_files(path: &str, text: &str) -> Vec<String> {
 /// Renders every Rust file once per version number into `<tmp>/v<N>/<path>`, each block at
 /// its vN (or its last below that, skipped while removed), so every version of every block
 /// meets rustfmt. The `v1` tree is the first state, the last tree the latest; each tree keeps
-/// the paths so `mod` lines resolve. One rustfmt call checks them all, given only the files
-/// no `mod` line reaches (rustfmt follows those itself).
+/// the paths so `mod` lines resolve. rustfmt gets only the files no `mod` line reaches (it follows
+/// those itself), a few hundred at a time: Windows allows a command line 32,767 characters.
 fn rustfmt_check(c: &Corpus) -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("rustfmt.toml"), "").unwrap();
@@ -515,15 +515,21 @@ fn rustfmt_check(c: &Corpus) -> Result<(), String> {
         paths
             .extend(rendered.into_iter().filter(|(path, _, _)| !children.iter().any(|c| c == path)).map(|(_, _, p)| p));
     }
-    if paths.is_empty() {
+    let (mut clean, mut stdout, mut stderr) = (true, String::new(), String::new());
+    for some in paths.chunks(300) {
+        let out = std::process::Command::new("rustfmt")
+            .args(["--edition", "2024", "--check"])
+            .args(some.iter().map(|p| p.strip_prefix(dir.path()).unwrap()))
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        clean &= out.status.success();
+        stdout += &String::from_utf8_lossy(&out.stdout);
+        stderr += &String::from_utf8_lossy(&out.stderr);
+    }
+    if clean {
         return Ok(());
     }
-    let out =
-        std::process::Command::new("rustfmt").args(["--edition", "2024", "--check"]).args(&paths).output().unwrap();
-    if out.status.success() {
-        return Ok(());
-    }
-    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     let trees = "a vN/ tree holds each block at its vN, or its last below that";
     if !stderr.trim().is_empty() {
         return Err(format!(
@@ -546,7 +552,7 @@ fn the_rustfmt_check_sees_every_version_and_resolves_modules() {
     let middle =
         format!("{good}#item a v2 @x \"Grow a\"\npub fn a( ) {{}}\n#item a v3 @x \"Shrink a\"\npub fn a() {{}}\n");
     let err = rustfmt_check(&Corpus::from_sources(&[("t.txt", &middle)]).unwrap()).unwrap_err();
-    assert!(err.contains("/v2/src/a.rs") && err.contains("laid out"), "{err}");
+    assert!(err.replace('\\', "/").contains("/v2/src/a.rs") && err.contains("laid out"), "{err}");
     assert_eq!(err.matches("Diff in").count(), 1, "a.rs is checked once, through lib.rs's `mod a;`: {err}");
     let missing = good.replace("pub mod a;", "pub mod a;\npub mod b;");
     let err = rustfmt_check(&Corpus::from_sources(&[("t.txt", &missing)]).unwrap()).unwrap_err();

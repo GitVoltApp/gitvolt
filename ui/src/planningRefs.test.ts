@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 // The design notes the code was planned from are local-only, so a section number (`§12.3`,
@@ -89,7 +89,7 @@ describe('planning references', () => {
       } catch {
         continue;
       }
-      const rel = relative(repo, path);
+      const rel = relative(repo, path).split(sep).join('/');
       text.split('\n').forEach((line, i) => {
         if (!PATTERNS.some((p) => p.test(line))) return;
         if (!ALLOWED.some(([p, t]) => rel === p && line.includes(t))) hits.push(`${rel}:${i + 1}: ${line.trim()}`);

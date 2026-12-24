@@ -15,8 +15,11 @@ fn same_data(got: &DiffData, want: &DiffData, what: &str) {
     for (side, (g, w)) in [("old", (&got.old, &want.old)), ("new", (&got.new, &want.new))] {
         assert_eq!(g.lines.len(), w.lines.len(), "{what}: {side}'s lines");
         for (i, (a, b)) in g.lines.iter().zip(&w.lines).enumerate() {
-            let line = |l: &Line| (l.text.clone(), l.marks.clone(), l.to_end, l.guides, l.tab_spans.clone());
-            assert_eq!(line(a), line(b), "{what}: {side} line {i}");
+            assert_eq!(
+                (&a.text, &a.marks, a.to_end, a.guides, &a.tab_spans),
+                (&b.text, &b.marks, b.to_end, b.guides, &b.tab_spans),
+                "{what}: {side} line {i}"
+            );
         }
     }
 }
