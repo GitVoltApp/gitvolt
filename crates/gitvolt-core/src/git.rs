@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncReadExt;
@@ -47,6 +48,8 @@ pub struct GitCli {
     /// (`platform::process::search_path`): the next command with that same `PATH` starts it
     /// without the search. Shared by every clone of this runner.
     found: Arc<Mutex<HashMap<PathBuf, (OsString, PathBuf)>>>,
+    /// Windows: git didn't start without its launcher (`launcher`), so it starts with it from then on.
+    launcher_only: Arc<AtomicBool>,
 }
 
 /// Adjusts every command just before it starts, after the runner's own environment: the app
@@ -277,6 +280,7 @@ impl GitCli {
             shell_env: None,
             include: Arc::new(RwLock::new(None)),
             found: Arc::default(),
+            launcher_only: Arc::default(),
         }
     }
 
@@ -344,6 +348,13 @@ impl GitCli {
     ) -> std::process::Command {
         use crate::platform::process::{search_path, spawnable_program};
         let cleared = shell_vars.is_some();
+        if cfg!(windows) && git && bin == Path::new("git") && !self.launcher_only.load(Ordering::Relaxed) {
+            let std_cmd = self.command_for(bin, git, inv, shell_vars, stdin);
+            let Some(direct) = launcher::skip(&std_cmd, cleared) else { return std_cmd };
+            let mut std_cmd = self.command_for(&direct.program, git, inv, shell_vars, stdin);
+            std_cmd.envs(direct.envs);
+            return std_cmd;
+        }
         let known = self.found.lock().unwrap_or_else(|e| e.into_inner()).get(bin).cloned();
         if let Some((path, found)) = known {
             #[cfg_attr(not(unix), allow(unused_mut))]
@@ -372,6 +383,20 @@ impl GitCli {
     /// command searches `PATH` again.
     fn lost(&self, bin: &Path) {
         self.found.lock().unwrap_or_else(|e| e.into_inner()).remove(bin);
+    }
+
+    /// `start`, and once more with git's launcher if git itself didn't start (`launcher`).
+    fn start<T>(&self, git: bool, start: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
+        let first = start();
+        if first.is_ok() || !cfg!(windows) || !git || self.launcher_only.swap(true, Ordering::Relaxed) {
+            return first;
+        }
+        let again = start();
+        if again.is_err() {
+            // Not git's program, then (the folder is gone, say).
+            self.launcher_only.store(false, Ordering::Relaxed);
+        }
+        again.or(first)
     }
 
     fn command_for(
@@ -444,10 +469,13 @@ impl GitCli {
             None => None,
         };
         let bin = self.bin.clone();
-        let mut std_cmd = self.command(&bin, true, &inv, shell_vars.as_ref(), false);
-        crate::platform::process::own_group(&mut std_cmd);
-        let mut cmd = tokio::process::Command::from(std_cmd);
-        cmd.kill_on_drop(true);
+        let start = || {
+            let mut std_cmd = self.command(&bin, true, &inv, shell_vars.as_ref(), false);
+            crate::platform::process::own_group(&mut std_cmd);
+            let mut cmd = tokio::process::Command::from(std_cmd);
+            cmd.kill_on_drop(true);
+            cmd.spawn()
+        };
         let entry = CommandLogEntry {
             id,
             args: inv.args.iter().map(|a| redact(&a.to_string_lossy())).collect(),
@@ -458,7 +486,7 @@ impl GitCli {
             ok: false,
             stderr: String::new(),
         };
-        let mut child = match cmd.spawn() {
+        let mut child = match self.start(true, start) {
             Ok(c) => c,
             Err(e) => {
                 self.lost(&bin);
@@ -508,24 +536,26 @@ impl GitCli {
             None => None,
         };
         let input = inv.stdin.take();
-        let mut std_cmd = self.command(bin, git, &inv, shell_vars.as_ref(), input.is_some());
-
-        // Its own process group (cancel kills git's children too). A detached command gets its
-        // own session instead, whose group it leads (`setsid` fails in a group leader, so it's
-        // one or the other). Windows: no console window; a job object holds the group.
-        if inv.detach {
-            crate::platform::process::own_session(&mut std_cmd);
-        } else {
-            crate::platform::process::own_group(&mut std_cmd);
-        }
-        let mut cmd = tokio::process::Command::from(std_cmd);
-        // A write dropped mid-run must get SIGTERM first (git removes its locks), so its stop is
-        // `DropStop`'s alone; a read may die at once.
-        cmd.kill_on_drop(inv.term_grace.is_none());
+        let start = || {
+            let mut std_cmd = self.command(bin, git, &inv, shell_vars.as_ref(), input.is_some());
+            // Its own process group (cancel kills git's children too). A detached command gets its
+            // own session instead, whose group it leads (`setsid` fails in a group leader, so it's
+            // one or the other). Windows: no console window; a job object holds the group.
+            if inv.detach {
+                crate::platform::process::own_session(&mut std_cmd);
+            } else {
+                crate::platform::process::own_group(&mut std_cmd);
+            }
+            let mut cmd = tokio::process::Command::from(std_cmd);
+            // A write dropped mid-run must get SIGTERM first (git removes its locks), so its stop is
+            // `DropStop`'s alone; a read may die at once.
+            cmd.kill_on_drop(inv.term_grace.is_none());
+            cmd.spawn()
+        };
         // What a stopped write's git left behind is swept from its start on (`locks::sweep`).
         let sweep = inv.term_grace.is_some().then(|| (inv.cwd.clone(), SystemTime::now()));
 
-        let mut child = match cmd.spawn() {
+        let mut child = match self.start(git, start) {
             Ok(c) => c,
             Err(e) => {
                 self.lost(bin);
@@ -1134,6 +1164,7 @@ fn index_lock_detail(stderr: &str) -> Option<crate::error::ErrorDetail> {
     Some(crate::error::ErrorDetail::IndexLock { path: path.into(), mtime_ms, ino, dev })
 }
 
+mod launcher;
 mod locks;
 #[cfg(test)]
 mod tests;

@@ -9,6 +9,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 - **macOS menu bar:** GitVolt, Edit, Window and Help, so Cmd+H, Cmd+M and Ctrl+Cmd+F work (#52).
 
+### Changed
+
+- **On Windows, git commands start faster:** GitVolt starts Git for Windows's git itself, not the launcher in front of
+  it, with the environment the launcher sets.
+
 ### Fixed
 
 - **Clicks and keys on Linux with X11** no longer lag at times, with AMD and other Mesa graphics drivers.

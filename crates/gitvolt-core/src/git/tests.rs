@@ -903,3 +903,35 @@ async fn git_found_once_per_path() {
     assert!(run(&fake_cli).await.is_err(), "started from where it was found");
     assert!(!is_fake(&run(&fake_cli).await.unwrap()), "then searched again");
 }
+
+/// Windows: a command starts git itself, not its launcher, with what git starts as the launcher would have it
+/// (`git::launcher`); one that won't start that way starts with the launcher, and so do the next.
+#[cfg(windows)]
+#[tokio::test]
+async fn git_starts_without_its_launcher() {
+    // The tests' own PATH starts with git itself (`testing::isolate_this_process`).
+    let path = std::env::var_os("PATH").unwrap();
+    let dirs: Vec<_> = std::env::split_paths(&path).filter(|d| !d.ends_with("mingw64/bin")).collect();
+    let mut env = isolated_git_env();
+    env.push(("PATH".into(), std::env::join_paths(dirs).unwrap()));
+    let cli = GitCli::new(Arc::new(CommandLog::new(10))).with_env(env);
+    let r = TestRepo::new();
+    let inv = || GitInvocation::new(r.path(), ["-c", "alias.seen=!command -v sh; echo $MSYSTEM", "seen"]);
+    let program = |cli: &GitCli| cli.command(Path::new("git"), true, &inv(), None, false).get_program().to_owned();
+    if program(&cli) == "git" {
+        eprintln!("skipping: this machine's git isn't Git for Windows's launcher");
+        return;
+    }
+    assert!(Path::new(&program(&cli)).is_absolute());
+    let out = String::from_utf8(cli.run(inv()).await.unwrap().stdout).unwrap();
+    assert!(out.starts_with("/usr/bin/sh") || out.contains("/usr/bin/sh"), "Git's own sh: {out}");
+    assert!(out.contains("MINGW") || out.contains("CLANG"), "{out}");
+
+    let missing = || std::io::Error::from(std::io::ErrorKind::NotFound);
+    assert!(cli.start(true, || Err::<(), _>(missing())).is_err());
+    assert_ne!(program(&cli), "git", "the launcher failed too: it isn't git's program");
+    let start = || if cli.launcher_only.load(Ordering::Relaxed) { Ok(()) } else { Err(missing()) };
+    assert!(cli.start(true, start).is_ok());
+    assert_eq!(program(&cli), "git");
+    assert!(cli.run(inv()).await.is_ok());
+}
