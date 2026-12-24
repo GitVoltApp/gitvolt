@@ -948,6 +948,10 @@ none of the seven patches GitVolt had on Zed v1.27.0; it made one unnecessary, t
   `schedule_frame`, `frame_waker` (which X11 now implements) or `request_redraw` wakes it; 65 wakeups a second to none
   (see "Fixed, idle work behind an ignored file" above). Applied as it was, with a test. Upstream, gpui#504 asks for
   zed#67988's PresentNotifyMSC pacing, which would replace it; gpui#714, in the base, pauses minimized windows.
+  A redraw the window asks for itself counts as a request too. The renderer presents on an X11 connection of its own:
+  Mesa's swapchain thread reads the one it's given while a frame is unconfirmed, and took clicks from the event loop's,
+  which the timer used to hide (gpui#744; with the compositor stalled and the CPU busy, 61 of 80 clicks came late, and
+  none since).
 - `gpui`: layout at 1/64 device px. Lengths, stretched roots and measured baselines round to 1/64, measured leaves up
   to it (keeping gpui#527's rule that a leaf given what it asked for still fits), borders keep whole pixels, edges are
   still snapped, and `layout_as_root` returns the size as laid out, so a uniform list stacks rows 33.6 apart at 120 %.

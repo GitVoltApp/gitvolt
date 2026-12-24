@@ -5,6 +5,10 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Fixed
+
+- **Clicks and keys on Linux with X11** no longer lag at times, with AMD and other Mesa graphics drivers.
+
 ## [2.3.0] - 2026-12-23
 
 ### Added
