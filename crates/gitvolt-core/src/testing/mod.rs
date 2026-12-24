@@ -2,6 +2,7 @@
 
 mod cache;
 pub mod fixtures;
+mod quick;
 pub mod state;
 pub mod write;
 
@@ -31,6 +32,15 @@ pub fn isolated_git_env() -> Vec<(OsString, OsString)> {
         ("LC_ALL", "C"),
         ("SSH_AUTH_SOCK", "/nonexistent/gitvolt-test-no-ssh-agent"),
         ("SSH_AGENT_PID", ""),
+        // git's upkeep after a commit, a fetch, a merge (a process or two each time), and its fsyncs: throwaway
+        // repositories need neither. A test of the upkeep itself sets its own `GIT_CONFIG_COUNT`.
+        ("GIT_CONFIG_COUNT", "3"),
+        ("GIT_CONFIG_KEY_0", "maintenance.auto"),
+        ("GIT_CONFIG_VALUE_0", "false"),
+        ("GIT_CONFIG_KEY_1", "gc.auto"),
+        ("GIT_CONFIG_VALUE_1", "0"),
+        ("GIT_CONFIG_KEY_2", "core.fsync"),
+        ("GIT_CONFIG_VALUE_2", "none"),
     ]
     .into_iter()
     .map(|(k, v)| (k.into(), v.into()))
@@ -50,8 +60,26 @@ pub unsafe fn isolate_this_process() {
         // SAFETY: the caller's guarantee.
         unsafe { std::env::set_var(k, v) };
     }
+    if let Some(path) = path_to_git_itself() {
+        // SAFETY: the caller's guarantee.
+        unsafe { std::env::set_var("PATH", path) };
+    }
     // SAFETY: the caller's guarantee.
     unsafe { forget_the_outer_repo() };
+}
+
+/// Git for Windows's `cmd\git.exe` is a launcher: it starts `mingw64\bin\git.exe`, a process (8 ms) more for every
+/// command. A `PATH` that finds the latter first; it sets up its own environment when started directly.
+fn path_to_git_itself() -> Option<OsString> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let path = std::env::var_os("PATH")?;
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let launcher = dirs.iter().find(|d| d.join("git.exe").is_file())?;
+    let bin = launcher.parent()?.join("mingw64").join("bin");
+    let found = launcher.file_name().is_some_and(|n| n.eq_ignore_ascii_case("cmd")) && bin.join("git.exe").is_file();
+    if found { std::env::join_paths(std::iter::once(bin).chain(dirs)).ok() } else { None }
 }
 
 /// Where git finds a repository, when something git runs runs us: `git bisect run`, `rebase
@@ -243,7 +271,11 @@ impl TestRepo {
             building: false,
             format,
         };
-        repo.git(&["init", "-q", "-b", "main"]);
+        if cache::init(&repo.path, false, format) {
+            repo.clock.fetch_add(60, Ordering::SeqCst); // the git call's
+        } else {
+            repo.git(&["init", "-q", "-b", "main"]);
+        }
         repo
     }
 
@@ -269,6 +301,8 @@ impl TestRepo {
         self.clock.store(unix, Ordering::SeqCst);
     }
 
+    /// Runs git in the repository, each call a minute after the last. The commonest steps are done in this process,
+    /// with the same result (`quick`).
     pub fn git(&self, args: &[&str]) -> String {
         self.git_in(&self.path, args)
     }
@@ -290,6 +324,11 @@ impl TestRepo {
 
     fn run(&self, dir: &Path, args: &[&str]) -> Result<String, String> {
         let t = self.clock.fetch_add(60, Ordering::SeqCst);
+        quick::run(dir, args, t).map_or_else(|| self.by_git(dir, args, t), Ok)
+    }
+
+    /// `run`, by git itself, at `t`.
+    fn by_git(&self, dir: &Path, args: &[&str], t: i64) -> Result<String, String> {
         let date = format!("@{t} +0000");
         let out = Command::new("git")
             .current_dir(dir)
@@ -362,13 +401,37 @@ impl TestRepo {
     pub fn add_origin(&self) -> PathBuf {
         let origin = self.root.join("origin.git");
         let origin_s = origin.to_str().expect("utf-8 path");
-        self.git_in(&self.root, &["init", "-q", "--bare", "-b", "main", origin_s]);
+        if cache::init(&origin, true, self.format) {
+            self.clock.fetch_add(60, Ordering::SeqCst); // the git call's
+        } else {
+            self.git_in(&self.root, &["init", "-q", "--bare", "-b", "main", origin_s]);
+        }
         self.git(&["remote", "add", "origin", origin_s]);
         origin
     }
 
     pub fn push(&self, branch: &str) {
         self.git(&["push", "-q", "-u", "origin", branch]);
+    }
+
+    /// Two loose commits whose ids share their first four digits, and those digits. Only the two are written: it takes
+    /// hundreds to find a pair.
+    pub fn commits_sharing_a_short_id(&self) -> (String, [String; 2]) {
+        use gix::objs::{Kind, Write, compute_hash};
+        let repo = gix::open(&self.path).expect("the test repo");
+        let tree = self.hash().empty_tree();
+        let who = "A <a@example.com> 0 +0000";
+        let mut seen = std::collections::HashMap::new();
+        for i in 0.. {
+            let text = format!("tree {tree}\nauthor {who}\ncommitter {who}\n\nc{i}\n");
+            let id = compute_hash(self.hash(), Kind::Commit, text.as_bytes()).expect("hash").to_string();
+            if let Some(other) = seen.insert(id[..4].to_string(), text.clone()) {
+                let ids = [other, text]
+                    .map(|t| repo.objects.write_buf(Kind::Commit, t.as_bytes()).expect("write a commit").to_string());
+                return (id[..4].to_string(), ids);
+            }
+        }
+        unreachable!("ids run out before 65,537")
     }
 
     /// Modifies the tracked `file_0.txt` and stashes it (requires at least one commit).
@@ -433,12 +496,17 @@ impl TestRepo {
     /// Another developer's push: in the `elsewhere` clone, commits `file` on `branch` (created
     /// from the origin's when missing) and pushes it.
     pub fn push_from_clone(&self, branch: &str, file: &str, content: &str, message: &str) {
+        let cloned = !self.root.join("elsewhere").exists();
         let dir = self.clone_origin("elsewhere");
-        self.git_in(&dir, &["fetch", "-q", "origin"]);
+        if cloned {
+            self.clock.fetch_add(60, Ordering::SeqCst); // nothing to fetch yet
+        } else {
+            self.git_in(&dir, &["fetch", "-q", "origin"]);
+        }
         if self.try_git_in(&dir, &["switch", "-q", branch]).is_err() {
             self.git_in(&dir, &["switch", "-q", "-c", branch, &format!("origin/{branch}")]);
         }
-        self.git_in(&dir, &["pull", "-q", "--ff-only"]);
+        self.git_in(&dir, &["merge", "-q", "--ff-only", "@{upstream}"]);
         std::fs::write(dir.join(file), content).expect("write file");
         self.git_in(&dir, &["add", file]);
         self.git_in(&dir, &["commit", "-q", "-m", message]);

@@ -5,8 +5,7 @@ use super::plan::plan_capped;
 use super::*;
 use crate::api::{Api, Request};
 use crate::events::{AppEvent, ChangeKind};
-use crate::log::CommandLog;
-use crate::testing::{TestRepo, fixtures, isolated_git_env};
+use crate::testing::{TestRepo, fixtures};
 use notify::event::{AccessKind, AccessMode, CreateKind, EventKind, ModifyKind, RemoveKind, RenameMode};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -23,7 +22,7 @@ mod wip_lists;
 mod worktrees;
 
 fn api() -> Api {
-    Api::new(crate::git::GitCli::new(Arc::new(CommandLog::new(2000))).with_env(isolated_git_env()), None)
+    crate::testing::write::api(2000)
 }
 
 async fn call(api: &Api, v: serde_json::Value) -> serde_json::Value {

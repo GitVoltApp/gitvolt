@@ -6,7 +6,7 @@
 //! cargo's `CACHEDIR.TAG`). Not `CARGO_TARGET_TMPDIR`: cargo sets it only for integration tests,
 //! not for the unit tests or the harness's `fixture` command. `cargo clean` clears it.
 //!
-//! The key hashes the `testing` module's source (embedded at build time) and `git --version`, so
+//! The key hashes the `testing` module's source (embedded at build time) and which git runs, so
 //! a changed fixture or git never reuses a stale entry. The object format is in the entry's name; a
 //! fixture taking parameters would have to put them there too. An entry is built once, under a file lock, into a temp folder that's
 //! then renamed into place: concurrent tests wait on the lock, never on a half-built entry.
@@ -15,13 +15,16 @@
 
 use super::{BASE_TIME, TestRepo};
 use sha2::{Digest, Sha256};
+use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
 
 /// What a fixture's result depends on besides git: this whole module.
-const SOURCES: [&str; 5] = [
+const SOURCES: [&str; 6] = [
     include_str!("mod.rs"),
+    include_str!("quick.rs"),
     include_str!("fixtures.rs"),
     include_str!("cache.rs"),
     include_str!("state.rs"),
@@ -58,11 +61,53 @@ pub(super) fn restore(r: &TestRepo, name: &str, build: fn(&TestRepo)) -> bool {
     // The copy's files have new inodes and ctimes, which git would see as stat-dirty: refresh
     // each index once, as a fresh build's would be. Exit 1 only says some file really differs.
     for wt in &work_trees {
+        if super::quick::refresh(wt).is_some() {
+            continue;
+        }
         let _ = r.try_git_in(wt, &["update-index", "-q", "--unmerged", "--ignore-missing", "--refresh"]);
     }
     r.clock.store(clock.parse().expect("cached clock"), Ordering::SeqCst);
     r.counter.store(counter.parse().expect("cached counter"), Ordering::SeqCst);
     true
+}
+
+/// `git init` of `path`, from a cached one (git's templates are left out: fourteen sample hooks nothing reads). `false`:
+/// git must do it.
+pub(super) fn init(path: &Path, bare: bool, format: Option<&'static str>) -> bool {
+    if !enabled() || std::fs::read_dir(path).is_ok_and(|mut d| d.next().is_some()) {
+        return false;
+    }
+    let Some(dir) = cache_dir() else { return false };
+    let format = format.map(OsString::from).or_else(|| std::env::var_os("GIT_DEFAULT_HASH"));
+    let format = format.as_deref().and_then(|f| f.to_str()).unwrap_or("default");
+    let name = format!("{}-{format}", if bare { "init-bare" } else { "init" });
+    let entry = ready(&dir, &name, |root| {
+        std::fs::create_dir_all(root).expect("create the init root");
+        let mut git = std::process::Command::new("git");
+        git.current_dir(root).envs(super::isolated_git_env()).args(["init", "-q", "-b", "main", "--template="]);
+        if format != "default" {
+            git.env("GIT_DEFAULT_HASH", format);
+        }
+        let out = git.args(bare.then_some("--bare")).arg("repo").output().expect("git init");
+        assert!(out.status.success(), "git init: {}", String::from_utf8_lossy(&out.stderr));
+        let git_dir = if bare { root.join("repo") } else { root.join("repo/.git") };
+        for d in ["hooks", "info"] {
+            std::fs::create_dir_all(git_dir.join(d)).expect("create the template's folders");
+        }
+        String::new()
+    });
+    copy_tree(&entry.join("root/repo"), path, &[], &[], &mut Vec::new()).expect("copy the cached init");
+    true
+}
+
+/// git's version, asked once and kept. `None`: the cache is off or unavailable.
+pub(super) fn git_version() -> Option<(u32, u32, u32)> {
+    let dir = if enabled() { cache_dir()? } else { return None };
+    let entry = ready(&dir, "git-version", |_| {
+        let git = std::process::Command::new("git").arg("--version").output().expect("git --version");
+        String::from_utf8(git.stdout).expect("git's version in UTF-8")
+    });
+    crate::git::parse_version(&std::fs::read_to_string(entry.join("state")).ok()?)
 }
 
 fn enabled() -> bool {
@@ -95,17 +140,22 @@ fn cache_dir() -> Option<PathBuf> {
     .clone()
 }
 
-/// 16 hex digits of SHA-256 over the sources and `git --version`.
+/// 16 hex digits of SHA-256 over the sources and the git program: its path, size and time, as `git --version` would cost
+/// every test a process. The same in an isolated process and in one that isn't (the harness's commands): each prunes
+/// the other keys' entries.
 fn key() -> &'static str {
     static KEY: OnceLock<String> = OnceLock::new();
     KEY.get_or_init(|| {
-        let git = std::process::Command::new("git").arg("--version").output().expect("git --version");
+        let path = super::path_to_git_itself().or_else(|| std::env::var_os("PATH")).unwrap_or_default();
+        let git = std::env::split_paths(&path)
+            .map(|d| d.join("git").with_extension(std::env::consts::EXE_EXTENSION))
+            .find_map(|p| p.metadata().ok().filter(|m| m.is_file()).map(|m| (p, m.len(), m.modified().ok())));
         let mut h = Sha256::new();
         for s in SOURCES {
             h.update(s.as_bytes());
             h.update([0]);
         }
-        h.update(&git.stdout);
+        h.update(format!("{git:?}"));
         h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
     })
 }
@@ -116,8 +166,19 @@ fn complete(entry: &Path) -> bool {
     entry.join("state").is_file()
 }
 
-/// The complete entry for `name`, built first if missing or partial.
+/// The complete entry for fixture `name`, built first if missing or partial.
 fn entry(dir: &Path, name: &str, format: Option<&'static str>, build: fn(&TestRepo)) -> PathBuf {
+    ready(dir, name, |root| {
+        let mut repo = TestRepo::init_in(root, format);
+        repo.building = true;
+        build(&repo);
+        let (clock, counter) = (repo.clock.load(Ordering::SeqCst), repo.counter.load(Ordering::SeqCst));
+        format!("{}\n{clock}\n{counter}\n", root.display())
+    })
+}
+
+/// The complete entry for `name`; if missing or partial, first `build` its `root` folder, which returns its `state`.
+fn ready(dir: &Path, name: &str, build: impl FnOnce(&Path) -> String) -> PathBuf {
     let entry = dir.join(format!("{name}-{}", key()));
     if complete(&entry) {
         return entry;
@@ -129,16 +190,7 @@ fn entry(dir: &Path, name: &str, format: Option<&'static str>, build: fn(&TestRe
             std::fs::remove_dir_all(&entry).expect("remove a partial fixture cache entry");
         }
         let tmp = tempfile::Builder::new().prefix(".build-").tempdir_in(dir).expect("fixture build dir");
-        let root = tmp.path().join("root");
-        let mut repo = TestRepo::init_in(&root, format);
-        repo.building = true;
-        build(&repo);
-        let state = format!(
-            "{}\n{}\n{}\n",
-            root.display(),
-            repo.clock.load(Ordering::SeqCst),
-            repo.counter.load(Ordering::SeqCst)
-        );
+        let state = build(&tmp.path().join("root"));
         std::fs::write(tmp.path().join("state"), state).expect("write the fixture's state");
         std::fs::rename(tmp.keep(), &entry).expect("move the fixture into the cache");
         prune(dir, name, &entry);
@@ -202,14 +254,15 @@ fn copy_tree(
         } else {
             let link = e.file_name() == ".git" || (in_worktrees && e.file_name() == "gitdir");
             let bytes = std::fs::read(&src)?;
-            match rewrite(&bytes, if link { links } else { rewrites }) {
-                Some(new) => {
-                    std::fs::write(&dst, new)?;
-                    std::fs::set_permissions(&dst, meta.permissions())?;
-                }
-                None => {
-                    std::fs::copy(&src, &dst)?;
-                }
+            let new = rewrite(&bytes, if link { links } else { rewrites }).unwrap_or(bytes);
+            let mut file = std::fs::File::create(&dst)?;
+            file.write_all(&new)?;
+            // As old as the original, so not as young as the index about to be written.
+            file.set_modified(meta.modified()?)?;
+            drop(file);
+            // A new file on Windows has every permission but a read-only file's (git's objects).
+            if cfg!(unix) || meta.permissions().readonly() {
+                std::fs::set_permissions(&dst, meta.permissions())?;
             }
         }
     }
@@ -301,7 +354,11 @@ mod tests {
         let mut fresh = TestRepo::new();
         fresh.building = true;
         build(&fresh);
-        assert_eq!(observe(&copy), observe(&fresh), "{name}");
+        let (copy, fresh) = (observe(&copy), observe(&fresh));
+        assert_eq!(copy.len(), fresh.len(), "{name}");
+        for (copy, fresh) in copy.iter().zip(&fresh) {
+            assert_eq!(copy, fresh, "{name}");
+        }
     }
 
     #[test]
@@ -327,6 +384,23 @@ mod tests {
     #[test]
     fn a_cached_wip_crlf_keeps_its_line_endings() {
         same_as_fresh("wip_crlf", fixtures::wip_crlf);
+    }
+
+    /// Its `.gitmodules` is each copy's own (it names the sources by path), so it's never the same as a fresh one.
+    #[test]
+    fn a_cached_pair_of_submodules_names_its_own_sources() {
+        let [a, b] = [TestRepo::new(), TestRepo::new()];
+        for r in [&a, &b] {
+            fixtures::submodules(r);
+            assert_eq!(r.git(&["status", "--porcelain"]), "");
+            for (sub, source) in [("vendor/parser", "parser-src"), ("vendor/theme", "theme-src")] {
+                let source = r.root().join(source).display().to_string();
+                assert_eq!(r.git(&["config", "-f", ".gitmodules", &format!("submodule.{sub}.url")]), source);
+            }
+            let parser = r.path().join("vendor/parser");
+            assert_eq!(r.git_in(&parser, &["log", "-1", "--format=%s"]), "Parse the header");
+            assert!(!r.path().join("vendor/theme/part_0.txt").exists() && r.path().join("vendor/theme").is_dir());
+        }
     }
 
     #[test]

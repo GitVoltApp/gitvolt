@@ -15,12 +15,21 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim_end().to_string()
 }
 
+/// Orbital, built twice at once (by the command and here): the same both times, then each build is checked, as a build
+/// takes seconds.
 #[test]
-fn orbital_ends_with_its_origin_teammate_stashes_working_tree_and_forge_data() {
+fn orbital_is_deterministic_and_has_its_history_budget_and_ending() {
+    let cli = std::thread::spawn(|| build_with_the_cli("orbital"));
     let dir = tempfile::tempdir().unwrap();
-    let r = TestRepo::sha1_at(dir.path());
-    gitvolt_harness::orbital::build(&r);
-    let (repo, origin) = (r.path(), dir.path().join("origin.git"));
+    gitvolt_harness::orbital::build(&TestRepo::sha1_at(dir.path()));
+    let (_cli, root, took) = cli.join().unwrap();
+    assert_eq!(fingerprint(&root), fingerprint(dir.path()));
+    ends_with_its_origin_teammate_stashes_working_tree_and_forge_data(dir.path());
+    history_has_its_shape_and_budget(&root, took);
+}
+
+fn ends_with_its_origin_teammate_stashes_working_tree_and_forge_data(root: &Path) {
+    let (repo, origin) = (&root.join("repo"), root.join("origin.git"));
 
     assert_eq!(git(repo, &["branch", "--show-current"]), "main");
     assert!(git(repo, &["for-each-ref", "refs/orbital"]).is_empty(), "no scratch ref left");
@@ -54,7 +63,7 @@ fn orbital_ends_with_its_origin_teammate_stashes_working_tree_and_forge_data() {
     }
     assert!(status.lines().any(|l| l.starts_with(" M docs/devlog/")), "{status}");
 
-    let wt = dir.path().join(gitvolt_harness::orbital::finish::RELEASE_WORKTREE);
+    let wt = root.join(gitvolt_harness::orbital::finish::RELEASE_WORKTREE);
     assert_eq!(git(&wt, &["branch", "--show-current"]), "release/1.2");
     assert_eq!(
         git(&wt, &["status", "--porcelain", "--untracked-files=all"]),
@@ -66,7 +75,7 @@ fn orbital_ends_with_its_origin_teammate_stashes_working_tree_and_forge_data() {
     );
 
     assert_eq!(git(repo, &["remote", "get-url", "origin"]), "https://gitlab.example.com/orbital/orbital.git");
-    let f = gitvolt_harness::forge_seed::read(dir.path()).expect("forge.json");
+    let f = gitvolt_harness::forge_seed::read(root).expect("forge.json");
     assert_eq!((f.version, f.project.as_str(), f.me.as_str()), (1, "orbital/orbital", "you"));
     assert!(f.gitlab.tokens.is_empty());
     let mrs = &f.gitlab.merge_requests;
@@ -86,7 +95,7 @@ fn orbital_ends_with_its_origin_teammate_stashes_working_tree_and_forge_data() {
             "![The scout at 2x](https://gitlab.example.com/orbital/orbital/uploads/{secret}/{file})"
         ))
     );
-    assert!(std::fs::read(dir.path().join("forge-uploads").join(secret).join(file)).unwrap().starts_with(b"\x89PNG"));
+    assert!(std::fs::read(root.join("forge-uploads").join(secret).join(file)).unwrap().starts_with(b"\x89PNG"));
     let merged = mrs.iter().find(|m| m.state == "merged").unwrap();
     assert_eq!(git(repo, &["cat-file", "-t", &merged.merge_commit_sha]), "commit");
     let threads: usize = mrs.iter().map(|m| m.discussions.len()).sum();
@@ -157,9 +166,7 @@ fn merge_tree(repo: &Path, args: &[&str]) -> (bool, String) {
     (out.status.code() == Some(1), String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-#[test]
-fn orbital_history_has_its_shape_and_budget() {
-    let (_dir, root, took) = build_with_the_cli("orbital");
+fn history_has_its_shape_and_budget(root: &Path, took: std::time::Duration) {
     eprintln!("showcase orbital: {:.1} s (budget 20 s on the dev machine; 4.5 s measured)", took.as_secs_f32());
     assert!(took.as_secs() < 90, "{took:?}");
     let repo = root.join("repo");
@@ -291,26 +298,20 @@ fn orbital_history_has_its_shape_and_budget() {
     assert!(total < 6_000_000, "{total} bytes");
 }
 
-#[test]
-fn orbital_is_deterministic() {
-    let fingerprint = |root: &Path| {
-        let (repo, origin) = (root.join("repo"), root.join("origin.git"));
-        [
-            git(&repo, &["for-each-ref"]),
-            git(&origin, &["for-each-ref"]),
-            git(&repo, &["stash", "list", "--format=%H"]),
-            git(&repo, &["rev-list", "--all", "--objects"]),
-            git(&repo, &["rev-list", "--walk-reflogs", "--objects", "--all"]),
-            git(&repo, &["ls-files", "-s"]),
-            git(&repo, &["status", "--porcelain"]),
-            git(&repo, &["diff"]),
-            std::fs::read_to_string(root.join("forge.json")).unwrap(),
-        ]
-        .join("\n---\n")
-    };
-    let (_a, root_a, _) = build_with_the_cli("orbital");
-    let (_b, root_b, _) = build_with_the_cli("orbital");
-    assert_eq!(fingerprint(&root_a), fingerprint(&root_b));
+fn fingerprint(root: &Path) -> String {
+    let (repo, origin) = (root.join("repo"), root.join("origin.git"));
+    [
+        git(&repo, &["for-each-ref"]),
+        git(&origin, &["for-each-ref"]),
+        git(&repo, &["stash", "list", "--format=%H"]),
+        git(&repo, &["rev-list", "--all", "--objects"]),
+        git(&repo, &["rev-list", "--walk-reflogs", "--objects", "--all"]),
+        git(&repo, &["ls-files", "-s"]),
+        git(&repo, &["status", "--porcelain"]),
+        git(&repo, &["diff"]),
+        std::fs::read_to_string(root.join("forge.json")).unwrap(),
+    ]
+    .join("\n---\n")
 }
 
 #[test]

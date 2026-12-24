@@ -18,7 +18,8 @@ mod reads_bench;
 mod worktrees;
 
 fn api() -> Api {
-    Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), Some("/launch/path".into()))
+    let cli = GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env());
+    crate::testing::write::knowing_git(Api::new(cli, Some("/launch/path".into())))
 }
 
 fn req(json: serde_json::Value) -> Request {

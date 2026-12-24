@@ -116,7 +116,7 @@ mod tests {
     use std::sync::Arc;
 
     fn api() -> Api {
-        Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), None)
+        crate::testing::write::api(100)
     }
 
     async fn handle(api: &Api, r: &TestRepo) -> Arc<crate::api::RepoHandle> {

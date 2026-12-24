@@ -1,11 +1,8 @@
 use crate::api::{Api, Request};
-use crate::log::CommandLog;
-use crate::testing::{TestRepo, fixtures, isolated_git_env};
-use std::collections::HashSet;
-use std::sync::Arc;
+use crate::testing::{TestRepo, fixtures};
 
 fn api() -> Api {
-    Api::new(crate::git::GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), None)
+    crate::testing::write::api(100)
 }
 
 async fn call(api: &Api, v: serde_json::Value) -> Result<serde_json::Value, crate::error::GbError> {
@@ -283,26 +280,7 @@ async fn locates_commits_beyond_the_window() {
 async fn an_ambiguous_short_hash_is_reported_not_picked() {
     let r = TestRepo::new();
     r.commit("c1");
-    // Loose commits enough for two to share a 4-hex-digit prefix, written in one process. Their
-    // files go by short relative names: 2000 temp-dir paths overrun Windows' 32K command line.
-    let dir = r.root().join("o");
-    std::fs::create_dir(&dir).unwrap();
-    let tree = r.hash().empty_tree();
-    let files: Vec<String> = (0..2000)
-        .map(|i| {
-            std::fs::write(
-                dir.join(format!("{i}")),
-                format!("tree {tree}\nauthor A <a@example.com> 0 +0000\ncommitter A <a@example.com> 0 +0000\n\nc{i}\n"),
-            )
-            .unwrap();
-            format!("../o/{i}")
-        })
-        .collect();
-    let mut args = vec!["hash-object", "-t", "commit", "-w"];
-    args.extend(files.iter().map(String::as_str));
-    let mut seen = HashSet::new();
-    let shared =
-        r.git(&args).lines().map(|id| id[..4].to_string()).find(|p| !seen.insert(p.clone())).expect("a shared prefix");
+    let (shared, _) = r.commits_sharing_a_short_id();
     let api = api();
     let id = opened(&api, &r, None).await;
     let res = api.locate_commit(id, &shared).await.unwrap();

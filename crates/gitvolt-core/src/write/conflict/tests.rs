@@ -1,16 +1,12 @@
 use super::*;
 use crate::api::{Api, Request};
-use crate::git::GitCli;
-use crate::log::CommandLog;
 use crate::testing::{TestRepo, fixtures, isolated_git_env};
-use std::sync::Arc;
 
 async fn setup(rebase: bool) -> (TestRepo, Api, u32, tempfile::TempDir) {
     let r = TestRepo::new();
     fixtures::conflicts(&r);
     let data = tempfile::tempdir().unwrap();
-    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), None)
-        .with_data_dir(data.path().to_path_buf());
+    let api = crate::testing::write::api(100).with_data_dir(data.path().to_path_buf());
     let id = api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"]
         .as_u64()
         .unwrap() as u32;
@@ -149,8 +145,7 @@ async fn crlf_and_a_missing_final_newline_stay_in_the_region_lines() {
     r.write_bytes("w.txt", b"top\r\nOURS\r\nend\r\nlast ours");
     r.git(&["commit", "-q", "-am", "Main"]);
     let data = tempfile::tempdir().unwrap();
-    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), None)
-        .with_data_dir(data.path().to_path_buf());
+    let api = crate::testing::write::api(100).with_data_dir(data.path().to_path_buf());
     let id = api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"]
         .as_u64()
         .unwrap() as u32;
@@ -197,8 +192,7 @@ async fn merged(
 
 async fn open(r: &TestRepo) -> (Api, u32, tempfile::TempDir) {
     let data = tempfile::tempdir().unwrap();
-    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), None)
-        .with_data_dir(data.path().to_path_buf());
+    let api = crate::testing::write::api(100).with_data_dir(data.path().to_path_buf());
     let id = api.dispatch(Request::OpenRepo { path: r.path().display().to_string() }).await.unwrap()["id"]
         .as_u64()
         .unwrap() as u32;

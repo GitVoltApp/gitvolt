@@ -221,7 +221,7 @@ mod tests {
         assert_eq!(f.ask("https://git.example.com/api").unwrap(), [SocketAddr::from((ONE, 443))]);
         assert_eq!(f.calls_settle(2), 2, "one lookup in the background");
         f.ask("https://git.example.com/api").unwrap();
-        assert_eq!(f.calls_settle(3), 2, "a failed one isn't asked again before FRESH");
+        assert_eq!(f.calls_settle(2), 2, "a failed one isn't asked again before FRESH"); // nor late: 3 below
         *f.answer.lock().unwrap() = Some(7);
         f.pass(FRESH);
         assert_eq!(f.ask("https://git.example.com/api").unwrap(), [SocketAddr::from((ONE, 443))]);

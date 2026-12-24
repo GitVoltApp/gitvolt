@@ -440,6 +440,14 @@ pub fn long_history(r: &TestRepo) {
     for i in 0..60 {
         r.commit(&format!("Commit {i:02}"));
     }
+    pack(r);
+}
+
+/// Packs a long history: hundreds of loose objects make a fixture's every copy slow.
+fn pack(r: &TestRepo) {
+    let now = r.clock.load(std::sync::atomic::Ordering::SeqCst);
+    r.git(&["repack", "-dq"]);
+    r.set_clock(now); // not a step of the history
 }
 
 /// The WIP panel's working set, with a repo-local identity so the app can commit:
@@ -663,6 +671,7 @@ pub fn rebase60(r: &TestRepo) {
     r.git(&["add", "upstream.txt"]);
     r.git(&["commit", "-q", "-m", "Upstream"]);
     r.switch("topic");
+    pack(r);
 }
 
 // --- the worktrees fixture ---
@@ -693,6 +702,7 @@ pub fn worktrees(r: &TestRepo) {
         std::fs::write(wt.join("file_0.txt"), format!("{name} change\n")).expect("write");
     }
     r.write("file_1.txt", "main change\n");
+    pack(r);
 }
 
 // --- the interactive rebase's fixture ---
@@ -759,9 +769,16 @@ pub fn rebase_lab(r: &TestRepo) {
 
 /// Submodules, from local sources beside the repository (`parser-src`, `theme-src`; git refuses
 /// a local submodule URL unless `protocol.file.allow=always`): `vendor/parser` checked out at
-/// "Parse the header", and `vendor/theme` recorded but never initialised. Uncached: the cache's
-/// copy would leave the submodule URLs naming the original sources.
+/// "Parse the header", and `vendor/theme` recorded but never initialised. The last commit isn't cached: its
+/// `.gitmodules` names the sources by their path, which is this copy's own.
 pub fn submodules(r: &TestRepo) {
+    submodules_added(r);
+    r.git(&["add", ".gitmodules"]);
+    r.git(&["commit", "-q", "-m", "Add the parser and theme submodules"]);
+}
+
+pub(super) fn submodules_added(r: &TestRepo) {
+    cached!(r, submodules_added);
     let source = |name: &str, subjects: &[&str]| -> String {
         let dir = r.root().join(name);
         r.git_in(r.root(), &["init", "-q", "-b", "main", name]);
@@ -778,7 +795,6 @@ pub fn submodules(r: &TestRepo) {
     for (url, path) in [(parser.as_str(), "vendor/parser"), (theme.as_str(), "vendor/theme")] {
         r.git(&["-c", "protocol.file.allow=always", "submodule", "add", "-q", url, path]);
     }
-    r.git(&["commit", "-q", "-m", "Add the parser and theme submodules"]);
     r.git(&["submodule", "deinit", "-q", "-f", "vendor/theme"]);
     std::fs::remove_dir_all(r.path().join(".git/modules/vendor/theme")).expect("remove the theme's clone");
 }

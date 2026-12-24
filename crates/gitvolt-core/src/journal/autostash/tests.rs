@@ -1,16 +1,12 @@
 use super::*;
 use crate::api::Request;
-use crate::git::GitCli;
-use crate::log::CommandLog;
-use crate::testing::{TestRepo, isolated_git_env};
+use crate::testing::TestRepo;
 use crate::write::test_intents::{self, TestIntent};
 use crate::write::types::{Confirm, Expect};
 use std::path::Path;
-use std::sync::Arc;
 
 fn api(data: &Path) -> Api {
-    Api::new(GitCli::new(Arc::new(CommandLog::new(500))).with_env(isolated_git_env()), None)
-        .with_data_dir(data.to_path_buf())
+    crate::testing::write::api(500).with_data_dir(data.to_path_buf())
 }
 
 fn lines(n: usize, edits: &[(usize, &str)]) -> String {

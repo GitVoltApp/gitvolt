@@ -162,9 +162,7 @@ pub(crate) async fn remove_index_lock(
 mod tests {
     use super::*;
     use crate::api::Request;
-    use crate::git::GitCli;
-    use crate::log::CommandLog;
-    use crate::testing::{TestRepo, isolated_git_env};
+    use crate::testing::TestRepo;
     use std::sync::Arc;
 
     /// The lock's (mtime, ino, dev), as the error carries them.
@@ -175,7 +173,7 @@ mod tests {
     }
 
     fn new_api() -> Api {
-        Api::new(GitCli::new(Arc::new(CommandLog::new(10))).with_env(isolated_git_env()), None)
+        crate::testing::write::api(10)
     }
 
     async fn open(api: &Api, path: &Path) -> u32 {

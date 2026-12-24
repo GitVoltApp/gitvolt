@@ -262,7 +262,7 @@ mod tests {
     /// in the error and in the command log; the toast's summary counts them.
     #[tokio::test]
     async fn a_rejected_push_puts_the_servers_reasons_first() {
-        use crate::testing::{TestRepo, isolated_git_env};
+        use crate::testing::TestRepo;
         let r = TestRepo::new();
         r.commit("one");
         r.add_origin();
@@ -271,10 +271,7 @@ mod tests {
         std::fs::write(&hook, "#!/bin/sh\necho 'Branch main is protected'\necho 'Ask a maintainer'\nexit 1\n").unwrap();
         crate::platform::fs::set_mode(&hook, 0o755).unwrap();
         r.commit("two");
-        let api = crate::api::Api::new(
-            crate::git::GitCli::new(std::sync::Arc::new(crate::log::CommandLog::new(10))).with_env(isolated_git_env()),
-            None,
-        );
+        let api = crate::testing::write::api(10);
         let mut res =
             api.cli.run(crate::git::GitInvocation::new(r.path(), ["push", "--progress", "origin", "main"])).await;
         let mut rx = api.subscribe();

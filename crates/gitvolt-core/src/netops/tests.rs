@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 fn api() -> Api {
-    Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(isolated_git_env()), None)
+    crate::testing::write::api(100)
 }
 
 async fn open(api: &Api, r: &TestRepo) -> u32 {
@@ -329,6 +329,7 @@ async fn fetch_runs_gits_own_maintenance() {
     r.git(&["config", "gc.auto", "1"]);
     let trace = r.root().join("trace2.json");
     let mut env = isolated_git_env();
+    env.push(("GIT_CONFIG_COUNT".into(), "0".into())); // the tests' own turns the upkeep off
     env.push(("GIT_TRACE2_EVENT".into(), trace.clone().into_os_string()));
     let api = Api::new(GitCli::new(Arc::new(CommandLog::new(100))).with_env(env), None);
     let id = open(&api, &r).await;
@@ -975,14 +976,14 @@ fn commit_new_file(r: &TestRepo, dir: &Path, n: usize, msg: &str) -> String {
     r.git_in(dir, &["rev-parse", "HEAD"])
 }
 
-/// The live graph after many fetches (the missing `origin/integration` and the dangling
+/// The live graph after several fetches (the missing `origin/integration` and the dangling
 /// `origin/dev` lane): the repository opened once, then a busy repository's fetches each
-/// add a pack. Every fetched commit must reach the refreshed graph, connected to its
+/// add a pack (more packs than the handle has room for: the next test). Every fetched commit must reach the refreshed graph, connected to its
 /// parents: a remote branch whose tip is new (with a local branch of the same name further
 /// back), and one whose tip came loose while its parents came in packs. A leftover
 /// `tmp_pack_*` from an interrupted fetch sits in the pack directory throughout.
 #[tokio::test]
-async fn every_fetched_commit_reaches_the_live_graph_however_many_packs_arrive() {
+async fn every_fetched_commit_reaches_the_live_graph_in_a_pack_or_loose() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     // Every fetch writes a pack, as one bringing more than 100 objects does.
@@ -1000,7 +1001,7 @@ async fn every_fetched_commit_reaches_the_live_graph_however_many_packs_arrive()
         commit_new_file(&r, &other, n.get(), msg)
     };
     r.git_in(&other, &["switch", "-q", "-c", "integration"]);
-    for i in 0..40 {
+    for i in 0..3 {
         commit(&format!("integration {i}"));
         r.git_in(&other, &["push", "-q", "origin", "integration"]);
         api.fetch(id, true).await.unwrap();

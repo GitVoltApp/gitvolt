@@ -10,6 +10,19 @@ use crate::log::CommandLog;
 use std::path::Path;
 use std::sync::Arc;
 
+/// An `Api` over the isolated git, its command log `commands` long.
+pub fn api(commands: usize) -> Api {
+    knowing_git(Api::new(GitCli::new(Arc::new(CommandLog::new(commands))).with_env(isolated_git_env()), None))
+}
+
+/// `api`, told git's version: `openRepo` asks for it first, a process in every test.
+pub(crate) fn knowing_git(api: Api) -> Api {
+    if let Some(v) = super::cache::git_version() {
+        let _ = api.version.set(v);
+    }
+    api
+}
+
 pub struct WriteEnv {
     pub api: Api,
     data: tempfile::TempDir,
@@ -18,8 +31,7 @@ pub struct WriteEnv {
 impl WriteEnv {
     pub fn new() -> Self {
         let data = tempfile::tempdir().expect("data dir");
-        let api = Api::new(GitCli::new(Arc::new(CommandLog::new(500))).with_env(isolated_git_env()), None)
-            .with_data_dir(data.path().to_path_buf());
+        let api = api(500).with_data_dir(data.path().to_path_buf());
         Self { api, data }
     }
 

@@ -5,10 +5,8 @@ use super::types::Expect;
 use crate::api::{Api, Request};
 use crate::error::{GbError, GbErrorKind};
 use crate::events::{AppEvent, ChangeKind, OpKind, OpOutcome};
-use crate::git::GitCli;
 use crate::journal::JournalStore;
-use crate::log::CommandLog;
-use crate::testing::{TestRepo, fixtures, isolated_git_env};
+use crate::testing::{TestRepo, fixtures};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,8 +14,7 @@ use tokio::sync::broadcast;
 
 fn api() -> (Api, tempfile::TempDir) {
     let data = tempfile::tempdir().unwrap();
-    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(1000))).with_env(isolated_git_env()), None)
-        .with_data_dir(data.path().to_path_buf());
+    let api = crate::testing::write::api(1000).with_data_dir(data.path().to_path_buf());
     (api, data)
 }
 
@@ -196,8 +193,7 @@ async fn a_crash_mid_write_leaves_a_pending_entry_that_becomes_a_recovery_banner
     let _ = task.await;
     drop(api);
     // "Restart": a new Api on the same data dir.
-    let api = Api::new(GitCli::new(Arc::new(CommandLog::new(10))).with_env(isolated_git_env()), None)
-        .with_data_dir(data.path().to_path_buf());
+    let api = crate::testing::write::api(10).with_data_dir(data.path().to_path_buf());
     let id = open(&api, r.path()).await;
     let state = api.journal_state(&api.handle(id).unwrap().workdir).unwrap();
     assert_eq!(state.banners.len(), 1);
@@ -483,8 +479,7 @@ fn leave_pending(
 }
 
 fn restart(data: &Path) -> Api {
-    Api::new(GitCli::new(Arc::new(CommandLog::new(10))).with_env(isolated_git_env()), None)
-        .with_data_dir(data.to_path_buf())
+    crate::testing::write::api(10).with_data_dir(data.to_path_buf())
 }
 
 /// The main worktree's journal is recovered even when a linked worktree opens first.
@@ -921,10 +916,7 @@ async fn an_outside_abort_settles_and_restores_the_autostash() {
 async fn a_paused_entry_survives_a_restart_and_completes() {
     let (r, _) = conflicting();
     let data = tempfile::tempdir().unwrap();
-    let new_api = || {
-        Api::new(GitCli::new(Arc::new(CommandLog::new(1000))).with_env(isolated_git_env()), None)
-            .with_data_dir(data.path().to_path_buf())
-    };
+    let new_api = || crate::testing::write::api(1000).with_data_dir(data.path().to_path_buf());
     {
         let api = new_api();
         let id = open(&api, r.path()).await;

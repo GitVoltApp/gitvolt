@@ -5,25 +5,6 @@ fn repo(r: &TestRepo) -> gix::Repository {
     gix::open(r.path()).unwrap()
 }
 
-/// `n` loose commits written in one process, so that some share a short id. Their files go by
-/// short relative names: 2000 temp-dir paths overrun Windows' 32K command line.
-fn loose_commits(r: &TestRepo, n: usize) -> Vec<String> {
-    let dir = r.root().join("o");
-    std::fs::create_dir(&dir).unwrap();
-    let tree = r.hash().empty_tree();
-    let files: Vec<String> = (0..n)
-        .map(|i| {
-            let text =
-                format!("tree {tree}\nauthor A <a@example.com> 0 +0000\ncommitter A <a@example.com> 0 +0000\n\nc{i}\n");
-            std::fs::write(dir.join(format!("{i}")), text).unwrap();
-            format!("../o/{i}")
-        })
-        .collect();
-    let mut args = vec!["hash-object", "-t", "commit", "-w"];
-    args.extend(files.iter().map(String::as_str));
-    r.git(&args).lines().map(String::from).collect()
-}
-
 #[test]
 fn a_full_id_is_of_the_repositorys_hash() {
     let (sha1, sha256) = ("ab".repeat(20), "ab".repeat(32));
@@ -79,12 +60,10 @@ fn a_short_id_finds_loose_and_packed_objects() {
 fn a_short_id_of_two_objects_is_ambiguous() {
     for r in TestRepo::both() {
         r.commit("one");
-        let mut seen = HashSet::new();
-        let ids = loose_commits(&r, 2000);
-        let shared = ids.iter().map(|id| &id[..4]).find(|p| !seen.insert(*p)).expect("a shared prefix");
+        let (shared, [one, _]) = r.commits_sharing_a_short_id();
+        let shared = shared.as_str();
         // One of the two packed: both count all the same.
-        let one = ids.iter().find(|id| id.starts_with(shared)).unwrap();
-        r.git(&["update-ref", "refs/heads/packed", one]);
+        r.git(&["update-ref", "refs/heads/packed", &one]);
         r.git(&["repack", "-adq"]);
         let repo = repo(&r);
         assert_eq!(by_prefix(&repo, shared, true), ByPrefix::Ambiguous);

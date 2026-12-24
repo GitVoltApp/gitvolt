@@ -1,8 +1,6 @@
 use super::*;
 use crate::api::{Api, Request};
 use crate::events::AppEvent;
-use crate::git::GitCli;
-use crate::log::CommandLog;
 use crate::testing::{TestRepo, fixtures, isolated_git_env};
 use crate::write::integrate::IntegrateKind;
 use std::path::Path;
@@ -11,11 +9,7 @@ use std::time::{Duration, Instant};
 
 fn api() -> (Api, tempfile::TempDir) {
     let data = tempfile::tempdir().unwrap();
-    (
-        Api::new(GitCli::new(Arc::new(CommandLog::new(5000))).with_env(isolated_git_env()), None)
-            .with_data_dir(data.path().to_path_buf()),
-        data,
-    )
+    (crate::testing::write::api(5000).with_data_dir(data.path().to_path_buf()), data)
 }
 
 async fn open(api: &Api, path: &Path) -> u32 {

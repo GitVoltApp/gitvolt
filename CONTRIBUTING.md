@@ -56,8 +56,14 @@ With [cargo-nextest](https://nexte.st) installed, you can run part of the Rust s
 
 **Fixture repositories are cached.** Each named fixture (`gitvolt_core::testing::fixtures`) is
 built once into `target/fixture-cache/`, keyed on the `testing` module's source and the git
-version, and every test (and `gitvolt-harness fixture`) gets a copy of it. Set
+program, and every test (and `gitvolt-harness fixture`) gets a copy of it. Set
 `GITVOLT_FIXTURE_CACHE=0` to build them fresh, for instance while you debug a fixture.
+
+**A test repository's plain steps run no git.** Processes are what the Rust suite spends its time on, on
+Windows most of all. `TestRepo::git` does the commonest steps (`add`, `commit -q -m`, `config`, `rev-parse`,
+`switch`, a push to `add_origin`'s repository) in the test's own process, when the result is git's to the byte
+(`gitvolt_core::testing`'s `quick.rs`, which leaves everything else to git). Write such a step as the other tests
+spell it and it's fast; `GITVOLT_TEST_REAL_GIT=1` gives them all to git, if you suspect one.
 
 **Both object formats.** `TestRepo::both()` gives a SHA-1 repository and a SHA-256 one, for a test that
 must hold in both (`crates/gitvolt-core/src/api/tests/formats.rs`). The whole suite runs on SHA-256

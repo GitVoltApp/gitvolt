@@ -2,16 +2,12 @@
 
 use crate::api::{Api, Request};
 use crate::error::GbError;
-use crate::git::GitCli;
-use crate::log::CommandLog;
-use crate::testing::{TestRepo, isolated_git_env};
+use crate::testing::TestRepo;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::Arc;
 
 pub(crate) fn api(data: &Path) -> Api {
-    Api::new(GitCli::new(Arc::new(CommandLog::new(500))).with_env(isolated_git_env()), None)
-        .with_data_dir(data.to_path_buf())
+    crate::testing::write::api(500).with_data_dir(data.to_path_buf())
 }
 
 /// A repository with an identity and one commit of `a.txt` ("a\n").

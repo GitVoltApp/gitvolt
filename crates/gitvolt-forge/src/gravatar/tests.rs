@@ -315,7 +315,8 @@ async fn a_cached_answer_never_waits_for_a_request_slot() {
     assert!(quick("found@example.com").await.expect("not queued").unwrap().is_some());
     assert_eq!(quick("none@example.com").await.expect("not queued").unwrap(), None);
     assert_eq!(hits.load(Ordering::SeqCst), 2, "both from disk");
-    assert!(quick("new@example.com").await.is_err(), "a new email does wait for a slot");
+    let new = tokio::time::timeout(Duration::from_millis(300), g.avatar("new@example.com"));
+    assert!(new.await.is_err(), "a new email does wait for a slot");
 }
 
 /// Issue #12: an `<id>+<login>` noreply email gets GitHub's public picture by the id alone,

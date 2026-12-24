@@ -1,9 +1,7 @@
 use super::*;
 use crate::api::Request;
-use crate::git::GitCli;
-use crate::log::CommandLog;
+use crate::testing::TestRepo;
 use crate::testing::state::RepoState;
-use crate::testing::{TestRepo, isolated_git_env};
 use crate::write::test_intents::{self, TestIntent};
 use crate::write::types::Confirm;
 use std::path::Path;
@@ -11,8 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 fn api(data: &Path) -> Api {
-    Api::new(GitCli::new(Arc::new(CommandLog::new(500))).with_env(isolated_git_env()), None)
-        .with_data_dir(data.to_path_buf())
+    crate::testing::write::api(500).with_data_dir(data.to_path_buf())
 }
 
 fn repo() -> TestRepo {
