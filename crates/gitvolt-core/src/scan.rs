@@ -112,7 +112,7 @@ pub fn merge_scans(scans: impl IntoIterator<Item = Vec<ScannedRepo>>) -> Vec<Sca
     all
 }
 
-/// `~/repos`, when it exists: the "Open Repository" screen's suggested default folder.
+/// `~/repos`, when it exists: the Open screen's suggested default folder.
 pub fn suggest_repos_folder(home: Option<&Path>) -> Option<String> {
     let p = home?.join("repos");
     p.is_dir().then(|| p.display().to_string())

@@ -483,8 +483,9 @@ fn listen(window: &mut Window) {
             tooltip::on_press(cx);
             arm::on_press(e, window, cx);
             popover::on_press(e, window, cx);
-            picker::on_press(e, window, cx);
+            // Before the picker's: it forgets the last press's opener, which the picker's then names.
             menu::on_press(e, window, cx);
+            picker::on_press(e, window, cx);
         }
     });
     window.on_mouse_event(|e: &MouseUpEvent, phase, window, cx| {

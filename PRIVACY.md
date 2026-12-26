@@ -127,7 +127,7 @@ one (`crates/gitvolt-gpui/src/updates.rs`).
 
 ### Remote agent (GitHub Releases)
 
-Working on a repository over SSH or in a container (the desktop app's Open repository › Remote)
+Working on a repository over SSH or in a container (the desktop app's Open › Remote)
 needs GitVolt's agent on that machine (an experimental feature). GitVolt downloads it from the
 agent's own release in GitVolt's repository, `agent/v<version>`
 (`crates/gitvolt-core/src/updates/agent.rs`).

@@ -1,7 +1,8 @@
-//! The Open Repository screen (`ui/src/open/`): its buttons, fields, the recent list, Clone and "Your repos".
+//! The Open screen (`ui/src/open/`): its buttons, fields, the recent list, Clone and "Your repos".
 
+use super::groups::{groups_view, repo_row_menu};
 use super::{
-    RepoOrder, ScannedRepo, clone_dest_problem, clone_url_problem, folder_labels, folder_of, recent_shown,
+    OpenView, RepoOrder, ScannedRepo, clone_dest_problem, clone_url_problem, folder_labels, folder_of, recent_shown,
     remove_recent, repos_folders, repos_shown, same_folder, toggle_pin_recent,
 };
 use crate::app::{GitVolt, icon};
@@ -11,6 +12,7 @@ use crate::ui::input::TextInput;
 use crate::ui::tooltip::tip;
 use gitvolt_core::api::Request;
 use gitvolt_core::events::OpKind;
+use gitvolt_core::settings::GroupedRepo;
 use gpui::prelude::*;
 use gpui::*;
 use std::collections::HashMap;
@@ -120,7 +122,12 @@ pub(crate) fn columns_at(width: f32) -> Columns {
     if width >= THREE_COLUMNS_FROM { Columns::Three } else { Columns::Two }
 }
 
-fn filter_box(id: &'static str, input: &Entity<TextInput>, window: &Window, cx: &mut Context<GitVolt>) -> AnyElement {
+pub(super) fn filter_box(
+    id: &'static str,
+    input: &Entity<TextInput>,
+    window: &Window,
+    cx: &mut Context<GitVolt>,
+) -> AnyElement {
     let input2 = input.clone();
     let weak = cx.weak_entity();
     clearable(
@@ -159,6 +166,20 @@ pub(super) fn error_text(text: impl Into<SharedString>) -> Div {
     div().my(px(6.)).text_color(theme::stats_deleted_bright()).child(text.into())
 }
 
+/// The right click on a repository's row in Recent or Your repos.
+fn repo_menu(
+    id: u32,
+    path: &str,
+    name: &str,
+    cx: &mut Context<GitVolt>,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    let repo = GroupedRepo { path: path.into(), name: name.into() };
+    let (this, key) = (cx.weak_entity(), format!("open-repo:{path}"));
+    move |e, window, cx| {
+        crate::ui::menu::open_context_for(key.clone(), repo_row_menu(id, &repo, None, &this), e.position, window, cx);
+    }
+}
+
 /// One keyboard stop: a handle the screen keeps, by what it's for.
 pub(super) fn stop(screen: &mut HashMap<String, FocusHandle>, key: String, cx: &mut App) -> FocusHandle {
     screen.entry(key).or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()
@@ -176,6 +197,52 @@ pub(super) fn stop_of(
             run(window, cx);
         }
     })
+}
+
+/// The page's views, a tab each, as the MR view's (web: `VIEWS`).
+fn view_tabs(this: &mut GitVolt, id: u32, window: &Window, cx: &mut Context<GitVolt>) -> Stateful<Div> {
+    let mut tabs = div()
+        .id("open-views")
+        .flex()
+        .flex_none()
+        .gap(px(2.))
+        .mb(px(16.))
+        .border_b_1()
+        .border_color(theme::section_border())
+        .role(Role::TabList)
+        .aria_label("Open views");
+    for (key, label, view) in [
+        ("open-view-repositories", "Repositories", OpenView::Repositories),
+        ("open-view-groups", "Groups", OpenView::Groups),
+    ] {
+        let Some(screen) = this.open_tab_mut(id) else { break };
+        let (on, focus) = (screen.view == view, stop(&mut screen.focus, key.into(), cx));
+        let keyed = focus.is_focused(window) && window.last_input_was_keyboard();
+        let weak = cx.weak_entity();
+        let tab = div()
+            .id(key)
+            .role(Role::Tab)
+            .aria_label(label)
+            .aria_selected(on)
+            .relative()
+            .px(px(12.))
+            .py(px(6.))
+            .border_b_2()
+            .border_color(if on { theme::blue() } else { transparent_black() })
+            .text_color(if on { theme::text_selected() } else { theme::text_secondary() })
+            .cursor_pointer()
+            .when(!on, |d| d.hover(|d| d.text_color(theme::text_normal())))
+            .child(label)
+            .when(keyed, |d| d.child(crate::ui::outline()))
+            .on_click(cx.listener(move |this, _, _, cx| this.choose_open_view(id, view, cx)));
+        tabs = tabs.child(crate::ui::anchor(
+            key,
+            crate::ui::controls::tabbable_bare(tab, &focus, move |_, cx| {
+                weak.update(cx, |v, cx| v.choose_open_view(id, view, cx)).ok();
+            }),
+        ));
+    }
+    tabs
 }
 
 /// The room between the screen's boxes, and between its columns.
@@ -252,6 +319,11 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
         }))
     });
 
+    if screen.view == OpenView::Groups {
+        let groups = crate::ui::anchor("open-box-groups", groups_view(this, id, window, cx));
+        return page(view_tabs(this, id, window, cx), error, groups);
+    }
+
     // Recent.
     let filter_text = screen.filter.read(cx).text().to_string();
     let recent_all = profile["recent"].as_array().map_or(0, Vec::len);
@@ -286,6 +358,7 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
             },
         );
         let pin_tip = if *pinned { "Unpin" } else { "Pin to the top" };
+        let menu = repo_menu(id, path, name, cx);
         recent_rows.push(
             crate::ui::anchor(
                 format!("open-recent:{name}"),
@@ -293,6 +366,7 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
                     .flex()
                     .flex_none()
                     .items_center()
+                    .on_mouse_down(MouseButton::Right, menu)
                     .child(tip(path.clone(), row).into_any_element())
                     .child(tip(
                         pin_tip,
@@ -520,6 +594,7 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
             .cursor_pointer()
             .hover(|d| d.bg(theme::hover_row()))
             .on_click(cx.listener(move |this, _, _, cx| this.open_from(id, path.clone(), cx)))
+            .on_mouse_down(MouseButton::Right, repo_menu(id, &r.path, &r.name, cx))
             .child(
                 div()
                     .flex()
@@ -732,7 +807,15 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
             div().flex().flex_1().min_h_0().gap(px(GAP)).child(column().child(recent).child(yours)).child(middle)
         }
     };
+    page(
+        view_tabs(this, id, window, cx),
+        error,
+        div().flex().flex_col().flex_1().min_h_0().children(banner).child(columns),
+    )
+}
 
+/// The page around either view: its tabs, what went wrong opening something, then the view.
+fn page(tabs: Stateful<Div>, error: Option<Div>, view: impl IntoElement) -> AnyElement {
     div()
         .id("open-screen")
         .key_context("OpenScreen")
@@ -755,9 +838,9 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
                 .w_full()
                 .max_w(px(1440.))
                 .mx_auto()
-                .children(banner)
+                .child(tabs)
                 .children(error)
-                .child(columns),
+                .child(view),
         )
         .into_any_element()
 }

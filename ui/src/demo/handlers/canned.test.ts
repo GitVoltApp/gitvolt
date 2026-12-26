@@ -17,6 +17,16 @@ describe('canned handlers', () => {
     expect(await cannedHandlers.scanFolders({ roots: ['/demo', '/demo', '/x'], refresh: false }, ctx)).toHaveLength(2);
   });
 
+  it("counts the changes of the demo's open repositories, by path", async () => {
+    const t = await makeTestRepo('orbital');
+    await t.write('a.txt', 'a\n');
+    await t.commit('Start');
+    await t.write('a.txt', 'b\n');
+    await t.write('new.txt', 'n\n');
+    const paths = ['/demo/orbital', '/demo/closed', '/home/ada/orbital'];
+    expect(await cannedHandlers.wipCounts({ paths }, fakeCtx(t.repo))).toEqual({ '/demo/orbital': { modified: 1, added: 1, deleted: 0, renamed: 0, conflicted: 0 } });
+  });
+
   it('answers the static ones plausibly', async () => {
     const ctx = fakeCtx();
     expect(await cannedHandlers.updateStatus(undefined as never, ctx)).toEqual({ state: 'upToDate' });

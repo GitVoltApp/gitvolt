@@ -201,6 +201,7 @@ export const api = {
   scanRepos: (root: string, refresh: boolean) => call('scanRepos', { root, refresh }),
   /** The repos in every folder, scanned in parallel, merged and de-duplicated ("Your repos"). */
   scanFolders: (roots: string[], refresh: boolean) => call('scanFolders', { roots, refresh }),
+  wipCounts: (paths: string[]) => call('wipCounts', { paths }),
   /** Clones `url` into the absolute `dest`; the op's label is `dest`. */
   clone: (url: string, dest: string) => call('clone', { url, dest }),
   suggestReposFolder: () => call('suggestReposFolder'),

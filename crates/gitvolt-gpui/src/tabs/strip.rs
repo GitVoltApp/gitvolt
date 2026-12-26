@@ -103,7 +103,8 @@ pub(crate) struct StripState {
     widths: HashMap<String, f32>,
     /// The tab or chip with the keyboard, by its strip key (`tab:<state id>`, `chip:<group id>`).
     pub(super) keys: Option<String>,
-    /// The tab a middle press went down on, by its state id: its release there closes it (`auxclick`).
+    /// The tab (its state id) or chip (`chip:<group id>`) a middle press went down on: its release there closes it
+    /// (`auxclick`).
     pub(crate) middle: Option<String>,
 }
 
@@ -286,5 +287,43 @@ mod tests {
         cx.simulate_mouse_down(tab, MouseButton::Middle, Modifiers::none());
         cx.simulate_mouse_up(tab, MouseButton::Middle, Modifiers::none());
         assert_eq!(count(&mut cx), 1);
+    }
+
+    #[gpui::test]
+    fn a_middle_click_on_a_chip_saves_and_closes_the_group_with_those_in_it(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+        window
+            .update(&mut cx, |v, _, cx| {
+                for (id, name) in [(2, "a"), (3, "b"), (4, "c")] {
+                    let mut tab = crate::app::Tab::new(id, name.into(), cx);
+                    tab.repo_path = format!("/r/{name}");
+                    tab.worktree = tab.repo_path.clone();
+                    v.tabs.push(tab);
+                }
+                let of = |id: &str, tab: &crate::app::Tab| serde_json::json!({ "id": id, "name": id, "color": "blue", "collapsed": false, "tabs": [tab.state_id] });
+                let repos = |id: &str, parent: Option<&str>| serde_json::json!({ "id": id, "name": id, "parent": parent });
+                v.profile["tabGroups"] = serde_json::json!([of("w", &v.tabs[1]), of("i", &v.tabs[2]), of("mine", &v.tabs[3])]);
+                v.profile["repoGroups"] = serde_json::json!([repos("w", None), repos("i", Some("w"))]);
+                v.profile["savedGroups"] = serde_json::json!([]);
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let left = |cx: &mut gpui::VisualTestContext| {
+            let ids = |v: &serde_json::Value| -> Vec<String> {
+                v.as_array().unwrap().iter().map(|g| g["id"].as_str().unwrap().to_string()).collect()
+            };
+            cx.run_until_parked();
+            window
+                .read_with(cx, |v, _| (v.tabs.len(), ids(&v.profile["tabGroups"]), ids(&v.profile["savedGroups"])))
+                .unwrap()
+        };
+        let chip = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("tab-group:w").unwrap().center());
+        cx.simulate_mouse_down(chip, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(point(px(1100.), px(500.)), MouseButton::Middle, Modifiers::none());
+        assert_eq!(left(&mut cx).0, 4, "not on a release elsewhere");
+        cx.simulate_mouse_down(chip, MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(chip, MouseButton::Middle, Modifiers::none());
+        assert_eq!(left(&mut cx), (2, vec!["mine".into()], vec!["w".into(), "i".into()]));
     }
 }

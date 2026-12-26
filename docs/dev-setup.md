@@ -219,9 +219,9 @@ A few things that matter while developing:
 
 - **One instance per config dir.** A second `just dev` or `just run-app` on the same folders only
   focuses the first and exits; see [Running the app](#running-the-app) for throwaway ones.
-- **Open Repository** (Ctrl+O, or the automatic tab of an empty profile): Recent (pinned first,
+- **Open** (Ctrl+O, or the automatic tab of an empty profile), in two tabs. Repositories: Recent (pinned first,
   filterable), "Your repos" (a scan of the profile's default repos folder; a banner offers to set
-  one), **Open folder…** and Clone. Any folder inside a repository opens that repository; a linked
+  one), **Open folder…** and Clone. Groups: a tree of groups of repositories, kept in the profile's `repoGroups`. Any folder inside a repository opens that repository; a linked
   worktree opens as its own tab. **Open folder…** needs the desktop portal on Linux (above).
 - **Command palette:** Ctrl+P. Prefixes narrow it to one group: `>` actions, `@` branches and
   tags, `/` files at HEAD, `#` settings (opens the Settings dialog on that setting). The Settings

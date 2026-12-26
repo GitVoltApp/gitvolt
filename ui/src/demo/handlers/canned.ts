@@ -3,11 +3,13 @@
 // the editor template check.
 import type { OpenerPayload } from '../../api/gen/OpenerPayload';
 import type { ScannedRepo } from '../../api/gen/ScannedRepo';
+import type { WipCounts } from '../../api/gen/WipCounts';
 import type { DemoContext } from '../context';
 import { redact } from '../engine/remotes';
 import { compareBytewise } from '../engine/read/bytes';
 import { fail, viewOf } from '../engine/read/seam';
 import { listWorktrees } from '../engine/read/worktrees';
+import { statusEntries, summarize } from '../engine/write/status';
 import { commandEntries, requestEntries } from '../log';
 import type { HandlerTable } from '../transport';
 
@@ -115,7 +117,7 @@ export function checkEditorTemplate(template: string): void {
 
 export const cannedHandlers: Pick<
   HandlerTable,
-  'commandLog' | 'requestLog' | 'diagnostics' | 'updateStatus' | 'updateCheck' | 'updateCancel' | 'fontFamilies' | 'listOpeners' | 'listOpenersFor' | 'scanRepos' | 'scanFolders' | 'suggestReposFolder' | 'validateEditorTemplate' | 'networkStatus'
+  'commandLog' | 'requestLog' | 'diagnostics' | 'updateStatus' | 'updateCheck' | 'updateCancel' | 'fontFamilies' | 'listOpeners' | 'listOpenersFor' | 'scanRepos' | 'scanFolders' | 'wipCounts' | 'suggestReposFolder' | 'validateEditorTemplate' | 'networkStatus'
 > = {
   commandLog: async () => commandEntries(),
   requestLog: async () => requestEntries(),
@@ -141,6 +143,16 @@ export const cannedHandlers: Pick<
     const byPath = new Map<string, ScannedRepo>();
     for (const root of new Set(roots)) for (const r of await scan(ctx, root)) if (!byPath.has(r.path)) byPath.set(r.path, r);
     return [...byPath.values()].sort((a, b) => b.modified - a.modified || compareBytewise(a.path, b.path));
+  },
+  // Of those whose bundle is open, as `scan`'s branches.
+  wipCounts: async ({ paths }, ctx) => {
+    const out: Record<string, WipCounts> = {};
+    for (const path of paths) {
+      const open = path.startsWith(`${DEMO_ROOT}/`) ? ctx.repos.loaded(path.slice(DEMO_ROOT.length + 1)) : undefined;
+      const main = open && (await listWorktrees(viewOf(open))).find((w) => w.isMain);
+      if (main) out[path] = summarize(await statusEntries(viewOf(open), main.path));
+    }
+    return out;
   },
   validateEditorTemplate: async ({ template }) => {
     checkEditorTemplate(template);

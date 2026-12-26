@@ -90,7 +90,7 @@ commitLimit: number,
  */
 remotePreviewKb: number, 
 /**
- * "Remote repositories": off by default. Turned on by "Download and enable" (Open repository's Remote box,
+ * "Remote repositories": off by default. Turned on by "Download and enable" (the Open screen's Remote box,
  * Settings › Remote repositories), once GitVolt's agents are downloaded; until then nothing about remotes is
  * downloaded, and the Remote box explains the feature instead of its form. The native app's alone.
  */

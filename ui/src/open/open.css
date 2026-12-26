@@ -1,4 +1,12 @@
 .open-screen { height: 100%; display: flex; flex-direction: column; overflow: hidden; padding: 20px 28px; box-sizing: border-box; user-select: none; }
+/* The page's views, as the MR view's tabs (.mr-tabs). */
+.open-tabs { flex: none; width: 100%; max-width: 1440px; margin: 0 auto 16px; display: flex; gap: 2px; border-bottom: 1px solid var(--section-border); }
+.open-tab { padding: 6px 12px; border: none; border-bottom: 2px solid transparent; background: none; color: var(--text-secondary); font: inherit; cursor: pointer; }
+.open-tab:hover { color: var(--text-normal); }
+.open-tab[aria-selected="true"] { color: var(--text-selected); border-bottom-color: var(--blue); }
+.open-tab:focus-visible { outline: 1px solid var(--focus-outline); outline-offset: -1px; }
+.open-panel { flex: 1; min-height: 0; width: 100%; max-width: 1440px; margin: 0 auto; display: flex; flex-direction: column; }
+.open-panel[hidden] { display: none; }
 .open-banner { box-sizing: border-box; width: 100%; max-width: 1440px; margin-left: auto; margin-right: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; padding: 10px 14px; border-radius: 6px; background: var(--panel-bg1); border: 1px solid var(--section-border); }
 /* Three columns, or two (columns.ts): a side column's boxes share its height, only their lists scroll; the middle
    column's boxes keep their height and the column scrolls. */
@@ -8,7 +16,7 @@
 .open-section { display: flex; flex-direction: column; min-height: 0; }
 /* A section's box, as the MR view's cards (.mr-fact), a little more room inside. */
 .open-box { flex: 1 1 0; box-sizing: border-box; min-width: 0; padding: 6px 12px 12px; border: 1px solid var(--section-border); border-radius: 6px; background: var(--panel-bg1); }
-.open-middle .open-box { flex: none; }
+.open-middle .open-box, .open-box-fit { flex: none; }
 .open-scroll { flex: 1; min-height: 0; overflow: auto; }
 .open-hint { margin: 0 0 10px; font-size: 12px; color: var(--text-secondary); }
 /* The remote box's explanation (the desktop app's `optin.rs`): what it is, then how, in the hint's size. */
@@ -58,6 +66,24 @@
 .open-group .open-list { margin-top: 2px; flex: 0 1 auto; min-height: 0; overflow: auto; }
 .open-group .open-row { height: var(--row); }
 .open-group-empty { margin: 0; padding: 5px 8px; }
+/* The Groups view: its filter and buttons in a row, over the tree. */
+.open-groups-head { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.open-groups-head > .clearable, .open-groups-none { flex: 1; min-width: 0; }
+/* The tree: a row per group and per repository in it, the keyboard's outlined as the sidebar's. */
+.open-groups-none { margin: 0; color: var(--text-secondary); }
+.open-tree { margin-top: 8px; outline: none; }
+.open-tree-row { display: flex; align-items: center; gap: 6px; height: 26px; padding-right: 2px; border-radius: 4px; box-sizing: border-box; white-space: nowrap; cursor: pointer; }
+.open-tree-row:hover { background: var(--hover-row); }
+.open-tree:focus .open-tree-row[data-active="true"], .open-tree-row[data-context="true"] { outline: 1px solid var(--blue); outline-offset: -1px; }
+.open-tree-icon { flex: none; color: var(--sidebar-icon); }
+.open-tree-row:hover .open-tree-icon { color: var(--text-normal); }
+.open-group-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.open-tree-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.open-tree-row .open-when { padding-right: 6px; }
+.open-changes { flex: none; margin-left: auto; padding-right: 6px; font-size: 11px; color: var(--text-secondary); }
+.open-changes + .open-when { margin-left: 0; }
+.open-add-repos { display: flex; align-items: center; gap: 4px; margin-left: auto; font: inherit; font-size: 12px; }
+.open-tree-repo { display: flex; flex: 1; align-items: baseline; gap: 10px; min-width: 0; }
 .open-icon-btn:hover, .open-icon-btn:focus-visible { color: var(--text-selected); background: var(--hover-row); }
 .open-error { color: var(--stats-deleted-bright); margin: 6px 0; user-select: text; }
 .clone-progress { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
@@ -66,6 +92,8 @@
 .open-actions { display: flex; justify-content: flex-end; margin-top: 2px; }
 /* On a box: the MR view's buttons' ground, a shade over what's under it. */
 .open-btn { font: inherit; display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 4px; border: 1px solid var(--section-border); background: var(--control-bg); color: var(--text-selected); cursor: pointer; }
+/* Its icon alone, as high as the buttons with words beside it. */
+.open-btn-icon { align-self: stretch; padding: 0 7px; }
 .open-btn:hover:not(:disabled) { background: var(--control-hover-bg); }
 .open-btn:disabled { opacity: 0.5; cursor: default; }
 .open-btn.primary { background: var(--blue); border-color: var(--blue); color: var(--text-on-accent); }

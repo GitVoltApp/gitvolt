@@ -283,16 +283,45 @@ impl GitVolt {
         cx.notify();
     }
 
-    pub(super) fn toggle_tab_group(&mut self, id: &str, cx: &mut Context<Self>) {
-        let id = id.to_string();
+    /// A click on `id`'s chip: it collapses or expands; a group of repositories', the tab groups of those in it too.
+    /// Expanding, one of those collapsed by its own chip, or with another of them, stays so (web: `toggleGroupCollapsed`).
+    pub(in crate::tabs) fn toggle_tab_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        let along = self.with_groups_inside(id);
         self.edit_groups(
-            move |g| {
-                if let Some(x) = g.iter_mut().find(|x| x["id"] == id.as_str()) {
-                    x["collapsed"] = json!(x["collapsed"] != true);
+            |g| {
+                let to = g.iter().any(|x| x["id"] == id && x["collapsed"] != true);
+                for x in g.iter_mut().filter(|x| x["id"].as_str().is_some_and(|x| along.contains(x))) {
+                    let own = x["id"] == id;
+                    let follows = to || x["collapsedBy"].as_str().is_some_and(|by| by == id || !along.contains(by));
+                    if !own && (x["collapsed"] == to || !follows) {
+                        continue;
+                    }
+                    x["collapsed"] = json!(to);
+                    if to && !own {
+                        x["collapsedBy"] = json!(id);
+                    } else if let Some(x) = x.as_object_mut() {
+                        x.remove("collapsedBy");
+                    }
                 }
             },
             cx,
         );
+    }
+
+    /// Tab group `id` and, a group of repositories', the tab groups of those in it.
+    fn with_groups_inside(&self, id: &str) -> std::collections::HashSet<String> {
+        crate::open::group_tree(&crate::open::groups_of(&self.profile), id)
+    }
+
+    /// A middle click on `id`'s chip: it's saved and closed, with those a click folds along with it.
+    pub(super) fn close_tab_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.strip_ui.list = None;
+        self.strip_ui.list_keys = None;
+        self.strip_ui.list_gen += 1;
+        let along = self.with_groups_inside(id);
+        let ids = self.groups().into_iter().filter_map(|g| g["id"].as_str().map(String::from));
+        self.save_and_close_groups(ids.filter(|g| along.contains(g)).collect(), cx);
+        cx.notify();
     }
 
     /// Rename, in place: `RenameInput`.

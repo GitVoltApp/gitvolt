@@ -109,7 +109,7 @@ pub(super) fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
         )
     });
     let open = crate::chrome::drag_or_click(
-        bar_button("open", "Open repository", "folder-plus"),
+        bar_button("open", "Open", "folder-plus"),
         |this, _, cx| {
             this.open_blank_tab_at(this.tabs.len(), cx);
         },
@@ -132,10 +132,7 @@ pub(super) fn tab_bar(this: &mut GitVolt, window: &mut Window, cx: &mut Context<
         .children(lights)
         .children(lead)
         .when(!chrome.custom || chrome.compact, |d| d.child(hamburger(width, cx)))
-        .child(tip(
-            format!("Open repository ({})", crate::commands::display_chord("Mod+O")),
-            crate::ui::anchor("tb-open", open),
-        ))
+        .child(tip(format!("Open ({})", crate::commands::display_chord("Mod+O")), crate::ui::anchor("tb-open", open)))
         .child(tabs)
         .when(chrome.compact, |d| {
             d.child(crate::ui::anchor(
@@ -479,6 +476,7 @@ pub(super) fn branch_items(this: &GitVolt) -> Vec<crate::ui::picker::PickItem> {
                 label: b.name.into(),
                 detail,
                 icon: Some(if on { "check" } else { "git-branch" }),
+                checked: None,
                 current: on,
                 tooltip: None,
             }

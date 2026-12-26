@@ -1,7 +1,7 @@
 # Working over SSH and in containers: a remote agent
 
 **Status: decided and built: the agent, its pipe, its bootstrap, its download and release build, the
-native app's side of it and its connection form (Open repository › Remote).** Issue #41 ("Work over SSH"):
+native app's side of it and its connection form (Open › Remote).** Issue #41 ("Work over SSH"):
 some development environments have no display, a remote machine or a container, and GitVolt only
 works on repositories on the machine it runs on. This records what was decided, how it fits the
 code as it is (2.0.7), and what a spike in December 2026 measured. The agent is

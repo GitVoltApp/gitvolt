@@ -1272,9 +1272,9 @@ impl GitVolt {
             vec![
                 MenuRow::action(
                     "tabbar.openRepo",
-                    "Open repository…",
+                    "Open…",
                     "folder-plus",
-                    "Open the Open Repository screen in a new tab",
+                    "Show the Open screen in a new tab",
                     move |_, cx| {
                         b.update(cx, |v, cx| {
                             v.open_blank_tab_at(v.tabs.len(), cx);

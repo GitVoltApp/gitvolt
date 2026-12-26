@@ -100,7 +100,7 @@ clickon tb-settings; pause 0.4
 check "a click on Settings opens them" "d['settings']['open']"
 key Escape; pause 0.3
 clickon tb-open; pause 0.4
-check "a click on Open repository opens a tab" "d['openScreen'] is not None"
+check "a click on Open opens a tab" "d['openScreen'] is not None"
 n=$(q "len(d['tabs'])")
 echo "the strip's double click is a title bar's; maximized, the space before ☰ goes"
 S=$(q "(lambda b: str(round(b[0]+b[2]-20))+' '+str(round(b[1]+17)))(d['anchors']['strip-view'])"); set -- $S

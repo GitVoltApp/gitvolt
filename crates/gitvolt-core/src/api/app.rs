@@ -10,6 +10,7 @@ use crate::ops::OpId;
 use crate::scan::ScannedRepo;
 use crate::settings::{AppSettings, Profile, ProfileMeta, StatePayload};
 use crate::updates::UpdateState;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -381,5 +382,20 @@ impl Api {
         let roots: Vec<String> = roots.into_iter().filter(|r| seen.insert(r.clone())).collect();
         let scans = futures_util::future::join_all(roots.into_iter().map(|r| self.scan_root(r, refresh))).await;
         Ok(crate::scan::merge_scans(scans.into_iter().filter_map(Result::ok)))
+    }
+
+    /// A few at a time: a status reads the whole worktree.
+    pub(super) async fn wip_counts(&self, paths: Vec<String>) -> BTreeMap<String, crate::status::WipCounts> {
+        use futures_util::StreamExt;
+        let count = |path: String| async move {
+            let root = Path::new(&path);
+            if !root.is_absolute() || !root.is_dir() {
+                return None;
+            }
+            let entries = crate::status::status(&self.cli, root).await.ok()?;
+            Some((path, crate::status::summarize(&entries)))
+        };
+        let counts = futures_util::stream::iter(paths).map(count).buffer_unordered(4);
+        counts.filter_map(std::future::ready).collect().await
     }
 }

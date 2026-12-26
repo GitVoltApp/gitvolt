@@ -175,7 +175,7 @@ pub struct AppSettings {
     /// many KB wait for a click ("Load (2.3 MB)") rather than coming over the connection by themselves. The native
     /// app's alone: the web UI opens no remote repository.
     pub remote_preview_kb: u32,
-    /// "Remote repositories": off by default. Turned on by "Download and enable" (Open repository's Remote box,
+    /// "Remote repositories": off by default. Turned on by "Download and enable" (the Open screen's Remote box,
     /// Settings › Remote repositories), once GitVolt's agents are downloaded; until then nothing about remotes is
     /// downloaded, and the Remote box explains the feature instead of its form. The native app's alone.
     pub remote_repositories: bool,
@@ -367,7 +367,7 @@ impl Default for AppSettings {
 pub enum TabKind {
     #[default]
     Repo,
-    /// The Open Repository screen.
+    /// The Open screen.
     Open,
 }
 
@@ -411,6 +411,9 @@ pub struct TabGroup {
     /// A palette colour's name (`blue`, `purple`, …): the UI maps it to the theme's colour.
     pub color: String,
     pub collapsed: bool,
+    /// Collapsed with this group, one it's in, by a click on that one's chip: it expands with it too. `None`: by its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed_by: Option<String>,
     /// Member tab ids, in strip order.
     pub tabs: Vec<String>,
 }
@@ -446,6 +449,30 @@ pub struct RecentRepo {
     /// Unix seconds.
     #[ts(type = "number")]
     pub opened_at: i64,
+}
+
+/// A repository in one of the Open screen's groups, kept apart from `recent`: one dropped from there stays in its groups.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct GroupedRepo {
+    pub path: String,
+    pub name: String,
+}
+
+/// One of the Open screen's groups of repositories: a folder of its own, not one on disk. A repository can be in
+/// several, and a group in another, however deep.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct RepoGroup {
+    pub id: String,
+    pub name: String,
+    /// A palette colour's name, as `TabGroup::color`.
+    pub color: String,
+    /// The group it's in; `None`: the top level. The list is flat, so no nesting meets the JSON reader's depth limit.
+    pub parent: Option<String>,
+    pub repos: Vec<GroupedRepo>,
 }
 
 /// How the remote form reaches another machine (docs/decisions/remote-agent.md).
@@ -616,6 +643,13 @@ pub struct Profile {
     pub closed_tabs: Vec<ClosedTab>,
     /// Newest first.
     pub recent: Vec<RecentRepo>,
+    /// The Open screen's groups of repositories, in the order they were made (the screen sorts them by name).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repo_groups: Vec<RepoGroup>,
+    /// The rows open in the tree of them: a group's id in its place; under a nested group's own row at the top level, that
+    /// group's id and `/` before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_repo_groups: Vec<String>,
     /// Repositories opened on other machines through the remote form, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_connections: Vec<RemoteConnection>,
@@ -679,6 +713,8 @@ impl Default for Profile {
             saved_groups: Vec::new(),
             closed_tabs: Vec::new(),
             recent: Vec::new(),
+            repo_groups: Vec::new(),
+            open_repo_groups: Vec::new(),
             remote_connections: Vec::new(),
             remote_forge_projects: BTreeMap::new(),
             repos_folder: None,
@@ -908,6 +944,32 @@ fn trim_profile(p: &mut Profile) {
         kept.sort_by_key(|r| std::cmp::Reverse(r.opened_at));
         p.recent = kept;
     }
+    fix_group_parents(&mut p.repo_groups);
+    let ids: std::collections::HashSet<&str> = p.repo_groups.iter().map(|g| g.id.as_str()).collect();
+    p.open_repo_groups.retain(|row| row.split('/').all(|id| ids.contains(id)));
+}
+
+/// A group whose parent is gone, or is itself inside the group (a file edited by hand), goes to the top level: every
+/// group is reachable from there.
+fn fix_group_parents(groups: &mut [RepoGroup]) {
+    let parent_of = |groups: &[RepoGroup], id: &str| groups.iter().find(|g| g.id == id).and_then(|g| g.parent.clone());
+    for i in 0..groups.len() {
+        let missing = groups[i].parent.as_ref().is_some_and(|p| !groups.iter().any(|g| &g.id == p));
+        // Up from it, at most once past every group: a chain that comes back to it is a loop.
+        let mut at = groups[i].parent.clone();
+        let mut looped = false;
+        for _ in 0..groups.len() {
+            let Some(id) = at else { break };
+            looped = id == groups[i].id;
+            if looped {
+                break;
+            }
+            at = parent_of(groups, &id);
+        }
+        if missing || looped {
+            groups[i].parent = None;
+        }
+    }
 }
 
 impl SettingsStore {
@@ -941,6 +1003,7 @@ impl SettingsStore {
                 match load_json::<Profile>(&entry.path().join("profile.json"), PROFILE_VERSION) {
                     Loaded::Found(mut p) => {
                         p.id = id;
+                        fix_group_parents(&mut p.repo_groups);
                         // A profile from 1.5.0 or before: its accounts get ids (their tokens keep
                         // their names, `AccountKey::keyring_account`).
                         if crate::forge::accounts::assign_account_ids(&mut p.forge_accounts) {

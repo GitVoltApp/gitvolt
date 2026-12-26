@@ -743,7 +743,7 @@ mod tests {
                     .overflow_y_scroll()
                     .restrict_scroll_to_axis()
                     .child(row(0, "Close tab"))
-                    .child(row(1, "Open repository…"))
+                    .child(row(1, "Open…"))
                     .child(row(2, "Reopen closed tab")),
             )
         }

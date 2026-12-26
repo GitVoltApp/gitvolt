@@ -8,10 +8,11 @@ import { useRuntime } from '../app/runtime';
 import { useAppState } from '../app/state';
 import { useShallow } from 'zustand/react/shallow';
 import { guardTabClose } from '../diff/workingCopy';
-import { groupById, groupOf, groupOnto, moveGroup, placeTab, stripItems, toggleGroupCollapsed, type Place, type StripItem } from '../app/tabGroups';
+import { groupById, groupOf, groupOnto, moveGroup, placeTab, saveAndCloseGroups, stripItems, toggleGroupCollapsed, type Place, type StripItem } from '../app/tabGroups';
 import { activateTab, closeTab, renameTab, tabLabel } from '../app/tabs';
 import { openContextMenu } from '../menu/menuStore';
 import { buildMenu } from '../menu/registry';
+import { groupTree, repoGroups } from '../open/groupModel';
 import { HoverTooltip } from '../ui/HoverTooltip';
 import { isEditableTarget } from '../ui/keys';
 import { GroupChip, GroupTabList } from './GroupChip';
@@ -165,7 +166,7 @@ function groupPlan(p: Profile, id: string, update: (fn: (p: Profile) => Profile)
   };
 }
 
-/** Hamburger, the Open Repository folder icon, tabs (drag, rename, middle-click,
+/** Hamburger, the Open folder icon, tabs (drag, rename, middle-click,
  * right-click menu) and their groups (chips), the profile switcher. The app shell's `header`
  * slot. Under GitVolt's own title bar, ☰ is up there instead, and the strip's empty space moves
  * the window too. In compact mode (`useCompactTitleBar`) it is the title bar, the same on every
@@ -253,8 +254,8 @@ export function TabBar() {
         <span className="tab-bar-drag lead" data-testid="tab-bar-drag-lead" {...titleBarMouse()} />
       )}
       {(!customTitleBar || compact) && <HamburgerMenu />}
-      <HoverTooltip content={`Open repository (${displayChord('Mod+O')})`}>
-        <button type="button" className="tab-bar-btn" aria-label="Open repository" onMouseDown={buttonDrag.onMouseDown} onClick={(e) => { if (!buttonDrag.guardClick(e)) openFromStrip(); }}>
+      <HoverTooltip content={`Open (${displayChord('Mod+O')})`}>
+        <button type="button" className="tab-bar-btn" aria-label="Open" onMouseDown={buttonDrag.onMouseDown} onClick={(e) => { if (!buttonDrag.guardClick(e)) openFromStrip(); }}>
           <FolderPlus size={16} aria-hidden />
         </button>
       </HoverTooltip>
@@ -262,7 +263,7 @@ export function TabBar() {
         // Empty space only: a tab's own menu stops its event. The menu key and Shift+F10 reach this
         // too, as a native contextmenu event on whatever has focus.
         onContextMenu={(e) => openContextMenu(e, () => buildMenu<null, TabBarEnv>('tabbar', null, { lastClosed, savedGroups: useAppState.getState().profile.savedGroups }))}
-        // Empty space only, as a browser's tab strip: a new tab on the Open repository screen; in
+        // Empty space only, as a browser's tab strip: a new tab on the Open screen; in
         // compact mode, where the strip is the title bar, what a title bar's double click does
         // (System Settings' on macOS, the desktop's elsewhere).
         onDoubleClick={(e) => {
@@ -277,6 +278,16 @@ export function TabBar() {
           const key = itemKey(item);
           if (item.kind === 'chip') {
             const g = item.group;
+            // A group of repositories': the tab groups of those in it too.
+            const withInside = (p: Profile) => groupTree(repoGroups(p), g.id);
+            const close = () => {
+              const ids = withInside(useAppState.getState().profile);
+              guardTabClose(tabGroups.filter((x) => ids.has(x.id)).flatMap((x) => x.tabs), () => {
+                // Opened again, its list isn't.
+                useGroupUi.getState().closeList();
+                update((p) => saveAndCloseGroups(p, ids));
+              });
+            };
             return (
               <GroupChip
                 key={key}
@@ -284,7 +295,8 @@ export function TabBar() {
                 className={lifted(key).trim() || undefined}
                 style={itemStyle(key)}
                 onPointerDown={(e) => onPointerDown(e, () => groupPlan(useAppState.getState().profile, g.id, update))}
-                onToggle={() => { if (!consumeClick()) update((p) => toggleGroupCollapsed(p, g.id)); }}
+                onToggle={() => { if (!consumeClick()) update((p) => toggleGroupCollapsed(p, g.id, withInside(p))); }}
+                onClose={close}
                 onKeyDown={(e) => { rove(e); }}
               />
             );

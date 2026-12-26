@@ -218,6 +218,19 @@ fn chip_element(this: &GitVolt, g: &Value, ring: bool, running: &mut bool, cx: &
                     cx.notify();
                 }),
             )
+            // On the release there, as a tab's.
+            .on_mouse_down(MouseButton::Middle, {
+                let key = format!("chip:{id}");
+                cx.listener(move |this, _, _, _| this.strip_ui.middle = Some(key.clone()))
+            })
+            .on_mouse_up(MouseButton::Middle, {
+                let id = id.clone();
+                cx.listener(move |this, _, _, cx| {
+                    if this.strip_ui.middle.take() == Some(format!("chip:{id}")) {
+                        this.close_tab_group(&id, cx);
+                    }
+                })
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |v, _, window, cx| {
@@ -523,7 +536,7 @@ pub(crate) fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Gi
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                // Empty space only, as a browser's tab strip: a new tab on the Open repository screen, or where the strip is the title bar what a
+                // Empty space only, as a browser's tab strip: a new tab on the Open screen, or where the strip is the title bar what a
                 // title bar's double click does; else it moves the window.
                 if e.click_count == 2 {
                     this.window_press = None;

@@ -76,6 +76,32 @@ describe('the group chip', () => {
     expect(a.classList.contains('grouped')).toBe(false);
   });
 
+  it("a click on a group of repositories' collapses and expands those in it too; on one of those, it alone", () => {
+    setTabs(['a', 'b', 'c'], 'c', [group('w', ['a'], { name: 'Work' }), group('i', ['b'], { name: 'API' })]);
+    const repos = (id: string, parent: string | null) => ({ id, name: id, color: 'blue', parent, repos: [] });
+    act(() => useAppState.setState((s) => ({ profile: { ...s.profile, repoGroups: [repos('w', null), repos('mid', 'w'), repos('i', 'mid')] } })));
+    render(<TabBar />);
+    const click = (name: RegExp) => { fireEvent.click(chip(name)); return tabNames(); };
+    expect(click(/Work/)).toEqual(['c']);
+    expect(click(/API/)).toEqual(['b', 'c']);
+    expect(click(/Work/)).toEqual(['a', 'b', 'c']);
+  });
+
+  it("a middle click saves and closes it; a group of repositories', those in it too, and the others stay", () => {
+    setTabs(['a', 'b', 'c', 'd'], 'a', [group('w', ['a'], { name: 'Work' }), group('i', ['b'], { name: 'API' }), group('mine', ['c'], { name: 'Mine' })]);
+    const repos = (id: string, parent: string | null) => ({ id, name: id, color: 'blue', parent, repos: [] });
+    act(() => useAppState.setState((s) => ({ profile: { ...s.profile, repoGroups: [repos('w', null), repos('i', 'w')] } })));
+    render(<TabBar />);
+    const middle = (name: RegExp) => fireEvent(chip(name), new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+    fireEvent(chip(/Work/), new MouseEvent('auxclick', { bubbles: true, button: 2 }));
+    expect(tabNames(), 'a right click only opens the menu').toEqual(['a', 'b', 'c', 'd']);
+    middle(/Work/);
+    expect([tabNames(), profile().activeTab]).toEqual([['c', 'd'], 'c']);
+    expect(profile().savedGroups.map((g) => g.name)).toEqual(['Work', 'API']);
+    middle(/Mine/);
+    expect([tabNames(), profile().savedGroups.length]).toEqual([['d'], 3]);
+  });
+
   it('a click collapses it to the chip (the active tab stays shown) and expands it again', () => {
     setTabs(['a', 'b', 'c', 'd'], 'c', [group('g1', ['b', 'c'], { name: 'Web' })]);
     render(<TabBar />);
@@ -420,13 +446,13 @@ describe('dragging with groups', () => {
 });
 
 describe('the tab bar\'s empty space', () => {
-  it('a double-click opens the Open repository screen; a double-click on a tab still renames it', () => {
+  it('a double-click opens the Open screen; a double-click on a tab still renames it', () => {
     setTabs(['a'], 'a');
     render(<TabBar />);
     fireEvent.doubleClick(screen.getAllByRole('tab')[0]);
     expect(profile().tabs).toHaveLength(1);
     fireEvent.doubleClick(screen.getByRole('tablist'));
-    // `file.openRepo` (coreActions.ts): a new tab on the Open repository screen.
+    // `file.openRepo` (coreActions.ts): a new tab on the Open screen.
     expect(profile().tabs.map((t) => t.kind)).toEqual(['repo', 'open']);
     expect(profile().activeTab).toBe(profile().tabs[1].id);
   });
@@ -444,7 +470,7 @@ describe('the tab bar\'s empty space', () => {
     expect(profile().activeTab).toBe(profile().tabs[3].id);
     expect(profile().tabGroups[0].tabs).toEqual(['b', 'c']);
     reset();
-    fireEvent.click(screen.getByRole('button', { name: 'Open repository' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     expect(kinds()).toBe('repo,repo,repo,open');
     for (const row of [...rows(), ...rows().slice(0, 1)]) {
       reset();

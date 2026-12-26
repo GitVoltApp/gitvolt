@@ -15,7 +15,7 @@ export const GROUP_ORDER: Record<MenuKind, readonly string[]> = {
   folder: ['stage', 'conflict', 'colour', 'copy', 'open'],
   monaco: ['copy', 'forge', 'open'],
   tab: ['edit', 'group', 'close', 'restore', 'repo'],
-  // The tab bar's empty space: Reopen closed tab and Saved groups, then Open repository / Clone.
+  // The tab bar's empty space: Reopen closed tab and Saved groups, then Open / Clone.
   tabbar: ['restore', 'open'],
   column: ['columns', 'order', 'dateTime', 'pipelines'],
   // The sidebar's own items (remote, worktree, stash): the worktree and stash rows first,

@@ -6,7 +6,9 @@ import type { TabState } from '../api/gen/TabState';
 import { useAppInfo, useTilde } from '../app/appInfo';
 import { openPathInTab, useRuntime } from '../app/runtime';
 import { useAppState } from '../app/state';
+import { openAllTabs } from '../app/tabGroups';
 import { removeRecent, togglePinRecent } from '../app/tabs';
+import { openContextMenu } from '../menu/menuStore';
 import { relativeTime } from '../format/relative';
 import { HoverTooltip } from '../ui/HoverTooltip';
 import { ClearableInput } from '../ui/ClearableInput';
@@ -14,6 +16,8 @@ import { CloneForm } from './CloneForm';
 import { useOpenColumns } from './columns';
 import { folderLabels, folderOf } from './folderLabels';
 import { useOpenUi } from './openUi';
+import { RepoGroups } from './RepoGroups';
+import { repoRowMenu } from './groupMenu';
 import { REMOTE_CAPTION, REMOTE_EXPERIMENTAL, REMOTE_EXPERIMENTAL_NOTE, REMOTE_WINDOWS } from './remoteExperimental';
 import './open.css';
 
@@ -51,6 +55,10 @@ type Order = 'recent' | 'alpha';
 type Layout = 'merged' | 'grouped';
 const ORDER_KEY = 'gitvolt.yourReposOrder.v1';
 const LAYOUT_KEY = 'gitvolt.yourReposLayout.v1';
+/** The page's two views, a tab each, and the one it opens on: the last chosen. */
+type View = 'repositories' | 'groups';
+const VIEWS: Array<[View, string]> = [['repositories', 'Repositories'], ['groups', 'Groups']];
+const VIEW_KEY = 'gitvolt.openView.v1';
 function loadPref<T extends string>(key: string, other: T, fallback: T): T {
   try {
     return localStorage.getItem(key) === other ? other : fallback;
@@ -120,7 +128,7 @@ function YourRepos({ folders, onOpen }: { folders: string[]; onOpen(path: string
   const rows = (list: ScannedRepo[], tagged: boolean) => (
     <ul className="open-list">
       {list.map((r) => (
-        <li key={r.path}>
+        <li key={r.path} onContextMenu={(e) => openContextMenu(e, () => repoRowMenu({ path: r.path, name: r.name }, () => onOpen(r.path)))}>
           <HoverTooltip content={<>{r.path}{r.worktreeOf && <><br />Worktree of {r.worktreeOf}</>}<br />{r.branch ? `On ${r.branch}` : 'Detached HEAD'}</>}>
           <button type="button" className="open-row" onClick={() => onOpen(r.path)} aria-description={r.worktreeOf ? `worktree of ${r.worktreeOf}` : undefined}>
             <span className="open-name">{r.worktreeOf && <TreePine size={12} className="open-wt-icon" aria-hidden />}{r.name}</span>
@@ -226,6 +234,9 @@ export function OpenRepoScreen({ tab }: { tab: TabState }) {
   const reposFolders = useAppState((s) => s.profile.reposFolders);
   const folders = useMemo(() => reposFolders ?? (reposFolder ? [reposFolder] : []), [reposFolders, reposFolder]);
   const focusClone = useOpenUi((s) => s.focusClone === tab.id);
+  // Clone is in Repositories, wherever the last page was left.
+  const [view, setView] = useState<View>(() => (focusClone ? 'repositories' : loadPref<View>(VIEW_KEY, 'groups', 'repositories')));
+  const show = (v: View) => { setView(v); savePref(VIEW_KEY, v); };
   const [filter, setFilter] = useState('');
   const [error, setError] = useState<string | null>(null);
   // The recent entry whose open just failed: the error offers to drop it.
@@ -260,7 +271,7 @@ export function OpenRepoScreen({ tab }: { tab: TabState }) {
       {shown.length === 0 ? <p className="dim">{recent.length === 0 ? 'Repositories you open appear here.' : 'No recent repository matches.'}</p> : (
         <ul className="open-list">
           {shown.map((r) => (
-            <li key={r.path} className="open-recent-item">
+            <li key={r.path} className="open-recent-item" onContextMenu={(e) => openContextMenu(e, () => repoRowMenu({ path: r.path, name: r.name }, () => void open(r.path)))}>
               <HoverTooltip content={r.path}>
                 <button type="button" className="open-row" onClick={() => void open(r.path)}>
                   <span className="open-name">{r.name}</span>
@@ -324,13 +335,20 @@ export function OpenRepoScreen({ tab }: { tab: TabState }) {
   );
   return (
     <div className="open-screen">
-      {!reposFolder && <ReposFolderBanner />}
+      <div className="open-tabs" role="tablist" aria-label="Open views">
+        {VIEWS.map(([id, label]) => (
+          <button key={id} type="button" role="tab" id={`open-tab-${id}`} aria-controls={`open-panel-${id}`} aria-selected={view === id} className="open-tab" onClick={() => show(id)}>{label}</button>
+        ))}
+      </div>
       {error && (
         <p className="open-error" role="alert">
           {error}
           {failedRecent && <button type="button" className="open-btn" onClick={() => { update((p) => removeRecent(p, failedRecent)); setError(null); setFailedRecent(null); }}>Remove from recent</button>}
         </p>
       )}
+      {/* Both stay: a URL typed, a clone running or a filter is still there on the way back. */}
+      <div className="open-panel" role="tabpanel" id="open-panel-repositories" aria-labelledby="open-tab-repositories" hidden={view !== 'repositories'}>
+      {!reposFolder && <ReposFolderBanner />}
       <div className={`open-grid open-cols-${columns}`}>
         {columns === 3 ? (
           <>
@@ -344,6 +362,10 @@ export function OpenRepoScreen({ tab }: { tab: TabState }) {
             {middle}
           </>
         )}
+      </div>
+      </div>
+      <div className="open-panel" role="tabpanel" id="open-panel-groups" aria-labelledby="open-tab-groups" hidden={view !== 'groups'}>
+        <RepoGroups folders={folders} onOpen={(p) => void open(p)} onOpenAll={(opens) => update((p) => openAllTabs(p, opens, tab.id))} />
       </div>
     </div>
   );

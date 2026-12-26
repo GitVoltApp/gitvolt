@@ -304,17 +304,10 @@ fn zone_key(mac: bool, n: usize) -> &'static str {
 fn all_on(mac: bool) -> Vec<Command> {
     use Group::*;
     let mut out = vec![
-        Command::new(
-            "file.openRepo",
-            "Open repository…",
-            File,
-            "folder-plus",
-            "Open the Open Repository screen in a new tab",
-            &["Mod+O"],
-        )
-        .run(|v, _, cx| {
-            v.open_blank_tab(cx);
-        }),
+        Command::new("file.openRepo", "Open…", File, "folder-plus", "Show the Open screen in a new tab", &["Mod+O"])
+            .run(|v, _, cx| {
+                v.open_blank_tab(cx);
+            }),
         Command::new("file.clone", "Clone repository…", File, "copy-plus", "Clone a repository into a new tab", &[])
             .run(|v, _, cx| v.open_clone_tab(None, cx)),
         Command::new(

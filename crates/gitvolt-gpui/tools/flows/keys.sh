@@ -12,7 +12,7 @@ c Control+1 "first tab" "d['profile']['active'] == d['profile']['active'] and d[
 c Control+2 "second tab" "d['rows'] == 6"
 c Control+9 "the last tab" "d['rows'] == 6"
 c Control+1 "first tab again" "d['rows'] == 7"
-c Control+o "Open repository" "d['openScreen'] is not None"
+c Control+o "Open" "d['openScreen'] is not None"
 c Control+w "Close tab: the Open tab goes" "d['openScreen'] is None"
 c Control+Shift+t "nothing to reopen but the open tab, or it" "True"
 [ "$(q "d['openScreen'] is not None")" = True ] && key Control+w
