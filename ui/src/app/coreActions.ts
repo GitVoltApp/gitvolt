@@ -62,7 +62,7 @@ export function openFromStrip(kind: 'open' | 'clone' | 'remote' = 'open'): void 
 
 const off = registerActions([
   {
-    id: 'file.openRepo', label: 'Open repository…', group: 'File', icon: FolderPlus, tooltip: 'Open the Open Repository screen in a new tab', shortcuts: ['Mod+O'],
+    id: 'file.openRepo', label: 'Open…', group: 'File', icon: FolderPlus, tooltip: 'Show the Open screen in a new tab', shortcuts: ['Mod+O'],
     run: () => update((p) => openBlankTab(p).profile),
   },
   {

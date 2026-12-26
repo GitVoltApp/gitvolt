@@ -61,6 +61,7 @@ use crate::write::tags::TagPushOutcome;
 use crate::write::types::{QueueStatePayload, StagingUndoState, WriteResult};
 use crate::write::worktree::{WorktreeAdded, WorktreeRemoveOutcome};
 use gitvolt_graph::{PresetPreview, RevealPayload};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use ts_rs::TS;
@@ -365,6 +366,7 @@ routes! { self, req;
     SetProxyPassword { password } -> Option<crate::forge::TokenStorage> => self.set_proxy_password(password).await,
     ScanRepos { root, refresh } -> Vec<ScannedRepo> => self.scan_root(root, refresh).await,
     ScanFolders { roots, refresh } -> Vec<ScannedRepo> => self.scan_folders(roots, refresh).await,
+    WipCounts { paths } -> BTreeMap<String, crate::status::WipCounts> => Ok(self.wip_counts(paths).await),
     SuggestReposFolder -> Option<String> => Ok(crate::scan::suggest_repos_folder(self.home.as_deref())),
     ListFolders { path } -> FolderListing => {
         let home = self.home.clone();

@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   clone: vi.fn(),
   pickFolder: vi.fn(),
   scanFolders: vi.fn(),
+  wipCounts: vi.fn(async () => ({})),
   appInfo: vi.fn(async () => ({ appVersion: 'x', build: null, gitVersion: 'y', installKind: 'unpackaged', home: '/home/u' })),
   suggestReposFolder: vi.fn(),
   cancelOp: vi.fn(),
@@ -15,7 +16,11 @@ vi.mock('../api/client', () => ({ api, errorMessage: (e: unknown) => String((e a
 
 import { useRuntime } from '../app/runtime';
 import { EMPTY_PROFILE, useAppState } from '../app/state';
+import { ContextMenu } from '../menu/ContextMenu';
+import { useGroupsPicker } from './groupMenu';
+import { GroupsPicker } from './GroupsPicker';
 import { OpenRepoScreen } from './OpenRepoScreen';
+import { useOpenUi } from './openUi';
 import { OPEN_REMOTE_TOOLTIP, REMOTE_CAPTION, REMOTE_EXPERIMENTAL } from './remoteExperimental';
 
 const tab = { id: 't1', kind: 'open' as const, path: null, alias: null };
@@ -24,6 +29,7 @@ const recent = (name: string, pinned: boolean, openedAt: number) => ({ path: `/r
 describe('OpenRepoScreen', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     api.suggestReposFolder.mockResolvedValue('/home/u/repos');
     api.scanFolders.mockResolvedValue([]);
     useAppState.setState({ loaded: true, profile: { ...EMPTY_PROFILE, id: 'p', tabs: [tab], activeTab: 't1' } });
@@ -172,6 +178,49 @@ describe('OpenRepoScreen', () => {
     fireEvent.change(screen.getByLabelText('Destination'), { target: { value: 'rel/o' } });
     expect(screen.getByRole('alert').textContent).toMatch(/absolute/);
     expect(clone.disabled).toBe(true);
+  });
+
+  it('Repositories and Groups are its tabs: what was typed stays, the next page opens on the last chosen, Clone on its own', () => {
+    const chosen = () => screen.getByRole('tab', { selected: true }).textContent;
+    render(<OpenRepoScreen tab={tab} />);
+    expect(chosen()).toBe('Repositories');
+    expect(screen.queryByRole('button', { name: 'New group' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Repository URL'), { target: { value: 'file:///o.git' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Groups' }));
+    expect(screen.getByRole('button', { name: 'New group' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Clone' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Repositories' }));
+    expect((screen.getByLabelText('Repository URL') as HTMLInputElement).value).toBe('file:///o.git');
+    fireEvent.click(screen.getByRole('tab', { name: 'Groups' }));
+    cleanup();
+    render(<OpenRepoScreen tab={tab} />);
+    expect(chosen()).toBe('Groups');
+    cleanup();
+    useOpenUi.getState().requestClone('t1');
+    render(<OpenRepoScreen tab={tab} />);
+    expect(chosen()).toBe('Repositories');
+    expect(screen.getByLabelText('Repository URL')).toHaveFocus();
+  });
+
+  it("a recent repository's menu has its groups", () => {
+    useAppState.setState((s) => ({ profile: { ...s.profile, recent: [recent('harbor', false, 1)], repoGroups: [{ id: 'g', name: 'work', color: 'blue', parent: null, repos: [] }] } }));
+    render(<><OpenRepoScreen tab={tab} /><GroupsPicker /><ContextMenu /></>);
+    fireEvent.contextMenu(screen.getByRole('button', { name: /^harbor/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Groups…' }));
+    fireEvent.click(screen.getByRole('option', { name: 'work' }));
+    expect(useAppState.getState().profile.repoGroups![0].repos).toEqual([{ path: '/r/harbor', name: 'harbor' }]);
+    act(() => useGroupsPicker.setState({ req: null }));
+  });
+
+  it("a group's Open all puts its repositories in a tab group where this tab was, the first shown", () => {
+    const repos = ['harbor', 'atlas'].map((name) => ({ path: `/r/${name}`, name }));
+    useAppState.setState((s) => ({ profile: { ...s.profile, repoGroups: [{ id: 'g', name: 'work', color: 'blue', parent: null, repos }] } }));
+    render(<OpenRepoScreen tab={tab} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Groups' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open all in work' }));
+    const p = useAppState.getState().profile;
+    expect([p.tabs.map((t) => t.path), p.activeTab]).toEqual([['/r/atlas', '/r/harbor'], p.tabs[0].id]);
+    expect(p.tabGroups).toEqual([{ id: 'g', name: 'work', color: 'blue', collapsed: false, tabs: p.tabs.map((t) => t.id) }]);
   });
 
   it('the finished clone fills the tab that started it', async () => {

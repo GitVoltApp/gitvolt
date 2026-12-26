@@ -4,7 +4,7 @@
     "rows": [
       {
         "id": "file.openRepo",
-        "label": "Open repository…",
+        "label": "Open…",
         "keys": [
           "Ctrl+O"
         ]
@@ -1210,6 +1210,63 @@
           "Space"
         ],
         "context": "(when the cursor is in a conflict)"
+      }
+    ]
+  },
+  {
+    "section": "Open screen",
+    "rows": [
+      {
+        "id": "groups.move",
+        "label": "Previous / next row",
+        "keys": [
+          "Up",
+          "Down"
+        ],
+        "context": "(when the groups have focus)"
+      },
+      {
+        "id": "groups.ends",
+        "label": "First / last row",
+        "keys": [
+          "Home",
+          "End"
+        ],
+        "context": "(when the groups have focus)"
+      },
+      {
+        "id": "groups.open",
+        "label": "Open the repository, or fold the group",
+        "keys": [
+          "Enter",
+          "Space"
+        ],
+        "context": "(when the groups have focus)"
+      },
+      {
+        "id": "groups.expand",
+        "label": "Expand the group, or go into it",
+        "keys": [
+          "Right"
+        ],
+        "context": "(when the groups have focus)"
+      },
+      {
+        "id": "groups.collapse",
+        "label": "Collapse the group, or go to the one it's in",
+        "keys": [
+          "Left"
+        ],
+        "context": "(when the groups have focus)"
+      },
+      {
+        "id": "groups.menu",
+        "label": "Context menu",
+        "keys": [
+          "Shift+F10",
+          "Menu"
+        ],
+        "context": "(when the groups have focus)"
       }
     ]
   },

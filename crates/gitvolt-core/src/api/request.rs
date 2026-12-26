@@ -483,6 +483,11 @@ pub enum Request {
         roots: Vec<String>,
         refresh: bool,
     },
+    /// The changes not committed yet in each of `paths` (repositories' roots), by its path: `WipCounts` by path. One git
+    /// can't read isn't there. None of them needs to be open.
+    WipCounts {
+        paths: Vec<String>,
+    },
     /// `~/repos` when it exists, else `null`.
     SuggestReposFolder,
     /// A folder's subfolders, one level, those holding a repository marked: `FolderListing`. `~` (or nothing) is the
@@ -1882,6 +1887,7 @@ impl Request {
             | Request::GitIdentity { .. }
             | Request::ScanRepos { .. }
             | Request::ScanFolders { .. }
+            | Request::WipCounts { .. }
             | Request::SuggestReposFolder
             | Request::ListFolders { .. }
             | Request::WatchRepo { .. }

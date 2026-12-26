@@ -15,6 +15,10 @@ name: string,
  */
 color: string, collapsed: boolean, 
 /**
+ * Collapsed with this group, one it's in, by a click on that one's chip: it expands with it too. `None`: by its own.
+ */
+collapsedBy?: string | null, 
+/**
  * Member tab ids, in strip order.
  */
 tabs: Array<string>, };

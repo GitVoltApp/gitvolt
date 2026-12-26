@@ -355,6 +355,9 @@ That is a trust boundary.
     names can run: `core.fsmonitor` runs on `git status`, as it does in a terminal and in every
     git client. Like a terminal's `git status`, these reads may rewrite `.git/index` with fresh
     stat info (never its entries); nothing else in the repository changes.
+  - In the repositories of your groups (the Open screen's Groups view), the same `git status`, opened or not, to count
+    their changes: as the view is shown, and when the window gets the focus back while it is. Put a repository in a
+    group only if you'd run `git status` in it.
   - A background fetch, unless it's Off (Settings › Fetch and push › **Background fetch interval: Off**).
     When the tab opens, GitVolt runs `git fetch --all` at once if the last fetch is older than the
     interval (always, the first time), then once per interval. `git fetch` runs the

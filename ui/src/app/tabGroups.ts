@@ -183,7 +183,20 @@ export function moveGroup(p: Profile, id: string, at: Place): Profile {
 
 export const ungroup = (p: Profile, id: string): Profile => ({ ...p, tabGroups: groups(p).filter((g) => g.id !== id) });
 
-export const toggleGroupCollapsed = (p: Profile, id: string): Profile => mapGroup(p, id, (g) => ({ ...g, collapsed: !g.collapsed }));
+/**
+ * A click on `id`'s chip: it collapses or expands, and those of `along` (it and those in it) with it. Expanding, one
+ * collapsed by its own chip, or with another of `along`, stays so.
+ */
+export function toggleGroupCollapsed(p: Profile, id: string, along: Set<string> = new Set([id])): Profile {
+  const collapsed = !groupById(p, id)?.collapsed;
+  const toggled = ({ collapsedBy: by, ...g }: TabGroup): TabGroup => {
+    if (g.id === id) return { ...g, collapsed };
+    const follows = along.has(g.id) && g.collapsed !== collapsed && (collapsed || (!!by && (by === id || !along.has(by))));
+    if (!follows) return by ? { ...g, collapsedBy: by } : g;
+    return collapsed ? { ...g, collapsed, collapsedBy: id } : { ...g, collapsed };
+  };
+  return { ...p, tabGroups: groups(p).map(toggled) };
+}
 
 export const setGroupColor = (p: Profile, id: string, color: string): Profile => mapGroup(p, id, (g) => ({ ...g, color }));
 
@@ -210,7 +223,7 @@ export function deleteGroup(p: Profile, id: string): Profile {
  * "Save and close group": the group (name, colour, its repo tabs in order) goes on the saved list
  * and its tabs close, without going on the closed stack (the saved group is how they come back).
  * The active tab, if it was one of them, hands over to the tab after the group, else the one
- * before.
+ * before. Saved already, as a group of repositories opened again can be, it takes that one's place.
  */
 export function saveAndCloseGroup(p: Profile, id: string): Profile {
   const g = groupById(p, id);
@@ -223,8 +236,34 @@ export function saveAndCloseGroup(p: Profile, id: string): Profile {
     tabs: p.tabs.filter((t) => mine.has(t.id) && t.kind === 'repo' && t.path).map((t) => ({ path: t.path!, alias: t.alias, worktree: t.worktree ?? null })),
   };
   const activeTab = p.activeTab && mine.has(p.activeTab) ? tabs[Math.min(first, tabs.length - 1)]?.id ?? null : p.activeTab;
-  const savedGroups = saved.tabs.length ? [...(p.savedGroups ?? []), saved] : p.savedGroups ?? [];
+  const savedGroups = saved.tabs.length ? [...(p.savedGroups ?? []).filter((s) => s.id !== g.id), saved] : p.savedGroups ?? [];
   return normalizeGroups({ ...p, tabs, activeTab, tabGroups: groups(p).filter((x) => x.id !== id), savedGroups });
+}
+
+/** A middle click on a chip: every group of `ids` saved and closed, each as itself. */
+export const saveAndCloseGroups = (p: Profile, ids: Set<string>): Profile => groups(p).filter((g) => ids.has(g.id)).reduce((q, g) => saveAndCloseGroup(q, g.id), p);
+
+/**
+ * "Open all" on a group of repositories: each of `opens` in a tab group with its group's id, name and colour, made where
+ * Open tab `from` was or, open already, going on at its end. A repository a tab shows keeps that tab, which joins the tab
+ * group too, unless it's in another. The first is shown; the others load once they are.
+ */
+export function openAllTabs(p: Profile, opens: { group: Pick<TabGroup, 'id' | 'name' | 'color'>; repos: { path: string }[] }[], from: string, mkId: () => string = newTabId): Profile {
+  let at = removeFromGroup(p, from);
+  let first: string | undefined;
+  for (const { group: { id, name, color }, repos } of opens) {
+    const all = repos.map(({ path }): TabState => at.tabs.find((t) => t.kind === 'repo' && tabWorktree(t) === path)
+      ?? { id: mkId(), kind: 'repo', path, alias: null, worktree: null });
+    first ??= all[0]?.id;
+    const joining = all.filter((t) => !groupOf(at, t.id));
+    const g: TabGroup = groupById(at, id) ?? { id, name, color, collapsed: false, tabs: [] };
+    const last = g.tabs.at(-1);
+    const tabs = at.tabs.flatMap((t) => [
+      ...(!last && t.id === from ? joining : []), ...(joining.includes(t) ? [] : [t]), ...(t.id === last ? joining : []),
+    ]);
+    at = { ...at, tabs, tabGroups: [...groups(at).filter((x) => x !== g), { ...g, collapsed: false, tabs: [...g.tabs, ...joining.map((t) => t.id)] }] };
+  }
+  return normalizeGroups({ ...at, tabs: at.tabs.filter((t) => t.id !== from), activeTab: first ?? at.activeTab });
 }
 
 /**

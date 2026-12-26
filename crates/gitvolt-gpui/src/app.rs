@@ -224,6 +224,9 @@ pub(crate) struct GitVolt {
     pub(crate) script_folder: Option<String>,
     pub(crate) repo_order: crate::open::RepoOrder,
     pub(crate) repo_grouped: bool,
+    /// The view the next Open page opens on: the last chosen.
+    pub(crate) open_view: crate::open::OpenView,
+    pub(crate) group_changes: crate::open::GroupChanges,
     /// The branch picker's order: the newest tip first, else by name.
     pub(crate) branch_order_recent: bool,
     pub(crate) details_w: f32,
@@ -417,6 +420,8 @@ impl GitVolt {
             script_folder: None,
             repo_order: Default::default(),
             repo_grouped: false,
+            open_view: Default::default(),
+            group_changes: Default::default(),
             branch_order_recent: false,
             details_w: crate::details::DETAILS_W,
             details_room: f32::INFINITY,
@@ -747,6 +752,7 @@ impl Render for GitVolt {
         self.show_stale(cx);
         self.shown_tab_side_reads(cx);
         self.background_infos(cx);
+        self.sync_group_changes(cx);
         self.mr_focus_frame(window, cx);
         // A file opened over the rebase editor takes the keyboard from it: Esc closes the file.
         if self.tabs.get(self.active).is_some_and(|t| t.rebase_covered_with_keyboard(window, cx)) {
@@ -1515,7 +1521,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
         cx.simulate_keystrokes("secondary-w");
         let shown = window.read_with(&cx, |v, _| v.tabs.iter().map(Tab::is_open_tab).collect::<Vec<_>>()).unwrap();
-        assert_eq!(shown, [true], "with no tab open, the Open Repository screen");
+        assert_eq!(shown, [true], "with no tab open, the Open screen");
     }
 
     #[gpui::test]

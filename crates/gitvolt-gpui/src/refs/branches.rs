@@ -181,6 +181,7 @@ impl GitVolt {
                 label: "None".into(),
                 detail: Some("Track nothing".into()),
                 icon: Some("x"),
+                checked: None,
                 current: current.is_none(),
                 tooltip: Some(format!("{branch} tracks no remote branch").into()),
             },
@@ -189,6 +190,7 @@ impl GitVolt {
                 label: "A branch the next push creates…".into(),
                 detail: Some("Type its name".into()),
                 icon: Some("git-branch"),
+                checked: None,
                 current: false,
                 tooltip: Some("Name a remote branch that doesn't exist yet".into()),
             },
@@ -197,9 +199,7 @@ impl GitVolt {
         let this = cx.weak_entity();
         let placeholder = format!("Upstream of {branch}");
         self.with_window(cx, move |window, cx| {
-            // Where the menu it was chained off is: it takes that menu's place.
-            let at = crate::ui::menu::last_origin(cx);
-            let anchor = Bounds::new(point(at.x, at.y - px(4.)), size(px(0.), px(0.)));
+            let anchor = crate::ui::picker::in_menus_place(cx);
             let on_pick = move |item: &PickItem, window: &mut Window, cx: &mut App| {
                 let (ctx, branch, remotes) = (ctx.clone(), branch.clone(), remotes.clone());
                 match item.id.as_ref() {
@@ -221,6 +221,7 @@ impl GitVolt {
                     key: None,
                     anchor,
                     items,
+                    build: None,
                     placeholder: placeholder.into(),
                     toggle: None,
                     on_pick: Rc::new(on_pick),

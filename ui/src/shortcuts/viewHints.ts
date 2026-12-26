@@ -43,6 +43,13 @@ registerKeyHints([
   h('sb.unpick', 'Sidebar', 'Clear the branch selection', ['Esc'], 'repo/escape.ts', '(with branches selected)'),
   h('sb.filter', 'Sidebar', 'Clear the filter / move into the list', ['Esc', 'Down'], 'sidebar/Sidebar.tsx', '(when in the sidebar filter)'),
   h('sb.resize', 'Sidebar', 'Reset the width', ['Enter'], 'sidebar/Sidebar.tsx', '(when the resize handle has focus)'),
+  // The Open screen's groups (open/RepoGroups.tsx)
+  h('groups.move', 'Open screen', 'Previous / next row', ['Up', 'Down'], 'open/RepoGroups.tsx', '(when the groups have focus)'),
+  h('groups.ends', 'Open screen', 'First / last row', ['Home', 'End'], 'open/RepoGroups.tsx', '(when the groups have focus)'),
+  h('groups.open', 'Open screen', 'Open the repository, or fold the group', ['Enter', 'Space'], 'open/RepoGroups.tsx', '(when the groups have focus)'),
+  h('groups.expand', 'Open screen', 'Expand the group, or go into it', ['Right'], 'open/RepoGroups.tsx', '(when the groups have focus)'),
+  h('groups.collapse', 'Open screen', 'Collapse the group, or go to the one it\'s in', ['Left'], 'open/RepoGroups.tsx', '(when the groups have focus)'),
+  h('groups.menu', 'Open screen', 'Context menu', ['Shift+F10', 'Menu'], 'open/RepoGroups.tsx', '(when the groups have focus)'),
   // Find (find/FindBox.tsx)
   h('find.next', 'Find', 'Next match', ['Enter', 'Down'], 'find/FindBox.tsx', '(when in the find box)'),
   h('find.prev', 'Find', 'Previous match', ['Shift+Enter', 'Up'], 'find/FindBox.tsx', '(when in the find box)'),

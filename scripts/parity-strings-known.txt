@@ -138,7 +138,6 @@ ui/src/submodules/AddSubmoduleDialog.tsx: Submodule branch
 ui/src/submodules/AddSubmoduleDialog.tsx: Submodule path
 ui/src/table/CsvTable.tsx: Table diff
 ui/src/tabs/GroupChip.tsx: Tabs in
-ui/src/tabs/GroupMenu.tsx: Group name
 ui/src/tabs/ProfileDialog.tsx: Profile name
 ui/src/tabs/TabBar.tsx: Tab name
 ui/src/theme/editor/EditingStrip.tsx: Theme name

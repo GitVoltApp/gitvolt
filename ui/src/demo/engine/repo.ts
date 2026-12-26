@@ -16,7 +16,7 @@ import type { ForkFacts } from '../gen/ForkFacts';
 import type { RefIn } from '../gen/RefIn';
 import type { RefsIn } from '../gen/RefsIn';
 import type { StashIn } from '../gen/StashIn';
-import type { WipCounts } from '../gen/WipCounts';
+import type { WipCounts } from '../../api/gen/WipCounts';
 import type { WorktreeIn } from '../gen/WorktreeIn';
 import type { Bundle } from './bundle';
 import { gbError } from './errors';

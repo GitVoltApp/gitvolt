@@ -23,11 +23,11 @@ const labels = (rows: MenuRow[]) => rows.map((r) => (r.kind === 'separator' ? '-
 const find = (rows: MenuRow[], label: string) => rows.find((r) => r.kind === 'action' && r.label === label) as Extract<MenuRow, { kind: 'action' }>;
 
 describe('tab bar menu', () => {
-  it('offers Reopen <name>, Open repository and Clone', () => {
+  it('offers Reopen <name>, Open and Clone', () => {
     const rows = buildMenu('tabbar', null, { lastClosed: { path: '/x/proj/', alias: null }, savedGroups: [] });
-    expect(labels(rows)).toEqual(['Reopen proj', '---', 'Open repository…', 'Clone repository…', 'Open remote repository…']);
+    expect(labels(rows)).toEqual(['Reopen proj', '---', 'Open…', 'Clone repository…', 'Open remote repository…']);
     expect(find(rows, 'Reopen proj').shortcut).toBe('Ctrl+Shift+T');
-    expect(find(rows, 'Open repository…').shortcut).toBe('Ctrl+O');
+    expect(find(rows, 'Open…').shortcut).toBe('Ctrl+O');
     expect(labels(buildMenu('tabbar', null, { lastClosed: { path: '/x/p', alias: 'Mine' } }))[0]).toBe('Reopen Mine');
   });
 
@@ -102,7 +102,7 @@ describe('tab groups in the menus', () => {
     set({ savedGroups: saved });
     expect(sub(buildMenu('tabbar', null, { lastClosed: null, savedGroups: [] }), 'Saved groups')).toBeUndefined();
     const rows = buildMenu('tabbar', null, { lastClosed: null, savedGroups: saved });
-    expect(labels(rows)).toEqual(['Reopen closed tab', 'Saved groups', '---', 'Open repository…', 'Clone repository…', 'Open remote repository…']);
+    expect(labels(rows)).toEqual(['Reopen closed tab', 'Saved groups', '---', 'Open…', 'Clone repository…', 'Open remote repository…']);
     const list = sub(rows, 'Saved groups').rows as Extract<MenuRow, { kind: 'action' }>[];
     expect(labels(list)).toEqual(['Docs (2 tabs)', 'Red (1 tab)']);
     expect(list[0].variants?.map((v) => v.tooltip)).toEqual(['Delete the saved group Docs']);

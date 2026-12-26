@@ -8,7 +8,7 @@ vi.mock('../api/client', () => ({
 }));
 vi.mock('../app/actions', async (orig) => ({ ...(await orig<typeof import('../app/actions')>()), runAction: vi.fn(() => true) }));
 vi.mock('../api/transport', () => ({ copyText: vi.fn(async () => {}) }));
-// The bar's Open repository button opens its tab at the strip's end (`openFromStrip`), not through `file.openRepo`.
+// The bar's Open button opens its tab at the strip's end (`openFromStrip`), not through `file.openRepo`.
 vi.mock('../app/coreActions', async (orig) => ({ ...(await orig<typeof import('../app/coreActions')>()), openFromStrip: vi.fn() }));
 
 const { TitleBar, fallbackWindowMenu } = await import('./TitleBar');
@@ -304,11 +304,11 @@ describe('the tab bar under the title bar', () => {
   const menuOpen = () => useMenu.getState().rows !== null;
   const btn = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 
-  it('Open repository, the bell and Settings move the window on a press-and-move, and act on a click', () => {
+  it('Open, the bell and Settings move the window on a press-and-move, and act on a click', () => {
     vi.mocked(runAction).mockClear();
     act(() => useWindowChrome.setState({ info: linux('appmenu:close') }));
     render(<TabBar />);
-    for (const name of ['Open repository', 'Notifications', 'Settings']) {
+    for (const name of ['Open', 'Notifications', 'Settings']) {
       window.__gbWindowCalls = [];
       pressMove(btn(name));
       expect(calls()).toEqual(['startDragging']);
@@ -325,8 +325,8 @@ describe('the tab bar under the title bar', () => {
     fireEvent.click(btn('Settings'), { detail: 1 });
     expect(runAction).toHaveBeenCalledWith('file.settings');
     // The keyboard's click always runs, even after a move.
-    pressMove(btn('Open repository'));
-    fireEvent.click(btn('Open repository'), { detail: 0 });
+    pressMove(btn('Open'));
+    fireEvent.click(btn('Open'), { detail: 0 });
     expect(openFromStrip).toHaveBeenCalled();
   });
 
@@ -344,7 +344,7 @@ describe('the tab bar under the title bar', () => {
     vi.mocked(runAction).mockClear();
     vi.mocked(openFromStrip).mockClear();
     render(<TabBar />);
-    for (const name of ['Open repository', 'Settings']) pressMove(btn(name));
+    for (const name of ['Open', 'Settings']) pressMove(btn(name));
     expect(calls()).toEqual([]);
     expect(openFromStrip).toHaveBeenCalledTimes(1);
     expect(runAction).toHaveBeenCalledWith('file.settings');
@@ -369,7 +369,7 @@ describe('compact mode: the tab bar is the title bar, the same on every platform
     showCompact(windows());
     expect(bar()).toBeNull();
     expect(tabBar()).toHaveClass('compact', 'platform-windows');
-    expect(parts()).toEqual(['tab-bar-drag', 'Menu', 'Open repository', 'Repositories', 'tab-bar-drag', 'Notifications', 'Settings', 'Profile: Default', 'title-bar-buttons']);
+    expect(parts()).toEqual(['tab-bar-drag', 'Menu', 'Open', 'Repositories', 'tab-bar-drag', 'Notifications', 'Settings', 'Profile: Default', 'title-bar-buttons']);
     expect(within(tabBar()).getAllByRole('button').slice(-3).map((b) => b.getAttribute('aria-label'))).toEqual(['Minimize', 'Maximize', 'Close']);
     // The page's top edge still resizes the window.
     expect(document.querySelector('.window-edge-n')).not.toBeNull();
@@ -378,7 +378,7 @@ describe('compact mode: the tab bar is the title bar, the same on every platform
   it('on Linux: the window buttons on the side GNOME puts them', () => {
     showCompact(linux('close:minimize'));
     expect(parts()[0]).toBe('title-bar-buttons');
-    expect(parts().slice(1, 4)).toEqual(['tab-bar-drag', 'Menu', 'Open repository']);
+    expect(parts().slice(1, 4)).toEqual(['tab-bar-drag', 'Menu', 'Open']);
     expect(within(tabBar()).getAllByRole('button')[0]).toHaveAccessibleName('Close');
     // Maximized, the space stays: the close button is the screen's corner, not the space.
     act(() => useWindowChrome.setState({ maximized: true }));
@@ -398,7 +398,7 @@ describe('compact mode: the tab bar is the title bar, the same on every platform
   it("on macOS: the traffic lights' slot first, and nothing at the end; full screen drops the slot", () => {
     showCompact(mac());
     expect(bar()).toBeNull();
-    expect(parts().slice(0, 4)).toEqual(['title-bar-lights', 'tab-bar-drag', 'Menu', 'Open repository']);
+    expect(parts().slice(0, 4)).toEqual(['title-bar-lights', 'tab-bar-drag', 'Menu', 'Open']);
     expect(parts().at(-1)).toBe('Profile: Default');
     expect(document.querySelector('.window-edge')).toBeNull();
     act(() => useWindowChrome.setState({ fullscreen: true }));

@@ -8,15 +8,26 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 ### Added
 
 - **macOS menu bar:** GitVolt, Edit, Window and Help, so Cmd+H, Cmd+M and Ctrl+Cmd+F work (#52).
+- **Groups of repositories**, a tab of the Open screen: a repository can be in several, and groups can hold groups, which
+  are listed by themselves too. They fold like a file tree, one at a time or all at once. Each says how many files
+  changed and aren't committed yet in its repositories, added up, and each repository its own. A group's + chooses the
+  repositories in it, its folder button opens them all, each group in a tab group of its name and colour (one folds with
+  those in it), and a right-click on a repository chooses the groups it's in.
+- **A middle click on a tab group's chip** saves and closes the group, and those in it if it's a group of repositories.
+  The tab bar's menu has it under Saved groups.
 
 ### Changed
 
 - **On Windows, git commands start faster:** GitVolt starts Git for Windows's git itself, not the launcher in front of
   it, with the environment the launcher sets.
+- **"Open repository" is now "Open"**: the button, the menus, the command and the tab.
 
 ### Fixed
 
 - **Clicks and keys on Linux with X11** no longer lag at times, with AMD and other Mesa graphics drivers.
+- **An Open tab opened from inside a tab group** goes after the group (desktop app): it went between its tabs.
+- **A second click on the button of a searchable list closes it** (desktop app), the branch picker's among them: it
+  opened again.
 
 ## [2.3.0] - 2026-12-23
 

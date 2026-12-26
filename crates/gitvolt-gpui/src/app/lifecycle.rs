@@ -835,7 +835,7 @@ impl GitVolt {
             self.active -= 1;
         }
         self.active = self.active.min(self.tabs.len().saturating_sub(1));
-        // With no tab open, the Open Repository screen.
+        // With no tab open, the Open screen.
         if self.tabs.is_empty() {
             self.open_blank_tab(cx);
         }

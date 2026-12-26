@@ -52,6 +52,8 @@ impl GitVolt {
         self.repo_order =
             if v["yourReposOrder"] == "alpha" { crate::open::RepoOrder::Alpha } else { crate::open::RepoOrder::Recent };
         self.repo_grouped = v["yourReposLayout"] == "grouped";
+        self.open_view =
+            if v["openView"] == "groups" { crate::open::OpenView::Groups } else { crate::open::OpenView::Repositories };
         self.branch_order_recent = v["branchPickerOrder"] == "recent";
         if let Some(r) = v["detailsSplit"].as_f64() {
             self.details_split = (r as f32).clamp(0.1, 0.75);
@@ -94,7 +96,7 @@ impl GitVolt {
                 HIDEABLE.iter().filter(|(c, _)| tab.hidden_columns.contains(c)).map(|(c, _)| c.key()).collect();
             columns.insert(tab.worktree.clone(), json!({ "labels": p.labels, "graph": p.graph, "author": p.author, "date": p.date, "sha": p.sha, "message": p.message, "hidden": hidden }));
         }
-        json!({ "prefs": self.prefs, "sidebarWidth": self.sidebar_w, "sidebarNarrow": self.sidebar_narrow, "sidebarPanels": panels, "branchPickerOrder": if self.branch_order_recent { "recent" } else { "alpha" }, "yourReposOrder": if self.repo_order == crate::open::RepoOrder::Alpha { "alpha" } else { "recent" }, "yourReposLayout": if self.repo_grouped { "grouped" } else { "merged" }, "detailsWidth": self.details_w, "detailsSplit": self.details_split, "columns": columns, "wipRatio": self.wip_ratio, "wipCollapsed": self.wip_closed, "syncButton": self.sync_mode.key() })
+        json!({ "prefs": self.prefs, "sidebarWidth": self.sidebar_w, "sidebarNarrow": self.sidebar_narrow, "sidebarPanels": panels, "branchPickerOrder": if self.branch_order_recent { "recent" } else { "alpha" }, "yourReposOrder": if self.repo_order == crate::open::RepoOrder::Alpha { "alpha" } else { "recent" }, "yourReposLayout": if self.repo_grouped { "grouped" } else { "merged" }, "openView": if self.open_view == crate::open::OpenView::Groups { "groups" } else { "repositories" }, "detailsWidth": self.details_w, "detailsSplit": self.details_split, "columns": columns, "wipRatio": self.wip_ratio, "wipCollapsed": self.wip_closed, "syncButton": self.sync_mode.key() })
     }
 
     /// What the profile keeps of the sizes (`sidebarWidth`, `sidebarNarrow`, `sidebarPanels`, `rightPanelWidth`).

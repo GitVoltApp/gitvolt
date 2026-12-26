@@ -1,5 +1,7 @@
-//! The Open Repository screen (`ui/src/open/`), the whole page of an Open tab: recent repositories, opening a directory,
-//! cloning, a repository on another machine (`remote`) and "Your repos". What it keeps lasts in the profile, as the web UI's does: `recent`, `reposFolder`, `reposFolders`.
+//! The Open screen (`ui/src/open/`), the whole page of an Open tab, in two tabs. Repositories: recent ones, opening a
+//! directory, cloning, a repository on another machine (`remote`) and "Your repos". Groups: groups of repositories
+//! (`groups`). What it keeps lasts in the profile, as the web UI's does: `recent`, `reposFolder`, `reposFolders`,
+//! `repoGroups`.
 
 use crate::app::{GitVolt, Tab};
 use crate::ui::input::{InputEvent, TextInput};
@@ -9,9 +11,11 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 mod actions;
+mod groups;
 pub(crate) mod remote;
 mod view;
 
+pub(crate) use groups::{GroupChanges, group_tree, groups_of};
 pub(crate) use view::open_screen;
 
 /// Pinned entries are all kept; the rest fill what's left of this many.
@@ -35,10 +39,23 @@ pub(crate) enum RepoOrder {
     Alpha,
 }
 
+/// The page's two views, a tab each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum OpenView {
+    #[default]
+    Repositories,
+    Groups,
+}
+
 /// One Open tab's own state.
 pub(crate) struct OpenScreen {
     filter: Entity<TextInput>,
     repos_filter: Entity<TextInput>,
+    groups_filter: Entity<TextInput>,
+    view: OpenView,
+    /// The Groups tree's row the keyboard is on, by its key: it stays itself as others fold.
+    groups_row: Option<String>,
+    groups_scroll: ScrollHandle,
     pub(crate) url: Entity<TextInput>,
     pub(crate) dest: Entity<TextInput>,
     dest_edited: bool,
@@ -65,6 +82,7 @@ impl OpenScreen {
         let filter = cx.new(|cx| TextInput::new(cx).placeholder("Filter recent repositories").claim_escape_with_text());
         let repos_filter =
             cx.new(|cx| TextInput::new(cx).placeholder("Filter your repositories").claim_escape_with_text());
+        let groups_filter = cx.new(|cx| TextInput::new(cx).placeholder("Filter groups").claim_escape_with_text());
         let url = cx.new(|cx| TextInput::new(cx).placeholder("git@gitlab.example.com:group/project.git"));
         let dest = cx.new(|cx| TextInput::new(cx).placeholder(crate::os_path::example_path("repos/project")));
         let clear_on_escape =
@@ -78,6 +96,7 @@ impl OpenScreen {
             };
         cx.subscribe(&filter, clear_on_escape).detach();
         cx.subscribe(&repos_filter, clear_on_escape).detach();
+        cx.subscribe(&groups_filter, clear_on_escape).detach();
         cx.subscribe(&url, move |this, _, e: &InputEvent, cx| match e {
             InputEvent::Changed => this.clone_url_changed(id, cx),
             InputEvent::Submit { .. } => this.start_clone(id, cx),
@@ -93,6 +112,10 @@ impl OpenScreen {
         Self {
             filter,
             repos_filter,
+            groups_filter,
+            view: OpenView::default(),
+            groups_row: None,
+            groups_scroll: ScrollHandle::new(),
             url,
             dest,
             dest_edited: false,

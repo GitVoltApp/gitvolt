@@ -668,6 +668,7 @@ impl GitVolt {
                 label: b.name.clone().into(),
                 detail: Some("local".into()),
                 icon: Some("git-branch"),
+                checked: None,
                 current: false,
                 tooltip: Some(tip_of(&b.full_name, None).into()),
             })
@@ -679,6 +680,7 @@ impl GitVolt {
                     label: format!("{remote}/{name}").into(),
                     detail: Some("remote".into()),
                     icon: Some("git-branch"),
+                    checked: None,
                     current: false,
                     tooltip: Some(tip_of(&full, Some(&name)).into()),
                 });
@@ -693,6 +695,7 @@ impl GitVolt {
                 label: "Default".into(),
                 detail: auto_detail,
                 icon: Some("rotate-ccw"),
+                checked: None,
                 current: false,
                 tooltip: Some(default_tip(g.fork.as_ref()).into()),
             },
@@ -701,6 +704,7 @@ impl GitVolt {
                 label: "None".into(),
                 detail: None,
                 icon: Some("pin-off"),
+                checked: None,
                 current: false,
                 tooltip: Some("No trunk: every branch lays out freely".into()),
             },

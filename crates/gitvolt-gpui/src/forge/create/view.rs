@@ -601,6 +601,7 @@ fn create_form(
                         label: n.clone().into(),
                         detail: None,
                         icon: None,
+                        checked: None,
                         current: *n == current_target,
                         tooltip: None,
                     })

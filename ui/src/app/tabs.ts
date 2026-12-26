@@ -16,7 +16,7 @@ export { basename };
  * before worktrees shared one handle with their repo), else the folder name. */
 export function tabLabel(tab: TabState, repoName?: string | null): string {
   if (tab.alias) return tab.alias;
-  if (tab.kind === 'open') return 'Open repository';
+  if (tab.kind === 'open') return 'Open';
   if (tab.worktree && tab.path && tab.worktree !== tab.path) return basename(tab.worktree);
   return repoName ?? (tab.path ? basename(tab.path) : 'Repository');
 }

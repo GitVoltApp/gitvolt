@@ -726,7 +726,7 @@ fn title_text(this: &GitVolt) -> String {
 }
 
 /// A tab's part of the title, the web's `tabLabel` without the alias: a linked worktree's folder, else the repository's
-/// name; none for the Open Repository screen, or a repository not open yet.
+/// name; none for the Open screen, or a repository not open yet.
 fn tab_title(open_screen: bool, repo_name: &str, worktree: &str, repo_path: &str) -> Option<String> {
     if open_screen {
         return None;
@@ -1059,7 +1059,7 @@ mod tests {
             format!("{name} — harbor-hotfix"),
             "a linked worktree: its folder"
         );
-        assert_eq!(title_of(tab_title(true, "", "", "")), name, "the Open Repository screen");
+        assert_eq!(title_of(tab_title(true, "", "", "")), name, "the Open screen");
         assert_eq!(title_of(None), name, "no tab");
     }
 

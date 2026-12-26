@@ -16,7 +16,7 @@ const refRun = vi.fn();
 const refAlt = vi.fn();
 vi.mock('./sources', () => ({
   actionEntries: () => [
-    { id: 'action:open', group: 'action', label: 'Open repository…', run: openRepo },
+    { id: 'action:open', group: 'action', label: 'Open…', run: openRepo },
     { id: 'action:thing', group: 'action', label: 'Do thing', run: doThing },
   ],
   refEntries: () => [{ id: 'ref:refs/heads/zeta', group: 'ref', label: 'zeta', run: refRun, alt: refAlt }],
@@ -36,8 +36,8 @@ describe('Palette Enter', () => {
     act(() => usePalette.getState().show());
     const input = await screen.findByLabelText('Command palette query');
     fireEvent.change(input, { target: { value: 'thing' } });
-    // The list still shows the empty query's results (Open repository… first)…
-    expect(screen.getAllByRole('option')[0].textContent).toContain('Open repository');
+    // The list still shows the empty query's results (Open… first)…
+    expect(screen.getAllByRole('option')[0].textContent).toContain('Open…');
     fireEvent.keyDown(input, { key: 'Enter' });
     // …but Enter answers the query as typed.
     expect(doThing).toHaveBeenCalledTimes(1);

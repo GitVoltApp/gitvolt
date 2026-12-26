@@ -995,7 +995,7 @@ fn build_defs() -> Vec<Def> {
             "editor-folders",
             "Folders",
             "clone destination scan your repos folder",
-            "Where Open Repository looks for your repositories, and where a clone goes by default.",
+            "Where the Open screen looks for your repositories, and where a clone goes by default.",
             Ctl::Custom(repos_folder),
             Binding::Profile("reposFolder", || Value::Null),
         ),

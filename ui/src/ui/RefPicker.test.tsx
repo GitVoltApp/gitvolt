@@ -37,6 +37,20 @@ describe('RefPicker toggle', () => {
   });
 });
 
+describe('RefPicker of items to turn on and off', () => {
+  it('shows a check or nothing, and the cursor stays where it was when a pick changes them', () => {
+    const items = (on: boolean): PickItem[] => [{ id: 'a', label: 'atlas', checked: true }, { id: 'h', label: 'harbor', checked: on }];
+    const { rerender } = picker({ items: items(false) });
+    const checks = () => screen.getAllByRole('option').map((o) => [o.getAttribute('aria-checked'), !!o.querySelector('svg:not(.picker-unchecked)')]);
+    expect(checks()).toEqual([['true', true], ['false', false]]);
+    fireEvent.keyDown(input(), { key: 'ArrowDown' });
+    expect(selected()).toEqual(['harbor']);
+    rerender(<RefPicker anchor={new DOMRect(0, 0, 100, 20)} placeholder="Find a branch" items={items(true)} onPick={vi.fn()} onClose={vi.fn()} />);
+    expect(checks()).toEqual([['true', true], ['true', true]]);
+    expect(selected()).toEqual(['harbor']);
+  });
+});
+
 describe('RefPicker', () => {
   it('filters by substring and picks with the keyboard', () => {
     const onPick = vi.fn();

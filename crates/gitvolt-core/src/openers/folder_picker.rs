@@ -1,4 +1,4 @@
-//! "Open Repository" and "your repos": the system folder picker. On Linux it's
+//! The Open screen and "Your repos": the system folder picker. On Linux it's
 //! xdg-desktop-portal's `org.freedesktop.portal.FileChooser.OpenFile{directory: true}`, over the
 //! same session-bus connection the "Other…" chooser uses (`chooser::linux::shared_bus`). Unlike
 //! `OpenURI.OpenFile`, this call's result matters (the folder the user picked), so the request has

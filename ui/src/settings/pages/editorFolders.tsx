@@ -35,7 +35,7 @@ const offs = [
     {
       id: 'reposFolder', label: 'Default repos directory', page: 'editor-folders', group: 'Folders',
       keywords: 'clone destination scan your repos folder',
-      description: 'Where Open Repository looks for your repositories, and where a clone goes by default.',
+      description: 'Where the Open screen looks for your repositories, and where a clone goes by default.',
       Control: ReposFolderControl, binding: profileField('reposFolder', null),
     },
   ]),

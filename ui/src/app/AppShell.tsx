@@ -54,7 +54,7 @@ export function AppShell({ error = null }: { error?: string | null }) {
   useEffect(() => {
     if (loaded && active !== activeTab) useAppState.getState().updateProfile((p) => ({ ...p, activeTab: active }));
   }, [loaded, active, activeTab]);
-  // No tab open: show the Open Repository screen, once boot has opened any launch repos.
+  // No tab open: show the Open screen, once boot has opened any launch repos.
   const booted = useAppState((s) => s.booted);
   useEffect(() => {
     if (booted && tabs.length === 0) useAppState.getState().updateProfile((p) => openBlankTab(p).profile);

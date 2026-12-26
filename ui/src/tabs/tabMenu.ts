@@ -110,7 +110,7 @@ registerMenu<TabTarget, TabEnv>({
 });
 
 // The tab bar's empty-space menu: Reopen <name> (the same function as Ctrl+Shift+T) and the saved
-// groups, then Open repository and Clone (the registry's own actions).
+// groups, then Open and Clone (the registry's own actions).
 export interface TabBarEnv { lastClosed: { path: string; alias: string | null } | null; savedGroups?: SavedTabGroup[] }
 
 registerMenu<null, TabBarEnv>({
@@ -149,7 +149,7 @@ registerMenu<null, TabBarEnv>({
 registerMenu<null, TabBarEnv>({
   id: 'tabbar.open', kind: 'tabbar', group: 'open', order: 0,
   rows: () => [
-    row('tabbar.openRepo', 'Open repository…', ICONS.openRepo, 'Open the Open Repository screen in a new tab', () => openFromStrip(), { shortcut: resolveChord('Mod+O') }),
+    row('tabbar.openRepo', 'Open…', ICONS.openRepo, 'Show the Open screen in a new tab', () => openFromStrip(), { shortcut: resolveChord('Mod+O') }),
     row('tabbar.clone', 'Clone repository…', ICONS.clone, 'Clone a repository into a new tab', () => openFromStrip('clone')),
     row('tabbar.openRemote', 'Open remote repository…', ICONS.openRemote, OPEN_REMOTE_TOOLTIP, () => openFromStrip('remote')),
   ],

@@ -374,6 +374,24 @@ async fn scan_folders_merges_dedupes_and_skips_bad_folders() {
     assert!(api.dispatch(scan(serde_json::json!([]))).await.unwrap().as_array().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn wip_counts_reads_repositories_that_arent_open_and_leaves_out_what_git_cant() {
+    let (changed, clean, plain) = (TestRepo::new(), TestRepo::new(), tempfile::tempdir().unwrap());
+    changed.write("a.txt", "a\n");
+    changed.git(&["add", "a.txt"]);
+    changed.commit("a");
+    changed.write("a.txt", "b\n");
+    changed.write("new/one.txt", "1\n");
+    changed.write("new/two.txt", "2\n");
+    clean.commit("c");
+    let paths = serde_json::json!([changed.path(), clean.path(), plain.path(), "/no/such/dir", "relative"]);
+    let got =
+        api().dispatch(req(serde_json::json!({"method": "wipCounts", "params": {"paths": paths}}))).await.unwrap();
+    let counts = |modified: u32, added: u32| serde_json::json!({"modified": modified, "added": added, "deleted": 0, "renamed": 0, "conflicted": 0});
+    let of = |r: &TestRepo| r.path().display().to_string();
+    assert_eq!(got, serde_json::json!({ of(&changed): counts(1, 2), of(&clean): counts(0, 0) }));
+}
+
 #[cfg(unix)] // /bin/echo and /bin/sh as editors
 #[tokio::test]
 async fn the_custom_editor_template_opens_through_the_launcher() {

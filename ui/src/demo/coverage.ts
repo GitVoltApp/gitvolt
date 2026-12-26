@@ -74,6 +74,7 @@ export const COVERAGE = {
   saveExport: 'notInDemo',
   scanRepos: 'canned',
   scanFolders: 'canned',
+  wipCounts: 'real',
   suggestReposFolder: 'canned',
   listFolders: 'notInDemo',
   watchRepo: 'real',
