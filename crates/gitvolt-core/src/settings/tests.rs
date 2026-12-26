@@ -730,6 +730,55 @@ fn recent_repos_keep_pinned_and_cap_the_rest() {
 }
 
 #[test]
+fn a_repo_is_in_several_groups_and_they_outlive_the_recent_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let group = |id: &str, parent: Option<&str>| RepoGroup {
+        id: id.into(),
+        name: id.into(),
+        color: "blue".into(),
+        parent: parent.map(str::to_string),
+        repos: vec![GroupedRepo { path: "/r/harbor".into(), name: "harbor".into() }],
+    };
+    let groups = vec![group("work", None), group("api", Some("work"))];
+    let store = SettingsStore::open(dir.path());
+    let mut p = store.active_profile();
+    p.repo_groups = groups.clone();
+    p.open_repo_groups = ["work", "gone"].map(String::from).to_vec();
+    store.save_profile(p).unwrap();
+    store.flush_now().unwrap();
+    let p = SettingsStore::open(dir.path()).active_profile();
+    assert!(p.recent.is_empty());
+    assert_eq!(p.repo_groups, groups, "the repository in both, after a restart");
+    assert_eq!(p.open_repo_groups, ["work"], "and those open, but a deleted one");
+}
+
+#[test]
+fn a_group_whose_parent_is_gone_or_inside_it_goes_to_the_top() {
+    let store = SettingsStore::in_memory();
+    let mut p = store.active_profile();
+    let group = |id: &str, parent: &str| RepoGroup {
+        id: id.into(),
+        parent: Some(parent.into()).filter(|p: &String| !p.is_empty()),
+        ..Default::default()
+    };
+    // `lost` hangs from nothing, `a` and `b` from each other with `c` under them, `own` from itself; `deep` is fine.
+    p.repo_groups = vec![
+        group("lost", "gone"),
+        group("under", "lost"),
+        group("a", "b"),
+        group("b", "a"),
+        group("c", "b"),
+        group("own", "own"),
+        group("top", ""),
+        group("deep", "top"),
+    ];
+    store.save_profile(p).unwrap();
+    let parents: Vec<Option<String>> = store.active_profile().repo_groups.into_iter().map(|g| g.parent).collect();
+    let at = |s: &str| Some(s.to_string());
+    assert_eq!(parents, [None, at("lost"), None, at("a"), at("b"), None, None, at("top")]);
+}
+
+#[test]
 fn profiles_create_switch_delete() {
     let store = SettingsStore::in_memory();
     let work = store.create_profile("Work stuff", "#ff0000").unwrap();

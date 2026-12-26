@@ -105,6 +105,17 @@ pub(super) fn discover_options(defaults: gix::open::Options, _: gix::sec::Trust)
     defaults.object_store_slots(ODB_SLOTS)
 }
 
+/// The repository `path` is in, and the root of the worktree it's in.
+pub(super) fn discover(path: &str) -> Result<(gix::ThreadSafeRepository, PathBuf), GbError> {
+    let repo = gix::ThreadSafeRepository::discover_opts(path, Default::default(), discover_options)
+        .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("Not a git repository: {path}")))?;
+    let root = repo
+        .work_dir()
+        .map(|p| crate::platform::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()))
+        .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Bare repositories are not supported"))?;
+    Ok((repo, root))
+}
+
 /// Fewer than a quarter of `repo`'s object-store slots are free (`ODB_SLOTS`): time to reopen.
 pub(crate) fn odb_nearly_full(repo: &gix::ThreadSafeRepository) -> bool {
     let m = repo.objects.metrics();
@@ -264,12 +275,7 @@ impl Api {
 
     pub(crate) async fn open_repo(&self, path: &str) -> Result<RepoSummary, GbError> {
         self.git_version().await?;
-        let repo = gix::ThreadSafeRepository::discover_opts(path, Default::default(), discover_options)
-            .map_err(|_| GbError::new(GbErrorKind::NotFound, format!("Not a git repository: {path}")))?;
-        let opened = repo
-            .work_dir()
-            .map(|p| crate::platform::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()))
-            .ok_or_else(|| GbError::new(GbErrorKind::InvalidInput, "Bare repositories are not supported"))?;
+        let (repo, opened) = discover(path)?;
         let common_dir = {
             let local = repo.to_thread_local();
             crate::platform::fs::canonicalize(local.common_dir()).unwrap_or_else(|_| local.common_dir().to_path_buf())

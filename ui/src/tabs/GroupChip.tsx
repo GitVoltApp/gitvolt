@@ -23,15 +23,16 @@ const insideList = (t: EventTarget | null) => t instanceof Node && !!document.qu
 /**
  * A group's chip at its start in the tab strip: its name (or only its colour) on the group's
  * colour. A click collapses or expands the group, a drag moves the whole group (`onPointerDown`,
- * the strip's drag), a right-click or the menu key opens the group menu. Hovering it shows the
+ * the strip's drag), a middle click closes it (`onClose`), a right-click or the menu key opens the group menu. Hovering it shows the
  * list of its tabs after the strip's hover delay; ArrowDown opens that list from the keyboard.
  */
-export function GroupChip({ group, style, className, onPointerDown, onToggle, onKeyDown }: {
+export function GroupChip({ group, style, className, onPointerDown, onToggle, onClose, onKeyDown }: {
   group: TabGroup;
   style?: CSSProperties;
   className?: string;
   onPointerDown(e: ReactPointerEvent<HTMLElement>): void;
   onToggle(): void;
+  onClose(): void;
   onKeyDown(e: ReactKeyboardEvent<HTMLElement>): void;
 }) {
   const timer = useRef<number | undefined>(undefined);
@@ -68,7 +69,9 @@ export function GroupChip({ group, style, className, onPointerDown, onToggle, on
         window.clearTimeout(timer.current);
         if (!insideList(e.relatedTarget)) leaveSoon();
       }}
+      onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
       onClick={onToggle}
+      onAuxClick={(e) => { if (e.button === 1) onClose(); }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();

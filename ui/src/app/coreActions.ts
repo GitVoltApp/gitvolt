@@ -57,7 +57,14 @@ export function openRepoInEditor(repoId: number, worktree: string): void {
 export function openFromStrip(kind: 'open' | 'clone' | 'remote' = 'open'): void {
   const { profile, tabId } = openBlankTab(useAppState.getState().profile, undefined, true);
   useAppState.getState().setProfile(profile);
-  if (kind === 'clone') useOpenUi.getState().requestClone(tabId);
+  if (kind !== 'open') useOpenUi.getState().ask(tabId, kind);
+}
+
+/** A new Open tab for its Clone or its Remote section. */
+function openFor(form: 'clone' | 'remote'): void {
+  const { profile, tabId } = openBlankTab(useAppState.getState().profile);
+  useAppState.getState().setProfile(profile);
+  useOpenUi.getState().ask(tabId, form);
 }
 
 const off = registerActions([
@@ -67,16 +74,12 @@ const off = registerActions([
   },
   {
     id: 'file.clone', label: 'Clone repository…', group: 'File', icon: CopyPlus, tooltip: 'Clone a repository into a new tab',
-    run: () => {
-      const { profile, tabId } = openBlankTab(useAppState.getState().profile);
-      useAppState.getState().setProfile(profile);
-      useOpenUi.getState().requestClone(tabId);
-    },
+    run: () => openFor('clone'),
   },
   {
     id: 'file.openRemote', label: 'Open remote repository…', group: 'File', icon: Server, tooltip: OPEN_REMOTE_TOOLTIP,
     // The web UI can't start ssh or docker: the Open screen's Remote section says it's the desktop app's.
-    run: () => update((p) => openBlankTab(p).profile),
+    run: () => openFor('remote'),
   },
   // Ctrl+W (the user's words: "close tab aka close repo, or close file like ESC if a
   // file is open"): with a file open it closes that file, else the tab — one or the other per

@@ -151,6 +151,7 @@ fn read_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
         json!({"method": "worktreeFiles", "params": {"repo": id, "worktree": wt}}),
         json!({"method": "worktreePathKind", "params": {"repo": id, "worktree": wt, "path": "a.txt"}}),
         json!({"method": "peekRepo", "params": {"path": wt}}),
+        json!({"method": "worktreeAt", "params": {"path": wt}}),
         json!({"method": "signature", "params": {"repo": id, "id": head}}),
         json!({"method": "avatar", "params": {"email": "ada@example.com"}}),
         // --- GitHub commit-author avatars ---
@@ -198,6 +199,7 @@ fn read_samples(id: u32, r: &TestRepo) -> Vec<serde_json::Value> {
         json!({"method": "setProxyPassword", "params": {"password": null}}),
         json!({"method": "scanRepos", "params": {"root": root, "refresh": true}}),
         json!({"method": "scanFolders", "params": {"roots": [root], "refresh": true}}),
+        json!({"method": "wipCounts", "params": {"path": wt}}),
         json!({"method": "suggestReposFolder"}),
         json!({"method": "listFolders", "params": {"path": root}}),
         json!({"method": "watchRepo", "params": {"repo": id}}),

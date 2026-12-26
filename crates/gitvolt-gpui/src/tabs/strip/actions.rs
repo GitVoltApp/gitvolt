@@ -295,6 +295,15 @@ impl GitVolt {
         );
     }
 
+    /// A middle click on `id`'s chip: it's saved and closed.
+    pub(super) fn close_tab_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.strip_ui.list = None;
+        self.strip_ui.list_keys = None;
+        self.strip_ui.list_gen += 1;
+        self.save_and_close_group(id, cx);
+        cx.notify();
+    }
+
     /// Rename, in place: `RenameInput`.
     pub(crate) fn start_tab_rename(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(ix) else { return };

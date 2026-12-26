@@ -25,10 +25,14 @@ pub(crate) struct PickItem {
     pub(crate) detail: Option<SharedString>,
     pub(crate) icon: Option<&'static str>,
     pub(crate) current: bool,
+    /// On or off by itself: a check or nothing in the icon's place, and a pick leaves the picker open, its items built again
+    /// (`PickRequest::build`).
+    pub(crate) checked: Option<bool>,
     pub(crate) tooltip: Option<SharedString>,
 }
 
 type OnPick = Rc<dyn Fn(&PickItem, &mut Window, &mut App)>;
+type Build = Rc<dyn Fn(&App) -> Vec<PickItem>>;
 
 /// The toggle right of the search box (the branch picker's alphabetical or recent).
 #[derive(Clone)]
@@ -59,6 +63,8 @@ pub(crate) struct PickRequest {
     /// The box it opens under.
     pub(crate) anchor: Bounds<Pixels>,
     pub(crate) items: Vec<PickItem>,
+    /// Makes the items again after a pick of a `checked` one.
+    pub(crate) build: Option<Build>,
     pub(crate) placeholder: SharedString,
     pub(crate) toggle: Option<PickToggle>,
     pub(crate) on_pick: OnPick,
@@ -69,6 +75,7 @@ pub(crate) struct Picker {
     key: Option<SharedString>,
     anchor: Bounds<Pixels>,
     items: Rc<Vec<PickItem>>,
+    build: Option<Build>,
     toggle: Option<PickToggle>,
     on_pick: OnPick,
     actions: Rc<Vec<PickAction>>,
@@ -162,6 +169,7 @@ pub(crate) fn open(req: PickRequest, window: &mut Window, cx: &mut App) {
         key: req.key,
         anchor: req.anchor,
         items: Rc::new(req.items),
+        build: req.build,
         toggle: req.toggle,
         on_pick: req.on_pick,
         actions: Rc::new(req.actions),
@@ -174,6 +182,12 @@ pub(crate) fn open(req: PickRequest, window: &mut Window, cx: &mut App) {
         bounds: Bounds::default(),
     });
     cx.refresh_windows();
+}
+
+/// Where the menu it's chosen from is: it takes that menu's place.
+pub(crate) fn in_menus_place(cx: &App) -> Bounds<Pixels> {
+    let at = super::menu::last_origin(cx);
+    Bounds::new(point(at.x, at.y - px(4.)), size(px(0.), px(0.)))
 }
 
 /// Opens it under a control marked with `ui::anchor(key, ..)`, or at (`fallback`).
@@ -209,6 +223,7 @@ pub(crate) fn open_below_with(
             key: Some(key),
             anchor,
             items,
+            build: None,
             placeholder: placeholder.into(),
             toggle,
             on_pick: Rc::new(on_pick),
@@ -253,8 +268,26 @@ fn pick_at(index: usize, window: &mut Window, cx: &mut App) {
     let Some(p) = Ui::get(cx).picker.as_ref() else { return };
     let Some(item) = p.items.get(index).cloned() else { return };
     let run = p.on_pick.clone();
+    if item.checked.is_some() {
+        run(&item, window, cx);
+        return rebuild(cx);
+    }
     close(window, cx);
     run(&item, window, cx);
+}
+
+/// The items as they are after a pick: the filter and the cursor stay.
+fn rebuild(cx: &mut App) {
+    let Some(p) = Ui::get(cx).picker.as_ref() else { return };
+    let Some(build) = p.build.clone() else { return };
+    let (q, items) = (p.input.read(cx).text().to_string(), build(cx));
+    if let Some(p) = Ui::get_mut(cx).picker.as_mut() {
+        p.shown = Rc::new(filtered(&items, &q));
+        p.cursor = p.cursor.min((p.shown.len() + p.actions.len()).saturating_sub(1));
+        p.items = Rc::new(items);
+    }
+    super::tooltip::hide(cx);
+    cx.refresh_windows();
 }
 
 fn pick_cursor(window: &mut Window, cx: &mut App) {
@@ -399,7 +432,11 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                             }
                         })
                         .on_mouse_up(MouseButton::Left, move |_, window, cx| pick_at(i, window, cx))
-                        .children(item.icon.map(|g| icon(g, 13., color)))
+                        .children(match item.checked {
+                            Some(true) => Some(icon("check", 13., color).into_any_element()),
+                            Some(false) => Some(div().flex_none().size(px(13.)).into_any_element()),
+                            None => item.icon.map(|g| icon(g, 13., color).into_any_element()),
+                        })
                         .child(
                             div()
                                 .flex_1()

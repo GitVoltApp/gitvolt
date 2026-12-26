@@ -382,4 +382,14 @@ impl Api {
         let scans = futures_util::future::join_all(roots.into_iter().map(|r| self.scan_root(r, refresh))).await;
         Ok(crate::scan::merge_scans(scans.into_iter().filter_map(Result::ok)))
     }
+
+    /// In the background reads' share of the app's `git status` (`status_in_background`): no tab may show it.
+    pub(super) async fn wip_counts(&self, path: &str) -> Result<crate::status::WipCounts, GbError> {
+        let root = Path::new(path);
+        // From a folder that's no repository (any more), git would go up to the one it's in, and count that one's.
+        if !root.is_absolute() || crate::worktree::git_dir_of(root).is_none() {
+            return Err(GbError::new(GbErrorKind::NotFound, format!("Not a git repository: {path}")));
+        }
+        Ok(crate::status::summarize(&crate::status::status_in_background(&self.cli, root).await?))
+    }
 }

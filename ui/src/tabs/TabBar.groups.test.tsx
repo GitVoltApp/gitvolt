@@ -14,6 +14,7 @@ Object.defineProperty(Element.prototype, 'animate', { configurable: true, value:
 
 const { useAppState, EMPTY_PROFILE } = await import('../app/state');
 const { TabBar } = await import('./TabBar');
+const { useOpenUi } = await import('../open/openUi');
 const { useGroupUi, GROUP_LIST_DELAY_MS } = await import('./groupUi');
 const { ArmLayer } = await import('../ui/arm/ArmLayer');
 const { armClock, press } = await import('../ui/arm/armTesting');
@@ -74,6 +75,32 @@ describe('the group chip', () => {
     expect(b.classList.contains('grouped')).toBe(true);
     expect(b.dataset.groupColor).toBe('green');
     expect(a.classList.contains('grouped')).toBe(false);
+  });
+
+  it('a middle click saves and closes it, no other', () => {
+    setTabs(['a', 'b', 'c'], 'a', [group('w', ['a'], { name: 'Work' }), group('i', ['b'], { name: 'API' })]);
+    render(<TabBar />);
+    const press = (name: RegExp, button: number) => fireEvent(chip(name), new MouseEvent('auxclick', { bubbles: true, button }));
+    press(/Work/, 2);
+    expect(tabNames(), 'a right click only opens the menu').toEqual(['a', 'b', 'c']);
+    press(/Work/, 1);
+    expect([tabNames(), profile().activeTab, profile().savedGroups.map((g) => g.name)]).toEqual([['b', 'c'], 'b', ['Work']]);
+  });
+
+  it("a tab whose repository is opening shows it, and still closes", async () => {
+    const { useRuntime } = await import('../app/runtime');
+    setTabs(['a', 'b'], 'a');
+    render(<TabBar />);
+    const busy = () => screen.getAllByRole('tab').map((t) => [t.getAttribute('aria-busy'), !!t.querySelector('.tab-opening')]);
+    expect(busy(), 'one never shown yet is not being opened').toEqual([[null, false], [null, false]]);
+    act(() => useRuntime.getState().patch('a', { status: 'loading', error: null }));
+    expect(busy()).toEqual([['true', true], [null, false]]);
+    act(() => useRuntime.getState().patch('a', { status: 'error', error: 'gone' }));
+    expect(busy()[0]).toEqual([null, false]);
+    act(() => useRuntime.getState().patch('a', { status: 'loading', error: null }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close a' }));
+    expect(tabNames()).toEqual(['b']);
+    act(() => useRuntime.setState({ tabs: {} }));
   });
 
   it('a click collapses it to the chip (the active tab stays shown) and expands it again', () => {
@@ -434,7 +461,7 @@ describe('the tab bar\'s empty space', () => {
   it('a new tab from the empty space (double click, menu rows, the Open button) goes to the far right; Ctrl+O still goes after the active tab', async () => {
     const { runAction } = await import('../app/actions');
     const { buildMenu } = await import('../menu/registry');
-    const rows = () => buildMenu('tabbar', null, { lastClosed: null, savedGroups: [] }).filter((r) => r.kind === 'action' && r.id.startsWith('tabbar.open'));
+    const rows = () => buildMenu('tabbar', null, { lastClosed: null, savedGroups: [] }).filter((r) => r.kind === 'action' && /^tabbar\.(open|clone)/.test(r.id));
     render(<TabBar />);
     const kinds = () => profile().tabs.map((t) => t.kind).join(',');
     const reset = () => setTabs(['a', 'b', 'c'], 'a', [group('g1', ['b', 'c'])]);
@@ -446,14 +473,21 @@ describe('the tab bar\'s empty space', () => {
     reset();
     fireEvent.click(screen.getByRole('button', { name: 'Open repository' }));
     expect(kinds()).toBe('repo,repo,repo,open');
-    for (const row of [...rows(), ...rows().slice(0, 1)]) {
+    const asked = () => useOpenUi.getState().asked;
+    for (const [i, form] of [undefined, 'clone', 'remote', undefined].entries()) {
       reset();
-      act(() => (row as { run: () => void }).run());
+      act(() => { useOpenUi.getState().consume(); (rows()[i % 3] as { run: () => void }).run(); });
+      expect(asked()).toEqual(form ? { tab: profile().activeTab, form } : null);
       expect(kinds()).toBe('repo,repo,repo,open');
       expect(profile().activeTab).toBe(profile().tabs[3].id);
     }
     reset();
     act(() => runAction('file.openRepo'));
     expect(kinds()).toBe('repo,open,repo,repo');
+    for (const form of ['clone', 'openRemote']) {
+      reset();
+      act(() => runAction(`file.${form}`));
+      expect([kinds(), asked()]).toEqual(['repo,open,repo,repo', { tab: profile().activeTab, form: form === 'clone' ? 'clone' : 'remote' }]);
+    }
   });
 });

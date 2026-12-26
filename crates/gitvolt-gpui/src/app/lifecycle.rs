@@ -39,6 +39,19 @@ impl GitVolt {
         self.rt.spawn(async move { api.dispatch(Request::ReleaseRepo { holder }).await });
     }
 
+    /// Tab `holder` went while `repo` was being opened for it: with no other tab on it, the core lets go of it.
+    pub(crate) fn let_go_repo(&self, holder: String, repo: u32) {
+        if cfg!(test) {
+            self.hold_repo(holder.clone(), repo);
+            return self.release_repo(holder);
+        }
+        let api = self.api.clone();
+        self.rt.spawn(async move {
+            api.dispatch(Request::HoldRepo { holder: holder.clone(), repo }).await.ok();
+            api.dispatch(Request::ReleaseRepo { holder }).await
+        });
+    }
+
     fn free_tab_id(&self, repo: u32) -> u32 {
         (0..).map(|n| repo | (n << CORE_BITS)).find(|id| !self.tabs.iter().any(|t| t.id == *id)).unwrap_or(repo)
     }

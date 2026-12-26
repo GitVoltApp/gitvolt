@@ -1,4 +1,4 @@
-import { FolderPlus, Settings, X } from 'lucide-react';
+import { FolderPlus, LoaderCircle, Settings, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { Profile } from '../api/gen/Profile';
 import type { TabState } from '../api/gen/TabState';
@@ -8,7 +8,7 @@ import { useRuntime } from '../app/runtime';
 import { useAppState } from '../app/state';
 import { useShallow } from 'zustand/react/shallow';
 import { guardTabClose } from '../diff/workingCopy';
-import { groupById, groupOf, groupOnto, moveGroup, placeTab, stripItems, toggleGroupCollapsed, type Place, type StripItem } from '../app/tabGroups';
+import { groupById, groupOf, groupOnto, moveGroup, placeTab, saveAndCloseGroup, stripItems, toggleGroupCollapsed, type Place, type StripItem } from '../app/tabGroups';
 import { activateTab, closeTab, renameTab, tabLabel } from '../app/tabs';
 import { openContextMenu } from '../menu/menuStore';
 import { buildMenu } from '../menu/registry';
@@ -191,6 +191,7 @@ export function TabBar() {
   const closedCount = useAppState((s) => s.profile.closedTabs.length);
   const lastClosed = useAppState((s) => s.profile.closedTabs.at(-1) ?? null);
   const repoNames = useRuntime(useShallow((s) => tabs.map((t) => s.tabs[t.id]?.repo?.name)));
+  const opening = useRuntime(useShallow((s) => tabs.map((t) => s.tabs[t.id]?.status === 'loading' && !s.tabs[t.id].repo)));
   const renaming = useTabUi((s) => s.renaming);
   const menuGroup = useGroupUi((s) => (s.menu ? tabGroups.find((g) => g.id === s.menu) ?? null : null));
   const list = useGroupUi((s) => s.list);
@@ -277,6 +278,11 @@ export function TabBar() {
           const key = itemKey(item);
           if (item.kind === 'chip') {
             const g = item.group;
+            const close = () => guardTabClose(g.tabs, () => {
+              // Opened again, its list isn't.
+              useGroupUi.getState().closeList();
+              update((p) => saveAndCloseGroup(p, g.id));
+            });
             return (
               <GroupChip
                 key={key}
@@ -285,6 +291,7 @@ export function TabBar() {
                 style={itemStyle(key)}
                 onPointerDown={(e) => onPointerDown(e, () => groupPlan(useAppState.getState().profile, g.id, update))}
                 onToggle={() => { if (!consumeClick()) update((p) => toggleGroupCollapsed(p, g.id)); }}
+                onClose={close}
                 onKeyDown={(e) => { rove(e); }}
               />
             );
@@ -302,6 +309,7 @@ export function TabBar() {
               role={hidden ? undefined : 'tab'}
               aria-selected={hidden ? undefined : t.id === active}
               aria-hidden={hidden || undefined}
+              aria-busy={opening[index] || undefined}
               inert={hidden || undefined}
               tabIndex={t.id === active ? 0 : -1}
               data-tab-id={t.id}
@@ -336,6 +344,7 @@ export function TabBar() {
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => { e.stopPropagation(); guardTabClose([t.id], () => update((p) => closeTab(p, t.id))); }}
               >
+                {opening[index] && <LoaderCircle size={12} className="tab-opening" aria-hidden />}
                 <X size={12} aria-hidden />
               </button>
             </div>

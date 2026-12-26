@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { LucideIcon } from 'lucide-react';
+import { Check, type LucideIcon } from 'lucide-react';
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { HoverTooltip, useHoverTooltip } from './HoverTooltip';
@@ -9,8 +9,9 @@ import { usePressDrag } from '../menu/pressDrag';
 import './picker.css';
 import { ClearableInput } from './ClearableInput';
 
-/** `tooltip` may be a function: called when the row's tooltip shows, not for every row. */
-export interface PickItem { id: string; label: string; detail?: string; icon?: LucideIcon; current?: boolean; tooltip?: string | (() => string) }
+/** `tooltip` may be a function: called when the row's tooltip shows, not for every row. `checked`: on or off by itself, a
+ * check or nothing in the icon's place; the caller keeps the picker open after a pick and gives it the new items. */
+export interface PickItem { id: string; label: string; detail?: string; icon?: LucideIcon; current?: boolean; checked?: boolean; tooltip?: string | (() => string) }
 
 /** A row under the list, after a separator, never filtered (the branch picker's Visit branch in
  * browser): ↓ past the last item reaches it, Enter runs it. Greyed, with why, when `disabledReason`. */
@@ -88,8 +89,10 @@ export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore,
   useLayoutEffect(() => {
     if (lastItems.current === items) return;
     lastItems.current = items;
-    setCursor(home(shown));
-  }, [items, shown]);
+    // Items to turn on and off: a pick changes them, and the cursor stays where it was.
+    if (items.some((i) => i.checked !== undefined)) setCursor((c) => Math.min(c < 0 ? 0 : c, shown.length + actions.length - 1));
+    else setCursor(home(shown));
+  }, [items, shown, actions.length]);
   const placed = useRef(false);
   // Before paint, so the first frame already has the active row in view: centred on the first
   // placement, the nearest edge after (arrow keys).
@@ -279,13 +282,14 @@ function useRowTooltip(shown: PickItem[]) {
 const PickRow = memo(function PickRow({ item, index, id, selected, top, onEnter, onPick, tip }: {
   item: PickItem; index: number; id: string; selected: boolean; top: number; onEnter(i: number): void; onPick(item: PickItem): void; tip: RowTip;
 }) {
-  const Icon = item.icon;
+  const Icon = item.checked === undefined ? item.icon : Check;
   const has = !!item.tooltip;
   return (
     <div
       id={id}
       role="option"
       aria-selected={selected}
+      aria-checked={item.checked}
       data-current={item.current || undefined}
       className="picker-item"
       style={{ transform: `translateY(${top}px)` }}
@@ -296,7 +300,7 @@ const PickRow = memo(function PickRow({ item, index, id, selected, top, onEnter,
       onMouseMove={has ? (e) => tip.move(e, item) : undefined}
       onMouseLeave={has ? (e) => tip.leave(e) : undefined}
     >
-      {Icon && <Icon size={13} aria-hidden />}
+      {Icon && <Icon size={13} className={item.checked === false ? 'picker-unchecked' : undefined} aria-hidden />}
       <span className="picker-label">{item.label}</span>
       {item.detail && <span className="picker-detail">{item.detail}</span>}
     </div>

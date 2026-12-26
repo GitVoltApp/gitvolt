@@ -138,6 +138,7 @@ export const api = {
   worktreePathKind: (repo: number, worktree: string, path: string) => call('worktreePathKind', { repo, worktree, path }),
   /** A repository not opened yet, read just enough to match a forge URL: its remotes and checked-out branch. */
   peekRepo: (path: string) => call('peekRepo', { path }),
+  worktreeAt: (path: string) => call('worktreeAt', { path }),
   signature: (repo: number, id: string) => call('signature', { repo, id }),
   /** `null` when there's no avatar for `email` (or no avatar provider, as in the harness). `repo`:
    * the tab asking; its forge project is the last place asked (who the email's commits belong to,
@@ -201,6 +202,7 @@ export const api = {
   scanRepos: (root: string, refresh: boolean) => call('scanRepos', { root, refresh }),
   /** The repos in every folder, scanned in parallel, merged and de-duplicated ("Your repos"). */
   scanFolders: (roots: string[], refresh: boolean) => call('scanFolders', { roots, refresh }),
+  wipCounts: (path: string) => call('wipCounts', { path }),
   /** Clones `url` into the absolute `dest`; the op's label is `dest`. */
   clone: (url: string, dest: string) => call('clone', { url, dest }),
   suggestReposFolder: () => call('suggestReposFolder'),

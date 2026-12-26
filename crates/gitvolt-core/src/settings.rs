@@ -451,6 +451,30 @@ pub struct RecentRepo {
     pub opened_at: i64,
 }
 
+/// A repository in one of the Open Repository screen's groups, kept apart from `recent`: one dropped from there stays in its groups.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct GroupedRepo {
+    pub path: String,
+    pub name: String,
+}
+
+/// One of the Open Repository screen's groups of repositories: a folder of its own, not one on disk. A repository can be in
+/// several, and a group in another, however deep.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct RepoGroup {
+    pub id: String,
+    pub name: String,
+    /// A palette colour's name, as `TabGroup::color`.
+    pub color: String,
+    /// The group it's in; `None`: the top level. The list is flat, so no nesting meets the JSON reader's depth limit.
+    pub parent: Option<String>,
+    pub repos: Vec<GroupedRepo>,
+}
+
 /// How the remote form reaches another machine (docs/decisions/remote-agent.md).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -619,6 +643,12 @@ pub struct Profile {
     pub closed_tabs: Vec<ClosedTab>,
     /// Newest first.
     pub recent: Vec<RecentRepo>,
+    /// The Open Repository screen's groups of repositories, in the order they were made (the screen sorts them by name).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repo_groups: Vec<RepoGroup>,
+    /// Those open in the tree of them, by id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_repo_groups: Vec<String>,
     /// Repositories opened on other machines through the remote form, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_connections: Vec<RemoteConnection>,
@@ -682,6 +712,8 @@ impl Default for Profile {
             saved_groups: Vec::new(),
             closed_tabs: Vec::new(),
             recent: Vec::new(),
+            repo_groups: Vec::new(),
+            open_repo_groups: Vec::new(),
             remote_connections: Vec::new(),
             remote_forge_projects: BTreeMap::new(),
             repos_folder: None,
@@ -911,6 +943,32 @@ fn trim_profile(p: &mut Profile) {
         kept.sort_by_key(|r| std::cmp::Reverse(r.opened_at));
         p.recent = kept;
     }
+    fix_group_parents(&mut p.repo_groups);
+    let ids: std::collections::HashSet<&str> = p.repo_groups.iter().map(|g| g.id.as_str()).collect();
+    p.open_repo_groups.retain(|id| ids.contains(id.as_str()));
+}
+
+/// A group whose parent is gone, or is itself inside the group (a file edited by hand), goes to the top level: every
+/// group is reachable from there.
+fn fix_group_parents(groups: &mut [RepoGroup]) {
+    let parent_of = |groups: &[RepoGroup], id: &str| groups.iter().find(|g| g.id == id).and_then(|g| g.parent.clone());
+    for i in 0..groups.len() {
+        let missing = groups[i].parent.as_ref().is_some_and(|p| !groups.iter().any(|g| &g.id == p));
+        // Up from it, at most once past every group: a chain that comes back to it is a loop.
+        let mut at = groups[i].parent.clone();
+        let mut looped = false;
+        for _ in 0..groups.len() {
+            let Some(id) = at else { break };
+            looped = id == groups[i].id;
+            if looped {
+                break;
+            }
+            at = parent_of(groups, &id);
+        }
+        if missing || looped {
+            groups[i].parent = None;
+        }
+    }
 }
 
 impl SettingsStore {
@@ -944,6 +1002,7 @@ impl SettingsStore {
                 match load_json::<Profile>(&entry.path().join("profile.json"), PROFILE_VERSION) {
                     Loaded::Found(mut p) => {
                         p.id = id;
+                        fix_group_parents(&mut p.repo_groups);
                         // A profile from 1.5.0 or before: its accounts get ids (their tokens keep
                         // their names, `AccountKey::keyring_account`).
                         if crate::forge::accounts::assign_account_ids(&mut p.forge_accounts) {
