@@ -799,20 +799,17 @@ impl GitVolt {
         if let Some(h) = tab.history.as_ref() {
             self.close_history_walk(tab.id, h);
         }
+        if let Some((path, worktree)) = tab.saved_place().filter(|_| remember) {
+            let path = worktree.unwrap_or(path).to_string();
+            self.closed_tabs.push(crate::tabs::ClosedTab { path, alias: tab.alias.clone(), index: ix });
+            if self.closed_tabs.len() > 20 {
+                self.closed_tabs.remove(0);
+            }
+        }
         if !tab.is_open_tab() {
             self.release_repo(tab.state_id.clone());
             if self.tabs_on(core_repo(tab.id)).is_empty() {
                 self.sidebars.remove(&core_repo(tab.id));
-            }
-            if remember && tab.remote.is_none() {
-                self.closed_tabs.push(crate::tabs::ClosedTab {
-                    path: tab.worktree.clone(),
-                    alias: tab.alias.clone(),
-                    index: ix,
-                });
-                if self.closed_tabs.len() > 20 {
-                    self.closed_tabs.remove(0);
-                }
             }
             // The last tab on it stops watching; a remote one isn't opened again when its connection reconnects. Unless a
             // tab opened it again meanwhile: it's kept, and watched again (that tab's watch may have gone first).

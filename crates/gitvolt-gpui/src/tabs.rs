@@ -81,6 +81,24 @@ fn contiguous(order: &[String], groups: &[Value]) -> Vec<String> {
     out
 }
 
+/// The path a saved tab opens. An empty worktree is none: up to 2.3 a tab that couldn't be opened was saved with one.
+fn saved_path(t: &Value) -> Option<&str> {
+    t["worktree"].as_str().filter(|w| !w.is_empty()).or(t["path"].as_str())
+}
+
+impl crate::app::Tab {
+    /// The repository and worktree it's saved with; `None` for an Open tab, and a remote repository's, which opens through
+    /// its connection. One that couldn't be opened (its drive isn't there, say) has the path it was asked for.
+    pub(crate) fn saved_place(&self) -> Option<(&str, Option<&str>)> {
+        match &self.unopened {
+            _ if self.remote.is_some() => None,
+            Some(path) => Some((path, None)),
+            None if self.is_open_tab() => None,
+            None => Some((&self.repo_path, Some(&self.worktree))),
+        }
+    }
+}
+
 impl GitVolt {
     pub(crate) fn groups(&self) -> Vec<Value> {
         self.profile["tabGroups"].as_array().cloned().unwrap_or_default()
@@ -114,15 +132,17 @@ impl GitVolt {
             self.active = self.tabs.iter().position(|t| Some(&t.state_id) == active_id.as_ref()).unwrap_or(self.active);
         }
         // A remote repository's tab opens through its connection, which a start doesn't make (yet).
-        let tabs: Vec<Value> = self.tabs.iter().filter(|t| t.remote.is_none()).map(|t| {
-            if let Some(path) = &t.unopened {
-                json!({ "id": t.state_id, "kind": "repo", "path": path, "alias": t.alias, "worktree": t.worktree })
-            } else if t.is_open_tab() {
-                json!({ "id": t.state_id, "kind": "open", "path": null, "alias": t.alias })
-            } else {
-                json!({ "id": t.state_id, "kind": "repo", "path": t.repo_path, "alias": t.alias, "worktree": t.worktree })
-            }
-        }).collect();
+        let tabs: Vec<Value> = self
+            .tabs
+            .iter()
+            .filter(|t| t.remote.is_none())
+            .map(|t| match t.saved_place() {
+                Some((path, worktree)) => {
+                    json!({ "id": t.state_id, "kind": "repo", "path": path, "alias": t.alias, "worktree": worktree })
+                }
+                None => json!({ "id": t.state_id, "kind": "open", "path": null, "alias": t.alias }),
+            })
+            .collect();
         let closed: Vec<Value> =
             self.closed_tabs.iter().map(|c| json!({ "path": c.path, "alias": c.alias, "index": c.index })).collect();
         self.update_profile(
@@ -158,7 +178,7 @@ impl GitVolt {
                 (
                     t["id"].as_str().unwrap_or_default().to_string(),
                     t["kind"].as_str().unwrap_or("repo").to_string(),
-                    t["worktree"].as_str().or(t["path"].as_str()).map(str::to_string),
+                    saved_path(t).map(str::to_string),
                     t["alias"].as_str().map(str::to_string),
                 )
             })
@@ -938,8 +958,8 @@ impl GitVolt {
             .group_id_tabs(id)
             .iter()
             .filter_map(|i| self.tabs.get(*i))
-            .filter(|t| !t.is_open_tab())
-            .map(|t| json!({ "path": t.repo_path, "alias": t.alias, "worktree": t.worktree }))
+            .filter_map(|t| Some((t, t.saved_place()?)))
+            .map(|(t, (path, worktree))| json!({ "path": path, "alias": t.alias, "worktree": worktree }))
             .collect();
         if !tabs.is_empty() {
             let saved = json!({ "id": g["id"], "name": g["name"], "color": g["color"], "tabs": tabs });
@@ -950,9 +970,18 @@ impl GitVolt {
                 cx,
             );
         }
+        // A remote repository's tab opens through its connection, which the profile doesn't keep: it stays, by itself.
+        let (stay, close): (Vec<String>, Vec<String>) = self
+            .group_state_ids(id)
+            .into_iter()
+            .partition(|s| self.tabs.iter().any(|t| &t.state_id == s && t.remote.is_some()));
         let was = self.tabs.get(self.active).map(|t| t.state_id.clone());
         // Not onto the closed stack: the saved group is how they come back.
-        self.drop_tabs(&self.group_state_ids(id), [was, None], false, cx);
+        self.drop_tabs(&close, [was, None], false, cx);
+        if !stay.is_empty() {
+            self.ungroup(id, cx);
+            self.show_toast("Remote repositories aren't saved in groups: their tabs stay open", cx);
+        }
     }
 
     /// "New tab in group": an Open tab at the group's end, active; the group expands (web: `newTabInGroup`).
@@ -1560,6 +1589,42 @@ mod tests {
                 v.reopen_saved_group(&saved, cx);
                 assert!(v.pending_group.is_none());
                 assert_eq!(v.profile["savedGroups"].as_array().map(Vec::len), Some(0));
+            })
+            .unwrap();
+    }
+
+    /// A tab whose repository couldn't be opened isn't an Open tab: it's saved with its group, and closed by itself it can
+    /// be reopened. A remote one can't be saved, so it isn't closed.
+    #[gpui::test]
+    fn save_and_close_loses_no_tab_that_failed_to_open_or_is_remote(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let ids = three_tabs(v, cx);
+                let failed = |v: &mut GitVolt, path: &str, cx: &mut Context<GitVolt>| {
+                    let wanted = [("x".to_string() + path, "repo".into(), Some(path.to_string()), None)];
+                    v.place_restored(&wanted, 0, Some(Err("not there".into())), None, cx);
+                    let tab = v.tabs.pop().unwrap();
+                    v.tabs.insert(1, tab);
+                    v.tabs[1].state_id.clone()
+                };
+                let d = failed(v, "/drive/d", cx);
+                v.save_tabs(cx);
+                assert_eq!(saved_path(&v.profile["tabs"][1]), Some("/drive/d"), "asked for again at the next start");
+                v.tabs[3].remote = Some("devbox".into());
+                v.profile["tabGroups"] = json!([
+                    { "id": "g", "name": "Work", "color": "cyan", "collapsed": false, "tabs": [ids[0], d, ids[1], ids[2]] }
+                ]);
+                v.save_and_close_group_now("g", cx);
+                let saved = v.profile["savedGroups"].as_array().unwrap();
+                let paths: Vec<_> = saved[0]["tabs"].as_array().unwrap().iter().map(|t| t["path"].clone()).collect();
+                assert_eq!((saved.len(), paths), (1, vec![json!("/r/a"), json!("/drive/d"), json!("/r/b")]));
+                assert_eq!((order(v), v.groups().len()), (vec!["c".to_string()], 0), "the remote one, by itself");
+
+                let e = failed(v, "/drive/e", cx);
+                v.drop_tabs(&[e], [None, None], true, cx);
+                assert_eq!(v.closed_tabs.last().map(|c| c.path.as_str()), Some("/drive/e"));
+                assert_eq!(saved_path(&json!({ "path": "/drive/f", "worktree": "" })), Some("/drive/f"), "as 2.3 saved it");
             })
             .unwrap();
     }
