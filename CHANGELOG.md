@@ -20,7 +20,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **Videos on macOS** no longer put a bouncing GitVolt icon each in the Dock while they're shown.
 - **Tabs whose repository can't be opened** (a drive that isn't there) keep their path over restarts, stay in a group you
   save and close, and can be reopened once closed.
-- **Save and close group** leaves remote repositories' tabs open: it saved their path as if it were on this machine.
+- **Save and close group** remembers how a remote repository is reached, and reopening the group connects to it again. A
+  repository that can't be opened stays in the reopened group instead of going missing.
 
 ## [2.3.0] - 2026-12-23
 

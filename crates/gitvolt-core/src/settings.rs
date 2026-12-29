@@ -423,6 +423,9 @@ pub struct SavedTab {
     pub path: String,
     pub alias: Option<String>,
     pub worktree: Option<String>,
+    /// How its machine is reached, for a repository on another one: `path` and `worktree` are paths there.
+    #[ts(optional = nullable)]
+    pub remote: Option<RemoteConnection>,
 }
 
 /// A group closed with "Save and close group", listed in the tab bar's Saved groups menu to reopen.

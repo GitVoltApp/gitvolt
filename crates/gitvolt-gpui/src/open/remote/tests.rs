@@ -375,6 +375,48 @@ fn connecting_opens_the_repository_in_the_open_tab_and_remembers_it(cx: &mut Tes
     assert_eq!(window.read_with(&cx, |v, _| v.tabs.iter().filter(|t| t.remote.is_some()).count()).unwrap(), 2);
 }
 
+/// Save and close group closes a remote repository's tab too, keeping how its machine is reached; reopened, it connects
+/// there again, in its place in the group.
+#[gpui::test]
+fn a_saved_group_connects_to_its_remote_repositories_again(cx: &mut TestAppContext) {
+    let machine = Machine::default();
+    let (window, mut cx, _rt, id) = open_tab(cx, &machine);
+    type_in(&window, &mut cx, id, |f| &f.host, "devbox");
+    type_in(&window, &mut cx, id, |f| &f.path, "/srv/shop");
+    window.update(&mut cx, |v, _, cx| v.connect_remote(id, cx)).unwrap();
+    cx.run_until_parked();
+    window
+        .update(&mut cx, |v, _, cx| {
+            let at = v.active;
+            v.tabs[at].alias = Some("Shop".into());
+            let state = v.tabs[at].state_id.clone();
+            v.profile["tabGroups"] =
+                json!([{ "id": "g", "name": "Work", "color": "cyan", "collapsed": false, "tabs": [state] }]);
+            v.save_and_close_group_now("g", cx);
+            assert!(v.tabs.iter().all(|t| t.conn.is_none()), "closed");
+            assert!(v.api.keys().is_empty(), "and its connection with it");
+            // Forgotten on the Open screen meanwhile: the group has its own.
+            v.profile["remoteConnections"] = json!([]);
+            let saved = v.profile["savedGroups"][0]["tabs"][0].clone();
+            assert_eq!((&saved["remote"]["target"], &saved["remote"]["path"]), (&json!("devbox"), &json!("/srv/shop")));
+            v.reopen_saved_group("g", cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .read_with(&cx, |v, _| {
+            let t = v.tabs.iter().find(|t| t.conn.is_some()).expect("connected again");
+            assert_eq!(
+                (t.name.as_ref(), t.worktree.as_str(), t.remote.as_deref()),
+                ("Shop", "/srv/shop", Some("devbox"))
+            );
+            assert_eq!(v.groups()[0]["tabs"], json!([t.state_id]));
+            assert_eq!(v.tabs[v.active].id, t.id);
+        })
+        .unwrap();
+    assert_eq!(machine.starts(), 2);
+}
+
 /// The path is a Linux one: absolute, or in the remote user's home. A Windows path says Windows isn't supported yet.
 #[test]
 fn the_path_is_absolute_or_in_the_home_folder() {

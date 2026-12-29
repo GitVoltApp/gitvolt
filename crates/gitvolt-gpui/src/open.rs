@@ -61,7 +61,7 @@ pub(crate) struct OpenScreen {
 }
 
 impl OpenScreen {
-    fn new(id: u32, cx: &mut Context<GitVolt>) -> Self {
+    pub(crate) fn new(id: u32, cx: &mut Context<GitVolt>) -> Self {
         let filter = cx.new(|cx| TextInput::new(cx).placeholder("Filter recent repositories").claim_escape_with_text());
         let repos_filter =
             cx.new(|cx| TextInput::new(cx).placeholder("Filter your repositories").claim_escape_with_text());

@@ -149,25 +149,18 @@ impl GitVolt {
                                         (this.active + 1).min(this.tabs.len())
                                     })
                                     .min(this.tabs.len());
-                                let state = this.add_opened_tab(opened, alias.clone(), None, at, cx);
+                                this.add_opened_tab(opened, alias.clone(), None, at, cx);
                                 if activate {
                                     this.active = at;
                                 }
-                                this.take_into_pending_group(&asked, &state, cx);
                             }
                         }
                     }
                     this.save_tabs(cx);
                     cx.notify();
                 }
-                Ok(Err(e)) => {
-                    this.drop_from_pending_group(&asked);
-                    this.open_failed(in_tab, &asked, e.message, cx);
-                }
-                Err(e) => {
-                    this.drop_from_pending_group(&asked);
-                    this.open_failed(in_tab, &asked, e.to_string(), cx);
-                }
+                Ok(Err(e)) => this.open_failed(in_tab, &asked, e.message, cx),
+                Err(e) => this.open_failed(in_tab, &asked, e.to_string(), cx),
             })
             .ok();
         })

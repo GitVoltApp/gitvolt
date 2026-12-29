@@ -167,6 +167,9 @@ pub(crate) struct Tab {
     pub(crate) open_screen: Option<Box<crate::open::OpenScreen>>,
     /// A restored tab whose repository could not be opened: its path, which stays in the profile.
     pub(crate) unopened: Option<String>,
+    /// A reopened group's Open tab for a repository on another machine, until it's connected: the connection it was saved
+    /// with (`RemoteConnection`).
+    pub(crate) reconnect: Option<serde_json::Value>,
     pub(crate) compare: Option<crate::selection::Compare>,
     /// A compare's or multi-selection's rows; `selected` is then the keyboard's row among them.
     pub(crate) picks: crate::selection::Picks,
@@ -358,6 +361,7 @@ impl Tab {
             row_editor: None,
             open_screen: None,
             unopened: None,
+            reconnect: None,
             message_edit: None,
             compare: None,
             picks: Default::default(),

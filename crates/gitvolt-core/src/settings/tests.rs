@@ -66,7 +66,7 @@ fn tab_groups_and_saved_groups_round_trip_through_the_file() {
         id: "g2".into(),
         name: String::new(),
         color: "red".into(),
-        tabs: vec![SavedTab { path: "/r/a".into(), alias: Some("A".into()), worktree: None }],
+        tabs: vec![SavedTab { path: "/r/a".into(), alias: Some("A".into()), ..Default::default() }],
     }];
     store.save_profile(p.clone()).unwrap();
     store.flush_now().unwrap();

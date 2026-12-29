@@ -135,7 +135,7 @@ impl GitVolt {
         let tabs: Vec<Value> = self
             .tabs
             .iter()
-            .filter(|t| t.remote.is_none())
+            .filter(|t| t.remote.is_none() && t.reconnect.is_none())
             .map(|t| match t.saved_place() {
                 Some((path, worktree)) => {
                     json!({ "id": t.state_id, "kind": "repo", "path": path, "alias": t.alias, "worktree": worktree })
@@ -952,14 +952,13 @@ impl GitVolt {
         self.guard_tab_close(ids, std::rc::Rc::new(move |v, cx| v.save_and_close_group_now(&id, cx)), cx);
     }
 
-    fn save_and_close_group_now(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn save_and_close_group_now(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(g) = self.groups().into_iter().find(|g| g["id"] == id) else { return };
         let tabs: Vec<Value> = self
             .group_id_tabs(id)
             .iter()
             .filter_map(|i| self.tabs.get(*i))
-            .filter_map(|t| Some((t, t.saved_place()?)))
-            .map(|(t, (path, worktree))| json!({ "path": path, "alias": t.alias, "worktree": worktree }))
+            .filter_map(|t| self.saved_in_group(t))
             .collect();
         if !tabs.is_empty() {
             let saved = json!({ "id": g["id"], "name": g["name"], "color": g["color"], "tabs": tabs });
@@ -970,18 +969,31 @@ impl GitVolt {
                 cx,
             );
         }
-        // A remote repository's tab opens through its connection, which the profile doesn't keep: it stays, by itself.
-        let (stay, close): (Vec<String>, Vec<String>) = self
-            .group_state_ids(id)
-            .into_iter()
-            .partition(|s| self.tabs.iter().any(|t| &t.state_id == s && t.remote.is_some()));
+        let ids = self.group_state_ids(id);
+        // One still connecting stops, or it would open a tab of its own later.
+        let connecting: Vec<u32> =
+            self.tabs.iter().filter(|t| t.reconnect.is_some() && ids.contains(&t.state_id)).map(|t| t.id).collect();
+        for tab in connecting {
+            self.cancel_remote(tab, cx);
+        }
         let was = self.tabs.get(self.active).map(|t| t.state_id.clone());
         // Not onto the closed stack: the saved group is how they come back.
-        self.drop_tabs(&close, [was, None], false, cx);
-        if !stay.is_empty() {
-            self.ungroup(id, cx);
-            self.show_toast("Remote repositories aren't saved in groups: their tabs stay open", cx);
+        self.drop_tabs(&ids, [was, None], false, cx);
+    }
+
+    /// A tab as its saved group keeps it (`SavedTab`): on another machine, with how that one is reached. `None` for an
+    /// Open tab.
+    fn saved_in_group(&self, t: &crate::app::Tab) -> Option<Value> {
+        if let Some(c) = &t.reconnect {
+            return Some(json!({ "path": c["path"], "alias": t.alias, "worktree": c["path"], "remote": c }));
         }
+        if let Some(key) = &t.conn {
+            let mut c = self.reached.get(key.as_ref())?.clone();
+            c["path"] = json!(t.worktree);
+            return Some(json!({ "path": t.repo_path, "alias": t.alias, "worktree": t.worktree, "remote": c }));
+        }
+        let (path, worktree) = t.saved_place()?;
+        Some(json!({ "path": path, "alias": t.alias, "worktree": worktree }))
     }
 
     /// "New tab in group": an Open tab at the group's end, active; the group expands (web: `newTabInGroup`).
@@ -1015,7 +1027,7 @@ impl GitVolt {
         self.edit_groups(move |g| g.retain(|x| x["id"] != id.as_str()), cx);
     }
 
-    fn reopen_saved_group(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn reopen_saved_group(&mut self, id: &str, cx: &mut Context<Self>) {
         let saved = self.profile["savedGroups"].as_array().and_then(|l| l.iter().find(|g| g["id"] == id)).cloned();
         let Some(s) = saved else { return };
         let id = id.to_string();
@@ -1033,72 +1045,58 @@ impl GitVolt {
             .cloned()
             .unwrap_or_default()
             .into_iter()
-            .filter(|t| {
-                let path = t["path"].as_str().unwrap_or_default();
-                let worktree = t["worktree"].as_str().unwrap_or(path);
-                !self.tabs.iter().any(|o| !o.is_open_tab() && o.repo_path == path && o.worktree == worktree)
-            })
+            .filter(|t| !self.tabs.iter().any(|o| self.shows_saved(o, t)))
             .collect();
-        let paths: Vec<String> = fresh
-            .iter()
-            .map(|t| t["worktree"].as_str().or(t["path"].as_str()).unwrap_or_default().to_string())
-            .collect();
-        if paths.is_empty() {
+        if fresh.is_empty() {
             return;
         }
-        // Opened one after the other, into a group of their own once they've their ids; the first is the active tab.
-        self.pending_group =
-            Some((json!({ "id": s["id"], "name": s["name"], "color": s["color"], "collapsed": false }), paths.clone()));
-        for (i, (t, path)) in fresh.iter().zip(paths).enumerate() {
-            self.open_as(
-                OpenAs {
-                    path,
-                    in_tab: None,
-                    new_tab: true,
-                    alias: t["alias"].as_str().map(str::to_string),
-                    at: Some(usize::MAX),
-                    activate: i == 0,
-                    from: None,
-                },
-                cx,
-            );
-        }
-    }
-
-    /// A saved group's tab that couldn't open: the group no longer waits for it.
-    pub(crate) fn drop_from_pending_group(&mut self, path: &str) {
-        if let Some((_, left)) = self.pending_group.as_mut() {
-            if let Some(i) = left.iter().position(|p| p == path) {
-                left.remove(i);
+        // All in at once, in their order, each an Open tab its repository takes the place of: one that can't be opened or
+        // reached stays, saying why, and isn't lost with the saved group.
+        let mut states = Vec::new();
+        let mut opening = Vec::new();
+        for t in &fresh {
+            let path = saved_path(t).unwrap_or_default().to_string();
+            let alias = t["alias"].as_str().map(str::to_string);
+            let remote = t["remote"].is_object().then(|| t["remote"].clone());
+            let id = self.next_open_id();
+            let name = alias.clone().unwrap_or_else(|| crate::os_path::basename(&path).to_string());
+            let mut tab = crate::app::Tab::new(id, name.into(), cx);
+            tab.open_screen = Some(Box::new(crate::open::OpenScreen::new(id, cx)));
+            tab.alias = alias.clone();
+            match &remote {
+                Some(_) => tab.reconnect = remote.clone(),
+                None => tab.unopened = Some(path.clone()),
             }
-            if left.is_empty() {
-                self.pending_group = None;
-            }
+            states.push(tab.state_id.clone());
+            self.tabs.push(tab);
+            opening.push((id, path, alias, remote));
         }
-    }
-
-    /// A tab just opened on `path`: a saved group that's reopening with it takes it.
-    pub(crate) fn take_into_pending_group(&mut self, path: &str, state_id: &str, cx: &mut Context<Self>) {
-        let Some((mut g, mut left)) = self.pending_group.take() else { return };
-        let Some(i) = left.iter().position(|p| p == path) else {
-            self.pending_group = Some((g, left));
-            return;
-        };
-        left.remove(i);
-        let id = g["id"].as_str().unwrap_or_default().to_string();
+        self.active = self.tabs.len() - opening.len();
         let mut groups = self.groups();
-        match groups.iter_mut().find(|x| x["id"] == id.as_str()) {
-            Some(x) => array_at(&mut x["tabs"]).push(json!(state_id)),
-            None => {
-                g["tabs"] = json!([state_id]);
-                groups.push(g.clone());
+        groups
+            .push(json!({ "id": s["id"], "name": s["name"], "color": s["color"], "collapsed": false, "tabs": states }));
+        self.profile["tabGroups"] = json!(groups);
+        self.save_tabs(cx);
+        for (i, (id, path, alias, remote)) in opening.into_iter().enumerate() {
+            match remote {
+                Some(saved) => self.open_saved_connection(id, saved, cx),
+                None => self.open_as(
+                    OpenAs { path, in_tab: Some(id), new_tab: true, alias, at: None, activate: i == 0, from: None },
+                    cx,
+                ),
             }
         }
-        self.profile["tabGroups"] = json!(groups);
-        if !left.is_empty() {
-            self.pending_group = Some((g, left));
-        }
-        self.save_tabs(cx);
+        cx.notify();
+    }
+
+    /// Whether `tab` is on what a saved group's `saved` is: the same worktree, on the same machine.
+    fn shows_saved(&self, tab: &crate::app::Tab, saved: &Value) -> bool {
+        let path = saved["path"].as_str().unwrap_or_default();
+        let reached = tab.conn.as_ref().and_then(|k| self.reached.get(k.as_ref())).unwrap_or(&Value::Null);
+        !tab.is_open_tab()
+            && tab.repo_path == path
+            && Some(tab.worktree.as_str()) == saved_path(saved)
+            && ["transport", "target", "user"].iter().all(|k| reached[*k] == saved["remote"][*k])
     }
 
     /// `GroupMenu.tsx`: its name and colour, then New tab in group, Save and close group, Ungroup tabs and Delete group.
@@ -1587,16 +1585,16 @@ mod tests {
                 again.worktree = "/r/b".into();
                 v.tabs.push(again);
                 v.reopen_saved_group(&saved, cx);
-                assert!(v.pending_group.is_none());
+                assert!(v.groups().is_empty());
                 assert_eq!(v.profile["savedGroups"].as_array().map(Vec::len), Some(0));
             })
             .unwrap();
     }
 
     /// A tab whose repository couldn't be opened isn't an Open tab: it's saved with its group, and closed by itself it can
-    /// be reopened. A remote one can't be saved, so it isn't closed.
+    /// be reopened.
     #[gpui::test]
-    fn save_and_close_loses_no_tab_that_failed_to_open_or_is_remote(cx: &mut gpui::TestAppContext) {
+    fn save_and_close_loses_no_tab_that_failed_to_open(cx: &mut gpui::TestAppContext) {
         let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
         window
             .update(&mut cx, |v, _, cx| {
@@ -1611,16 +1609,16 @@ mod tests {
                 let d = failed(v, "/drive/d", cx);
                 v.save_tabs(cx);
                 assert_eq!(saved_path(&v.profile["tabs"][1]), Some("/drive/d"), "asked for again at the next start");
-                v.tabs[3].remote = Some("devbox".into());
                 v.profile["tabGroups"] = json!([
                     { "id": "g", "name": "Work", "color": "cyan", "collapsed": false, "tabs": [ids[0], d, ids[1], ids[2]] }
                 ]);
                 v.save_and_close_group_now("g", cx);
                 let saved = v.profile["savedGroups"].as_array().unwrap();
                 let paths: Vec<_> = saved[0]["tabs"].as_array().unwrap().iter().map(|t| t["path"].clone()).collect();
-                assert_eq!((saved.len(), paths), (1, vec![json!("/r/a"), json!("/drive/d"), json!("/r/b")]));
-                assert_eq!((order(v), v.groups().len()), (vec!["c".to_string()], 0), "the remote one, by itself");
+                assert_eq!((saved.len(), paths), (1, vec![json!("/r/a"), json!("/drive/d"), json!("/r/b"), json!("/r/c")]));
+                assert!(v.groups().is_empty() && v.tabs.iter().all(|t| t.is_open_tab() && t.unopened.is_none()), "all closed");
 
+                three_tabs(v, cx);
                 let e = failed(v, "/drive/e", cx);
                 v.drop_tabs(&[e], [None, None], true, cx);
                 assert_eq!(v.closed_tabs.last().map(|c| c.path.as_str()), Some("/drive/e"));
@@ -1629,20 +1627,32 @@ mod tests {
             .unwrap();
     }
 
+    /// All its tabs are there at once, in their order; one that can't be opened stays in it, its path kept.
     #[gpui::test]
-    fn a_reopening_group_takes_only_its_own_tabs_and_stops_waiting_for_one_that_fails(cx: &mut gpui::TestAppContext) {
+    fn a_reopened_group_keeps_its_order_and_a_tab_that_fails(cx: &mut gpui::TestAppContext) {
         let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
         window
             .update(&mut cx, |v, _, cx| {
-                let ids = three_tabs(v, cx);
-                let group = json!({ "id": "g1", "name": "", "color": "cyan", "collapsed": false });
-                v.pending_group = Some((group, vec!["/r/a".into(), "/r/x".into()]));
-                v.take_into_pending_group("/r/elsewhere", &ids[1], cx);
-                assert!(v.groups().is_empty(), "another open isn't the group's");
-                v.take_into_pending_group("/r/a", &ids[0], cx);
-                assert_eq!(v.groups()[0]["tabs"], json!([ids[0]]));
-                v.drop_from_pending_group("/r/x");
-                assert!(v.pending_group.is_none(), "the next tab opened isn't taken");
+                three_tabs(v, cx);
+                v.profile["savedGroups"] = json!([{ "id": "g", "name": "Work", "color": "cyan", "tabs": [
+                    { "path": "/r/a", "alias": null, "worktree": "/r/a" },
+                    { "path": "/gone/x", "alias": "X", "worktree": "/gone/x" },
+                    { "path": "/gone/y", "alias": null, "worktree": null },
+                ] }]);
+                v.reopen_saved_group("g", cx);
+                assert_eq!(order(v), ["a", "b", "c", "X", "y"], "the one open already stays where it is");
+                assert_eq!((v.active, v.groups()[0]["tabs"].as_array().map(Vec::len)), (3, Some(2)));
+                assert_eq!(v.profile["savedGroups"], json!([]));
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |v, _, cx| {
+                assert!(v.tabs[3].open_screen.as_ref().unwrap().error.is_some(), "it says why");
+                v.save_and_close_group_now("g", cx);
+                let saved = v.profile["savedGroups"][0]["tabs"].as_array().unwrap();
+                let paths: Vec<_> = saved.iter().map(|t| t["path"].clone()).collect();
+                assert_eq!(paths, [json!("/gone/x"), json!("/gone/y")]);
             })
             .unwrap();
     }

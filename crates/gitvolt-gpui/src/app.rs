@@ -176,8 +176,9 @@ pub(crate) struct GitVolt {
     /// What the start was asked to open, once the profile's read.
     pub(crate) start_path: Option<String>,
     pub(crate) state_loaded: bool,
-    /// A saved group reopening, and the paths of its tabs still opening: each joins it as it opens.
-    pub(crate) pending_group: Option<(serde_json::Value, Vec<String>)>,
+    /// How each machine connected to was reached (`RemoteConnection`, its path aside), by connection key: what a group
+    /// saves its remote tabs with.
+    pub(crate) reached: std::collections::HashMap<String, serde_json::Value>,
     pub(crate) fetch_schedule: Option<(u32, Task<()>)>,
     pub(crate) relative_clock: Option<Task<()>>,
     pub(crate) editor_font_dirty: bool,
@@ -376,7 +377,7 @@ impl GitVolt {
             restore_graph: None,
             start_path: None,
             state_loaded: false,
-            pending_group: None,
+            reached: Default::default(),
             fetch_schedule: None,
             relative_clock: None,
             editor_font_dirty: false,

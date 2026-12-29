@@ -107,7 +107,7 @@ impl GitVolt {
         }
     }
 
-    fn next_open_id(&mut self) -> u32 {
+    pub(crate) fn next_open_id(&mut self) -> u32 {
         self.open_tabs_made += 1;
         OPEN_TAB_IDS + self.open_tabs_made
     }
@@ -304,6 +304,7 @@ impl GitVolt {
             Some(s) => {
                 s.error = Some(message);
                 s.failed_recent = recent.then(|| path.to_string());
+                self.refresh_open_tabs(cx);
             }
             None => crate::ui::toast::show_with(
                 message,

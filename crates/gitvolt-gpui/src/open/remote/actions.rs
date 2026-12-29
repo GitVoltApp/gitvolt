@@ -165,6 +165,9 @@ impl GitVolt {
         failed: BootFailure,
         cx: &mut Context<Self>,
     ) {
+        if let Ok(Ok(Started::Opened(_))) = &result {
+            self.reached.insert(key.clone(), fields.saved("", chrono::Utc::now().timestamp()));
+        }
         if self.remote_form_mut(id).is_none_or(|f| f.attempt != attempt) {
             // The Open tab went (or was cancelled): what opened gets its own tab.
             if let (true, Ok(Ok(Started::Opened(o)))) = (self.remote_form_mut(id).is_none(), result) {
@@ -187,10 +190,12 @@ impl GitVolt {
                 let saved = fields.saved(&o.path, chrono::Utc::now().timestamp());
                 self.update_profile(move |p| remember_connection(p, saved), cx);
                 if let Some(s) = self.tabs.iter().position(|t| t.id == id) {
-                    let state = self.tabs[s].state_id.clone();
-                    self.tabs.remove(s);
-                    self.add_opened_tab(o, None, Some(state), s, cx);
-                    self.active = s;
+                    let was = self.tabs.remove(s);
+                    self.add_opened_tab(o, was.alias, Some(was.state_id), s, cx);
+                    // One of a reopened group's connects in the background; asked for in the form, it's the one shown.
+                    if was.reconnect.is_none() {
+                        self.active = s;
+                    }
                     self.save_tabs(cx);
                 }
                 self.drop_idle_connections(cx);
