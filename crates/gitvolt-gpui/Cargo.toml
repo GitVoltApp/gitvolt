@@ -93,6 +93,10 @@ x11rb = "0.13"
 # Landlock's system calls, for the workers (`src/worker/confine.rs`).
 libc.workspace = true
 
+# A video's worker says it's no app of its own (`src/media/mpv/serve.rs`). Already in the tree through gitvolt-forge.
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation.workspace = true
+
 # GPUI's window trait names its `HWND` (`src/zoom/window.rs` wraps the window); the render worker's memory limit is a job
 # object (`src/worker.rs`), and a video's frames come back in a file mapping (`src/media/mpv/frames.rs`); the title bar
 # moves and restores the window, and picks the caption glyphs' font (`src/chrome.rs`).
@@ -106,3 +110,7 @@ gpui = { git = "https://github.com/GitVoltApp/gpui", rev = "800296d0c0de00221371
 # (`src/visual/pixels.rs`). Already in the lockfile through gpui_platform on Linux.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_renderer_wgpu = { git = "https://github.com/GitVoltApp/gpui", rev = "800296d0c0de00221371178ea1ab141fa9621857", features = ["test-support"] }
+
+# What a video's worker is registered with the Dock as (`src/media/mpv/serve.rs`). Already in the tree through gitvolt-core.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSRunningApplication"] }
