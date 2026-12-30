@@ -17,7 +17,7 @@ import { dividerTargets, layoutPanels } from './layout';
 import { buildPanels, sectionKey, sectionsOf } from './model';
 import { NarrowStrip } from './NarrowStrip';
 import { PanelDivider } from './PanelDivider';
-import { registerSidebarFilter } from './sidebarNav';
+import { registerSidebarFilter, registerSidebarRows } from './sidebarNav';
 import { setPickSource } from './picks';
 import { SidebarPanel } from './SidebarPanel';
 import './sidebar.css';
@@ -97,6 +97,13 @@ export function Sidebar() {
   const zone = useFocusZone('sidebar', asideRef);
 
   useEffect(() => registerSidebarFilter(tabId, () => { filterRef.current?.focus(); filterRef.current?.select(); }), [tabId]);
+
+  // Where Rename finds a branch's row (names/store.ts).
+  const hidden = narrow || viewSidebar === 'hide';
+  useEffect(() => (hidden ? undefined : registerSidebarRows(tabId, (fullName, key) => {
+    const rows = panels.flatMap((p) => (p.collapsed ? [] : p.rows)).filter((r) => r.type === 'item' && r.item.kind === 'local' && r.item.branch.fullName === fullName);
+    return (rows.find((r) => r.key === key) ?? rows.find((r) => r.key === fullName) ?? rows[0])?.key ?? null;
+  })), [tabId, panels, hidden]);
 
   // The stack's height, which the expanded panels share.
   useLayoutEffect(() => {

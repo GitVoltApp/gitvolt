@@ -765,7 +765,9 @@ pub(super) fn toolbar(this: &GitVolt, cx: &mut Context<GitVolt>) -> impl IntoEle
             queued: false,
             caret: None,
             run: |v, window, cx| {
-                crate::commands::invoke("branch.create", v, window, cx);
+                v.name_under("tb-branch", |v| {
+                    crate::commands::invoke("branch.create", v, window, cx);
+                });
             },
         },
         cx,

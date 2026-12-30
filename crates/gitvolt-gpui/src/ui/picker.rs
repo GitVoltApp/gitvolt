@@ -70,8 +70,9 @@ pub(crate) struct PickRequest {
     pub(crate) toggle: Option<PickToggle>,
     pub(crate) on_pick: OnPick,
     pub(crate) actions: Vec<PickAction>,
-    /// An action after `actions`, made from what's typed (the Groups… list's New group). It runs with the picker open, the
-    /// cursor then on the item it made; nothing matching, the cursor starts on it unless it's greyed.
+    /// An action after `actions`, made from what's typed (the Groups… list's New group, an upstream that isn't there yet). It
+    /// runs with the picker open, the cursor then on the item it made, unless it closes it; nothing matching, the cursor
+    /// starts on it unless it's greyed.
     pub(crate) typed: Option<Typed>,
 }
 
@@ -291,7 +292,7 @@ pub(crate) fn set_items(items: Vec<PickItem>, toggle: Option<PickToggle>, cx: &m
     cx.refresh_windows();
 }
 
-fn close(window: &mut Window, cx: &mut App) {
+pub(crate) fn close(window: &mut Window, cx: &mut App) {
     let Some(p) = Ui::get_mut(cx).picker.take() else { return };
     if let Some(back) = p.return_to {
         window.focus(&back, cx);

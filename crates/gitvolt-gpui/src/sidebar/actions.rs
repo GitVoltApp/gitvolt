@@ -260,26 +260,29 @@ impl GitVolt {
         }
     }
 
-    pub(super) fn side_item_menu(&self, item: &SideItem, this: &WeakEntity<GitVolt>) -> Vec<menu::MenuRow> {
+    pub(super) fn side_item_menu(
+        &self,
+        panel: SectionKind,
+        item: &SideItem,
+        this: &WeakEntity<GitVolt>,
+    ) -> Vec<menu::MenuRow> {
         match &item.kind {
             ItemKind::Local { .. } | ItemKind::Remote { .. } => {
-                let row = item
-                    .target
-                    .as_ref()
-                    .and_then(|t| self.tabs.get(self.active)?.graph.as_ref()?.by_sha.get(t).copied());
+                let row = item.target.as_ref().and_then(|t| {
+                    let g = self.tabs.get(self.active)?.graph.as_ref()?;
+                    g.rows.get(*g.by_sha.get(t)?)
+                });
                 let Some(row) = row else {
                     return vec![
                         menu::MenuRow::pending("sidebar.showInGraph", "Show in graph", "git-graph")
                             .disabled("Not in the loaded history"),
                     ];
                 };
-                let chip = self.tabs.get(self.active).and_then(|t| t.graph.as_ref()).and_then(|g| {
-                    g.rows[row]
-                        .chips
-                        .iter()
-                        .find(|c| c.name.as_ref() == item.name.as_str() || c.name.as_ref() == item.full_name())
-                        .cloned()
-                });
+                let chip = row
+                    .chips
+                    .iter()
+                    .find(|c| c.name.as_ref() == item.name.as_str() || c.name.as_ref() == item.full_name())
+                    .cloned();
                 let fallback = crate::model::Chip {
                     name: item.full_name().into(),
                     head: matches!(item.kind, ItemKind::Local { is_head: true, .. }),
@@ -291,7 +294,7 @@ impl GitVolt {
                     mismatch: None,
                     ..Default::default()
                 };
-                let mut rows = self.commit_rows(row, Some(chip.as_ref().unwrap_or(&fallback)), this);
+                let mut rows = self.commit_rows_in(row, Some(chip.as_ref().unwrap_or(&fallback)), Some(panel), this);
                 rows.push(menu::MenuRow::Separator);
                 let (weak, sha) = (this.clone(), item.target.clone().unwrap_or_default());
                 rows.push(menu::MenuRow::action(

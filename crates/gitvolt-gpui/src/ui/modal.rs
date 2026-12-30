@@ -1,16 +1,13 @@
-//! Modal dialogs (`auth.css`'s `.modal`, `app/modalKeys.ts`, `ui/PromptDialog.tsx`): over a backdrop;
+//! Modal dialogs (`auth.css`'s `.modal`, `app/modalKeys.ts`): over a backdrop;
 //! the topmost has the keyboard. A dialog takes focus in its own subtree, outside the app's key
 //! context, so no shortcut acts on the tab behind it. Esc or a press on the backdrop closes it, and
 //! focus goes back where it was.
 //!
 //! ```ignore
 //! modal::open(Modal::new("about", |window, cx| div().child("..").into_any_element()), window, cx);
-//! modal::prompt(PromptRequest { title: "Rename".into(), .. }, |answer, window, cx| { .. }, window, cx);
 //! ```
 
 use super::Ui;
-use super::controls::{self, ButtonKind, check_row};
-use super::input::{InputEvent, TextInput};
 use crate::theme;
 use gpui::prelude::*;
 use gpui::*;
@@ -438,172 +435,67 @@ pub(crate) fn actions_row() -> Div {
     div().flex().justify_end().gap(px(8.))
 }
 
-pub(crate) type Validate = Rc<dyn Fn(&str) -> Option<String>>;
-type OnAnswer = Rc<dyn Fn(Option<PromptAnswer>, &mut Window, &mut App)>;
-
-/// A one-field question.
-#[derive(Clone, Default)]
-pub(crate) struct PromptRequest {
-    pub(crate) title: SharedString,
-    pub(crate) label: SharedString,
-    pub(crate) initial: String,
-    pub(crate) confirm_label: SharedString,
-    /// Live: why the value can't be used.
-    pub(crate) validate: Option<Validate>,
-    /// The confirm stays disabled while the value equals `initial`.
-    pub(crate) require_change: bool,
-    pub(crate) checkbox: Option<(SharedString, bool)>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PromptAnswer {
-    pub(crate) value: String,
-    pub(crate) checked: bool,
-}
-
-/// Asks; `None` on Cancel, Esc or a backdrop click.
-pub(crate) fn prompt(
-    req: PromptRequest,
-    then: impl Fn(Option<PromptAnswer>, &mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    const ID: &str = "prompt";
-    let then: OnAnswer = Rc::new(then);
-    let input = cx.new(|cx| {
-        let mut i = TextInput::new(cx);
-        i.set_text(&req.initial, cx);
-        i.select_all_text(cx);
-        i
-    });
-    let checked = Rc::new(std::cell::Cell::new(req.checkbox.as_ref().is_some_and(|c| c.1)));
-    let answered = Rc::new(std::cell::Cell::new(false));
-    let stops = [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)];
-    let tried = Rc::new(std::cell::Cell::new(false));
-
-    let blocked = {
-        let req = req.clone();
-        Rc::new(move |value: &str| {
-            req.validate.as_ref().and_then(|v| v(value)).is_some() || (req.require_change && value == req.initial)
-        })
-    };
-    let submit: super::Action = {
-        let (input, checked, then, answered, tried, blocked) =
-            (input.clone(), checked.clone(), then.clone(), answered.clone(), tried.clone(), blocked.clone());
-        Rc::new(move |window, cx| {
-            tried.set(true);
-            let value = input.read(cx).text().to_string();
-            cx.refresh_windows();
-            if blocked(&value) {
-                return;
-            }
-            answered.set(true);
-            close(ID, window, cx);
-            then(Some(PromptAnswer { value, checked: checked.get() }), window, cx);
-        })
-    };
-    // An Enter in the field submits; `cx.subscribe` runs after the key's own update, with no window of
-    // its own, so the answer waits for the window's next turn. With the confirm disabled it does nothing, as a form's
-    // implicit submit; Ctrl+Enter (the dialog's) still tries, and says why not.
-    let handle = window.window_handle();
-    let enter = cx.subscribe(&input, {
-        let (submit, blocked) = (submit.clone(), blocked.clone());
-        move |input, e: &InputEvent, cx| {
-            if matches!(e, InputEvent::Submit { .. }) && !blocked(input.read(cx).text()) {
-                let submit = submit.clone();
-                handle.update(cx, move |_, window, cx| window.defer(cx, move |window, cx| submit(window, cx))).ok();
-            } else if matches!(e, InputEvent::Changed) {
-                cx.refresh_windows();
-            }
-        }
-    });
-    let focus = input.read(cx).focus.clone();
-    let on_close = {
-        let (then, answered) = (then, answered);
-        move |window: &mut Window, cx: &mut App| {
-            if !answered.get() {
-                then(None, window, cx);
-            }
-        }
-    };
-    let mut modal = Modal::new(ID, {
-        let (input, checked, submit, tried) = (input, checked, submit.clone(), tried);
-        move |_, cx| {
-            let value = input.read(cx).text().to_string();
-            let error = req.validate.as_ref().and_then(|v| v(&value));
-            let unchanged = value == req.initial;
-            let blocked = error.is_some() || (req.require_change && unchanged);
-            let show_error = error.filter(|_| !value.is_empty() && (tried.get() || !unchanged));
-            let focused = true;
-            let (submit2, submit3) = (submit.clone(), submit.clone());
-            let checked2 = checked.clone();
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(title(req.title.clone()))
-                .child(
-                    div().flex().flex_col().gap(px(4.)).child(req.label.clone()).child(
-                        div()
-                            .h(px(30.))
-                            .px(px(8.))
-                            .flex()
-                            .items_center()
-                            .bg(theme::app_bg())
-                            .border_1()
-                            .border_color(if focused { theme::blue() } else { theme::section_border() })
-                            .rounded(px(4.))
-                            .text_color(theme::text_selected())
-                            .child(input.clone()),
-                    ),
-                )
-                .when_some(show_error, |d, e| d.child(div().text_color(theme::red()).child(e)))
-                .when_some(req.checkbox.clone(), |d, (label, _)| {
-                    let toggled = checked2.clone();
-                    let row = check_row("prompt-check", checked.get(), label, move |on, _, cx| {
-                        toggled.set(on);
-                        cx.refresh_windows();
-                    });
-                    d.child(controls::tabbable(
-                        row.border_1().border_color(transparent_black()).rounded(px(3.)).ml(px(-1.)),
-                        &stops[0],
-                        move |_, cx| {
-                            checked2.set(!checked2.get());
-                            cx.refresh_windows();
-                        },
-                    ))
-                })
-                .child(
-                    actions_row()
-                        .child(controls::tabbable(
-                            controls::button("prompt-cancel", "Cancel", ButtonKind::Plain, true)
-                                .on_click(|_, window, cx| close(ID, window, cx)),
-                            &stops[1],
-                            |window, cx| close(ID, window, cx),
-                        ))
-                        .child(controls::tabbable(
-                            controls::button("prompt-ok", req.confirm_label.clone(), ButtonKind::Primary, !blocked)
-                                .when(!blocked, |d| d.on_click(move |_, window, cx| submit2(window, cx))),
-                            &stops[2],
-                            move |window, cx| submit3(window, cx),
-                        )),
-                )
-                .into_any_element()
-        }
-    })
-    .focus(focus)
-    .submit(submit)
-    .on_close(on_close);
-    modal.keep.push(enter);
-    open(modal, window, cx);
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::Opened as _;
-    use std::cell::RefCell;
+    use crate::ui::controls::{self, ButtonKind, check_row};
+    use crate::ui::input::TextInput;
+    use std::cell::{Cell, RefCell};
     use std::prelude::v1::test;
+
+    pub(crate) const FORM: &str = "form";
+    type Answers = Rc<RefCell<Vec<Option<(String, bool)>>>>;
+
+    /// A dialog that's a form, as Push's and Create worktree's are: a field, a checkbox that starts on, Cancel and Make.
+    /// What it answers: the text and the checkbox, or `None` when it's closed.
+    pub(crate) fn open_form(log: Answers, window: &mut Window, cx: &mut App) -> Entity<TextInput> {
+        let input = cx.new(|cx| {
+            let mut i = TextInput::new(cx);
+            i.set_text("a", cx);
+            i
+        });
+        let checked = Rc::new(Cell::new(true));
+        let answered = Rc::new(Cell::new(false));
+        let stops = [(); 3].map(|()| cx.focus_handle().tab_stop(true));
+        let submit: crate::ui::Action = {
+            let (input, checked, answered, log) = (input.clone(), checked.clone(), answered.clone(), log.clone());
+            Rc::new(move |window, cx| {
+                answered.set(true);
+                let value = input.read(cx).text().to_string();
+                close(FORM, window, cx);
+                log.borrow_mut().push(Some((value, checked.get())));
+            })
+        };
+        let (field, make) = (input.clone(), submit.clone());
+        let modal = Modal::new(FORM, move |_, _| {
+            let (on, toggled, make) = (checked.clone(), checked.clone(), make.clone());
+            let row = check_row("form-check", checked.get(), "Check out", move |to, _, _| on.set(to));
+            div()
+                .child(field.clone())
+                .child(controls::tabbable(row, &stops[0], move |_, _| toggled.set(!toggled.get())))
+                .child(controls::tabbable(
+                    controls::button("form-cancel", "Cancel", ButtonKind::Plain, true),
+                    &stops[1],
+                    |window, cx| close(FORM, window, cx),
+                ))
+                .child(controls::tabbable(
+                    controls::button("form-ok", "Make", ButtonKind::Primary, true),
+                    &stops[2],
+                    move |window, cx| make(window, cx),
+                ))
+                .into_any_element()
+        })
+        .focus(input.read(cx).focus.clone())
+        .submit(submit)
+        .on_close(move |_, _| {
+            if !answered.get() {
+                log.borrow_mut().push(None);
+            }
+        });
+        open(modal, window, cx);
+        input
+    }
 
     /// Opening a dialog that's already up replaces it: one of it, one backdrop, on top.
     #[gpui::test]
@@ -702,53 +594,11 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_prompt_validates_and_answers(cx: &mut TestAppContext) {
+    fn tab_reaches_a_forms_checkbox_and_buttons(cx: &mut TestAppContext) {
         let (mut cx, _) = open_host(cx);
-        let got: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
-        let log = got.clone();
-        cx.update(|window, cx| {
-            let req = PromptRequest {
-                title: "Rename".into(),
-                label: "Name".into(),
-                initial: "old".into(),
-                confirm_label: "Rename".into(),
-                validate: Some(Rc::new(|v| v.contains(' ').then(|| "No spaces".to_string()))),
-                require_change: true,
-                checkbox: None,
-            };
-            prompt(req, move |a, _, _| log.borrow_mut().push(a.map(|a| a.value)), window, cx);
-        });
-        cx.run_until_parked();
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-        assert!(got.borrow().is_empty(), "unchanged: nothing to do");
-        cx.simulate_input("a b");
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-        assert!(got.borrow().is_empty(), "invalid");
-        cx.simulate_keystrokes("secondary-a");
-        cx.simulate_input("new");
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-        assert_eq!(*got.borrow(), [Some("new".to_string())]);
-    }
-
-    #[gpui::test]
-    fn tab_reaches_a_prompts_checkbox_and_buttons(cx: &mut TestAppContext) {
-        let (mut cx, _) = open_host(cx);
-        let got: Rc<RefCell<Vec<Option<PromptAnswer>>>> = Rc::default();
-        let log = got.clone();
-        cx.update(|window, cx| {
-            let req = PromptRequest {
-                title: "New".into(),
-                label: "Name".into(),
-                initial: "a".into(),
-                confirm_label: "Make".into(),
-                checkbox: Some(("Check out".into(), true)),
-                ..Default::default()
-            };
-            prompt(req, move |a, _, _| log.borrow_mut().push(a), window, cx);
-        });
+        let got = Rc::default();
+        let log = Rc::clone(&got);
+        cx.update(|window, cx| open_form(log, window, cx));
         cx.run_until_parked();
         cx.simulate_keystrokes("tab");
         crate::ui::controls::press_space(&mut cx);
@@ -759,31 +609,32 @@ mod tests {
         crate::ui::controls::press_space(&mut cx);
         cx.simulate_keystrokes("tab tab enter");
         cx.run_until_parked();
-        assert_eq!(*got.borrow(), [Some(PromptAnswer { value: "a".into(), checked: false })]);
+        assert_eq!(*got.borrow(), [Some(("a".to_string(), false))]);
     }
 
     #[gpui::test]
     fn ctrl_enter_submits_a_dialogs_form_from_its_checkbox(cx: &mut TestAppContext) {
         let (mut cx, _) = open_host(cx);
-        let got: Rc<RefCell<Vec<Option<PromptAnswer>>>> = Rc::default();
-        let log = got.clone();
-        cx.update(|window, cx| {
-            let req = PromptRequest {
-                title: "New".into(),
-                label: "Name".into(),
-                initial: "a".into(),
-                confirm_label: "Make".into(),
-                checkbox: Some(("Check out".into(), true)),
-                ..Default::default()
-            };
-            prompt(req, move |a, _, _| log.borrow_mut().push(a), window, cx);
-        });
+        let got = Rc::default();
+        let log = Rc::clone(&got);
+        cx.update(|window, cx| open_form(log, window, cx));
         cx.run_until_parked();
         cx.simulate_keystrokes("tab");
         crate::ui::controls::press_space(&mut cx);
         cx.simulate_keystrokes("secondary-enter");
         cx.run_until_parked();
-        assert_eq!(*got.borrow(), [Some(PromptAnswer { value: "a".into(), checked: false })]);
-        assert!(!cx.update(|_, cx| is_open("prompt", cx)));
+        assert_eq!(*got.borrow(), [Some(("a".to_string(), false))]);
+        assert!(!cx.update(|_, cx| is_open(FORM, cx)));
+    }
+
+    #[gpui::test]
+    fn esc_closes_a_form_unanswered(cx: &mut TestAppContext) {
+        let (mut cx, _) = open_host(cx);
+        let got = Rc::default();
+        let log = Rc::clone(&got);
+        cx.update(|window, cx| open_form(log, window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        assert_eq!(*got.borrow(), [None]);
     }
 }

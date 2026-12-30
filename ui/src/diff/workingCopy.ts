@@ -200,6 +200,10 @@ async function askUnsaved(w: UnsavedWork, canSave: boolean): Promise<'saved' | '
   return 'kept';
 }
 
+/** Whether leaving what the tab shows would ask first (`installLeaveGuard`). */
+export const hasUnsaved = (tabId: string): boolean =>
+  !!useWorkingCopy.getState().copies[tabId]?.dirty || firstUnsaved((s) => s.shown(tabId)) !== null;
+
 /** Leaving the file with unsaved edits (Esc, ↑/↓, ×, another row) asks [Save]
  * [Discard edits] [Cancel]. Returns the guard's removal. */
 export function installLeaveGuard(tabId: string, store: RepoViewStore): () => void {

@@ -17,6 +17,8 @@ const { useTabViews } = await import('../app/tabStores');
 const { centerViewOf, closeCenterView, openCenterView, registerCenterView } = await import('../repo/centerView');
 const { fileViewTarget } = await import('../repo/store');
 const { useRuntime } = await import('../app/runtime');
+const { openNameBox } = await import('../names/store');
+const { sidebarBranchRow } = await import('./sidebarNav');
 const { EMPTY_PROFILE, EMPTY_REPO_SETTINGS, useAppState } = await import('../app/state');
 
 const branch = (name: string, isHead = false): LocalBranch => ({ name, fullName: `refs/heads/${name}`, target: name.padEnd(40, '0'), upstream: null, ahead: 0, behind: 0, gone: false, tipTime: 0, summary: '', author: '', isHead, worktree: null, checkedOut: null, pushTarget: null, pushBehind: null, rewritten: null });
@@ -46,6 +48,30 @@ describe('Sidebar panels', () => {
     expect(within(panel('Local')).getByLabelText('Local count')).toHaveTextContent('3');
     expect(within(panel('Remote')).getByLabelText('Remote count')).toHaveTextContent('1');
     expect(within(panel('Stashes')).getByLabelText('Stashes count')).toHaveTextContent('0');
+  });
+
+  it('Rename puts its box in the row, the whole name in it, where the row shows without opening anything', () => {
+    renderIt();
+    const find = (key?: string) => sidebarBranchRow('t', 'refs/heads/feature/login', key);
+    expect(find('gitflow:refs/heads/feature/login')).toBe('refs/heads/feature/login');
+    act(() => { openNameBox('t', { kind: 'side', key: find()! }, { title: 'Rename feature/login', label: 'New name', placeholder: '', hint: 'Enter: rename · Esc: cancel', initial: 'feature/login', validate: () => null, submit: async () => {} }); });
+    const row = within(panel('Local')).getByRole('treeitem', { name: 'feature/login' });
+    const input = within(row).getByRole('textbox', { name: 'New name' });
+    expect(input).toHaveValue('feature/login');
+    expect(input).toHaveFocus();
+    // Its hint isn't in the list, which would clip it.
+    expect(row).not.toContainElement(screen.getByText('Enter: rename · Esc: cancel'));
+    // A press beside the field leaves it the keyboard.
+    expect(fireEvent.mouseDown(row)).toBe(false);
+    fireEvent.change(input, { target: { value: 'feature/signin' } });
+    // A refresh keeps it.
+    const s = useRuntime.getState().tabs.t.sidebar!;
+    act(() => useRuntime.getState().patch('t', { sidebar: { ...s, locals: [branch('feature/a'), ...s.locals] } }));
+    expect(within(panel('Local')).getByRole('textbox', { name: 'New name' })).toHaveValue('feature/signin');
+    fireEvent.keyDown(within(panel('Local')).getByRole('textbox', { name: 'New name' }), { key: 'Escape' });
+    expect(within(panel('Local')).queryByRole('textbox')).toBeNull();
+    act(() => useAppState.getState().updateRepo('/r', (r) => ({ ...r, collapsed: ['local:feature'] })));
+    expect(find()).toBeNull();
   });
 
   it("warns on a local row whose upstream has another name, before the name; marks an annotated tag's icon (M.1/M.2)", () => {

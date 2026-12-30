@@ -21,6 +21,8 @@ pub(crate) enum PanelAt {
     Control(SharedString),
     /// Where the menu it was chosen from stood.
     Menu(Bounds<Pixels>),
+    /// Asked from the keyboard, of nothing on screen: centred near the top.
+    Top,
 }
 
 impl PanelAt {
@@ -70,6 +72,7 @@ impl Panel {
         }
         let anchor = match &self.at {
             PanelAt::Menu(b) => Some(place::Rect::of(*b)),
+            PanelAt::Top => None,
             PanelAt::Control(key) => {
                 let now = Ui::get(cx)
                     .anchor(key)

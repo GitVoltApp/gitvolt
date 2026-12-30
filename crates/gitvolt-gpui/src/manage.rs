@@ -30,7 +30,7 @@ pub(crate) fn create_file_blocked(tab: Option<&crate::app::Tab>) -> Option<&'sta
 }
 
 /// `None` when it can be used (web: `createFilePathError`).
-fn file_path_error(v: &str) -> Option<&'static str> {
+pub(crate) fn file_path_error(v: &str) -> Option<&'static str> {
     if v.trim().is_empty() {
         return Some("Enter a file name");
     }
@@ -174,6 +174,8 @@ pub(crate) fn free_remote_name(base: &str, taken: &[String]) -> String {
 
 type Suggest = Rc<dyn Fn(&str, &mut App)>;
 
+pub(crate) const CREATE_FILE_HINT: &str = "Enter: create · Esc: cancel · folders are made as needed";
+
 /// The inline "new file path" input on top of a file list.
 pub(crate) struct CreateFile {
     pub(crate) section: Option<crate::wip::Which>,
@@ -211,7 +213,7 @@ pub(crate) fn create_file_input(c: &CreateFile, cx: &App) -> Div {
             div()
                 .text_size(px(11.))
                 .text_color(if error.is_some() { theme::red() } else { theme::text_normal() })
-                .child(error.unwrap_or("Enter: create · Esc: cancel · folders are made as needed")),
+                .child(error.unwrap_or(CREATE_FILE_HINT)),
         )
 }
 
@@ -432,34 +434,35 @@ impl GitVolt {
         self.forge_accounts_changed(cx);
     }
 
-    /// Create file…: a dialog. The core makes it empty, its folders too, and Undo removes it.
-    /// The palette's Create file…: a dialog, a keyboard-started action.
+    /// The palette's Create file…: the input on top of the WIP's Unstaged list, its row selected if it isn't; a panel
+    /// where there's no such list to see (nothing changed, the section folded, an open file's edits not saved). The
+    /// core makes the file empty, its folders too, and Undo removes it.
     pub(crate) fn open_create_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(why) = create_file_blocked(self.tabs.get(self.active)) {
             return self.show_toast(why, cx);
         }
-        let Some(tab) = self.tabs.get(self.active) else { return };
-        let ctx = tab.write_target();
-        let validate: modal::Validate = Rc::new(|v| file_path_error(v).map(str::to_string));
-        let req = modal::PromptRequest {
-            title: "Create a file".into(),
-            label: "File path".into(),
-            initial: String::new(),
-            confirm_label: "Create file".into(),
-            validate: Some(validate),
-            ..Default::default()
-        };
-        let this = cx.weak_entity();
-        modal::prompt(
-            req,
-            move |answer, _, cx| {
-                let Some(answer) = answer else { return };
-                let (ctx, path) = (ctx.clone(), answer.value);
-                this.update(cx, |v, cx| v.create_file(ctx, path, None, cx)).ok();
-            },
-            window,
-            cx,
-        );
+        if self.show_unstaged(cx) {
+            return self.open_create_file_inline(Some(crate::wip::Which::Unstaged), None, cx);
+        }
+        self.create_file_box(window, cx);
+    }
+
+    /// Selects the tab's WIP row, for its Unstaged list. False, and nothing's moved: there's none to see that way.
+    fn show_unstaged(&mut self, cx: &mut Context<Self>) -> bool {
+        let folded = self.wip_closed[crate::wip::Which::Unstaged.index()];
+        let Some(tab) = self.tabs.get(self.active) else { return false };
+        if folded || tab.rebase_open() {
+            return false;
+        }
+        if tab.wip_worktree().is_some_and(|w| w == tab.worktree) {
+            return true;
+        }
+        let row = tab.graph.as_ref().and_then(|g| {
+            g.rows.iter().position(|r| r.wip.is_some() && r.worktree.as_deref() == Some(tab.worktree.as_str()))
+        });
+        let Some(row) = row.filter(|_| !tab.unsaved()) else { return false };
+        self.select(row, cx);
+        true
     }
 
     /// Create file… from a file list: the inline input on top of that list. `prefill`: a folder's path.
@@ -491,8 +494,11 @@ impl GitVolt {
             cx.notify();
         })
         .detach();
-        self.focus_next_frame = Some(input.read(cx).focus.clone());
+        let focus = input.read(cx).focus.clone();
         tab.create_file = Some(CreateFile { section, input, busy: false });
+        // Never two names at once.
+        self.close_name_box(repo, cx);
+        self.focus_next_frame = Some(focus);
         cx.notify();
     }
 
@@ -514,16 +520,17 @@ impl GitVolt {
         }
         c.busy = true;
         let ctx = tab.write_target();
-        self.create_file(ctx, path, Some(repo), cx);
+        self.create_file(ctx, path, None, cx);
     }
 
     /// Makes `path` in the worktree (journaled: Undo removes it), then opens it in File View, to be typed into.
-    /// `inline`: the input that asked stays, with the name, if the core refuses it.
-    fn create_file(&mut self, ctx: WriteCtx, path: String, inline: Option<u32>, cx: &mut Context<Self>) {
+    /// What asked stays, with the name, if the core refuses it: a list's input, or the name box whose field is `of`.
+    pub(crate) fn create_file(&mut self, ctx: WriteCtx, path: String, of: Option<EntityId>, cx: &mut Context<Self>) {
         let (repo, worktree, p) = (ctx.repo, ctx.worktree.clone(), path.clone());
         let w = Write::new(&ctx, move |_| {
             call("createWorktreeFile", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "path": p }))
         })
+        .in_name_box(of)
         .on_success(move |this, _, cx| {
             if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo) {
                 tab.create_file = None;
@@ -532,7 +539,7 @@ impl GitVolt {
             this.reveal_wip(repo, cx);
         })
         .on_end(move |this, _, cx| {
-            if let Some(tab) = inline.and_then(|r| this.tabs.iter_mut().find(|t| t.id == r))
+            if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == repo)
                 && let Some(c) = tab.create_file.as_mut()
             {
                 c.busy = false;

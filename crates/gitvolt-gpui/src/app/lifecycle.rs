@@ -405,7 +405,6 @@ impl GitVolt {
                             this.sidebars.insert(core, (changes, Rc::new(fresh)));
                         }
                         tab.sidebar = Rc::new(raw);
-                        crate::inline::retake(tab);
                         // Worktrees the last read listed and this one doesn't (removed): their drafts go.
                         let gone: Vec<String> = match tab.graph.as_ref() {
                             Some(old) if !graph.0.worktrees.is_empty() => old
@@ -501,6 +500,7 @@ impl GitVolt {
                         this.after_stop(repo, cx);
                         this.remap_picks(repo, &before, cx);
                         this.rerun_find(repo, cx);
+                        this.recheck_name_box(repo, cx);
                         if reveal {
                             this.refresh_reveal(repo, cx);
                         }

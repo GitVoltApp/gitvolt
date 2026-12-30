@@ -689,10 +689,11 @@ fn fork_trunk_notice(
                                     .child("Create branch…"),
                                 true,
                                 move |this, window, cx| {
-                                    this.create_branch_at(head.clone(), None, window, cx);
-                                    if let Some(ed) = this.tabs.get_mut(this.active).and_then(|t| t.row_editor.as_mut())
-                                    {
-                                        ed.back_to_wip = true;
+                                    this.name_under("fork-create-branch", |this| {
+                                        this.create_branch_at(head.clone(), None, window, cx)
+                                    });
+                                    if let Some(b) = this.tabs.get_mut(this.active).and_then(|t| t.name_box.as_mut()) {
+                                        b.back_to_wip = true;
                                     }
                                 },
                                 window,

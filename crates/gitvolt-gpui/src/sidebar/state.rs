@@ -1,6 +1,6 @@
 //! A tab's sidebar state, its collapsed and sorted panels kept in the profile, and the MR/PR section.
 
-use super::model::{ItemKind, Panel, Section, SectionKind, SideItem, build_panels, default_recent};
+use super::model::{FlatRow, ItemKind, Panel, Section, SectionKind, SideItem, build_panels, default_recent};
 use crate::app::{GitVolt, Tab};
 use crate::ui::input::{InputEvent, TextInput};
 use gpui::prelude::*;
@@ -95,6 +95,18 @@ impl SideState {
         self.collapsed = collapsed;
         self.recent = recent;
         changed
+    }
+
+    /// The key of the branch's row (`full`: its ref) in `kind`'s panel, scrolled to; `None` where a folded panel or folder, or
+    /// the filter, leaves it out.
+    pub(crate) fn show_branch(&mut self, kind: SectionKind, full: &str) -> Option<String> {
+        let panels = self.panels.clone();
+        let panel = panels.iter().find(|p| p.kind == kind && !p.collapsed)?;
+        let at = panel.rows.iter().position(|r| {
+            matches!(r, FlatRow::Item { item, .. } if matches!(&item.kind, ItemKind::Local { full: f, .. } if f == full))
+        })?;
+        self.scroll_of(kind).scroll_to_item(at, ScrollStrategy::Nearest);
+        Some(panel.rows[at].key().to_string())
     }
 
     pub(super) fn scroll_of(&mut self, kind: SectionKind) -> UniformListScrollHandle {

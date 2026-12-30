@@ -61,7 +61,6 @@ ui/src/diff/review/ThreadCard.tsx: the thread by
 ui/src/fileColours/settings/AddStrip.tsx: Add pattern
 ui/src/fileColours/settings/PatternChips.tsx: New pattern
 ui/src/fileColours/settings/ScopeRow.tsx: Scope name
-ui/src/files/CreateFileInput.tsx: New file path
 ui/src/files/FileList.tsx: File list options
 ui/src/files/FilesFilter.tsx: Changed file navigation
 ui/src/find/FindBox.tsx: Older commits

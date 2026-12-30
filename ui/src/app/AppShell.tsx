@@ -8,7 +8,6 @@ import { ArmLayer } from '../ui/arm/ArmLayer';
 import { Lightbox } from '../lightbox/Lightbox';
 import { ChoiceDialog } from '../ui/ChoiceDialog';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
-import { PromptDialog } from '../ui/PromptDialog';
 import { Toast } from '../ui/Toast';
 import { TooltipHost } from '../ui/TooltipHost';
 import './features';
@@ -99,7 +98,6 @@ export function AppShell({ error = null }: { error?: string | null }) {
       {/* Confirms: the armed control's overlay, and the anchored popovers. */}
       <ArmLayer />
       <ConfirmDialog />
-      <PromptDialog />
       <BulkDeleteDialog />
       <ChoiceDialog />
     </div>

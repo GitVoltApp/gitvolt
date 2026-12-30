@@ -474,9 +474,9 @@ pub(crate) fn graph_table(this: &GitVolt, width: f32, window: &Window, cx: &mut 
                     let editor = view
                         .tabs
                         .get(view.active)
-                        .and_then(|t| t.row_editor.as_ref())
-                        .filter(|e| e.row_id == row.id.as_ref())
-                        .map(|e| crate::inline::editor_element(e, cols.labels, editor_room, window, cx));
+                        .and_then(|t| t.name_box.as_ref())
+                        .filter(|b| matches!(&b.place, crate::inline::Place::Row(id) if id.as_str() == row.id.as_ref()))
+                        .map(|b| crate::inline::row_element(b, cols.labels, editor_room, window, cx));
                     let mut labels = (!off(Col::Labels)).then(|| {
                         chips_cell(
                             row,

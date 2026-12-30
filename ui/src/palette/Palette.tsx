@@ -1,5 +1,6 @@
 import { LoaderCircle } from 'lucide-react';
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { create } from 'zustand';
 import { activeTab } from '../app/actions';
 import { isTopModal, useModalKeys } from '../app/modalKeys';
@@ -63,7 +64,9 @@ function PaletteDialog() {
   const cursor = picked?.results === results ? picked.index : 0;
   const setCursor = (index: number) => setPicked({ results, index });
   useEffect(() => { listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' }); }, [cursor]);
-  const run = (entry: PaletteEntry | undefined) => { if (!entry) return; close(); entry.run(); };
+  // Gone, the keyboard back where it was, before the action runs: one that opens a field keeps it there.
+  const leave = () => flushSync(close);
+  const run = (entry: PaletteEntry | undefined) => { if (!entry) return; leave(); entry.run(); };
 
   // The dialog claims every key in the router's `menu` layer (Esc, Tab trap), so the input's own
   // onKeyDown never sees one; the list keys come through a second handler in the same layer.
@@ -85,7 +88,7 @@ function PaletteDialog() {
       const pick = q === d ? rs[c] : (picker ? searchChoices(q, entries) : searchPalette(q, entries))[0];
       if (e.shiftKey) {
         // Shift+Enter: the entry's alternative (an @ ref's checkout); one without does nothing.
-        if (pick?.alt) { close(); pick.alt(); }
+        if (pick?.alt) { leave(); pick.alt(); }
       } else go(pick);
     }
     else return;

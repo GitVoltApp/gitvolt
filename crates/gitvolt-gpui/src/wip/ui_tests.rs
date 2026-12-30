@@ -671,3 +671,43 @@ fn a_gone_worktrees_draft_is_dropped_and_the_others_stay(cx: &mut TestAppContext
         })
         .unwrap();
 }
+
+/// The palette's Create file…: on the WIP's Unstaged list, its row selected first; a box of its own once that's folded or
+/// an open file has edits to lose.
+#[gpui::test]
+fn create_file_from_the_palette_is_on_the_unstaged_list(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt) = wip_window(cx, &[("a.txt", "M")], &[]);
+    let place = |cx: &VisualTestContext| {
+        window
+            .read_with(cx, |v, _| (v.tabs[0].create_file.as_ref().map(|c| c.section), v.tabs[0].name_box.is_some()))
+            .unwrap()
+    };
+    let create = |cx: &mut VisualTestContext| {
+        window.update(cx, |v, window, cx| crate::commands::invoke("file.create", v, window, cx)).unwrap();
+        cx.run_until_parked();
+    };
+    window
+        .update(&mut cx, |v, _, cx| {
+            let g = Rc::get_mut(v.tabs[0].graph.as_mut().unwrap()).unwrap();
+            g.open_worktree = Some("/w".into());
+            g.rows.push(RowView { id: "c1".into(), kind: NodeKind::Commit, worktree: None, wip: None, ..wip_row() });
+            v.select(1, cx);
+        })
+        .unwrap();
+    create(&mut cx);
+    assert_eq!(place(&cx), (Some(Some(Which::Unstaged)), false));
+    assert_eq!(window.read_with(&cx, |v, _| v.tabs[0].selected).unwrap(), Some(0));
+    window.update(&mut cx, |v, _, cx| v.toggle_wip_section(Which::Unstaged, cx)).unwrap();
+    create(&mut cx);
+    assert_eq!(place(&cx), (None, true), "folded");
+    window
+        .update(&mut cx, |v, _, cx| {
+            v.toggle_wip_section(Which::Unstaged, cx);
+            v.select(1, cx);
+            v.tabs[0].diff = Some(crate::app::tests::unsaved_file(cx));
+        })
+        .unwrap();
+    create(&mut cx);
+    assert_eq!(place(&cx), (None, true), "the edits stay as they are");
+    assert_eq!(window.read_with(&cx, |v, _| v.tabs[0].selected).unwrap(), Some(1));
+}

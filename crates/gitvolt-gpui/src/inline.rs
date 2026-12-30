@@ -1,353 +1,507 @@
-//! The inline editor in a graph row's Branch/Tag cell (`ui/src/graph/rowEditor.ts`,
-//! `ui/src/branches/BranchNameInput.tsx`, `ui/src/tags/TagNameInput.tsx`): Create branch here, the toolbar's Branch and Create tag here. It floats over the chips, which
-//! stay, so nothing moves; its hint or error floats under it. Where there's no row to put it in (the commit isn't loaded,
-//! a file's on top, Branch/Tag is hidden), the dialog in `refs.rs` instead.
+//! A single name typed where it goes (`ui/src/names`): a branch's, a tag's or a file's, in place of a dialog. Create branch
+//! here, the toolbar's Branch and Create tag here have it over the commit's chips, Rename on the branch it was asked on (its
+//! sidebar row, or its commit's), and where there's no row to put it in it's in a small panel (`Place::Float`). One a
+//! tab. Enter keeps the name, Esc drops it. Left with nothing typed it goes; a typed name stays to come back to, as leaving
+//! it isn't Enter and each of these is a write.
 
-use crate::app::GitVolt;
+use crate::app::{GitVolt, Tab};
 use crate::model::Col;
 use crate::refs::{branch_name_error, tag_name_error};
-use crate::theme;
+use crate::sidebar::SectionKind;
+use crate::ui::arm::Origin;
 use crate::ui::input::{InputEvent, TextInput};
+use crate::ui::modal::{self, PanelAt};
 use crate::write::WriteCtx;
+use gitvolt_core::error::{GbError, GbErrorKind};
 use gpui::prelude::*;
 use gpui::*;
+use std::cell::RefCell;
+use std::rc::Rc;
 
-/// An inline editor's narrowest: room for a name even in a narrow Branch/Tag column.
-const EDITOR_MIN_W: f32 = 200.;
-const NOTE_MAX_W: f32 = 420.;
+mod view;
+
+pub(crate) use view::{row_element, side_element};
+
+/// The panel's dialog.
+const PANEL: &str = "name-box";
+
+/// The shown tab's box as this frame has it: the panel draws in the app's own frame, with the app's view in use.
+pub(crate) type Shown = Rc<RefCell<Option<NameBox>>>;
 
 #[derive(Clone, Debug, PartialEq)]
-enum EditorKind {
-    /// Where the branch starts; the ref a remote-tracking start sets as its upstream.
+pub(crate) enum Named {
+    /// One to make at a commit; the ref a remote-tracking start sets as its upstream.
     Branch {
+        sha: String,
         start_ref: Option<String>,
     },
     Tag {
+        sha: String,
         annotated: bool,
-        on_message: bool,
     },
+    /// The local branch `from`, checked to be still at `oid`.
+    Rename {
+        from: String,
+        oid: String,
+    },
+    File,
 }
 
-pub(crate) struct RowEditor {
-    pub(crate) row_id: String,
-    kind: EditorKind,
+/// Where the box is.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Place {
+    /// Over the chips of the commit's row in the graph.
+    Row(String),
+    /// In place of the name on a branch's sidebar row, by its panel and key.
+    Side(SectionKind, String),
+    /// In a panel of its own (`ui/modal/panel.rs`), at what it was asked from.
+    Float(PanelAt),
+}
+
+#[derive(Clone)]
+pub(crate) struct NameBox {
+    pub(crate) place: Place,
+    what: Named,
     ctx: WriteCtx,
     pub(crate) name: Entity<TextInput>,
+    /// An annotated tag's, once it has its name.
     message: Option<Entity<TextInput>>,
+    /// The name it opened with: left as that, there's nothing to keep.
+    initial: String,
     taken: Vec<String>,
-    /// Started from the WIP panel: the selection goes back to it once the input closes.
+    /// Its write is running.
+    busy: bool,
+    /// Why its write failed, until something's typed.
+    failed: Option<String>,
+    has_keys: bool,
+    /// What had the keyboard before it.
+    return_to: Option<FocusHandle>,
+    /// Started from the WIP panel: the selection goes back to it once the box closes.
     pub(crate) back_to_wip: bool,
 }
 
-/// `BRANCH_INPUT_HINT`.
-fn branch_hint() -> String {
-    format!("Enter: create and check out · {}: create only · Esc: cancel", crate::commands::display_chord("Mod+Enter"))
-}
-
-const TAG_INPUT_HINT: &str = "Enter: create the tag · Esc: cancel";
-const TAG_NAME_NEXT_HINT: &str = "Enter: write its message · Esc: cancel";
-const TAG_MESSAGE_HINT: &str = "Enter: create the tag · Shift+Enter: new line · Esc: cancel";
-
 /// The names a branch (or a tag) already has, from the loaded sidebar.
-fn taken_of(tab: &crate::app::Tab, branch: bool) -> Vec<String> {
-    if branch {
-        return tab.locals().into_iter().map(|b| b.name).collect();
-    }
-    tab.sidebar["tags"]
-        .as_array()
-        .map_or(Vec::new(), |t| t.iter().filter_map(|x| x["name"].as_str().map(str::to_string)).collect())
-}
-
-/// A new sidebar read: an open editor or dialog checks against it (a branch made meanwhile is caught as it's typed, as the web's
-/// `branchCreateError` reads the live sidebar).
-pub(crate) fn retake(tab: &mut crate::app::Tab) {
-    // The Create branch dialog's, while it's open (its check holds the other reference).
-    if let Some(cell) = tab.dialog_taken.take().filter(|c| std::rc::Rc::strong_count(c) > 1) {
-        *cell.borrow_mut() = taken_of(tab, true);
-        tab.dialog_taken = Some(cell);
-    }
-    let Some(branch) = tab.row_editor.as_ref().map(|ed| matches!(ed.kind, EditorKind::Branch { .. })) else { return };
-    let taken = taken_of(tab, branch);
-    if let Some(ed) = tab.row_editor.as_mut() {
-        ed.taken = taken;
+fn taken_of(tab: &Tab, what: &Named) -> Vec<String> {
+    match what {
+        Named::Branch { .. } => tab.locals().into_iter().map(|b| b.name).collect(),
+        Named::Rename { from, .. } => tab.locals().into_iter().map(|b| b.name).filter(|n| n != from).collect(),
+        Named::Tag { .. } => tab.sidebar["tags"]
+            .as_array()
+            .map_or(Vec::new(), |t| t.iter().filter_map(|x| x["name"].as_str().map(str::to_string)).collect()),
+        Named::File => Vec::new(),
     }
 }
 
-impl RowEditor {
-    /// Why the name can't be used; an empty one says nothing.
+/// A failed write, said in the box (`nameFailure`): its message, after what went wrong where that doesn't say it.
+fn failure(err: &GbError) -> Option<String> {
+    let (title, message) = crate::write::describe_error(err)?;
+    Some(match err.kind {
+        GbErrorKind::InvalidInput
+        | GbErrorKind::NotFound
+        | GbErrorKind::RefMoved
+        | GbErrorKind::Io
+        | GbErrorKind::Other => message,
+        _ => format!("{title}: {message}"),
+    })
+}
+
+impl NameBox {
+    fn text<'a>(&self, cx: &'a App) -> &'a str {
+        self.name.read(cx).text()
+    }
+
+    /// Why what's typed can't be used; an empty box says nothing.
     pub(crate) fn error(&self, cx: &App) -> Option<String> {
-        let v = self.name.read(cx).text();
+        let v = self.text(cx);
         if v.is_empty() {
             return None;
         }
-        match self.kind {
-            EditorKind::Branch { .. } => branch_name_error(v)
-                .or_else(|| self.taken.iter().any(|t| t == v).then(|| format!("A branch named {v} already exists"))),
-            EditorKind::Tag { .. } => tag_name_error(v)
-                .or_else(|| self.taken.iter().any(|t| t == v).then(|| format!("A tag named {v} already exists"))),
+        let taken =
+            |noun: &str| self.taken.iter().any(|t| t == v).then(|| format!("A {noun} named {v} already exists"));
+        match &self.what {
+            Named::Branch { .. } => branch_name_error(v).or_else(|| taken("branch")),
+            Named::Rename { from, .. } if v == from => None,
+            Named::Rename { .. } => branch_name_error(v).or_else(|| taken("branch")),
+            Named::Tag { .. } => tag_name_error(v).or_else(|| taken("tag")),
+            Named::File => crate::manage::file_path_error(v).map(str::to_string),
+        }
+    }
+
+    /// Nothing typed, and nothing on its way: leaving it drops it.
+    fn untouched(&self, cx: &App) -> bool {
+        self.message.is_none() && !self.busy && self.failed.is_none() && {
+            let v = self.text(cx);
+            v.is_empty() || v == self.initial
+        }
+    }
+
+    /// What it names, over the panel.
+    fn title(&self) -> String {
+        let short = |sha: &str| sha.chars().take(crate::model::SHORT_SHA).collect::<String>();
+        match &self.what {
+            Named::Branch { start_ref: Some(r), .. } => {
+                format!(
+                    "Create a branch from {}",
+                    r.trim_start_matches("refs/heads/").trim_start_matches("refs/remotes/")
+                )
+            }
+            Named::Branch { sha, .. } => format!("Create a branch at {}", &sha[..sha.len().min(7)]),
+            Named::Tag { sha, .. } => format!("Create a tag at {}", short(sha)),
+            Named::Rename { from, .. } => format!("Rename {from}"),
+            Named::File => "Create a file".into(),
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        match self.what {
+            Named::Branch { .. } => "Branch name",
+            Named::Tag { .. } => "Tag name",
+            Named::Rename { .. } => "New name",
+            Named::File => "New file path",
         }
     }
 }
 
 impl GitVolt {
-    /// Whether the graph can show an editor on this commit: else it's the dialog.
-    fn row_for_editor(&self, sha: &str) -> bool {
-        self.tabs.get(self.active).is_some_and(|t| {
-            t.diff.is_none()
-                && t.history.is_none()
-                && !t.hidden_columns.contains(&Col::Labels)
-                && t.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(sha))
+    fn name_box_mut(&mut self, repo: u32) -> Option<&mut NameBox> {
+        self.tabs.iter_mut().find(|t| t.id == repo)?.name_box.as_mut()
+    }
+
+    /// The panel asked for from a menu's row goes in the menu's place, from a control under it.
+    fn asked_from(&self, cx: &App) -> Place {
+        Place::Float(match self.name_from {
+            _ if Origin::current(cx) == Origin::MenuRow => PanelAt::menu(cx),
+            Some(key) => PanelAt::Control(key.into()),
+            None => PanelAt::Top,
         })
     }
 
-    fn open_editor(
+    /// `ask`, from the control anchored as `key`: a name with no row to be on goes under it.
+    pub(crate) fn name_under(&mut self, key: &'static str, ask: impl FnOnce(&mut Self)) {
+        self.name_from = Some(key);
+        ask(self);
+        self.name_from = None;
+    }
+
+    /// The commit's row, if the graph can show a box on it. An open file isn't closed for it.
+    fn row_place(&self, sha: &str) -> Option<Place> {
+        let t = self.tabs.get(self.active)?;
+        let shown = t.diff.is_none()
+            && t.history.is_none()
+            && !t.rebase_open()
+            && !t.hidden_columns.contains(&Col::Labels)
+            && t.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(sha));
+        shown.then(|| Place::Row(sha.to_string()))
+    }
+
+    /// The branch's sidebar row, in `panel` first, if it's there without opening anything: scrolled to.
+    fn side_place(&mut self, branch: &str, panel: Option<SectionKind>) -> Option<Place> {
+        let narrow = self.sidebar_narrow;
+        let tab = self.tabs.get_mut(self.active)?;
+        if narrow || tab.rebase_open() || ((tab.diff.is_some() || tab.history.is_some()) && !tab.sidebar_open) {
+            return None;
+        }
+        let full = format!("refs/heads/{branch}");
+        [panel, Some(SectionKind::Local), Some(SectionKind::Gitflow)].into_iter().flatten().find_map(|kind| {
+            let key = tab.side.show_branch(kind, &full)?;
+            Some(Place::Side(kind, key))
+        })
+    }
+
+    fn open_name_box(
         &mut self,
-        sha: String,
-        kind: EditorKind,
-        placeholder: &'static str,
-        taken: Vec<String>,
+        place: Place,
+        what: Named,
+        (initial, placeholder): (&str, &'static str),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.tabs.get(self.active) else { return };
-        let ctx = tab.write_target();
-        if let Some(i) = tab.graph.as_ref().and_then(|g| g.by_sha.get(&sha).copied())
+        let focused = window.focused(cx);
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        // The one it replaces had the keyboard: it goes back to where that one's would.
+        let was = tab.name_box.take();
+        let return_to = match &was {
+            Some(was) if was.has_keys => was.return_to.clone(),
+            _ => focused,
+        };
+        tab.create_file = None;
+        let (repo, ctx, taken) = (tab.id, tab.write_target(), taken_of(tab, &what));
+        let name = cx.new(|cx| {
+            let mut i = TextInput::new(cx).placeholder(placeholder).claim_escape();
+            i.set_text(initial, cx);
+            i.select_all_text(cx);
+            i
+        });
+        cx.subscribe(&name, move |this, name, e: &InputEvent, cx| {
+            if this.name_box_mut(repo).is_some_and(|b| b.name == name) {
+                this.name_event(repo, e, false, cx);
+            }
+        })
+        .detach();
+        self.focus_next_frame = Some(name.read(cx).focus.clone());
+        self.tabs[self.active].name_box = Some(NameBox {
+            place,
+            what,
+            ctx,
+            name,
+            message: None,
+            initial: initial.to_string(),
+            taken,
+            busy: false,
+            failed: None,
+            has_keys: true,
+            return_to,
+            back_to_wip: false,
+        });
+        if let Some(was) = &was {
+            self.hide_name_panel(was, cx);
+        }
+        self.show_name_panel(repo, cx);
+        cx.notify();
+    }
+
+    /// Create branch here and the toolbar's Branch: on the commit's row, which is selected.
+    pub(crate) fn create_branch_at(
+        &mut self,
+        sha: String,
+        start_ref: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let place = self.commit_place(&sha, cx);
+        self.open_name_box(place, Named::Branch { sha, start_ref }, ("", "enter branch name"), window, cx);
+    }
+
+    /// Create tag here.
+    pub(crate) fn create_tag_at(&mut self, sha: String, annotated: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let place = self.commit_place(&sha, cx);
+        let placeholder = if annotated { "enter annotated tag name" } else { "enter tag name" };
+        self.open_name_box(place, Named::Tag { sha, annotated }, ("", placeholder), window, cx);
+    }
+
+    fn commit_place(&mut self, sha: &str, cx: &mut Context<Self>) -> Place {
+        let Some(place) = self.row_place(sha) else { return self.asked_from(cx) };
+        if let Some(tab) = self.tabs.get(self.active)
+            && let Some(i) = tab.graph.as_ref().and_then(|g| g.by_sha.get(sha).copied())
             && tab.selected != Some(i)
         {
             self.select(i, cx);
         }
-        let id = self.tabs[self.active].id;
-        let name = cx.new(|cx| TextInput::new(cx).placeholder(placeholder).claim_escape());
-        cx.subscribe(&name, move |this, _, e: &InputEvent, cx| this.editor_event(id, e, false, cx)).detach();
-        self.focus_next_frame = Some(name.read(cx).focus.clone());
-        if let Some(tab) = self.tabs.get_mut(self.active) {
-            tab.row_editor = Some(RowEditor { row_id: sha, kind, ctx, name, message: None, taken, back_to_wip: false });
+        place
+    }
+
+    /// Rename: on the branch it was asked on, `panel` the sidebar panel of the row whose menu it was, else its commit's row.
+    pub(crate) fn rename_branch(
+        &mut self,
+        name: String,
+        oid: String,
+        panel: Option<SectionKind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let row = self.row_place(&oid);
+        let place = match row {
+            Some(row) if panel.is_none() => Some(row),
+            row => self.side_place(&name, panel).or(row),
+        };
+        let place = place.unwrap_or_else(|| self.asked_from(cx));
+        if let Place::Row(sha) = &place
+            && let Some(tab) = self.tabs.get(self.active)
+            && let Some(i) = tab.graph.as_ref().and_then(|g| g.by_sha.get(sha).copied())
+        {
+            tab.list.scroll_to_item(i, ScrollStrategy::Nearest);
+        }
+        let initial = name.clone();
+        self.open_name_box(place, Named::Rename { from: name, oid }, (&initial, "enter branch name"), window, cx);
+    }
+
+    /// Create file… with no file list to put its box in.
+    pub(crate) fn create_file_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_name_box(self.asked_from(cx), Named::File, ("", "path/to/new-file"), window, cx);
+    }
+
+    /// Puts the tab's box in its panel, if that's its place.
+    fn show_name_panel(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let Some(b) = self.name_box_mut(repo).cloned() else { return };
+        let Place::Float(at) = b.place.clone() else { return };
+        let (of, focus, title) = (b.name.entity_id(), b.name.read(cx).focus.clone(), SharedString::from(b.title()));
+        *self.name_box_shown.borrow_mut() = Some(b);
+        let (shown, typed) = (self.name_box_shown.clone(), self.name_box_shown.clone());
+        let this = cx.weak_entity();
+        let panel =
+            modal::Modal::new(PANEL, move |window, cx| view::panel_element(shown.borrow().as_ref(), window, cx))
+                .panel(at, move || title.clone(), move |cx| typed.borrow().as_ref().is_some_and(|b| !b.untouched(cx)))
+                .width(380.)
+                .focus(focus)
+                .on_close(move |_, cx| {
+                    this.update(cx, |v, cx| v.name_kept(repo, of, cx)).ok();
+                });
+        self.with_window(cx, |window, cx| modal::open(panel, window, cx));
+    }
+
+    fn hide_name_panel(&self, b: &NameBox, cx: &mut Context<Self>) {
+        if matches!(b.place, Place::Float(_)) {
+            self.with_window(cx, |window, cx| modal::close(PANEL, window, cx));
+        }
+    }
+
+    pub(crate) fn close_name_box(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
+        let Some(b) = tab.name_box.take() else { return };
+        self.hide_name_panel(&b, cx);
+        // Not from what's been pressed or opened since.
+        if b.has_keys && self.tabs.get(self.active).is_some_and(|t| t.id == repo) {
+            self.focus_next_frame = Some(b.return_to.filter(|_| !b.back_to_wip).unwrap_or_else(|| self.focus.clone()));
+        }
+        if b.back_to_wip {
+            self.reveal_wip(repo, cx);
         }
         cx.notify();
     }
 
-    /// Create branch here and the toolbar's Branch. False: no row to put it in.
-    pub(crate) fn open_branch_editor(&mut self, sha: &str, start_ref: Option<String>, cx: &mut Context<Self>) -> bool {
-        if !self.row_for_editor(sha) {
-            return false;
-        }
-        let taken = taken_of(&self.tabs[self.active], true);
-        self.open_editor(sha.to_string(), EditorKind::Branch { start_ref }, "enter branch name", taken, cx);
-        true
-    }
-
-    /// Create tag here. False: no row to put it in.
-    pub(crate) fn open_tag_editor(&mut self, sha: &str, annotated: bool, cx: &mut Context<Self>) -> bool {
-        if !self.row_for_editor(sha) {
-            return false;
-        }
-        let taken = taken_of(&self.tabs[self.active], false);
-        self.open_editor(
-            sha.to_string(),
-            EditorKind::Tag { annotated, on_message: false },
-            if annotated { "enter annotated tag name" } else { "enter tag name" },
-            taken,
-            cx,
-        );
-        true
-    }
-
-    fn close_editor(&mut self, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tabs.get_mut(self.active)
-            && let Some(ed) = tab.row_editor.take()
-        {
-            self.focus_next_frame = Some(self.focus.clone());
-            if ed.back_to_wip {
-                let repo = tab.id;
-                self.reveal_wip(repo, cx);
-            }
-            cx.notify();
-        }
-    }
-
-    fn editor_event(&mut self, repo: u32, e: &InputEvent, in_message: bool, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == repo) else { return };
-        let Some(ed) = tab.row_editor.as_ref() else { return };
+    fn name_event(&mut self, repo: u32, e: &InputEvent, in_message: bool, cx: &mut Context<Self>) {
+        let Some(b) = self.name_box_mut(repo) else { return };
         match e {
-            InputEvent::Changed => cx.notify(),
-            InputEvent::Escape => self.close_editor(cx),
-            // Leaving it empty cancels; a typed name stays to come back to.
-            InputEvent::Blurred if !in_message => {
-                let on_message = matches!(ed.kind, EditorKind::Tag { on_message: true, .. });
-                if ed.name.read(cx).text().is_empty() && !on_message {
-                    self.close_editor(cx);
-                } else {
-                    cx.notify();
+            InputEvent::Changed => b.failed = None,
+            InputEvent::Escape => self.close_name_box(repo, cx),
+            InputEvent::Focused => b.has_keys = true,
+            InputEvent::Blurred => {
+                b.has_keys = false;
+                if !in_message && self.name_box_mut(repo).is_some_and(|b| b.untouched(cx)) {
+                    self.close_name_box(repo, cx);
                 }
             }
-            InputEvent::Focused | InputEvent::Blurred => cx.notify(),
-            InputEvent::Submit { ctrl, shift } => {
-                if in_message {
-                    if !*shift {
-                        self.submit_tag_message(cx);
-                    }
-                } else {
-                    self.submit_editor(*ctrl, cx);
-                }
-            }
+            InputEvent::Submit { shift: true, .. } if in_message => {}
+            InputEvent::Submit { ctrl, .. } => self.submit_name(repo, *ctrl, in_message, cx),
             _ => {}
         }
+        cx.notify();
     }
 
-    fn submit_editor(&mut self, ctrl: bool, cx: &mut Context<Self>) {
-        let Some(ed) = self.tabs.get(self.active).and_then(|t| t.row_editor.as_ref()) else { return };
-        let name = ed.name.read(cx).text().to_string();
-        if name.is_empty() || ed.error(cx).is_some() {
+    /// Enter: the write, the box staying until it's done; an annotated tag's message first.
+    fn submit_name(&mut self, repo: u32, ctrl: bool, in_message: bool, cx: &mut Context<Self>) {
+        let Some(b) = self.name_box_mut(repo).filter(|b| !b.busy) else { return };
+        let name = b.text(cx).to_string();
+        if name.is_empty() || b.error(cx).is_some() {
             return;
         }
-        let (ctx, sha, kind) = (ed.ctx.clone(), ed.row_id.clone(), ed.kind.clone());
-        match kind {
-            EditorKind::Branch { start_ref } => {
-                self.close_editor(cx);
-                self.create_branch(ctx, sha, start_ref, name, !ctrl, cx);
-            }
-            EditorKind::Tag { annotated: false, .. } => {
-                self.close_editor(cx);
-                self.create_tag(ctx, sha, name, None, cx);
-            }
-            EditorKind::Tag { annotated: true, .. } => {
-                let repo = ctx.repo;
-                let message = cx.new(|cx| {
-                    TextInput::multiline(cx).placeholder("tag message").claim_escape().enter_submits().spell_check(true)
-                });
-                cx.subscribe(&message, move |this, _, e: &InputEvent, cx| this.editor_event(repo, e, true, cx))
-                    .detach();
-                self.focus_next_frame = Some(message.read(cx).focus.clone());
-                if let Some(ed) = self.tabs.get_mut(self.active).and_then(|t| t.row_editor.as_mut()) {
-                    ed.kind = EditorKind::Tag { annotated: true, on_message: true };
-                    ed.message = Some(message);
-                }
-                cx.notify();
-            }
+        if name == b.initial {
+            return self.close_name_box(repo, cx);
+        }
+        let message = b.message.as_ref().map(|m| m.read(cx).text().to_string());
+        if matches!(b.what, Named::Tag { annotated: true, .. })
+            && !(in_message && message.as_ref().is_some_and(|m| !m.trim().is_empty()))
+        {
+            return self.ask_message(repo, cx);
+        }
+        b.busy = true;
+        b.failed = None;
+        let (ctx, what, of) = (b.ctx.clone(), b.what.clone(), Some(b.name.entity_id()));
+        self.set_name_disabled(repo, true, cx);
+        match what {
+            Named::Branch { sha, start_ref } => self.send_create(ctx, sha, start_ref, name, !ctrl, of, cx),
+            Named::Tag { sha, .. } => self.create_tag(ctx, sha, name, message, of, cx),
+            Named::Rename { from, oid } => self.send_rename(ctx, from, name, oid, of, cx),
+            Named::File => self.create_file(ctx, name, of, cx),
         }
     }
 
-    fn submit_tag_message(&mut self, cx: &mut Context<Self>) {
-        let Some(ed) = self.tabs.get(self.active).and_then(|t| t.row_editor.as_ref()) else { return };
-        let Some(text) = ed.message.as_ref().map(|m| m.read(cx).text().to_string()).filter(|m| !m.trim().is_empty())
-        else {
+    /// The box's second step: the tag's message under its name.
+    fn ask_message(&mut self, repo: u32, cx: &mut Context<Self>) {
+        let Some(b) = self.name_box_mut(repo) else { return };
+        let had = b.message.clone();
+        let message = had.clone().unwrap_or_else(|| {
+            cx.new(|cx| {
+                TextInput::multiline(cx).placeholder("tag message").claim_escape().enter_submits().spell_check(true)
+            })
+        });
+        self.focus_next_frame = Some(message.read(cx).focus.clone());
+        if had.is_some() {
             return;
+        }
+        cx.subscribe(&message, move |this, message, e: &InputEvent, cx| {
+            if this.name_box_mut(repo).is_some_and(|b| b.message.as_ref() == Some(&message)) {
+                this.name_event(repo, e, true, cx);
+            }
+        })
+        .detach();
+        if let Some(b) = self.name_box_mut(repo) {
+            b.message = Some(message);
+        }
+        cx.notify();
+    }
+
+    fn set_name_disabled(&mut self, repo: u32, on: bool, cx: &mut Context<Self>) {
+        let Some(b) = self.name_box_mut(repo) else { return };
+        for input in [Some(b.name.clone()), b.message.clone()].into_iter().flatten() {
+            input.update(cx, |i, cx| i.set_disabled(on, cx));
+        }
+        cx.notify();
+    }
+
+    /// Box `of`'s write succeeded, or its panel closed: it goes. One opened since stays.
+    pub(crate) fn name_kept(&mut self, repo: u32, of: EntityId, cx: &mut Context<Self>) {
+        if self.name_box_mut(repo).is_some_and(|b| b.name.entity_id() == of) {
+            self.close_name_box(repo, cx);
+        }
+    }
+
+    /// Box `of`'s write ended without its name kept (`err`; `None`: a question it asked was declined). Whether the box
+    /// says so: not when it's gone, nor for a held index lock, whose way out is the toast's.
+    pub(crate) fn name_refused(
+        &mut self,
+        repo: u32,
+        of: EntityId,
+        err: Option<&GbError>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(b) = self.name_box_mut(repo).filter(|b| b.name.entity_id() == of) else { return false };
+        b.busy = false;
+        b.failed = err.and_then(failure);
+        self.set_name_disabled(repo, false, cx);
+        err.is_none_or(|e| e.kind != GbErrorKind::IndexLocked)
+    }
+
+    /// A new read of the repository: the names taken, and where the commit or the branch is now. What's typed stays; a
+    /// branch being renamed that's gone takes the box with it, and says so.
+    pub(crate) fn recheck_name_box(&mut self, repo: u32, cx: &mut Context<Self>) {
+        // A tab in the background reads again once it's shown.
+        let Some(tab) = self.tabs.get_mut(self.active).filter(|t| t.id == repo) else { return };
+        let Some(mut b) = tab.name_box.take() else { return };
+        b.taken = taken_of(tab, &b.what);
+        let mut gone = None;
+        // While its write runs, the old name going is its own doing.
+        if let Named::Rename { from, oid } = &mut b.what
+            && !b.busy
+        {
+            match tab.local_branch(from) {
+                Some(l) => *oid = l.target,
+                None => gone = Some(from.clone()),
+            }
+        }
+        let sha = match &b.what {
+            Named::Branch { sha, .. } | Named::Tag { sha, .. } | Named::Rename { oid: sha, .. } => sha.clone(),
+            Named::File => String::new(),
         };
-        let (ctx, sha, name) = (ed.ctx.clone(), ed.row_id.clone(), ed.name.read(cx).text().to_string());
-        self.close_editor(cx);
-        self.create_tag(ctx, sha, name, Some(text), cx);
+        let mut off_the_graph = false;
+        if let Place::Row(at) = &mut b.place {
+            if tab.graph.as_ref().is_some_and(|g| g.by_sha.contains_key(&sha)) {
+                *at = sha;
+            } else {
+                off_the_graph = true;
+                b.place = Place::Float(PanelAt::Top);
+            }
+        }
+        tab.name_box = Some(b);
+        if off_the_graph && gone.is_none() {
+            self.show_name_panel(repo, cx);
+        }
+        if let Some(from) = gone {
+            self.close_name_box(repo, cx);
+            self.show_toast(format!("{from} no longer exists: nothing was renamed"), cx);
+        }
     }
 }
 
-/// The hint or the error, floated under the field.
-fn note(text: String, error: bool) -> Div {
-    div()
-        .max_w(px(NOTE_MAX_W))
-        .px(px(6.))
-        .py(px(2.))
-        .rounded(px(3.))
-        .text_size(px(11.))
-        .bg(theme::panel_bg1())
-        .shadow(crate::ui::shadow(theme::shadow_popup(), 1., 4.))
-        .text_color(if error { theme::red() } else { theme::text_normal() })
-        .child(text)
-}
-
-/// Over the row's chips: in its cell, floated above the rows. `room`: from the Branch / Tag column's left to the table's
-/// right edge, which neither the field nor what's under it passes.
-pub(crate) fn editor_element(ed: &RowEditor, labels_w: f32, room: f32, window: &Window, cx: &App) -> AnyElement {
-    let width = EDITOR_MIN_W.max(labels_w - 8.);
-    let left = (room - width - 4.).min(4.);
-    let error = ed.error(cx);
-    let focused = ed.name.read(cx).is_focused(window);
-    let border = if error.is_some() {
-        theme::red()
-    } else if focused {
-        theme::blue()
-    } else {
-        theme::section_border()
-    };
-    let on_message = matches!(ed.kind, EditorKind::Tag { on_message: true, .. });
-    let hint = match ed.kind {
-        EditorKind::Branch { .. } => branch_hint(),
-        EditorKind::Tag { on_message: true, .. } => TAG_MESSAGE_HINT.to_string(),
-        EditorKind::Tag { annotated: true, .. } => TAG_NAME_NEXT_HINT.to_string(),
-        EditorKind::Tag { .. } => TAG_INPUT_HINT.to_string(),
-    };
-    let shown_note = match error {
-        Some(e) => Some((e, true)),
-        None => (focused || on_message).then_some((hint, false)),
-    };
-    let below_w = match &shown_note {
-        _ if on_message => width.max(320.),
-        Some((t, _)) => (crate::ui::text_width(t, 11., FontWeight::NORMAL, cx) + 12.).min(NOTE_MAX_W),
-        None => 0.,
-    };
-    let below_left = (room - left - below_w - 4.).min(0.);
-    let shown_note = shown_note.map(|(t, error)| note(t, error));
-    let below = match ed.message.as_ref().filter(|_| on_message) {
-        Some(m) => Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(3.))
-                .w(px(width.max(320.)))
-                .child(
-                    div()
-                        .h(px(62.))
-                        .px(px(6.))
-                        .py(px(4.))
-                        .bg(theme::app_bg())
-                        .border_1()
-                        .border_color(theme::blue())
-                        .rounded(px(3.))
-                        .shadow(crate::ui::shadow(theme::shadow_popup(), 1., 4.))
-                        .text_color(theme::text_selected())
-                        .child(m.clone()),
-                )
-                .children(shown_note),
-        ),
-        None => shown_note.map(|n| div().flex().w(px(NOTE_MAX_W)).items_start().child(n.flex_none())),
-    };
-    deferred(
-        div()
-            .id("row-editor")
-            .absolute()
-            .left(px(left))
-            .top_0()
-            .bottom_0()
-            .w(px(width))
-            .flex()
-            .items_center()
-            .occlude()
-            .cursor_default()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .h(px(crate::metrics::chip_h() + 4.))
-                            .px(px(6.))
-                            .bg(theme::app_bg())
-                            .border_1()
-                            .border_color(border)
-                            .rounded(px(3.))
-                            .text_color(theme::text_selected())
-                            .child(ed.name.clone()),
-                    )
-                    .children(below.map(|b| {
-                        div().absolute().left(px(below_left)).top(px(crate::metrics::chip_h() + 7.)).child(b)
-                    })),
-            ),
-    )
-    .with_priority(1)
-    .into_any_element()
-}
+#[cfg(test)]
+mod tests;

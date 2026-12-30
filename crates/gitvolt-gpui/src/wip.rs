@@ -68,7 +68,7 @@ impl Which {
         }
     }
 
-    fn index(self) -> usize {
+    pub(crate) fn index(self) -> usize {
         match self {
             Which::Conflicted => 0,
             Which::Unstaged => 1,

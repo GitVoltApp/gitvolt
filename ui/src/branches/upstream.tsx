@@ -4,8 +4,8 @@ import { create } from 'zustand';
 import { api } from '../api/client';
 import { registerAppSlot } from '../app/slots';
 import { useRuntime } from '../app/runtime';
-import { promptText } from '../ui/PromptDialog';
-import { RefPicker, type PickItem } from '../ui/RefPicker';
+import { defaultRemote } from '../sync/push';
+import { RefPicker, type PickAction, type PickItem } from '../ui/RefPicker';
 import { runWrite, type WriteCtx } from '../write/client';
 import { branchNameError } from './branchName';
 
@@ -18,24 +18,21 @@ export function pickUpstream(ctx: WriteCtx, branch: string, anchor: DOMRect): vo
 }
 
 const NONE = '\u0000none';
-const NEW = '\u0000new';
 
-/** "A branch the next push creates": `<remote>/<name>`, split at the longest known remote
- * (a remote's name may hold `/`). */
-async function askNew(req: Req, remotes: string[]): Promise<void> {
-  const split = (v: string) => {
-    const remote = [...remotes].sort((a, b) => b.length - a.length).find((r) => v.startsWith(`${r}/`));
-    return remote && v.length > remote.length + 1 ? { remote, branch: v.slice(remote.length + 1) } : null;
-  };
-  const answer = await promptText({
-    title: `Track a new remote branch with ${req.branch}`,
-    label: 'Remote branch',
-    initial: `${remotes[0] ?? 'origin'}/${req.branch}`,
-    confirmLabel: 'Set upstream',
-    validate: (v) => { const s = split(v); return s ? branchNameError(s.branch) : 'Start with a remote name, e.g. origin/'; },
-  });
-  const up = answer && split(answer.value);
-  if (up) await runWrite(req.ctx, () => api.setUpstream(req.ctx.repoId, req.ctx.worktree, req.branch, up));
+/** The remote and branch `typed` names, split at the longest remote it starts with (a remote's name
+ * may hold `/`), one without a remote taking `fallback`; or why it can't be one the next push creates. */
+export function newUpstream(typed: string, remotes: readonly { name: string; branches: readonly { name: string }[] }[], fallback: string): { remote: string; branch: string } | { why: string } {
+  const v = typed.trim();
+  if (!v) return { why: 'Type its name above' };
+  if (!remotes.length) return { why: 'This repository has no remote to push to' };
+  const named = remotes.map((r) => r.name).filter((r) => v.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0];
+  const remote = named ?? fallback;
+  const branch = named === undefined ? v : v.slice(named.length + 1);
+  if (!branch) return { why: `Type the branch's name after ${remote}/` };
+  const error = branchNameError(branch);
+  if (error) return { why: error };
+  if (remotes.some((r) => r.name === remote && r.branches.some((b) => b.name === branch))) return { why: `${remote}/${branch} is in the list` };
+  return { remote, branch };
 }
 
 function UpstreamPicker() {
@@ -48,7 +45,6 @@ function UpstreamPicker() {
     const current = sidebar.locals.find((b) => b.name === branch)?.upstream ?? null;
     return [
       { id: NONE, label: 'None', icon: X, current: current === null, detail: 'Track nothing', tooltip: `${branch} tracks no remote branch` },
-      { id: NEW, label: 'A branch the next push creates…', icon: GitBranch, detail: 'Type its name', tooltip: "Name a remote branch that doesn't exist yet" },
       // Same-named branches first, then the rest, by remote.
       ...sidebar.remotes
         .flatMap((g) => g.branches.map((b) => ({ id: `${g.name}\u0000${b.name}`, label: `${g.name}/${b.name}`, icon: GitBranch, current: current === b.fullName, tooltip: `Track ${g.name}/${b.name}`, sameName: b.name === branch })))
@@ -58,14 +54,23 @@ function UpstreamPicker() {
   }, [branch, sidebar]);
   if (!req || !sidebar) return null;
   const close = () => usePicker.setState({ req: null });
-  const pick = (item: PickItem) => {
+  const track = (upstream: { remote: string; branch: string } | null) => {
     close();
-    if (item.id === NEW) return void askNew(req, sidebar.remotes.map((g) => g.name));
-    const [remote, branch] = item.id.split('\u0000');
-    const upstream = item.id === NONE ? null : { remote, branch };
     void runWrite(req.ctx, () => api.setUpstream(req.ctx.repoId, req.ctx.worktree, req.branch, upstream));
   };
-  return <RefPicker anchor={req.anchor} placeholder={`Upstream of ${req.branch}`} items={items} onClose={close} onPick={pick} />;
+  const pick = (item: PickItem) => {
+    const [remote, branch] = item.id.split('\u0000');
+    track(item.id === NONE ? null : { remote, branch });
+  };
+  // The last row tracks what's typed: greyed with why when it can't, said in the row once there's a name.
+  const typed = (q: string): PickAction => {
+    const up = newUpstream(q, sidebar.remotes, defaultRemote(req.ctx.tabId));
+    const row = { id: 'new', icon: GitBranch };
+    if ('why' in up) return { ...row, label: q.trim() ? up.why : 'A branch the next push creates…', tooltip: '', disabledReason: up.why, run: () => {} };
+    const full = `${up.remote}/${up.branch}`;
+    return { ...row, label: `New branch "${full}"`, tooltip: `${req.branch} tracks ${full}, which the next push creates`, run: () => track(up) };
+  };
+  return <RefPicker anchor={req.anchor} placeholder={`Upstream of ${req.branch}`} items={items} onClose={close} onPick={pick} typed={typed} />;
 }
 
 export const offUpstreamPicker = registerAppSlot('overlay', 'upstreamPicker', UpstreamPicker);

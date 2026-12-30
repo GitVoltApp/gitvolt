@@ -13,7 +13,7 @@ const FILES = [
   'files/FileList.tsx',
   'details/DetailsPanel.tsx',
   'graph/GraphView.tsx',
-  'tags/TagNameInput.tsx',
+  'names/NameBox.tsx',
   'history/FileHistory.tsx',
   'history/BlameGutter.tsx',
   'history/HistoryButtons.tsx',

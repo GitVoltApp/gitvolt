@@ -1,57 +1,39 @@
-import { createElement } from 'react';
 import { api } from '../api/client';
 import { tabStore } from '../app/tabStores';
 import { shortSha } from '../format/sha';
-import { useColumnPrefs } from '../graph/columns';
-import { closeRowEditor, openRowEditor, type RowEditor } from '../graph/rowEditor';
-import { promptText } from '../ui/PromptDialog';
+import { openNameBoxOnRow, rowShows, type NameWrite } from '../names/store';
 import { useToast } from '../ui/toastStore';
 import { runWrite, type WriteCtx } from '../write/client';
-import { TagNameInput } from './TagNameInput';
 import { tagCreateError } from './tagName';
 
 /** The write: `message` null for a lightweight tag. Journaled: Undo removes it. */
-export async function createTag(ctx: WriteCtx, sha: string, name: string, message: string | null): Promise<void> {
+export async function createTag(ctx: WriteCtx, sha: string, name: string, message: string | null, box?: NameWrite): Promise<void> {
   await runWrite(ctx, () => api.createTag(ctx.repoId, ctx.worktree, { name, target: sha, message }), {
-    onSuccess: () => useToast.getState().show(message === null ? `Created tag ${name}` : `Created annotated tag ${name}`),
+    onSuccess: () => {
+      box?.kept();
+      useToast.getState().show(message === null ? `Created tag ${name}` : `Created annotated tag ${name}`);
+    },
+    handle: box?.handle,
   });
 }
 
-/** The dialog: only where the graph can't show the inline input. */
-async function createInDialog(ctx: WriteCtx, sha: string, annotated: boolean): Promise<void> {
-  const name = await promptText({ title: `Create a tag at ${shortSha(sha)}`, label: 'Tag name', confirmLabel: annotated ? 'Next' : 'Create tag', validate: (v) => tagCreateError(ctx.tabId, v) });
-  if (!name) return;
-  if (!annotated) return createTag(ctx, sha, name.value, null);
-  const message = await promptText({ title: `Message for ${name.value}`, label: 'Tag message', confirmLabel: 'Create tag', validate: (v) => (v.trim() ? null : 'Enter a tag message') });
-  if (message) await createTag(ctx, sha, name.value, message.value);
-}
+export const TAG_INPUT_HINT = 'Enter: create the tag · Esc: cancel';
+export const TAG_NAME_NEXT_HINT = 'Enter: write its message · Esc: cancel';
+export const TAG_MESSAGE_HINT = 'Enter: create the tag · Shift+Enter: new line · Esc: cancel';
 
-const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
-
-/** Create tag here: the inline input in the commit's Branch/Tag cell, the row
- * selected first (it scrolls into view); the dialog where there's no row to put it in. */
+/** Create tag here: its name typed on the commit's row, selected first (it scrolls into view); in a
+ * panel where there's no row to put it in. An annotated one's message is the same box's
+ * second step. */
 export async function createTagAt(ctx: WriteCtx, sha: string, annotated: boolean): Promise<void> {
-  const store = tabStore(ctx.tabId);
-  const s = store?.getState();
-  if (!store || !s || !s.indexById.has(sha) || s.diff !== null || useColumnPrefs.getState().hidden.has('labels')) return createInDialog(ctx, sha, annotated);
-  s.selectCommitById(sha);
-  const editor: RowEditor = {
-    rowId: sha,
-    render: () => createElement(TagNameInput, {
-      annotated,
-      validate: (v: string) => tagCreateError(ctx.tabId, v),
-      onCancel: () => closeRowEditor(editor),
-      onSubmit: (name: string, message: string | null) => {
-        closeRowEditor(editor);
-        void createTag(ctx, sha, name, message);
-      },
-    }),
-  };
-  openRowEditor(store, editor);
-  await nextFrame();
-  await nextFrame();
-  if (!document.querySelector('.tag-inline-input')) {
-    closeRowEditor(editor);
-    await createInDialog(ctx, sha, annotated);
-  }
+  if (rowShows(ctx.tabId, sha)) tabStore(ctx.tabId)?.getState().selectCommitById(sha);
+  await openNameBoxOnRow(ctx.tabId, sha, {
+    title: `Create a tag at ${shortSha(sha)}`,
+    label: 'Tag name',
+    placeholder: annotated ? 'enter annotated tag name' : 'enter tag name',
+    hint: annotated ? TAG_NAME_NEXT_HINT : TAG_INPUT_HINT,
+    message: annotated ? { label: 'Tag message', placeholder: 'tag message', hint: TAG_MESSAGE_HINT } : undefined,
+    validate: (v) => tagCreateError(ctx.tabId, v),
+    submit: (name, { message }, box) => createTag(ctx, sha, name, message, box),
+    at: () => sha,
+  });
 }

@@ -258,6 +258,10 @@ pub(crate) struct GitVolt {
     pub(crate) saved_columns: serde_json::Value,
     /// Where the keyboard goes next frame: a subscription has no window to move it with.
     pub(crate) focus_next_frame: Option<FocusHandle>,
+    /// The shown tab's name box, for the panel it's in when it has no row (`inline.rs`).
+    pub(crate) name_box_shown: crate::inline::Shown,
+    /// The control a name's being asked from (`name_under`).
+    pub(crate) name_from: Option<&'static str>,
     /// Choose branch preset's list, once the sidebar that was folded draws its button.
     pub(crate) preset_menu_due: bool,
     /// The window's focus rechecks.
@@ -442,6 +446,8 @@ impl GitVolt {
             strip_ui: Default::default(),
             saved_columns: serde_json::Value::Null,
             focus_next_frame: None,
+            name_box_shown: Default::default(),
+            name_from: None,
             preset_menu_due: false,
             last_opener: None,
             retired_images: Rc::default(),
@@ -904,6 +910,7 @@ impl Render for GitVolt {
         let tab = self.tabs.get(self.active);
         let strip = tab.filter(|_| folded && !no_sidebar).map(|t| narrow_strip(t, cx));
         let menu = tab.and_then(|t| open_in_menu(t, cx));
+        *self.name_box_shown.borrow_mut() = tab.and_then(|t| t.name_box.clone());
         let rebase_ghost = tab.and_then(crate::irebase::view::chip_ghost);
         let rebase = tab.and_then(|t| crate::irebase::view::rebase_panel(t, center, window, cx));
         let opener_id = self.default_opener_id();
@@ -1502,29 +1509,18 @@ pub(crate) mod tests {
 
     #[gpui::test]
     fn tab_in_a_dialog_over_the_app_cycles_inside_it(cx: &mut TestAppContext) {
-        use crate::ui::modal::{PromptAnswer, PromptRequest, prompt};
         let (_window, mut cx, _runtime) = with_rows(cx, 1);
         cx.run_until_parked();
-        let got: Rc<std::cell::RefCell<Vec<Option<PromptAnswer>>>> = Rc::default();
-        let log = got.clone();
-        cx.update(|window, cx| {
-            let req = PromptRequest {
-                title: "New".into(),
-                label: "Name".into(),
-                initial: "a".into(),
-                confirm_label: "Make".into(),
-                checkbox: Some(("Check out".into(), true)),
-                ..Default::default()
-            };
-            prompt(req, move |a, _, _| log.borrow_mut().push(a), window, cx);
-        });
+        let got = Rc::default();
+        let log = Rc::clone(&got);
+        cx.update(|window, cx| crate::ui::modal::tests::open_form(log, window, cx));
         cx.run_until_parked();
         // The field, the checkbox, Cancel, Make, and round to the field and its checkbox again: none behind it.
         cx.simulate_keystrokes("tab tab tab tab tab");
         crate::ui::controls::press_space(&mut cx);
         cx.simulate_keystrokes("shift-tab shift-tab shift-tab shift-tab shift-tab tab secondary-enter");
         cx.run_until_parked();
-        assert_eq!(*got.borrow(), [Some(PromptAnswer { value: "a".into(), checked: false })]);
+        assert_eq!(*got.borrow(), [Some(("a".to_string(), false))]);
     }
 
     #[gpui::test]

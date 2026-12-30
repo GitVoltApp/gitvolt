@@ -76,7 +76,9 @@ runs beside GitVolt and a default build of this one. Only its forge tokens are G
     first, so the row can still arm. With no control (`Origin::None`) it asks in a popover. `.icon(name)`: the label keeps an icon button's icon.
   - `ui::picker::open_below(key, items, placeholder, toggle, on_pick, ..)`: `RefPicker`, a searchable list under a button; `open` at any box. It owns the keyboard while it's open.
   - `Modal::anchored(bounds)`: a panel dropped from a control, with no shade behind it.
-  - `ui::popover::ask_choice`, `ui::modal::open` and `ui::modal::prompt` (a dialog takes the keyboard
+  - One name is typed where it goes: `inline.rs` (a branch's, a tag's, a file's), over a graph row, in a sidebar row or in a
+    panel (`Modal::panel`); its write is sent `in_name_box`, which closes it or says in it what failed.
+  - `ui::popover::ask_choice` and `ui::modal::open` (a dialog takes the keyboard
     in its own subtree, so no shortcut acts behind it), `ui::toast::show` and `show_with`,
     `ui::banner::banners`, and `ui::controls`: `button`, `select`, `switch`, `check_row`, `keycaps`,
     `clearable`, and `tabbable`, which gives a dialog's control a Tab stop.
@@ -101,7 +103,7 @@ runs beside GitVolt and a default build of this one. Only its forge tokens are G
   ../crates/gitvolt-gpui/assets/generate.mjs`), then `icon("name", size, color)`.
 - **Text:** the UI font is `system-ui`'s, and `glyphs::UI_FONT` (bundled Ubuntu Sans) where that isn't installed; mono text is `diff::view::FONT`. `glyphs::Whole` wraps the platform's text system so a line's advances are whole pixels, as Chromium's; `metrics::advance()` is a shaped `m`'s. Letter spacing is `.font_features(glyphs::spacing(0.04))`, in ems, a font feature `glyphs::Whole` reads. The root's line height is relative (1.4), as the CSS's: a smaller text has a smaller line.
 - **No input device here:** `GITVOLT_SHOW` (`bench.rs`) opens things by script for screenshots
-  (`GitVolt::show_ui`: `menu3`, `sub7`, `hamburger`, `palette=q`, `find=q`, `filter=q`, `prompt`, `armed`;
+  (`GitVolt::show_ui`: `menu3`, `sub7`, `hamburger`, `palette=q`, `find=q`, `filter=q`, `armed`;
   `-` for no selection or no file); extend it as needed. Clicks and keys are checked in tests with GPUI's `TestAppContext` (see `app.rs`).
   `GITVOLT_SCRIPT=<file>` runs a flow a line at a time, each input through the window as the platform's would be:
   `click x y`, `rclick`, `dclick`, `move`, `press`, `drag`, `release`, `key ctrl-s`, `type text`, `wait ms`, `select row`,

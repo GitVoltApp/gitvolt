@@ -14,7 +14,9 @@ import type { DroppedLabel } from '../graph/branchDrag';
 import type { RowDim } from '../graph/rowDim';
 import { graphRowMenu, labelMenu, monacoMenu, warmCommitMenu, wipMenu } from '../menu/menuEnv';
 import { graphLabelDoubleClick, graphRowDoubleClick } from '../graph/rowActions';
-import { useRowEditor } from '../graph/rowEditor';
+import type { RowEditor } from '../graph/rowEditor';
+import { NameBoxField } from '../names/NameBox';
+import { useNameBox } from '../names/store';
 import { openContextMenu, useMenu, type MenuEventLike } from '../menu/menuStore';
 import { useRepoContext } from '../app/repoContext';
 import { useAppState } from '../app/state';
@@ -144,8 +146,10 @@ function ConnectedGraph() {
   const onLabelDrop = useCallback((from: DroppedLabel, onto: DroppedLabel, x: number, y: number) => {
     openContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: x, clientY: y, timeStamp: performance.now() }, branchDropMenu(store, from, onto));
   }, [store]);
-  // An inline editor on a row (Create branch here's name input).
-  const rowEditor = useRowEditor(store);
+  const { tabId } = useRepoContext();
+  // A name being typed on a commit's row (Create branch here, Rename…).
+  const namedRow = useNameBox((s) => (s.box?.tabId === tabId && s.box.place.kind === 'row' ? s.box.place.rowId : null));
+  const rowEditor = useMemo<RowEditor | null>(() => (namedRow === null ? null : { rowId: namedRow, render: () => <NameBoxField /> }), [namedRow]);
   return (
     <GraphView
       graph={graph}

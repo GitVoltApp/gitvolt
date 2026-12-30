@@ -1,4 +1,5 @@
 import { ArrowUpRight, GitBranchPlus, PencilLine } from 'lucide-react';
+import { anchorNow } from '../menu/anchorNow';
 import { registerMenu } from '../menu/registry';
 import type { CommitTarget, MenuEnv } from '../menu/menuEnv';
 import type { MenuRow } from '../menu/types';
@@ -7,8 +8,7 @@ import { deleteRow } from './delete';
 import { renameBranch } from './rename';
 import { pickUpstream } from './upstream';
 
-/** Where a picker chained off the open menu goes: the menu's own top-left, so it replaces the menu (RefPicker opens 4px under its anchor's bottom). */
-export const anchorNow = (): DOMRect => { const r = document.querySelector('.ctx-menu')?.getBoundingClientRect(); return r ? new DOMRect(r.left, r.top - 4, 0, 0) : new DOMRect(200, 200, 0, 0); };
+export { anchorNow };
 
 export const offBranchMenus = [
   registerMenu<CommitTarget, MenuEnv>({
@@ -33,7 +33,7 @@ export const offBranchMenus = [
     when: (t, env) => !!t.branch && !!env.write,
     rows: (t, env) => {
       const local = t.branch?.local ? env.sidebar?.locals.find((b) => b.fullName === t.branch!.local) : undefined;
-      const rename: MenuRow[] = local ? [{ kind: 'action', id: 'branch.rename', label: `Rename ${local.name}`, icon: PencilLine, tooltip: `Rename the local branch ${local.name}`, run: () => { void renameBranch(env.write!, local.name, local.target); } }] : [];
+      const rename: MenuRow[] = local ? [{ kind: 'action', id: 'branch.rename', label: `Rename ${local.name}`, icon: PencilLine, tooltip: `Rename the local branch ${local.name}`, run: () => { void renameBranch(env.write!, local.name, local.target, t.sideKey); } }] : [];
       const del = deleteRow(t, env);
       return [...rename, ...(del ? [del] : [])];
     },

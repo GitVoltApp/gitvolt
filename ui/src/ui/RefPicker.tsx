@@ -33,8 +33,9 @@ interface Props {
   /** An optional toggle right of the search box (the branch picker's alphabetical/recent). */
   toggle?: { icon: LucideIcon; label: string; onToggle(): void };
   actions?: PickAction[];
-  /** An action after `actions`, made from what's typed (the Groups… list's New group). It runs with the picker open, the
-   * cursor then on the item it made; nothing matching, the cursor starts on it unless it's greyed. */
+  /** An action after `actions`, made from what's typed (the Groups… list's New group, an upstream that isn't there yet). It
+   * runs with the picker open, the cursor then on the item it made, unless it closes it; nothing matching, the cursor
+   * starts on it unless it's greyed. */
   typed?(q: string): PickAction;
 }
 

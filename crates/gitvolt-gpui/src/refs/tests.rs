@@ -18,6 +18,29 @@ fn names_are_checked_as_git_does() {
     assert_eq!(tag_name_error("-x").as_deref(), Some("A tag name can't start with -"));
 }
 
+#[test]
+fn a_new_upstream_is_split_at_its_remote_or_takes_the_default_one() {
+    let names = |remotes: &[&str], default: &str| super::branches::UpstreamNames {
+        remotes: remotes.iter().map(|r| r.to_string()).collect(),
+        default: default.into(),
+        listed: vec!["origin/main".into()],
+    };
+    let n = names(&["origin", "team", "team/fork"], "origin");
+    let up = |r: &str, b: &str| Ok((r.to_string(), b.to_string()));
+    assert_eq!(n.new_upstream("origin/new-name"), up("origin", "new-name"));
+    assert_eq!(n.new_upstream(" lamps "), up("origin", "lamps"));
+    assert_eq!(n.new_upstream("feature/lamps"), up("origin", "feature/lamps"), "feature is no remote");
+    assert_eq!(n.new_upstream("team/fork/x"), up("team/fork", "x"), "the longest remote it starts with");
+    assert_eq!(n.new_upstream("team/x"), up("team", "x"));
+    let why = |v: &str| n.new_upstream(v).unwrap_err();
+    assert_eq!(why("  "), "Type its name above");
+    assert_eq!(why("team/"), "Type the branch's name after team/");
+    assert_eq!(why("origin/main"), "origin/main is in the list");
+    assert_eq!(why("main"), "origin/main is in the list");
+    assert_eq!(why("origin/a..b"), "A branch name can't contain ..");
+    assert_eq!(names(&[], "origin").new_upstream("x").unwrap_err(), "This repository has no remote to push to");
+}
+
 #[tokio::test]
 async fn create_checkout_rename_and_delete_a_branch() {
     let f = Fixture::new().await;

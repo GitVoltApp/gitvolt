@@ -226,7 +226,7 @@ impl GitVolt {
             )];
         }
         match row {
-            FlatRow::Item { item, .. } => self.side_item_menu(item, this),
+            FlatRow::Item { item, .. } => self.side_item_menu(kind, item, this),
             FlatRow::Folder { key, remote, .. } => {
                 let mut rows = self.side_folder_menu(kind, key, remote.as_deref(), this);
                 if picks_in(kind) {

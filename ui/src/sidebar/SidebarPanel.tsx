@@ -35,6 +35,8 @@ import { RemoteLookupWarning, RemoteMainChip } from './RemoteForgeMarks';
 import { useForge, useTabForgeField } from '../forge/mrStore';
 import { bulkRow, openBulkDelete, writeCtxOf } from '../branches/bulkDelete';
 import { folderPicked, hasPicks, pickClick, pickExtend, pickToggle, pickedOf, picksIn, plainPick, shownPicked, useSidebarPicks } from './picks';
+import { NameBoxField } from '../names/NameBox';
+import { useNameBox } from '../names/store';
 import { altClickBranch, altClickFolder, altClickTag, cannotHide, toggleBranch, toggleFolder, toggleTag } from '../presets/altClick';
 
 const NO_PICKS: string[] = [];
@@ -131,6 +133,16 @@ export const SidebarPanel = memo(function SidebarPanel({ panel, height, tabId, r
   const setBodyRef = useCallback((el: HTMLDivElement | null) => { setBody(el); onBodyEl(id, el); }, [onBodyEl, id]);
   const bodyH = Math.max(0, height - HEADER_H);
   const v = useVirtualizer({ count: rows.length, getScrollElement: () => body, estimateSize: () => ROW_H, overscan: 10, initialRect: { width: 240, height: bodyH } });
+
+  // A branch being renamed on its row, which comes into view.
+  const naming = useNameBox((s) => (s.box?.tabId === tabId && s.box.place.kind === 'side' ? s.box.place.key : null));
+  const namingId = useNameBox((s) => (naming === null ? null : s.box?.id));
+  useEffect(() => {
+    const i = naming === null ? -1 : rows.findIndex((r) => r.key === naming);
+    if (i >= 0) v.scrollToIndex(i, { align: 'auto' });
+    // Once, as it opens: a refresh doesn't scroll back to it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [namingId]);
 
   useEffect(() => { setCursor((c) => Math.min(c, Math.max(0, rows.length - 1))); }, [rows.length]);
 
@@ -338,6 +350,19 @@ export const SidebarPanel = memo(function SidebarPanel({ panel, height, tabId, r
                 );
               }
               const it = row.item;
+              if (row.key === naming) {
+                // Its box in the name's place; the row's own presses and card gone meanwhile.
+                return (
+                  <div
+                    key={row.key} role="treeitem" aria-level={row.depth} aria-label={it.name} className={`sb-row sb-item${it.kind === 'local' && it.branch.isHead ? ' is-head' : ''}`} style={style}
+                    onMouseDown={(e) => { if (!(e.target as HTMLElement).closest('input')) e.preventDefault(); }}
+                    onContextMenu={(e) => e.stopPropagation()}
+                  >
+                    <ItemIcon item={it} tabId={tabId} />
+                    <NameBoxField />
+                  </div>
+                );
+              }
               const head = (it.kind === 'local' && it.branch.isHead) || (it.kind === 'worktree' && it.worktree.isCurrent);
               return (
                 <div

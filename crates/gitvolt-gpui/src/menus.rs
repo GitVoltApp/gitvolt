@@ -228,6 +228,17 @@ impl GitVolt {
         chip: Option<&Chip>,
         this: &WeakEntity<GitVolt>,
     ) -> Vec<MenuRow> {
+        self.commit_rows_in(row, chip, None, this)
+    }
+
+    /// `commit_rows_of`; `panel`: the sidebar panel of the branch's row, when the menu is that row's.
+    pub(crate) fn commit_rows_in(
+        &self,
+        row: &RowView,
+        chip: Option<&Chip>,
+        panel: Option<crate::sidebar::SectionKind>,
+        this: &WeakEntity<GitVolt>,
+    ) -> Vec<MenuRow> {
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let Some(graph) = tab.graph.as_ref() else { return Vec::new() };
         if row.kind == NodeKind::Wip {
@@ -552,7 +563,7 @@ impl GitVolt {
                     format!("Rename the local branch {}", l.name),
                     move |window, cx| {
                         let (name, oid) = (name.clone(), oid.clone());
-                        weak.update(cx, |v, cx| v.rename_branch(name, oid, window, cx)).ok();
+                        weak.update(cx, |v, cx| v.rename_branch(name, oid, panel, window, cx)).ok();
                     },
                 ));
             }

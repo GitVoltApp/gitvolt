@@ -169,6 +169,8 @@ export interface CommitTarget {
   /** A stash node (Apply, Pop, Delete on the graph's stash nodes). */
   isStash: boolean;
   branch: BranchRef | null;
+  /** The sidebar row whose menu it is, by its key: Rename's box goes on it. */
+  sideKey?: string;
 }
 
 // --- the wip menu kind ---
@@ -660,7 +662,7 @@ export function sidebarItemMenu(store: RepoViewStore, item: SideItem, tab: strin
           ? { name: item.name, local: item.branch.fullName, remotes: upstream ? [{ fullName: item.branch.upstream!, remote: upstream.remote }] : [] }
           : { name: `${item.remote}/${item.name}`, local: null, remotes: [{ fullName: item.branch.fullName, remote: item.remote }] };
         const mrRefs = sha ? s.graph.rows[s.indexById.get(sha) ?? -1]?.mrRefs ?? [] : [];
-        return joinGroups(sha ? buildMenu<CommitTarget, MenuEnv>('commit', { sha, mrRefs, isWip: false, isStash: false, branch }, env) : [], view({ what: 'ref', sha }));
+        return joinGroups(sha ? buildMenu<CommitTarget, MenuEnv>('commit', { sha, mrRefs, isWip: false, isStash: false, branch, sideKey: item.key }, env) : [], view({ what: 'ref', sha }));
       }
       case 'tag': {
         // Its remotes as its graph chip has them (none outside the loaded window: unknown).

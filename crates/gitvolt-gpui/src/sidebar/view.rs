@@ -334,7 +334,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                     ("side-list", p),
                     panel.rows.len(),
                     // The rows in view read the tab's forge state where it is, each frame.
-                    cx.processor(move |this, range: Range<usize>, _, cx| {
+                    cx.processor(move |this, range: Range<usize>, window, cx| {
                         let list = &rows[p].rows;
                         let this: &GitVolt = this;
                         let Some(tab) = this.tabs.iter().find(|t| t.id == tab_id) else { return Vec::new() };
@@ -354,6 +354,10 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                             .map(|i| {
                                 // The eye only where hiding does something: not on the trunk or the checked-out branch.
                                 let eye = matches!(&list[i], FlatRow::Item { item, .. } if this.side_item_toggle(item).is_some());
+                                let naming = tab.name_box.as_ref().filter(|b| {
+                                    matches!(&b.place, crate::inline::Place::Side(k, key) if *k == kind && key == list[i].key())
+                                });
+                                let naming = naming.map(|b| crate::inline::side_element(b, window, cx));
                                 side_row(
                                     &list[i],
                                     i,
@@ -361,6 +365,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                                     keys_here && cursor == i,
                                     picked.contains(&i),
                                     eye,
+                                    naming,
                                     sidebar_right,
                                     &weak,
                                     &push,
@@ -514,6 +519,7 @@ fn side_row(
     on_key: bool,
     picked: bool,
     eye: bool,
+    naming: Option<AnyElement>,
     sidebar_right: f32,
     this: &WeakEntity<GitVolt>,
     push: &PushCache,
@@ -655,6 +661,17 @@ fn side_row(
                 ItemKind::Submodule { .. } => icon("boxes", 13., theme::sidebar_icon()).into_any_element(),
                 ItemKind::Mr { mr, .. } => crate::forge::section::state_icon(mr.state, 13.),
             };
+            // Being renamed: the box in the name's place, the row's own presses and card gone meanwhile.
+            if let Some(name) = naming {
+                let row = base
+                    .pl(px(row_indent(*depth)))
+                    .cursor_default()
+                    .when(head, |d| d.bg(theme::checked_out_row()))
+                    .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                    .child(glyph)
+                    .child(name);
+                return crate::ui::anchor(format!("side:{key}"), row).into_any_element();
+            }
             // A branch or tag row's leading icon: an eye-off while the preset hides it; on hover, a button that hides or shows it.
             let can_eye = !running && eye;
             let glyph: AnyElement = if can_eye {

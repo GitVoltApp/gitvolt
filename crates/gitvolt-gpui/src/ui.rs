@@ -5,7 +5,7 @@
 //! - `input`: a text field and a textarea.
 //! - `tooltip`: `tip(text, child)`, hover cards.
 //! - `menu`: context and dropdown menus.
-//! - `arm`: arm in place; `popover`: confirm and choice; `modal`: dialogs, `prompt`.
+//! - `arm`: arm in place; `popover`: confirm and choice; `modal`: dialogs.
 //! - `controls`: buttons, select, switch, checkbox, keycaps.
 //! - `toast`, `banner`.
 //! - `fuzzy`: `fuzzysort`'s ranking.

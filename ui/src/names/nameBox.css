@@ -1,0 +1,29 @@
+/* A name typed where it goes (NameBox.tsx): over a graph row's chips (it fills the row editor, graph.css .row-editor, at
+   chip height), in a sidebar row, or in a panel. Focused, its border is blue; an invalid name turns it red. */
+.name-box { position: relative; display: flex; align-items: center; width: 100%; }
+.name-box-field { position: relative; display: flex; flex: 1; min-width: 0; }
+.name-box-input { flex: 1; min-width: 0; box-sizing: border-box; height: calc(var(--graph-chip-h) + 4px); padding: 0 6px; font: inherit; font-weight: 400; color: var(--text-selected); background: var(--app-bg0); border: 1px solid var(--section-border); border-radius: 3px; outline: none; user-select: text; cursor: text; }
+.name-box-input:focus { border-color: var(--blue); }
+.name-box-input.invalid { border-color: var(--red); }
+/* Its write running: the text faded, a spinner at its end. */
+.name-box-field.is-busy .name-box-input { padding-right: 22px; color: var(--text-disabled); }
+.name-box-busy { position: absolute; right: 6px; top: calc(50% - 6px); color: var(--text-secondary); }
+/* The hint or the error, floated just below (out of the flow: the rows below don't move). */
+.name-box-note { position: absolute; left: 0; top: calc(100% + 3px); z-index: 5; width: max-content; max-width: 420px; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 400; white-space: pre-line; color: var(--text-normal); background: var(--panel-bg1); box-shadow: 0 1px 4px var(--shadow-popup); pointer-events: none; }
+.row-editor.at-end :is(.name-box > .name-box-note, .name-box-below) { left: auto; right: 0; }
+.name-box-note.error { color: var(--red); }
+/* An annotated tag's message: floated under the name like its note, so no row moves; the note follows it in the same column. */
+.name-box-below { position: absolute; left: 0; top: calc(100% + 3px); z-index: 5; display: flex; flex-direction: column; gap: 3px; width: max(100%, 320px); }
+.name-box-message { box-sizing: border-box; width: 100%; padding: 4px 6px; font: inherit; resize: none; color: var(--text-selected); background: var(--app-bg0); border: 1px solid var(--blue); border-radius: 3px; outline: none; box-shadow: 0 1px 4px var(--shadow-popup); user-select: text; }
+.name-box-below .name-box-note { position: static; }
+/* In a sidebar row, its text where the name's was; the list would clip its note, which goes over the window. */
+.name-box.is-side { flex: 1; min-width: 0; width: auto; margin-left: -5px; }
+.name-box.is-side .name-box-input { height: 22px; padding: 0 4px; }
+.name-box-under { position: fixed; z-index: 840; pointer-events: none; }
+.name-box-under .name-box-note { display: block; position: static; }
+/* In a panel (FormPanel.tsx): the hint or error in the flow. */
+.name-box.is-float { flex-direction: column; align-items: stretch; gap: 6px; }
+.name-box.is-float .name-box-input { height: 26px; }
+.name-box.is-float :is(.name-box-note, .name-box-below) { position: static; width: auto; max-width: none; padding: 0; box-shadow: none; background: none; }
+.name-box.is-float .name-box-below { gap: 6px; }
+.name-box.is-float .name-box-note:not(.error) { color: var(--text-secondary); }

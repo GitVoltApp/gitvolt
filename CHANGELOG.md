@@ -28,6 +28,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **On macOS, a repository with linked worktrees opens with less work:** each worktree's status is read once, not twice.
 - **Add remote, Create worktree, Add submodule and Start a feature, release or hotfix** open beside what you clicked, not
   as a dialog over the window.
+- **Names are typed in place,** not in a dialog: a renamed branch's, a new upstream's, a new file's, and a group of
+  repositories'. With no row to put it in, a new branch's or tag's has a small panel.
 
 ### Fixed
 

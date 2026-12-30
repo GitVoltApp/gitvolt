@@ -8,16 +8,21 @@ import { tabIdOf, tabStore } from '../app/tabStores';
 import { showSourceFor } from '../diff/markdownOverride';
 import { viewKindOf } from '../diff/markdownFiles';
 import { loadMonacoHost } from '../diff/monaco/load';
+import { hasUnsaved } from '../diff/workingCopy';
+import { loadWipPanel } from '../details/wipPanelPrefs';
 import { endStickyHistory } from '../history/sticky';
 import type { MenuRow } from '../menu/types';
-import { openWorktree, targetFor, worktreeViewTarget, type DiffTarget, type RepoViewStore } from '../repo/store';
-import { promptText } from '../ui/PromptDialog';
+import { openWipIndex, openWorktree, targetFor, worktreeViewTarget, type DiffTarget, type RepoViewStore } from '../repo/store';
+import { askedFrom, closeNameBox, openNameBox, useNameBox, type NameWrite } from '../names/store';
+import { centerViewOf } from '../repo/centerView';
+import { filesKey } from '../repo/services';
+import { onOpenWip } from '../toolbar/wipJump';
 import { useToast } from '../ui/toastStore';
 import { runWrite, type WriteCtx } from '../write/client';
 
 /**
  * Create file…, from a file list's empty space (an inline name input at the top
- * of that list) or the palette (a dialog: a keyboard-started action). The core makes an empty
+ * of that list) or the palette (the same input, on the WIP's Unstaged list). The core makes an empty
  * file, its folders too, journaled (Undo removes it); it then opens in File View, editable and
  * focused.
  */
@@ -54,6 +59,20 @@ export function createFileCtx(store: RepoViewStore): { ctx: WriteCtx } | { reaso
 /** The open inline input: which tab and list (`listKey`) shows it. */
 export const useCreateFileInput = create<{ open: { tabId: string; listKey: string; prefill?: string } | null }>(() => ({ open: null }));
 export const closeCreateFileInput = () => useCreateFileInput.setState({ open: null });
+/** What had the keyboard before it: Esc gives it back. */
+let returnTo: Element | null = null;
+export function escapeCreateFileInput(): void {
+  closeCreateFileInput();
+  if (returnTo instanceof HTMLElement && returnTo.isConnected) returnTo.focus({ preventScroll: true });
+}
+/** Opens it, in place of a name being typed elsewhere: never two at once. */
+export function openCreateFileInput(open: { tabId: string; listKey: string; prefill?: string }): void {
+  const { box } = useNameBox.getState();
+  if (box) closeNameBox(box.id);
+  returnTo = document.activeElement;
+  useCreateFileInput.setState({ open });
+}
+export const CREATE_FILE_HINT = 'Enter: create · Esc: cancel · folders are made as needed';
 
 /** The file list's empty-space menu: Create file…, disabled with its reason without a worktree. */
 export function createFileRow(store: RepoViewStore, listKey: string, prefill?: string): MenuRow {
@@ -65,7 +84,7 @@ export function createFileRow(store: RepoViewStore, listKey: string, prefill?: s
     icon: FilePlus,
     tooltip: 'Create a new, empty file in the working tree (you can undo this)',
     disabledReason: 'reason' in where ? where.reason : undefined,
-    run: () => { if ('ctx' in where) useCreateFileInput.setState({ open: { tabId: where.ctx.tabId, listKey, prefill } }); },
+    run: () => { if ('ctx' in where) openCreateFileInput({ tabId: where.ctx.tabId, listKey, prefill }); },
   };
 }
 
@@ -82,9 +101,9 @@ async function focusWhenShown(tabId: string, key: string): Promise<void> {
 
 /** Creates `path` in `ctx`'s worktree and opens it in File View, editable (a working
  * copy). True once created; a refusal (it exists, …) is the write's toast and false. */
-export async function createFile(ctx: WriteCtx, path: string): Promise<boolean> {
+export async function createFile(ctx: WriteCtx, path: string, box?: NameWrite): Promise<boolean> {
   let res: WriteResult<SaveOutcome> | null = null;
-  const done = await runWrite(ctx, async () => (res = await api.createWorktreeFile(ctx.repoId, ctx.worktree, path)));
+  const done = await runWrite(ctx, async () => (res = await api.createWorktreeFile(ctx.repoId, ctx.worktree, path)), { onSuccess: box?.kept, handle: box?.handle });
   const r = res as WriteResult<SaveOutcome> | null;
   if (done === null || !r) return false;
   const store = tabStore(ctx.tabId);
@@ -104,10 +123,36 @@ export async function createFile(ctx: WriteCtx, path: string): Promise<boolean> 
   return true;
 }
 
-/** The palette's Create file…: a dialog, or the reason it can't. */
-export async function createFileFromPalette(store: RepoViewStore | null): Promise<void> {
+/** Selects the active worktree's WIP row, for its Unstaged list, and that list's key; `null`, nothing
+ * moved, when there's none to see that way: nothing changed, the section folded, an open file's edits
+ * not saved. */
+function unstagedList(store: RepoViewStore, { tabId, worktree }: WriteCtx): string | null {
+  const s = store.getState();
+  if (openWipIndex(s) < 0 || loadWipPanel().collapsed.unstaged || centerViewOf(tabId)) return null;
+  if (!onOpenWip(s)) {
+    if (hasUnsaved(tabId)) return null;
+    s.selectRow(openWipIndex(s));
+    // Not the graph, which would take the keyboard from the input.
+    store.getState().setFocus('files');
+  }
+  return `${filesKey({ kind: 'wip', worktree, staged: false })}|Unstaged`;
+}
+
+/** The palette's Create file…: the input on top of the WIP's Unstaged list, a panel where
+ * there's no such list to see, or the reason it can't. */
+export function createFileFromPalette(store: RepoViewStore | null): void {
   const where = store ? createFileCtx(store) : { reason: NO_WORKTREE };
-  if ('reason' in where) return void useToast.getState().show(where.reason);
-  const answer = await promptText({ title: 'Create a file', label: 'File path', confirmLabel: 'Create file', validate: createFilePathError });
-  if (answer) await createFile(where.ctx, answer.value);
+  if ('reason' in where) return useToast.getState().show(where.reason);
+  const { ctx } = where;
+  const listKey = unstagedList(store!, ctx);
+  if (listKey) return openCreateFileInput({ tabId: ctx.tabId, listKey });
+  closeCreateFileInput();
+  openNameBox(ctx.tabId, { kind: 'float', from: askedFrom() }, {
+    title: 'Create a file',
+    label: 'New file path',
+    placeholder: 'path/to/new-file',
+    hint: CREATE_FILE_HINT,
+    validate: createFilePathError,
+    submit: (path, _, box) => createFile(ctx, path, box),
+  });
 }

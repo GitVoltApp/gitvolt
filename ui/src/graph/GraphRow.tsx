@@ -165,7 +165,7 @@ interface GraphRowProps {
 /** An inline editor's narrowest: room for a branch name even in a narrow Branch/Tag column (it
  * then floats over the graph column). */
 const EDITOR_MIN_W = 200;
-/** The widest its hint or error gets under it (branchInput.css). */
+/** The widest its hint or error gets under it (names/nameBox.css). */
 const EDITOR_NOTE_W = 420;
 
 /** Where an inline editor goes in the row: at its cell's start, but never past the table's right edge

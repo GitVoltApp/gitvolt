@@ -108,8 +108,6 @@ pub(crate) struct Tab {
     pub(crate) forge: crate::forge::store::TabForge,
     pub(crate) selected: Option<usize>,
     pub(crate) commit: Option<Commit>,
-    /// The Create branch dialog's taken names, while it's open: each sidebar read renews them.
-    pub(crate) dialog_taken: Option<std::rc::Rc<std::cell::RefCell<Vec<String>>>>,
     /// The selected commit's neighbours, read ahead.
     pub(crate) near: crate::details::Near,
     /// The parent a selected merge is diffed against, as last picked (web: `parent`); 0 for any new selection.
@@ -161,8 +159,8 @@ pub(crate) struct Tab {
     /// A stash just applied: the paths it holds (`None` unknown), and until when the WIP's lists are waited on to
     /// show one of them (`GitVolt::open_restored`).
     pub(crate) open_restored: Option<(Option<std::sync::Arc<HashSet<String>>>, std::time::Instant)>,
-    /// The inline editor open on a row of the graph.
-    pub(crate) row_editor: Option<crate::inline::RowEditor>,
+    /// The name being typed: a branch's, a tag's or a file's.
+    pub(crate) name_box: Option<crate::inline::NameBox>,
     /// An Open tab's screen: it has no repository, and `id` isn't one.
     pub(crate) open_screen: Option<Box<crate::open::OpenScreen>>,
     /// A restored tab whose repository could not be opened: its path, which stays in the profile.
@@ -342,7 +340,6 @@ impl Tab {
             files_error: None,
             panel_slow: false,
             near: Default::default(),
-            dialog_taken: None,
             carry: None,
             diff: None,
             merge: None,
@@ -362,7 +359,7 @@ impl Tab {
             open_after_wip: None,
             wip_follow: None,
             open_restored: None,
-            row_editor: None,
+            name_box: None,
             open_screen: None,
             unopened: None,
             opening: false,

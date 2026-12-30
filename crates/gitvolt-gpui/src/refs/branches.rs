@@ -5,64 +5,13 @@ use crate::app::{GitVolt, Tab};
 use crate::model::Chip;
 use crate::ui::arm::{self, ArmRequest, Origin};
 use crate::ui::menu::{MenuRow, Variant};
-use crate::ui::modal::{self, PromptRequest};
-use crate::ui::picker::PickItem;
+use crate::ui::picker::{self, PickAction, PickItem};
 use crate::write::{Write, WriteCtx, call};
 use gpui::*;
 use serde_json::json;
 use std::rc::Rc;
 
 impl GitVolt {
-    /// Create: a dialog with Check out on.
-    /// Create branch here and the toolbar's Branch: the inline input in the commit's row, the dialog where there's no row.
-    pub(crate) fn create_branch_at(
-        &mut self,
-        sha: String,
-        start_ref: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.open_branch_editor(&sha, start_ref.clone(), cx) {
-            return;
-        }
-        let Some(tab) = self.tabs.get_mut(self.active) else { return };
-        let ctx = tab.write_target();
-        // The names taken, kept current by each sidebar read while the dialog's open (`branchCreateError`).
-        let taken = Rc::new(std::cell::RefCell::new(tab.locals().into_iter().map(|b| b.name).collect::<Vec<_>>()));
-        tab.dialog_taken = Some(taken.clone());
-        let title = match &start_ref {
-            Some(r) => format!(
-                "Create a branch from {}",
-                r.trim_start_matches("refs/heads/").trim_start_matches("refs/remotes/")
-            ),
-            None => format!("Create a branch at {}", sha.chars().take(7).collect::<String>()),
-        };
-        let this = cx.weak_entity();
-        let validate: modal::Validate = Rc::new(move |v| {
-            branch_name_error(v)
-                .or_else(|| taken.borrow().iter().any(|t| t == v).then(|| format!("A branch named {v} already exists")))
-        });
-        let req = PromptRequest {
-            title: title.into(),
-            label: "Branch name".into(),
-            initial: String::new(),
-            confirm_label: "Create branch".into(),
-            validate: Some(validate),
-            require_change: false,
-            checkbox: Some(("Check out".into(), true)),
-        };
-        modal::prompt(
-            req,
-            move |answer, _, cx| {
-                let Some(answer) = answer else { return };
-                let (ctx, sha, start_ref) = (ctx.clone(), sha.clone(), start_ref.clone());
-                this.update(cx, |v, cx| v.create_branch(ctx, sha, start_ref, answer.value, answer.checked, cx)).ok();
-            },
-            window,
-            cx,
-        );
-    }
-
     pub(crate) fn create_branch(
         &mut self,
         ctx: WriteCtx,
@@ -72,11 +21,26 @@ impl GitVolt {
         checkout: bool,
         cx: &mut Context<Self>,
     ) {
+        self.send_create(ctx, sha, start_ref, name, checkout, None, cx);
+    }
+
+    /// `create_branch`, from the name box whose field is `of`, if any.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn send_create(
+        &mut self,
+        ctx: WriteCtx,
+        sha: String,
+        start_ref: Option<String>,
+        name: String,
+        checkout: bool,
+        of: Option<EntityId>,
+        cx: &mut Context<Self>,
+    ) {
         let repo = ctx.repo;
         let mv = checkout.then(|| self.head_move(&ctx, Some(Some(name.clone())), Some(sha.clone())));
         let worktree = ctx.worktree.clone();
         let full = format!("refs/heads/{name}");
-        let w = Write::new(&ctx, move |asked| call("createBranch", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "name": name, "start": sha, "startRef": start_ref, "checkout": checkout, "expect": { "head": null, "refs": { full.clone(): null } }, "confirmAutostash": asked.autostash }))).on_end(move |this, _, cx| {
+        let w = Write::new(&ctx, move |asked| call("createBranch", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "name": name, "start": sha, "startRef": start_ref, "checkout": checkout, "expect": { "head": null, "refs": { full.clone(): null } }, "confirmAutostash": asked.autostash }))).in_name_box(of).on_end(move |this, _, cx| {
             if let Some(mv) = mv {
                 this.end_move(repo, mv);
             }
@@ -85,44 +49,26 @@ impl GitVolt {
         self.write(w, cx);
     }
 
-    pub(crate) fn rename_branch(&mut self, name: String, oid: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(self.active) else { return };
-        let (ctx, locals) = (tab.write_target(), tab.locals());
-        let from = name.clone();
-        let validate: modal::Validate = Rc::new(move |v| {
-            if v == from {
-                None
-            } else {
-                branch_name_error(v).or_else(|| {
-                    locals.iter().any(|b| b.name == v).then(|| format!("A branch named {v} already exists"))
-                })
-            }
+    /// Rename, always `git branch -m`, behind the check that `from` is still at `oid` and the new name is free; `of`: the
+    /// name box's field.
+    pub(crate) fn send_rename(
+        &mut self,
+        ctx: WriteCtx,
+        from: String,
+        to: String,
+        oid: String,
+        of: Option<EntityId>,
+        cx: &mut Context<Self>,
+    ) {
+        let (repo, worktree) = (ctx.repo, ctx.worktree.clone());
+        let (a, b) = (format!("refs/heads/{from}"), format!("refs/heads/{to}"));
+        let w = Write::new(&ctx, move |_| {
+            call(
+                "renameBranch",
+                json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "from": from, "to": to, "expect": { "head": null, "refs": { a.clone(): oid, b.clone(): null } } }),
+            )
         });
-        let req = PromptRequest {
-            title: format!("Rename {name}").into(),
-            label: "New name".into(),
-            initial: name.clone(),
-            confirm_label: "Rename".into(),
-            validate: Some(validate),
-            require_change: true,
-            checkbox: None,
-        };
-        let this = cx.weak_entity();
-        modal::prompt(
-            req,
-            move |answer, _, cx| {
-                let Some(answer) = answer else { return };
-                let (repo, worktree, from, to, oid, ctx) =
-                    (ctx.repo, ctx.worktree.clone(), name.clone(), answer.value, oid.clone(), ctx.clone());
-                this.update(cx, |v, cx| {
-                    let (a, b) = (format!("refs/heads/{from}"), format!("refs/heads/{to}"));
-                    v.write(Write::new(&ctx, move |_| call("renameBranch", json!({ "repo": crate::app::core_repo(repo), "worktree": worktree, "from": from, "to": to, "expect": { "head": null, "refs": { a.clone(): oid, b.clone(): null } } }))), cx);
-                })
-                .ok();
-            },
-            window,
-            cx,
-        );
+        self.write(w.in_name_box(of), cx);
     }
 
     /// Set upstream, to a remote branch or none.
@@ -144,15 +90,14 @@ impl GitVolt {
         self.write(w, cx);
     }
 
-    /// The picker: a remote branch, None, or one the next push creates. A menu here, not a searchable list.
-    /// Set upstream, and Push's Change upstream: a remote branch, or None, in the searchable picker where the menu was.
+    /// Set upstream, and Push's Change upstream: a remote branch, None, or one the next push creates, named in the search
+    /// box, in the searchable picker where the menu was.
     pub(crate) fn pick_upstream(&mut self, ctx: WriteCtx, branch: String, cx: &mut Context<Self>) {
         const NONE: &str = "\u{0}none";
-        const NEW: &str = "\u{0}new";
         let Some(tab) = self.tabs.iter().find(|t| t.id == ctx.repo) else { return };
         let current = tab.local_branch(&branch).and_then(|b| b.upstream);
         let groups = tab.remote_groups();
-        let remotes: Vec<String> = groups.iter().map(|g| g.0.clone()).collect();
+        let names = UpstreamNames::of(tab);
         let mut listed: Vec<(PickItem, bool)> = groups
             .iter()
             .flat_map(|(g, b)| {
@@ -175,37 +120,27 @@ impl GitVolt {
             })
             .collect();
         listed.sort_by_key(|i| !i.1);
-        let mut items = vec![
-            PickItem {
-                id: NONE.into(),
-                label: "None".into(),
-                detail: Some("Track nothing".into()),
-                icon: Some("x"),
-                checked: None,
-                current: current.is_none(),
-                tooltip: Some(format!("{branch} tracks no remote branch").into()),
-            },
-            PickItem {
-                id: NEW.into(),
-                label: "A branch the next push creates…".into(),
-                detail: Some("Type its name".into()),
-                icon: Some("git-branch"),
-                checked: None,
-                current: false,
-                tooltip: Some("Name a remote branch that doesn't exist yet".into()),
-            },
-        ];
+        let mut items = vec![PickItem {
+            id: NONE.into(),
+            label: "None".into(),
+            detail: Some("Track nothing".into()),
+            icon: Some("x"),
+            checked: None,
+            current: current.is_none(),
+            tooltip: Some(format!("{branch} tracks no remote branch").into()),
+        }];
         items.extend(listed.into_iter().map(|i| i.0));
         let this = cx.weak_entity();
         let placeholder = format!("Upstream of {branch}");
         self.with_window(cx, move |window, cx| {
             let anchor = crate::ui::picker::in_menus_place(cx);
-            let on_pick = move |item: &PickItem, window: &mut Window, cx: &mut App| {
-                let (ctx, branch, remotes) = (ctx.clone(), branch.clone(), remotes.clone());
+            let typed = {
+                let (this, ctx, branch) = (this.clone(), ctx.clone(), branch.clone());
+                move |q: &str, _: &App| new_upstream_action(q, &names, &this, &ctx, &branch)
+            };
+            let on_pick = move |item: &PickItem, _: &mut Window, cx: &mut App| {
+                let (ctx, branch) = (ctx.clone(), branch.clone());
                 match item.id.as_ref() {
-                    NEW => {
-                        this.update(cx, |v, cx| v.ask_new_upstream(ctx, branch, remotes, window, cx)).ok();
-                    }
                     NONE => {
                         this.update(cx, |v, cx| v.set_upstream(ctx, branch, None, cx)).ok();
                     }
@@ -226,56 +161,12 @@ impl GitVolt {
                     toggle: None,
                     on_pick: Rc::new(on_pick),
                     actions: Vec::new(),
-                    typed: None,
+                    typed: Some(Rc::new(typed)),
                 },
                 window,
                 cx,
             );
         });
-    }
-
-    fn ask_new_upstream(
-        &mut self,
-        ctx: WriteCtx,
-        branch: String,
-        remotes: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let split = {
-            let remotes = remotes.clone();
-            move |v: &str| -> Option<(String, String)> {
-                let mut sorted = remotes.clone();
-                sorted.sort_by_key(|r| std::cmp::Reverse(r.len()));
-                let r = sorted.into_iter().find(|r| v.starts_with(&format!("{r}/")) && v.len() > r.len() + 1)?;
-                Some((r.clone(), v[r.len() + 1..].to_string()))
-            }
-        };
-        let check = split.clone();
-        let validate: modal::Validate = Rc::new(move |v| match check(v) {
-            Some((_, b)) => branch_name_error(&b),
-            None => Some("Start with a remote name, e.g. origin/".to_string()),
-        });
-        let req = PromptRequest {
-            title: format!("Track a new remote branch with {branch}").into(),
-            label: "Remote branch".into(),
-            initial: format!("{}/{branch}", remotes.first().map_or("origin", String::as_str)),
-            confirm_label: "Set upstream".into(),
-            validate: Some(validate),
-            require_change: false,
-            checkbox: None,
-        };
-        let this = cx.weak_entity();
-        modal::prompt(
-            req,
-            move |answer, _, cx| {
-                let Some(up) = answer.and_then(|a| split(&a.value)) else { return };
-                let (ctx, branch) = (ctx.clone(), branch.clone());
-                this.update(cx, |v, cx| v.set_upstream(ctx, branch, Some(up), cx)).ok();
-            },
-            window,
-            cx,
-        );
     }
 
     /// Soft and mixed never confirm; hard asks when there's something to discard (the core decides).
@@ -414,6 +305,87 @@ impl GitVolt {
             cx.notify();
         });
         self.write(w, cx);
+    }
+}
+
+/// What names a remote branch: the remotes, the one a name without any takes, and the branches there are.
+pub(super) struct UpstreamNames {
+    pub(super) remotes: Vec<String>,
+    pub(super) default: String,
+    pub(super) listed: Vec<String>,
+}
+
+impl UpstreamNames {
+    fn of(tab: &Tab) -> Self {
+        let groups = tab.remote_groups();
+        Self {
+            default: tab.default_remote(),
+            listed: groups.iter().flat_map(|(g, b)| b.iter().map(move |x| format!("{g}/{}", x.0))).collect(),
+            remotes: groups.into_iter().map(|g| g.0).collect(),
+        }
+    }
+
+    /// The remote and branch `typed` names, split at the longest remote it starts with (a remote's name may hold `/`),
+    /// or why it can't be one the next push creates (`newUpstream`).
+    pub(super) fn new_upstream(&self, typed: &str) -> Result<(String, String), String> {
+        let v = typed.trim();
+        if v.is_empty() {
+            return Err("Type its name above".into());
+        }
+        if self.remotes.is_empty() {
+            return Err("This repository has no remote to push to".into());
+        }
+        let at = |r: &&String| v.strip_prefix(r.as_str()).is_some_and(|rest| rest.starts_with('/'));
+        let named = self.remotes.iter().filter(at).max_by_key(|r| r.len());
+        let (remote, branch) = match named {
+            Some(r) => (r, &v[r.len() + 1..]),
+            None => (&self.default, v),
+        };
+        if branch.is_empty() {
+            return Err(format!("Type the branch's name after {remote}/"));
+        }
+        if let Some(e) = branch_name_error(branch) {
+            return Err(e);
+        }
+        let full = format!("{remote}/{branch}");
+        if self.listed.contains(&full) {
+            return Err(format!("{full} is in the list"));
+        }
+        Ok((remote.clone(), branch.to_string()))
+    }
+}
+
+/// The upstream picker's last row: tracks what's typed. Greyed with why when it can't, said in the row once there's a name.
+fn new_upstream_action(
+    q: &str,
+    names: &UpstreamNames,
+    this: &WeakEntity<GitVolt>,
+    ctx: &WriteCtx,
+    branch: &str,
+) -> PickAction {
+    let up = names.new_upstream(q);
+    let label = match &up {
+        Ok((r, b)) => format!("New branch \"{r}/{b}\""),
+        Err(_) if q.trim().is_empty() => "A branch the next push creates…".into(),
+        Err(why) => why.clone(),
+    };
+    let tooltip = match &up {
+        Ok((r, b)) => format!("{branch} tracks {r}/{b}, which the next push creates"),
+        Err(_) => String::new(),
+    };
+    let disabled = up.as_ref().err().cloned().map(Into::into);
+    let (this, ctx, branch) = (this.clone(), ctx.clone(), branch.to_string());
+    PickAction {
+        id: "new".into(),
+        label: label.into(),
+        icon: "git-branch",
+        tooltip: tooltip.into(),
+        run: Rc::new(move |window, cx| {
+            picker::close(window, cx);
+            let (ctx, branch, up) = (ctx.clone(), branch.clone(), up.clone().ok());
+            this.update(cx, |v, cx| v.set_upstream(ctx, branch, up, cx)).ok();
+        }),
+        disabled,
     }
 }
 

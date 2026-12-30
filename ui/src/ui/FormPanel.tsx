@@ -9,6 +9,8 @@ import './formPanel.css';
 /** Where a form's panel opens: under its control (which toggles it), in a menu's place, or, with neither, centred near
  * the top, as the palette. */
 export interface PanelFrom { el: HTMLElement | null; rect: AnchorBox | null }
+/** Of nothing on screen: centred near the top. */
+export const NOWHERE: PanelFrom = { el: null, rect: null };
 
 /** The attribute a section's + carries its action's id in. */
 export const PANEL_ACTION = 'data-panel-action';
@@ -26,7 +28,7 @@ export function panelFrom(action: string): PanelFrom {
     if (menu) return { el: null, rect: { left: menu.left, top: menu.top - 4, bottom: menu.top - 4 } };
   }
   const el = [...document.querySelectorAll<HTMLElement>(`[${PANEL_ACTION}="${action}"]`)].find(isShown);
-  return el ? { el, rect: el.getBoundingClientRect() } : { el: null, rect: null };
+  return el ? { el, rect: el.getBoundingClientRect() } : NOWHERE;
 }
 
 /** Closes the open panel, for another one to open: one at a time. */
@@ -64,15 +66,17 @@ function usePanelPlace(ref: RefObject<HTMLElement | null>, from: PanelFrom): { l
  * A small form at what was clicked, without a shade. Its keys are a dialog's (`useModalKeys`). A press outside closes it
  * only while nothing's `typed` in it, and never reaches what's under it; one on its control always closes it.
  */
-export function FormPanel({ title, from, typed, close, width, children }: {
+export function FormPanel({ title, from, typed, close, width, onKey, children }: {
   title: string;
   from: PanelFrom;
   typed: boolean;
   close: () => void;
   width: number;
+  /** Keys of its own, offered before a dialog's; true takes it. */
+  onKey?: (e: KeyboardEvent) => boolean;
   children: ReactNode;
 }) {
-  const ref = useModalKeys<HTMLDivElement>(true, close);
+  const ref = useModalKeys<HTMLDivElement>(true, close, undefined, onKey);
   const pos = usePanelPlace(ref, from);
   const closeRef = useRef(close);
   closeRef.current = close;

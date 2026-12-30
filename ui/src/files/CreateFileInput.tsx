@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { WriteCtx } from '../write/client';
-import { closeCreateFileInput, createFile, createFilePathError } from './createFile';
+import { closeCreateFileInput, escapeCreateFileInput, createFile, createFilePathError, CREATE_FILE_HINT } from './createFile';
 import './createFile.css';
 
 /**
@@ -42,7 +42,7 @@ export function CreateFileInput({ ctx, prefill = '' }: { ctx: WriteCtx; prefill?
           e.stopPropagation();
           if (e.key === 'Escape') {
             e.preventDefault();
-            closeCreateFileInput();
+            escapeCreateFileInput();
           } else if (e.key === 'Enter') {
             e.preventDefault();
             void submit();
@@ -51,7 +51,7 @@ export function CreateFileInput({ ctx, prefill = '' }: { ctx: WriteCtx; prefill?
       />
       {error
         ? <span id={noteId} className="create-file-note error" role="alert">{error}</span>
-        : <span id={noteId} className="create-file-note">Enter: create · Esc: cancel · folders are made as needed</span>}
+        : <span id={noteId} className="create-file-note">{CREATE_FILE_HINT}</span>}
     </div>
   );
 }

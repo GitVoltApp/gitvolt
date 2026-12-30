@@ -190,7 +190,7 @@ impl GitVolt {
     /// `sub<i>` the open menu's i-th row's submenu, `hamburger`, `filter=<text>`, `tip=<text>`,
     /// `toast=<text>`, `palette=<query>`, `find=<query>`, `prompt`, `confirm`, `armed`, `narrow`.
     fn show_ui(&mut self, part: &str, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::ui::{arm, menu, modal, popover, toast, tooltip};
+        use crate::ui::{arm, menu, popover, toast, tooltip};
         let weak = cx.weak_entity();
         if let Some(row) = part.strip_prefix("menu").and_then(|n| n.parse::<usize>().ok()) {
             let rows = self.commit_rows(row, None, &weak);
@@ -232,20 +232,6 @@ impl GitVolt {
         } else if let Some(q) = part.strip_prefix("find=") {
             self.open_find(window, cx);
             self.set_find_text(q, cx);
-        } else if part == "prompt" {
-            modal::prompt(
-                modal::PromptRequest {
-                    title: "Rename tab".into(),
-                    label: "Name".into(),
-                    initial: "fixture".into(),
-                    confirm_label: "Rename".into(),
-                    require_change: true,
-                    ..Default::default()
-                },
-                |_, _, _| {},
-                window,
-                cx,
-            );
         } else if part == "confirm" {
             let mut req = arm::ArmRequest::danger("Click again to delete", "Delete the branch?", "Delete");
             req.body = "It has 3 commits no other branch has.".into();
@@ -631,7 +617,7 @@ impl GitVolt {
             "picker": crate::ui::picker::shown(cx),
             "fork": tab.and_then(|t| t.graph.as_ref()).and_then(|g| g.fork.clone()),
             "reveal": tab.and_then(|t| t.reveal.as_ref()).map(crate::presets::Reveal::dump),
-            "editor": tab.and_then(|t| t.row_editor.as_ref()).map(|e| (e.row_id.clone(), e.name.read(cx).text().to_string(), e.error(cx))),
+            "editor": tab.and_then(|t| t.name_box.as_ref()).map(|b| (format!("{:?}", b.place), b.name.read(cx).text().to_string(), b.error(cx))),
             "selected": tab.and_then(|t| t.selected),
             "tabs": self.tabs.iter().map(|t| t.name.to_string()).collect::<Vec<_>>(),
             "openScreen": tab.and_then(|t| t.open_screen.as_ref()).map(|s| serde_json::json!({ "error": s.error, "cloneError": s.clone_error, "busy": s.busy, "url": s.url.read(cx).text(), "dest": s.dest.read(cx).text(), "repos": s.repos.as_ref().map(|r| r.iter().map(|x| x.name.clone()).collect::<Vec<_>>()) })),

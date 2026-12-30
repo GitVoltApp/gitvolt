@@ -66,6 +66,8 @@ pub(crate) struct Write {
     on_success: Option<OnSuccess>,
     handle: Option<OnHandle>,
     on_end: Option<OnEnd>,
+    /// The name box it was sent from (`inline.rs`), by its field: it goes once this succeeds, and says why it didn't.
+    name_box: Option<EntityId>,
     /// The action that sent it: its outcome is this write's.
     action: Option<u64>,
 }
@@ -79,6 +81,7 @@ impl Write {
             on_success: None,
             handle: None,
             on_end: None,
+            name_box: None,
             action: None,
         }
     }
@@ -100,6 +103,12 @@ impl Write {
         f: impl Fn(&mut GitVolt, &GbError, &mut Context<GitVolt>) -> bool + 'static,
     ) -> Self {
         self.handle = Some(Rc::new(f));
+        self
+    }
+
+    /// Sent from the name box whose field is `of`, if any.
+    pub(crate) fn in_name_box(mut self, of: Option<EntityId>) -> Self {
+        self.name_box = of;
         self
     }
 
@@ -394,6 +403,9 @@ impl GitVolt {
                     self.settle_action(seq, None);
                 }
                 self.apply_result(&w.ctx, &v, cx);
+                if let Some(of) = w.name_box {
+                    self.name_kept(w.ctx.repo, of, cx);
+                }
                 if let Some(f) = &w.on_success {
                     f(self, &v["outcome"], cx);
                 }
@@ -425,6 +437,9 @@ impl GitVolt {
                 ssh,
                 move |this, cx| this.attempt(w.clone(), asked, switched.clone(), cx),
                 move |this, cx| {
+                    if let Some(of) = ended.name_box {
+                        this.name_refused(ended.ctx.repo, of, None, cx);
+                    }
                     if let Some(f) = &ended.on_end {
                         f(this, false, cx);
                     }
@@ -453,6 +468,9 @@ impl GitVolt {
                                         if let Some(seq) = w.action {
                                             this.settle_action(seq, None);
                                         }
+                                        if let Some(of) = w.name_box {
+                                            this.name_refused(w.ctx.repo, of, None, cx);
+                                        }
                                         if let Some(f) = &w.on_end {
                                             f(this, false, cx);
                                         }
@@ -475,7 +493,8 @@ impl GitVolt {
         if let Some(seq) = w.action {
             self.settle_action(seq, Some(err.message.clone()));
         }
-        let handled = w.handle.as_ref().is_some_and(|f| f(self, &err, cx));
+        let handled = w.handle.as_ref().is_some_and(|f| f(self, &err, cx))
+            || w.name_box.is_some_and(|of| self.name_refused(w.ctx.repo, of, Some(&err), cx));
         if let Some(f) = &w.on_end {
             f(self, false, cx);
         }
