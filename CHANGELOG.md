@@ -15,6 +15,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   groups it's in.
 - **Remote repositories' tabs stay after a restart** (desktop app), in their place and group. GitVolt contacts the machine
   only when you press Connect in one, which opens the others on that machine too.
+- **Save group**, in a tab group's menu, puts its repositories in Groups and leaves its tabs open. Save and close group
+  puts them there too.
 - **A middle click on a tab group's chip** saves and closes the group. The tab bar's menu has it under Saved groups.
 
 ### Changed
@@ -27,6 +29,7 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ### Fixed
 
+- **The list of tabs under a tab group's chip** (desktop app) stays open as the pointer goes into it.
 - **Clicks and keys on Linux with X11** no longer lag at times, with AMD and other Mesa graphics drivers.
 - **Videos on macOS** no longer put a bouncing GitVolt icon each in the Dock while they're shown.
 - **Tabs whose repository can't be opened** (a drive that isn't there) keep their path over restarts, stay in a group you

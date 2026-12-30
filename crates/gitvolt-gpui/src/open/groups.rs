@@ -225,6 +225,31 @@ fn add_group(profile: &mut Value, id: String, name: &str, parent: Option<&str>, 
     }
 }
 
+/// A tab group's repositories in the group of its `id`, made at the top level if there's none, which takes its name and
+/// colour. Those it has already stay: a tab group may have only some of them open (web: `keepTabGroup`).
+pub(crate) fn keep_tab_group(profile: &mut Value, id: &str, name: &str, color: &str, repos: &[GroupedRepo]) {
+    if repos.is_empty() {
+        return;
+    }
+    edit_groups(profile, |groups| {
+        let at = groups.iter().position(|g| g.id == id).unwrap_or_else(|| {
+            groups.push(RepoGroup { id: id.into(), name: crate::tabs::color_label(color), ..Default::default() });
+            groups.len() - 1
+        });
+        let g = &mut groups[at];
+        g.color = color.into();
+        if !name.is_empty() {
+            g.name = name.into();
+        }
+        for r in repos {
+            if !has_repo(g, &r.path) {
+                g.repos.push(r.clone());
+            }
+        }
+    });
+    set_group_open(profile, id, true);
+}
+
 /// `id` into `parent` (`None`: the top level); into itself or a group under it, nothing changes.
 fn move_group(profile: &mut Value, id: &str, parent: Option<String>) {
     let inside = group_tree(&groups_of(profile), id);

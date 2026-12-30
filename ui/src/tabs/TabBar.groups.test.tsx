@@ -214,11 +214,20 @@ describe('the group menu (right-click or the menu key on the chip)', () => {
     expect(profile().tabs).toHaveLength(5);
   });
 
+  it('Save group puts its repositories in Groups, its tabs still open', () => {
+    fireEvent.click(within(open()).getByRole('button', { name: 'Save group' }));
+    expect(profile().repoGroups).toEqual([{ id: 'g1', name: 'Web', color: 'blue', parent: null, repos: [{ path: '/b', name: 'b' }, { path: '/c', name: 'c' }] }]);
+    expect(profile().tabGroups).toHaveLength(1);
+    expect(profile().tabs).toHaveLength(4);
+    expect(screen.queryByRole('dialog', { name: 'Tab group' })).toBeNull();
+  });
+
   it('Save and close group saves it and closes its tabs', () => {
     const menu = open();
     fireEvent.click(within(menu).getByRole('button', { name: 'Save and close group' }));
     expect(order()).toBe('ad');
     expect(profile().savedGroups).toEqual([{ id: 'g1', name: 'Web', color: 'blue', tabs: [{ path: '/b', alias: null, worktree: null }, { path: '/c', alias: null, worktree: null }] }]);
+    expect(profile().repoGroups?.map((g) => g.name)).toEqual(['Web']);
   });
 
   it('Delete group arms in place first; the second click closes its tabs', async () => {

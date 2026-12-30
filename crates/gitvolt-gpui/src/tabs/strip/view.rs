@@ -346,10 +346,9 @@ fn group_list(this: &GitVolt, id: &str, cx: &mut Context<GitVolt>) -> Option<Any
         .text_color(theme::text_normal())
         .occlude()
         .on_hover(cx.listener(move |this, on: &bool, _, cx| {
-            if *on {
-                this.strip_ui.list_gen += 1;
-            } else {
-                this.chip_hover(hover_id.clone(), false, cx);
+            this.strip_ui.on_list = *on;
+            if !*on {
+                this.list_hover(hover_id.clone(), false, cx);
             }
         }))
         .child(div().absolute().top(px(-2.)).left(px(-1.)).right(px(-1.)).h(px(2.)).bg(color));
@@ -567,6 +566,8 @@ pub(crate) fn strip(this: &mut GitVolt, window: &mut Window, cx: &mut Context<Gi
     }
     let list =
         this.strip_ui.list.clone().filter(|_| this.strip_ui.drag.is_none()).and_then(|id| group_list(this, &id, cx));
+    // One that went from under the pointer says nothing.
+    this.strip_ui.on_list &= list.is_some();
     let row = row
         .on_mouse_down(
             MouseButton::Left,

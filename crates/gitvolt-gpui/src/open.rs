@@ -15,7 +15,7 @@ mod groups;
 pub(crate) mod remote;
 mod view;
 
-pub(crate) use groups::GroupChanges;
+pub(crate) use groups::{GroupChanges, keep_tab_group};
 pub(crate) use view::open_screen;
 
 /// Pinned entries are all kept; the rest fill what's left of this many.

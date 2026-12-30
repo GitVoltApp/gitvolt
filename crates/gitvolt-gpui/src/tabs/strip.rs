@@ -95,6 +95,9 @@ pub(crate) struct StripState {
     pub(crate) renaming: Option<(u32, Entity<TextInput>)>,
     /// The chip whose list of tabs shows.
     pub(super) list: Option<String>,
+    /// The pointer is on a chip, and on the list: moved from one to the other, either may hear of it first.
+    on_chip: bool,
+    on_list: bool,
     /// Its row with the keyboard, when ↓ on the chip opened it.
     pub(super) list_keys: Option<usize>,
     list_gen: u64,
@@ -287,6 +290,53 @@ mod tests {
         cx.simulate_mouse_down(tab, MouseButton::Middle, Modifiers::none());
         cx.simulate_mouse_up(tab, MouseButton::Middle, Modifiers::none());
         assert_eq!(count(&mut cx), 1);
+    }
+
+    /// The pointer goes from the chip into its list, and back, in one move each: the list stays, and a row in it opens its
+    /// tab. Off both, it closes.
+    #[gpui::test]
+    fn a_chips_list_stays_as_the_pointer_goes_into_it(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 3);
+        window
+            .update(&mut cx, |v, _, cx| {
+                for (id, name) in [(2, "a"), (3, "b")] {
+                    let mut tab = crate::app::Tab::new(id, name.into(), cx);
+                    tab.worktree = format!("/r/{name}");
+                    tab.repo_path = tab.worktree.clone();
+                    v.tabs.push(tab);
+                }
+                let tabs = [v.tabs[1].state_id.clone(), v.tabs[2].state_id.clone()];
+                v.profile["tabGroups"] =
+                    json!([{ "id": "w", "name": "Work", "color": "blue", "collapsed": false, "tabs": tabs }]);
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let shown = |cx: &VisualTestContext| window.read_with(cx, |v, _| v.strip_ui.list.is_some()).unwrap();
+        let go = |cx: &mut VisualTestContext, to: Point<Pixels>, wait: Duration| {
+            cx.simulate_mouse_move(to, None, Modifiers::none());
+            cx.executor().advance_clock(wait);
+            cx.run_until_parked();
+        };
+        let chip = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("tab-group:w").unwrap());
+        let (on_chip, in_list) = (chip.center(), point(chip.left() + px(40.), chip.bottom() + px(18.)));
+        go(&mut cx, on_chip, LIST_DELAY * 2);
+        assert!(shown(&cx));
+        go(&mut cx, in_list, LEAVE_GRACE * 3);
+        assert!(shown(&cx), "into the list");
+        go(&mut cx, on_chip, LEAVE_GRACE * 3);
+        assert!(shown(&cx), "and back");
+        go(&mut cx, point(px(600.), px(400.)), LEAVE_GRACE * 3);
+        assert!(!shown(&cx), "off both");
+        go(&mut cx, on_chip, LIST_DELAY * 2);
+        go(&mut cx, in_list, LEAVE_GRACE * 3);
+        cx.simulate_click(in_list, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            window.read_with(&cx, |v, _| (v.active, v.strip_ui.list.is_some())).unwrap(),
+            (1, false),
+            "its first tab"
+        );
     }
 
     #[gpui::test]

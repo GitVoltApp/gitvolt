@@ -1158,7 +1158,36 @@ impl GitVolt {
         self.guard_tab_close(ids, std::rc::Rc::new(move |v, cx| v.save_and_close_group_now(&id, cx)), cx);
     }
 
+    /// "Save group": its repositories go in the Open screen's Groups, the tabs stay (web: `saveGroup`).
+    pub(crate) fn save_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(g) = self.groups().into_iter().find(|g| g["id"] == id) else { return };
+        let repos = self.group_repos(id);
+        if repos.is_empty() {
+            return;
+        }
+        let remote = self
+            .group_id_tabs(id)
+            .iter()
+            .any(|i| self.tabs.get(*i).is_some_and(|t| t.waiting_path().is_some() || t.remote.is_some()));
+        let text = |k: &str| g[k].as_str().unwrap_or_default().to_string();
+        let (id, name, color) = (id.to_string(), text("name"), text("color"));
+        self.update_profile(move |p| crate::open::keep_tab_group(p, &id, &name, &color, &repos), cx);
+        let but = if remote { ", without its remote repositories" } else { "" };
+        self.show_toast(format!("Saved {} in Groups, on the Open repository screen{but}", group_label(&g)), cx);
+    }
+
+    /// The repositories of this machine in the tab group `id`, each by the worktree its tab shows.
+    fn group_repos(&self, id: &str) -> Vec<gitvolt_core::settings::GroupedRepo> {
+        let place = |t: &crate::app::Tab| t.saved_place().map(|(path, worktree)| worktree.unwrap_or(path).to_string());
+        let paths = self.group_id_tabs(id).into_iter().filter_map(|i| place(self.tabs.get(i)?));
+        paths
+            .map(|path| gitvolt_core::settings::GroupedRepo { name: crate::os_path::basename(&path).to_string(), path })
+            .collect()
+    }
+
+    /// In the Open screen's Groups as "Save group" does, and as it was, tab by tab, in the tab bar's Saved groups.
     pub(crate) fn save_and_close_group_now(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.save_group(id, cx);
         let Some(g) = self.groups().into_iter().find(|g| g["id"] == id) else { return };
         let tabs: Vec<Value> = self
             .group_id_tabs(id)
@@ -1314,7 +1343,8 @@ impl GitVolt {
             && ["transport", "target", "user"].iter().all(|k| reached[*k] == saved["remote"][*k])
     }
 
-    /// `GroupMenu.tsx`: its name and colour, then New tab in group, Save and close group, Ungroup tabs and Delete group.
+    /// `GroupMenu.tsx`: its name and colour, then New tab in group, Save group, Save and close group, Ungroup tabs and
+    /// Delete group.
     fn open_group_menu(&mut self, id: String, anchor: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         const ID: &str = "tab-group-menu";
         let Some(g) = self.groups().into_iter().find(|g| g["id"] == id.as_str()) else { return };
@@ -1349,9 +1379,10 @@ impl GitVolt {
         let chosen = Rc::new(std::cell::RefCell::new(g["color"].as_str().unwrap_or("gray").to_string()));
         let n = g["tabs"].as_array().map_or(0, Vec::len);
         let tabs = format!("{n} tab{}", if n == 1 { "" } else { "s" });
+        let any = !self.group_repos(&id).is_empty();
         // The swatches and the rows are Tab stops, as the web's buttons: Enter or Space presses one.
         let stops: Rc<Vec<FocusHandle>> =
-            Rc::new((0..GROUP_COLORS.len() + 4).map(|_| cx.focus_handle().tab_stop(true)).collect());
+            Rc::new((0..GROUP_COLORS.len() + 5).map(|_| cx.focus_handle().tab_stop(true)).collect());
         let mut m = Modal::new(ID, move |window, cx| {
             let keyed = |f: &FocusHandle| f.is_focused(window) && window.last_input_was_keyboard();
             let mut swatches = div().flex().gap(px(6.));
@@ -1448,6 +1479,12 @@ impl GitVolt {
                 let i = i2.clone();
                 w2.update(cx, |v, cx| v.save_and_close_group(&i, cx)).ok();
             });
+            let (w5, i5) = (weak.clone(), id.clone());
+            let keep: crate::ui::Action = Rc::new(move |window, cx| {
+                modal::close(ID, window, cx);
+                let i = i5.clone();
+                w5.update(cx, |v, cx| v.save_group(&i, cx)).ok();
+            });
             let ungroup: crate::ui::Action = Rc::new(move |window, cx| {
                 modal::close(ID, window, cx);
                 let i = i3.clone();
@@ -1494,9 +1531,15 @@ impl GitVolt {
                 )
                 .child(swatches.mb(px(4.)))
                 .child(crate::ui::anchor("tg-new-tab", row(0, "tg-new-tab", "plus", "New tab in group", new_tab)))
-                .child(crate::ui::anchor("tg-save", row(1, "tg-save", "archive", "Save and close group", save)))
-                .child(crate::ui::anchor("tg-ungroup", row(2, "tg-ungroup", "ungroup", "Ungroup tabs", ungroup)))
-                .child(crate::ui::anchor("tg-delete", row(3, "tg-delete", "trash-2", "Delete group", delete)))
+                // Nothing of it goes in Groups with only Open tabs or remote repositories.
+                .when(any, |d| {
+                    let tip = "Put its repositories in Groups, on the Open repository screen";
+                    let keep = row(1, "tg-keep", "layers", "Save group", keep);
+                    d.child(crate::ui::anchor("tg-keep", crate::ui::tooltip::tip(tip, keep)))
+                })
+                .child(crate::ui::anchor("tg-save", row(2, "tg-save", "archive", "Save and close group", save)))
+                .child(crate::ui::anchor("tg-ungroup", row(3, "tg-ungroup", "ungroup", "Ungroup tabs", ungroup)))
+                .child(crate::ui::anchor("tg-delete", row(4, "tg-delete", "trash-2", "Delete group", delete)))
                 .into_any_element()
         })
         .anchored(bounds)
@@ -1981,6 +2024,38 @@ mod tests {
                 );
                 assert_eq!(v.activity.actions.len(), 1);
                 assert!(!crate::commands::get("edit.gotoClipboard").unwrap().repeats);
+            })
+            .unwrap();
+    }
+
+    /// Its repositories are in the Open screen's Groups, its tabs still open; saved again, what's missing is added and
+    /// nothing goes. Save and close does it too.
+    #[gpui::test]
+    fn a_saved_group_is_in_groups_and_its_tabs_stay(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let ids = three_tabs(v, cx);
+                v.tabs[2].remote = Some("devbox".into());
+                let group = |name: &str, tabs: &[&String]| json!([{ "id": "g", "name": name, "color": "cyan", "collapsed": false, "tabs": tabs }]);
+                let kept = |v: &GitVolt| -> Vec<(String, String, Vec<String>)> {
+                    let text = |v: &Value| v.as_str().unwrap().to_string();
+                    let repos = |g: &Value| g["repos"].as_array().unwrap().iter().map(|r| text(&r["path"])).collect();
+                    let groups = v.profile["repoGroups"].as_array().cloned().unwrap_or_default();
+                    groups.iter().map(|g| (text(&g["name"]), text(&g["color"]), repos(g))).collect()
+                };
+                let said = |name: &str, repos: &[&str]| vec![(name.to_string(), "cyan".to_string(), repos.iter().map(|r| r.to_string()).collect::<Vec<_>>())];
+                v.profile["tabGroups"] = group("", &[&ids[0], &ids[2]]);
+                v.save_group("g", cx);
+                assert_eq!(kept(v), said("Cyan", &["/r/a"]), "by its colour, without the remote one");
+                assert_eq!((order(v).len(), v.groups().len()), (3, 1), "still open");
+                v.profile["tabGroups"] = group("Shop", &[&ids[1]]);
+                v.save_and_close_group_now("g", cx);
+                assert_eq!(kept(v), said("Shop", &["/r/a", "/r/b"]));
+                assert_eq!((order(v), v.profile["savedGroups"].as_array().map(Vec::len)), (vec!["a".into(), "c".into()], Some(1)));
+                v.profile["tabGroups"] = json!([{ "id": "far", "name": "Far", "color": "red", "collapsed": false, "tabs": [ids[2]] }]);
+                v.save_group("far", cx);
+                assert_eq!(kept(v).len(), 1, "nothing of it goes in Groups");
             })
             .unwrap();
     }

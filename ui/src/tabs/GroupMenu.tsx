@@ -1,15 +1,18 @@
-import { Archive, Plus, Trash2, Ungroup } from 'lucide-react';
+import { Archive, Layers, Plus, Trash2, Ungroup } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Profile } from '../api/gen/Profile';
 import type { TabGroup } from '../api/gen/TabGroup';
 import { useAppState } from '../app/state';
-import { deleteGroup, GROUP_COLORS, newTabInGroup, renameGroup, saveAndCloseGroup, setGroupColor, ungroup } from '../app/tabGroups';
+import { deleteGroup, GROUP_COLORS, newTabInGroup, renameGroup, setGroupColor, ungroup } from '../app/tabGroups';
 import { guardTabClose } from '../diff/workingCopy';
 import { confirmAction } from '../ui/ConfirmDialog';
 import { OVERLAY_ATTR } from '../ui/arm/origin';
 import { escapeDisarms } from '../ui/arm/store';
+import { HoverTooltip } from '../ui/HoverTooltip';
 import { registerKeys } from '../ui/keyRouter';
+import { useToast } from '../ui/toastStore';
+import { saveGroup, saveGroupAndClose, savedText } from '../open/groupModel';
 import { usePressDrag } from '../menu/pressDrag';
 import { chipEl, colorLabel, useGroupUi } from './groupUi';
 
@@ -23,7 +26,7 @@ function close(id: string, backToChip: boolean) {
 
 /**
  * The group menu (Firefox's), under the chip: the colour swatches, the name (applied as you
- * type), then New tab in group, Save and close group, Ungroup tabs, and Delete group, which closes
+ * type), then New tab in group, Save group, Save and close group, Ungroup tabs, and Delete group, which closes
  * its tabs and arms in place first. Opened by a right-click or the menu key on the chip; Esc, Enter
  * in the name, or a press outside closes it.
  */
@@ -64,6 +67,8 @@ export function GroupMenu({ group }: { group: TabGroup }) {
   }, [id]);
 
   const n = group.tabs.length;
+  const saved = useAppState((s) => savedText(s.profile, group));
+  const saySaved = () => { if (saved) useToast.getState().show(saved); };
   const closing = (go: (p: Profile) => Profile) => guardTabClose(group.tabs, () => {
     update(go);
     useGroupUi.getState().closeMenu();
@@ -111,7 +116,18 @@ export function GroupMenu({ group }: { group: TabGroup }) {
       }}>
         <Plus size={14} aria-hidden /> New tab in group
       </button>
-      <button type="button" className="tg-menu-row" onClick={() => closing((p) => saveAndCloseGroup(p, id))}>
+      {saved && (
+        <HoverTooltip content="Put its repositories in Groups, on the Open repository screen">
+          <button type="button" className="tg-menu-row" onClick={() => {
+            update((p) => saveGroup(p, id));
+            saySaved();
+            useGroupUi.getState().closeMenu();
+          }}>
+            <Layers size={14} aria-hidden /> Save group
+          </button>
+        </HoverTooltip>
+      )}
+      <button type="button" className="tg-menu-row" onClick={() => closing((p) => { saySaved(); return saveGroupAndClose(p, id); })}>
         <Archive size={14} aria-hidden /> Save and close group
       </button>
       <button type="button" className="tg-menu-row" onClick={() => {

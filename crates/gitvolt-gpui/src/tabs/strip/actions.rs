@@ -344,6 +344,13 @@ impl GitVolt {
     }
 
     pub(super) fn chip_hover(&mut self, id: String, on: bool, cx: &mut Context<Self>) {
+        self.strip_ui.on_chip = on;
+        self.list_hover(id, on, cx);
+    }
+
+    /// The pointer came to the chip `id`, or left it or its list: the list opens after its delay, or closes once the pointer
+    /// has been off both for a moment.
+    pub(super) fn list_hover(&mut self, id: String, on: bool, cx: &mut Context<Self>) {
         self.strip_ui.list_gen += 1;
         let at = self.strip_ui.list_gen;
         let wait = if on { LIST_DELAY } else { LEAVE_GRACE };
@@ -361,6 +368,8 @@ impl GitVolt {
                         this.strip_ui.list = Some(id);
                         this.strip_ui.list_keys = None;
                     }
+                } else if this.strip_ui.on_chip || this.strip_ui.on_list {
+                    return;
                 } else {
                     this.strip_ui.list = None;
                     this.strip_ui.list_keys = None;

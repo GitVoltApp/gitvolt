@@ -8,11 +8,13 @@ import { useRuntime } from '../app/runtime';
 import { useAppState } from '../app/state';
 import { useShallow } from 'zustand/react/shallow';
 import { guardTabClose } from '../diff/workingCopy';
-import { groupById, groupOf, groupOnto, moveGroup, placeTab, saveAndCloseGroup, stripItems, toggleGroupCollapsed, type Place, type StripItem } from '../app/tabGroups';
+import { groupById, groupOf, groupOnto, moveGroup, placeTab, stripItems, toggleGroupCollapsed, type Place, type StripItem } from '../app/tabGroups';
 import { activateTab, closeTab, renameTab, tabLabel } from '../app/tabs';
 import { openContextMenu } from '../menu/menuStore';
 import { buildMenu } from '../menu/registry';
 import { HoverTooltip } from '../ui/HoverTooltip';
+import { useToast } from '../ui/toastStore';
+import { saveGroupAndClose, savedText } from '../open/groupModel';
 import { isEditableTarget } from '../ui/keys';
 import { GroupChip, GroupTabList } from './GroupChip';
 import { GroupLines, type LineSpec } from './GroupLines';
@@ -281,7 +283,9 @@ export function TabBar() {
             const close = () => guardTabClose(g.tabs, () => {
               // Opened again, its list isn't.
               useGroupUi.getState().closeList();
-              update((p) => saveAndCloseGroup(p, g.id));
+              const said = savedText(useAppState.getState().profile, g);
+              update((p) => saveGroupAndClose(p, g.id));
+              if (said) useToast.getState().show(said);
             });
             return (
               <GroupChip
