@@ -33,6 +33,7 @@ pub(crate) struct PickItem {
 
 type OnPick = Rc<dyn Fn(&PickItem, &mut Window, &mut App)>;
 type Build = Rc<dyn Fn(&App) -> Vec<PickItem>>;
+pub(crate) type Typed = Rc<dyn Fn(&str, &App) -> PickAction>;
 
 /// The toggle right of the search box (the branch picker's alphabetical or recent).
 #[derive(Clone)]
@@ -69,6 +70,9 @@ pub(crate) struct PickRequest {
     pub(crate) toggle: Option<PickToggle>,
     pub(crate) on_pick: OnPick,
     pub(crate) actions: Vec<PickAction>,
+    /// An action after `actions`, made from what's typed (the Groups… list's New group). It runs with the picker open, the
+    /// cursor then on the item it made; nothing matching, the cursor starts on it unless it's greyed.
+    pub(crate) typed: Option<Typed>,
 }
 
 pub(crate) struct Picker {
@@ -78,7 +82,9 @@ pub(crate) struct Picker {
     build: Option<Build>,
     toggle: Option<PickToggle>,
     on_pick: OnPick,
+    /// `PickRequest::actions`, then `typed`'s.
     actions: Rc<Vec<PickAction>>,
+    typed: Option<Typed>,
     input: Entity<TextInput>,
     shown: Rc<Vec<usize>>,
     cursor: usize,
@@ -101,6 +107,34 @@ fn current_of(items: &[PickItem], shown: &[usize]) -> usize {
 /// Where the cursor starts: `current_of`, or on nothing when nothing matches.
 fn home(items: &[PickItem], shown: &[usize]) -> usize {
     if shown.is_empty() { NOWHERE } else { current_of(items, shown) }
+}
+
+/// The items and the action for `q`, just typed, and the cursor back at its start.
+fn retype(q: &str, cx: &mut App) {
+    let typed = Ui::get(cx).picker.as_ref().and_then(|p| p.typed.clone()).map(|make| make(q, cx));
+    if let Some(p) = Ui::get_mut(cx).picker.as_mut() {
+        let shown = filtered(&p.items, q);
+        p.cursor = home(&p.items, &shown);
+        p.shown = Rc::new(shown);
+        if let Some(action) = typed {
+            let on = action.disabled.is_none();
+            p.set_typed(action);
+            if p.cursor == NOWHERE && on {
+                p.cursor = p.shown.len() + p.actions.len() - 1;
+            }
+        }
+    }
+    cx.refresh_windows();
+}
+
+impl Picker {
+    /// `action` in the place of the last one, which was `typed`'s too.
+    fn set_typed(&mut self, action: PickAction) {
+        let mut actions = self.actions.to_vec();
+        actions.pop();
+        actions.push(action);
+        self.actions = Rc::new(actions);
+    }
 }
 
 /// The cursor one row down or up, over the items then the actions (`total` rows).
@@ -128,13 +162,10 @@ pub(crate) fn open(req: PickRequest, window: &mut Window, cx: &mut App) {
     let keys = cx.subscribe(&input, |input, e: &InputEvent, cx| match e {
         InputEvent::Changed => {
             let q = input.read(cx).text().to_string();
-            if let Some(p) = Ui::get_mut(cx).picker.as_mut() {
-                let shown = filtered(&p.items, &q);
-                p.cursor = home(&p.items, &shown);
-                p.shown = Rc::new(shown);
+            retype(&q, cx);
+            if let Some(p) = Ui::get(cx).picker.as_ref() {
                 p.list.scroll_to_item(p.cursor.min(p.shown.len().saturating_sub(1)), ScrollStrategy::Nearest);
             }
-            cx.refresh_windows();
         }
         InputEvent::Arrow { down, .. } => {
             if let Some(p) = Ui::get_mut(cx).picker.as_mut() {
@@ -163,6 +194,8 @@ pub(crate) fn open(req: PickRequest, window: &mut Window, cx: &mut App) {
     let cursor = home(&req.items, &shown);
     let list = UniformListScrollHandle::new();
     list.scroll_to_item(cursor, ScrollStrategy::Center);
+    let mut actions = req.actions;
+    actions.extend(req.typed.as_ref().map(|make| make("", cx)));
     let return_to = window.focused(cx);
     window.focus(&input.read(cx).focus.clone(), cx);
     Ui::get_mut(cx).picker = Some(Picker {
@@ -172,7 +205,8 @@ pub(crate) fn open(req: PickRequest, window: &mut Window, cx: &mut App) {
         build: req.build,
         toggle: req.toggle,
         on_pick: req.on_pick,
-        actions: Rc::new(req.actions),
+        actions: Rc::new(actions),
+        typed: req.typed,
         input,
         shown: Rc::new(shown),
         cursor,
@@ -228,6 +262,7 @@ pub(crate) fn open_below_with(
             toggle,
             on_pick: Rc::new(on_pick),
             actions,
+            typed: None,
         },
         window,
         cx,
@@ -270,21 +305,30 @@ fn pick_at(index: usize, window: &mut Window, cx: &mut App) {
     let run = p.on_pick.clone();
     if item.checked.is_some() {
         run(&item, window, cx);
-        return rebuild(cx);
+        return rebuild(false, cx);
     }
     close(window, cx);
     run(&item, window, cx);
 }
 
-/// The items as they are after a pick: the filter and the cursor stay.
-fn rebuild(cx: &mut App) {
+/// The items as they are after a pick: the filter stays, and the cursor, unless one was `made`, which takes it.
+fn rebuild(made: bool, cx: &mut App) {
     let Some(p) = Ui::get(cx).picker.as_ref() else { return };
     let Some(build) = p.build.clone() else { return };
     let (q, items) = (p.input.read(cx).text().to_string(), build(cx));
+    let typed = p.typed.clone().map(|make| make(&q, cx));
     if let Some(p) = Ui::get_mut(cx).picker.as_mut() {
         p.shown = Rc::new(filtered(&items, &q));
-        p.cursor = p.cursor.min((p.shown.len() + p.actions.len()).saturating_sub(1));
+        let new = |i: &usize| made && !p.items.iter().any(|had| had.id == items[*i].id);
+        let last = (p.shown.len() + p.actions.len()).saturating_sub(1);
+        p.cursor = p.shown.iter().position(new).unwrap_or(p.cursor.min(last));
         p.items = Rc::new(items);
+        if let Some(action) = typed {
+            p.set_typed(action);
+        }
+        if made {
+            p.list.scroll_to_item(p.cursor.min(p.shown.len().saturating_sub(1)), ScrollStrategy::Nearest);
+        }
     }
     super::tooltip::hide(cx);
     cx.refresh_windows();
@@ -299,10 +343,14 @@ fn pick_cursor(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Runs action `k` (closing the picker first) unless it's greyed.
+/// Runs action `k` unless it's greyed: the picker closes first, but for `typed`'s.
 fn run_action(k: usize, window: &mut Window, cx: &mut App) {
     let Some(p) = Ui::get(cx).picker.as_ref() else { return };
     let Some(a) = p.actions.get(k).filter(|a| a.disabled.is_none()).cloned() else { return };
+    if p.typed.is_some() && k + 1 == p.actions.len() {
+        (a.run)(window, cx);
+        return rebuild(true, cx);
+    }
     close(window, cx);
     (a.run)(window, cx);
 }
@@ -366,13 +414,7 @@ pub(super) fn element(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 &input,
                 move |_, cx| {
                     on_clear.update(cx, |i, cx| i.set_text("", cx));
-                    let items = Ui::get(cx).picker.as_ref().map(|p| p.items.clone());
-                    if let (Some(items), Some(p)) = (items, Ui::get_mut(cx).picker.as_mut()) {
-                        let all = filtered(&items, "");
-                        p.cursor = home(&items, &all);
-                        p.shown = Rc::new(all);
-                    }
-                    cx.refresh_windows();
+                    retype("", cx);
                 },
                 window,
                 cx,

@@ -226,6 +226,7 @@ impl GitVolt {
                     toggle: None,
                     on_pick: Rc::new(on_pick),
                     actions: Vec::new(),
+                    typed: None,
                 },
                 window,
                 cx,

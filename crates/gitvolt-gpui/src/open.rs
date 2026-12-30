@@ -56,6 +56,8 @@ pub(crate) struct OpenScreen {
     /// The Groups tree's row the keyboard is on, by its key: it stays itself as others fold.
     groups_row: Option<String>,
     groups_scroll: ScrollHandle,
+    /// The group being named in the tree.
+    naming: Option<groups::Naming>,
     pub(crate) url: Entity<TextInput>,
     pub(crate) dest: Entity<TextInput>,
     dest_edited: bool,
@@ -116,6 +118,7 @@ impl OpenScreen {
             view: OpenView::default(),
             groups_row: None,
             groups_scroll: ScrollHandle::new(),
+            naming: None,
             url,
             dest,
             dest_edited: false,

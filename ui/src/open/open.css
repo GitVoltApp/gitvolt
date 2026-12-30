@@ -73,10 +73,13 @@
 .open-groups-none { margin: 0; color: var(--text-secondary); }
 .open-tree { margin-top: 8px; outline: none; }
 .open-tree-row { display: flex; align-items: center; gap: 6px; height: 26px; padding-right: 2px; border-radius: 4px; box-sizing: border-box; white-space: nowrap; cursor: pointer; }
-.open-tree-row:hover { background: var(--hover-row); }
+.open-tree-row:not(.naming):hover { background: var(--hover-row); }
+.open-tree-row.naming { cursor: default; }
+/* A group's name being typed, in the name's place: its text starts where the name's did. */
+.open-group-name { flex: 0 1 320px; min-width: 0; height: 22px; box-sizing: border-box; margin-left: -5px; padding: 0 4px; font: inherit; color: var(--text-selected); background: var(--app-bg0); border: 1px solid var(--blue); border-radius: 3px; outline: none; user-select: text; cursor: text; }
 .open-tree:focus .open-tree-row[data-active="true"], .open-tree-row[data-context="true"] { outline: 1px solid var(--blue); outline-offset: -1px; }
 .open-tree-icon { flex: none; color: var(--sidebar-icon); }
-.open-tree-row:hover .open-tree-icon { color: var(--text-normal); }
+.open-tree-row:not(.naming):hover .open-tree-icon { color: var(--text-normal); }
 .open-group-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
 .open-tree-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .open-tree-row .open-when { padding-right: 6px; }

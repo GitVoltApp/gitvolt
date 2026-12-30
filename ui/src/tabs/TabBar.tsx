@@ -1,5 +1,5 @@
 import { FolderPlus, LoaderCircle, Settings, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { Profile } from '../api/gen/Profile';
 import type { TabState } from '../api/gen/TabState';
 import { runAction } from '../app/actions';
@@ -28,7 +28,7 @@ import { nextTabFocus } from './tabKeyboard';
 // The tab menu's contributions (`registerMenu`) register at import time.
 import { useTabUi, type TabBarEnv, type TabEnv, type TabTarget } from './tabMenu';
 import { tabDragRange, tabDropAt, unitLocator, useTabDrag, type DragBox, type DragPlan, type DropPreview, type TabDrop } from './useTabDrag';
-import { isWindowBlur, refocusWhenWindowReturns } from '../ui/windowBlur';
+import { InlineNameInput } from '../ui/InlineNameInput';
 import './tabs.css';
 import { displayChord } from '../ui/platformKeys';
 import { beginWindowDrag, useDragOrClick } from '../chrome/dragRegion';
@@ -38,39 +38,12 @@ import { titleBarMouse, WindowButtons } from '../chrome/TitleBar';
 
 function RenameInput({ tab }: { tab: TabState }) {
   const stop = useTabUi((s) => s.stopRename);
-  const ref = useRef<HTMLInputElement>(null);
-  const done = useRef(false);
-  useEffect(() => { ref.current?.select(); }, []);
-  // Enter commits, Esc cancels, a blur (a click outside) commits; only the first of them counts
-  // (unmounting the focused input can blur it once more).
-  const commit = (value: string | null) => {
-    if (done.current) return;
-    done.current = true;
-    if (value !== null) useAppState.getState().updateProfile((p) => renameTab(p, tab.id, value));
-    stop();
-  };
   return (
-    <input
-      ref={ref}
-      className="tab-rename"
-      aria-label="Tab name"
-      defaultValue={tab.alias ?? ''}
-      // The input is the tab's child: its presses and clicks are the caret's, not the tab's
-      // (no tab switch, no drag start, no rename restart on a double-click to select a word).
-      onClick={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
-      onPointerDown={(e) => e.stopPropagation()}
-      onMouseDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        e.stopPropagation(); // the tab strip's roving keys (arrows, Home/End, Space) aren't for the text
-        if (e.key === 'Enter') commit(e.currentTarget.value);
-        if (e.key === 'Escape') commit(null);
-      }}
-      onBlur={(e) => {
-        // The window losing focus (the WM's focus bounce on every press under GNOME) isn't a click
-        // outside: keep editing, caret back once the window returns.
-        if (isWindowBlur()) return refocusWhenWindowReturns(e.currentTarget, () => !done.current);
-        commit(e.currentTarget.value);
+    <InlineNameInput
+      label="Tab name" className="tab-rename" initial={tab.alias ?? ''}
+      onDone={(value) => {
+        if (value !== null) useAppState.getState().updateProfile((p) => renameTab(p, tab.id, value));
+        stop();
       }}
     />
   );

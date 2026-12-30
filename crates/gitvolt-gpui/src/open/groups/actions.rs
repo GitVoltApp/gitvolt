@@ -2,17 +2,16 @@
 //! that choose a group's repositories (`AddRepos.tsx`) and a repository's groups (`GroupsPicker.tsx`).
 
 use super::super::recent_shown;
+use super::naming::{Named, new_group_id, opened_for};
 use super::{
     GroupRow, GroupToOpen, add_group, add_repo_to_group, delete_group, edit_group, group_path, group_rows, group_tree,
-    groups_in_order, groups_of, groups_to_open, has_repo, move_group, open_groups_of, repo_count, set_group_open,
-    set_repo_in_group,
+    groups_in_order, groups_of, groups_to_open, has_repo, move_group, repo_count, set_group_open, set_repo_in_group,
 };
 use crate::app::GitVolt;
 use crate::tabs::{GROUP_COLORS, color_label};
 use crate::theme;
 use crate::ui::arm;
 use crate::ui::menu::{self, MenuRow};
-use crate::ui::modal::{self, PromptRequest};
 use crate::ui::picker::{self, PickAction, PickItem, PickRequest};
 use crate::ui::toast;
 use gitvolt_core::api::Request;
@@ -52,48 +51,6 @@ fn edit_row(
     change: impl Fn(&mut Value) + 'static,
 ) -> MenuRow {
     row(this, id, label, icon, tooltip, move |v, _, cx| v.update_profile(&change, cx))
-}
-
-/// Asks for a group's name, then makes `change` with it.
-fn ask_name(
-    title: &'static str,
-    confirm: &'static str,
-    initial: String,
-    change: impl Fn(&mut Value, &str) + 'static,
-    window: &mut Window,
-    cx: &mut Context<GitVolt>,
-) {
-    let req = PromptRequest {
-        title: title.into(),
-        label: "Group name".into(),
-        require_change: !initial.is_empty(),
-        initial,
-        confirm_label: confirm.into(),
-        validate: Some(Rc::new(|v| v.trim().is_empty().then(|| "A group needs a name".to_string()))),
-        checkbox: None,
-    };
-    let this = cx.weak_entity();
-    let answered = move |answer: Option<modal::PromptAnswer>, _: &mut Window, cx: &mut App| {
-        if let Some(a) = answer {
-            this.update(cx, |v, cx| v.update_profile(|p| change(p, &a.value), cx)).ok();
-        }
-    };
-    modal::prompt(req, answered, window, cx);
-}
-
-/// Asks for a name, then makes the group in `parent` (`None`: the top level), with `repo` in it if given (web:
-/// `newGroup`).
-pub(super) fn new_group(
-    parent: Option<String>,
-    repo: Option<GroupedRepo>,
-    window: &mut Window,
-    cx: &mut Context<GitVolt>,
-) {
-    let make = move |p: &mut Value, name: &str| {
-        let id = crate::tabs::new_tab_state_id().replace("tab-", "repos-");
-        add_group(p, id, name, parent.as_deref(), repo.clone());
-    };
-    ask_name("New group", "Create", String::new(), make, window, cx);
 }
 
 /// A repository's row, in Recent, Your repos or (`group`) one of its groups, on Open tab `tab` (web: `repoRowMenu`).
@@ -148,7 +105,7 @@ pub(super) fn open_all_text(name: &str, opens: &[GroupToOpen]) -> String {
 fn group_row_menu(groups: &[RepoGroup], tab: u32, g: &RepoGroup, this: &WeakEntity<GitVolt>) -> Vec<MenuRow> {
     let (name, opens) = (&g.name, groups_to_open(groups, &g.id));
     let id = || g.id.clone();
-    let (all, add, parent, renamed, was) = (id(), id(), id(), id(), name.clone());
+    let (all, add, parent, renamed) = (id(), id(), id(), id());
     vec![
         row(this, "repoGroup.openAll", "Open all", "folder-open", open_all_text(name, &opens), move |v, _, cx| {
             v.open_group(tab, &all, cx);
@@ -168,12 +125,10 @@ fn group_row_menu(groups: &[RepoGroup], tab: u32, g: &RepoGroup, this: &WeakEnti
             "New group inside…",
             "folder-plus",
             format!("Make a group in {name}"),
-            move |_, window, cx| new_group(Some(parent.clone()), None, window, cx),
+            move |v, window, cx| v.start_naming(tab, Named::New { parent: Some(parent.clone()) }, window, cx),
         ),
-        row(this, "repoGroup.rename", "Rename…", "pencil", "Give this group another name", move |_, window, cx| {
-            let id = renamed.clone();
-            let rename = move |p: &mut Value, to: &str| edit_group(p, &id, |g| g.name = to.trim().to_string());
-            ask_name("Rename group", "Rename", was.clone(), rename, window, cx);
+        row(this, "repoGroup.rename", "Rename…", "pencil", "Give this group another name", move |v, window, cx| {
+            v.start_naming(tab, Named::Group(renamed.clone()), window, cx);
         }),
         MenuRow::submenu("repoGroup.colour", "Colour", "palette", "Choose the group's colour", colour_rows(g, this)),
         MenuRow::submenu(
@@ -262,6 +217,12 @@ fn known_repos(v: &GitVolt, tab: u32, had: &[GroupedRepo]) -> Vec<GroupedRepo> {
     list
 }
 
+/// Whether a group is called `name`, by itself or after those it's in, whatever its case.
+fn is_group_name(groups: &[RepoGroup], name: &str) -> bool {
+    let name = name.to_lowercase();
+    groups.iter().any(|g| g.name.to_lowercase() == name || group_path(groups, &g.id).to_lowercase() == name)
+}
+
 /// The folder a repository is in, to tell two of the same name apart.
 fn folder_name(path: &str) -> Option<SharedString> {
     path.split(['/', '\\']).filter(|p| !p.is_empty()).rev().nth(1).map(|p| p.to_string().into())
@@ -269,13 +230,13 @@ fn folder_name(path: &str) -> Option<SharedString> {
 
 impl GitVolt {
     /// Opens a list with a check on what's in, at (`key`, `anchor`): a pick makes `change`, and the list stays for the
-    /// next, its `items` read again. `action` is under them.
+    /// next, its `items` read again. `actions` are under them, then `typed`'s.
     fn open_checks(
         &self,
         (key, anchor): (Option<SharedString>, Bounds<Pixels>),
         items: impl Fn(&GitVolt) -> Vec<PickItem> + 'static,
         change: impl Fn(&mut Value, &PickItem) + 'static,
-        (placeholder, action): (String, PickAction),
+        (placeholder, actions, typed): (String, Vec<PickAction>, Option<picker::Typed>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -290,7 +251,8 @@ impl GitVolt {
             on_pick: Rc::new(move |item, _, cx| {
                 picked.update(cx, |v, cx| v.update_profile(|p| change(p, item), cx)).ok();
             }),
-            actions: vec![action],
+            actions,
+            typed,
         };
         picker::open(req, window, cx);
     }
@@ -339,7 +301,7 @@ impl GitVolt {
             }),
             disabled: None,
         };
-        self.open_checks(at, items, change, (format!("Repositories in {}", g.name), directory), window, cx);
+        self.open_checks(at, items, change, (format!("Repositories in {}", g.name), vec![directory], None), window, cx);
     }
 
     /// The groups `repo` is in, to choose, where its row's menu was (web: `GroupsPicker`).
@@ -363,17 +325,29 @@ impl GitVolt {
         let (r, this) = (repo.clone(), cx.weak_entity());
         let change = move |p: &mut Value, g: &PickItem| set_repo_in_group(p, &g.id, &r, g.checked != Some(true));
         let placeholder = format!("Groups of {}", repo.name);
-        let new = PickAction {
-            id: "new".into(),
-            label: "New group…".into(),
-            icon: "folder-plus",
-            tooltip: format!("Make a group with {} in it", repo.name).into(),
-            run: Rc::new(move |window, cx| {
-                this.update(cx, |_, cx| new_group(None, Some(repo.clone()), window, cx)).ok();
-            }),
-            disabled: None,
+        let new = move |typed: &str, cx: &App| {
+            let name = typed.trim().to_string();
+            // The app can't be read as the list opens, with nothing typed.
+            let taken = || this.upgrade().is_some_and(|v| is_group_name(&groups_of(&v.read(cx).profile), &name));
+            let why = match name.is_empty() {
+                true => Some("Type its name above".to_string()),
+                false => taken().then(|| format!("A group named {name} already exists")),
+            };
+            let (this, repo) = (this.clone(), repo.clone());
+            PickAction {
+                id: "new".into(),
+                label: if why.is_some() { "New group…".into() } else { format!("New group \"{name}\"").into() },
+                icon: "folder-plus",
+                tooltip: format!("Make a group with {} in it", repo.name).into(),
+                run: Rc::new(move |_, cx| {
+                    let make = |p: &mut Value| add_group(p, new_group_id(), &name, None, Some(repo.clone()));
+                    this.update(cx, |v, cx| v.update_profile(make, cx)).ok();
+                }),
+                disabled: why.map(Into::into),
+            }
         };
-        self.open_checks((None, picker::in_menus_place(cx)), items, change, (placeholder, new), window, cx);
+        let at = (None, picker::in_menus_place(cx));
+        self.open_checks(at, items, change, (placeholder, Vec::new(), Some(Rc::new(new))), window, cx);
     }
 
     /// The menu of the tree's row `key`, which the keyboard goes to.
@@ -437,9 +411,11 @@ impl GitVolt {
     }
 
     /// The rows of `groups` on Open tab `id`, and whether a filter chose them.
-    fn group_rows_shown<'a>(&self, groups: &'a [RepoGroup], id: u32, cx: &App) -> (Vec<GroupRow<'a>>, bool) {
-        let filter = self.open_tab(id).map_or("", |s| s.groups_filter.read(cx).text());
-        (group_rows(groups, &open_groups_of(&self.profile), filter), !filter.trim().is_empty())
+    pub(super) fn group_rows_shown<'a>(&self, groups: &'a [RepoGroup], id: u32, cx: &App) -> (Vec<GroupRow<'a>>, bool) {
+        let screen = self.open_tab(id);
+        let filter = screen.map_or("", |s| s.groups_filter.read(cx).text());
+        let opened = opened_for(&self.profile, screen.and_then(|s| s.naming.as_ref()));
+        (group_rows(groups, &opened, filter), !filter.trim().is_empty())
     }
 
     /// Opens or closes group `id`. What a filter found stays open: folding would hide it.
@@ -469,7 +445,8 @@ impl GitVolt {
     pub(super) fn groups_key(&mut self, id: u32, k: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let groups = groups_of(&self.profile);
         let (rows, filtered) = self.group_rows_shown(&groups, id, cx);
-        let Some(screen) = self.open_tab_mut(id) else { return false };
+        // The box's own while a group is being named.
+        let Some(screen) = self.open_tab_mut(id).filter(|s| s.naming.is_none()) else { return false };
         let at = rows.iter().position(|r| Some(r.key()) == screen.groups_row.as_deref()).unwrap_or(0);
         let Some(row) = rows.get(at) else { return false };
         if crate::menus::is_menu_key(k) {

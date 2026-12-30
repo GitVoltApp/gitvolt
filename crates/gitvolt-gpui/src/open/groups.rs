@@ -8,12 +8,14 @@ use std::collections::HashSet;
 
 mod actions;
 mod changes;
+mod naming;
 #[cfg(test)]
 mod tests;
 mod view;
 
 pub(super) use actions::repo_row_menu;
 pub(crate) use changes::GroupChanges;
+pub(super) use naming::Naming;
 pub(super) use view::groups_view;
 
 fn groups_of(profile: &Value) -> Vec<RepoGroup> {
@@ -202,15 +204,19 @@ fn set_all_open(profile: &mut Value, open: bool) {
     profile["openRepoGroups"] = json!(ids);
 }
 
-/// A new group, open, in `parent`, which opens to show it (`None`: the top level), with the first colour no group uses,
-/// and `repo` in it if given.
-fn add_group(profile: &mut Value, id: String, name: &str, parent: Option<&str>, repo: Option<GroupedRepo>) {
+/// The colour the next group gets: the first none uses.
+fn new_color(groups: &[RepoGroup]) -> &'static str {
     use crate::tabs::GROUP_COLORS;
+    GROUP_COLORS
+        .into_iter()
+        .find(|c| !groups.iter().any(|g| g.color == *c))
+        .unwrap_or(GROUP_COLORS[groups.len() % GROUP_COLORS.len()])
+}
+
+/// A new group, open, in `parent`, which opens to show it (`None`: the top level), with `repo` in it if given.
+fn add_group(profile: &mut Value, id: String, name: &str, parent: Option<&str>, repo: Option<GroupedRepo>) {
     edit_groups(profile, |groups| {
-        let color = GROUP_COLORS
-            .iter()
-            .find(|c| !groups.iter().any(|g| g.color == **c))
-            .unwrap_or(&GROUP_COLORS[groups.len() % GROUP_COLORS.len()]);
+        let color = new_color(groups);
         groups.push(RepoGroup {
             id: id.clone(),
             name: name.trim().to_string(),

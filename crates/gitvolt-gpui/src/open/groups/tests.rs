@@ -514,6 +514,228 @@ fn a_row_says_what_isnt_committed_in_it_read_again_unless_it_was_a_moment_ago(cx
     assert_eq!(said(&mut cx, &all).as_deref(), Some("Not committed yet in 2 of 3 repositories: 3 added"));
 }
 
+/// The name being typed, and whether its box has the keyboard.
+fn naming(window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext, id: u32) -> Option<(String, bool)> {
+    cx.run_until_parked();
+    window
+        .update(cx, |v, window, cx| {
+            let input = v.open_tab(id)?.naming.as_ref()?.input.read(cx);
+            Some((input.text().to_string(), input.is_focused(window)))
+        })
+        .unwrap()
+}
+
+/// Types `text` and presses `keys` after it.
+fn type_name(cx: &mut VisualTestContext, text: &str, keys: &str) {
+    cx.simulate_input(text);
+    if !keys.is_empty() {
+        cx.simulate_keystrokes(keys);
+    }
+    cx.run_until_parked();
+}
+
+/// The keyboard's row, if the tree has it.
+fn key_row(window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext, id: u32) -> Option<String> {
+    cx.run_until_parked();
+    window
+        .update(cx, |v, window, cx| {
+            let screen = v.open_tab_mut(id)?;
+            stop(&mut screen.focus, "groups".into(), cx).is_focused(window).then(|| screen.groups_row.clone())?
+        })
+        .unwrap()
+}
+
+fn named(window: &WindowHandle<GitVolt>, cx: &mut VisualTestContext, name: &str) -> RepoGroup {
+    let groups = window.read_with(cx, |v, _| groups_of(&v.profile)).unwrap();
+    groups.into_iter().find(|g| g.name == name).unwrap_or_else(|| panic!("no group {name}"))
+}
+
+fn anchor_y(cx: &mut VisualTestContext, key: &str) -> f32 {
+    cx.run_until_parked();
+    cx.update(|_, cx| crate::ui::Ui::get(cx).anchor(key)).unwrap_or_else(|| panic!("{key} is drawn")).top().as_f32()
+}
+
+#[gpui::test]
+fn the_first_group_is_named_under_the_sentence_and_the_keyboard_goes_on_from_it(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt, id) = open(cx, profile(&[]));
+    press(&mut cx, "open-new-group", MouseButton::Left);
+    assert_eq!(naming(&window, &mut cx, id), Some((String::new(), true)));
+    assert!(anchor_y(&mut cx, "open-group-naming") > anchor_y(&mut cx, "open-new-group"));
+    type_name(&mut cx, " ", "enter");
+    assert_eq!(naming(&window, &mut cx, id), Some((" ".into(), true)), "no name: nothing made, the box stays");
+    type_name(&mut cx, "Work ", "enter");
+    assert_eq!((tree(&window, &mut cx), naming(&window, &mut cx, id)), (vec!["-Work 0".to_string()], None));
+    let work = named(&window, &mut cx, "Work").id;
+    assert_eq!(key_row(&window, &mut cx, id), Some(work.clone()));
+    // → stays on an empty group, and its menu makes one in it.
+    cx.simulate_keystrokes("right shift-f10");
+    pick(&mut cx, "New group inside…");
+    type_name(&mut cx, "Backend", "enter");
+    assert_eq!(tree(&window, &mut cx), ["-Work 0", ".-Backend 0"]);
+    assert_eq!(named(&window, &mut cx, "Backend").parent, Some(work));
+}
+
+#[gpui::test]
+fn a_group_in_a_closed_one_is_named_as_its_first_and_esc_leaves_it_closed(cx: &mut TestAppContext) {
+    let mut p = sample();
+    set_group_open(&mut p, "work", false);
+    let (window, mut cx, _rt, id) = open(cx, p);
+    let start = |cx: &mut VisualTestContext| {
+        press(cx, "open-group-row:work", MouseButton::Right);
+        pick(cx, "New group inside…");
+        let at = ["open-group-row:work", "open-group-naming", "open-group-row:api"].map(|key| anchor_y(cx, key));
+        assert_eq!([at[1] - at[0], at[2] - at[1]], [26., 26.], "the first in it, a row high");
+    };
+    start(&mut cx);
+    type_name(&mut cx, "Tools", "escape");
+    assert_eq!(naming(&window, &mut cx, id), None);
+    assert_eq!(tree(&window, &mut cx), ["-home 1", ".atlas-notes", "+work 3"], "as it was");
+    assert_eq!(key_row(&window, &mut cx, id).as_deref(), Some("work"));
+    start(&mut cx);
+    type_name(&mut cx, "Tools", "enter");
+    assert_eq!(tree(&window, &mut cx)[2..5], ["-work 3", ".-api 2", "..-v2 2"]);
+    let tools = named(&window, &mut cx, "Tools");
+    assert_eq!((tools.parent.as_deref(), tools.color.as_str()), (Some("work"), "purple"));
+    assert_eq!(key_row(&window, &mut cx, id), Some(tools.id));
+}
+
+#[gpui::test]
+fn a_rename_starts_selected_in_the_rows_place(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt, id) = open(cx, sample());
+    let rename = |cx: &mut VisualTestContext| {
+        let before = anchor_y(cx, "open-group-row:v2");
+        press(cx, "open-group-row:api", MouseButton::Right);
+        pick(cx, "Rename…");
+        assert_eq!(anchor_y(cx, "open-group-row:v2"), before, "nothing moves");
+    };
+    rename(&mut cx);
+    assert_eq!(naming(&window, &mut cx, id), Some(("api".into(), true)));
+    type_name(&mut cx, "Services", "escape");
+    assert_eq!(tree(&window, &mut cx), drawn(&sample(), ""));
+    rename(&mut cx);
+    // The letters, Space and the arrows are the text's, not the tree's.
+    type_name(&mut cx, "Our services", "left down up end enter");
+    assert_eq!(tree(&window, &mut cx)[3], ".-Our services 2");
+    assert_eq!(key_row(&window, &mut cx, id).as_deref(), Some("api"));
+    press(&mut cx, "open-group-row:api", MouseButton::Right);
+    pick(&mut cx, "Rename…");
+    cx.simulate_keystrokes("backspace enter");
+    assert_eq!(naming(&window, &mut cx, id), Some((String::new(), true)), "a group has a name");
+    // The filter, left of the buttons.
+    let fold = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("open-collapse-groups")).unwrap();
+    cx.simulate_click(gpui::point(fold.left() - gpui::px(60.), fold.center().y), Modifiers::none());
+    assert_eq!(naming(&window, &mut cx, id), None);
+    assert_eq!(tree(&window, &mut cx)[3], ".-Our services 2", "left empty, it keeps the one it had");
+}
+
+#[gpui::test]
+fn leaving_the_box_keeps_a_name_and_drops_none_and_theres_one_at_a_time(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt, id) = open(cx, sample());
+    press(&mut cx, "open-new-group", MouseButton::Left);
+    type_name(&mut cx, "Zoo", "");
+    // On the box's own row nothing ends, and nothing folds.
+    let row = cx.update(|_, cx| crate::ui::Ui::get(cx).anchor("open-group-naming")).unwrap();
+    cx.simulate_click(gpui::point(row.left() + gpui::px(4.), row.center().y), Modifiers::none());
+    assert_eq!(naming(&window, &mut cx, id), Some(("Zoo".into(), true)));
+    // New group again: that one is made, and another box is there.
+    press(&mut cx, "open-new-group", MouseButton::Left);
+    assert_eq!(naming(&window, &mut cx, id), Some((String::new(), true)));
+    assert_eq!(tree(&window, &mut cx).last().unwrap(), "-Zoo 0");
+    // The row pressed is the one that folds, though the box's row above it goes.
+    press(&mut cx, "open-group-row:api", MouseButton::Left);
+    assert_eq!(naming(&window, &mut cx, id), None);
+    let folded = tree(&window, &mut cx).into_iter().filter(|r| r.contains('+')).collect::<Vec<_>>();
+    assert_eq!(folded, [".+api 2"], "no name: none made");
+    // The keyboard leaving, too.
+    press(&mut cx, "open-new-group", MouseButton::Left);
+    type_name(&mut cx, "Yard", "tab");
+    assert_eq!(naming(&window, &mut cx, id), None);
+    named(&window, &mut cx, "Yard");
+}
+
+#[gpui::test]
+fn the_window_in_the_background_keeps_the_box_and_another_page_drops_it(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt, id) = open(cx, sample());
+    press(&mut cx, "open-new-group", MouseButton::Left);
+    type_name(&mut cx, "Zoo", "");
+    cx.deactivate_window();
+    assert_eq!(naming(&window, &mut cx, id), Some(("Zoo".into(), true)));
+    cx.update(|window, _| window.activate_window());
+    assert_eq!(naming(&window, &mut cx, id), Some(("Zoo".into(), true)));
+    window.update(&mut cx, |v, _, cx| v.show_open_view(id, OpenView::Repositories, cx)).unwrap();
+    assert_eq!(naming(&window, &mut cx, id), None);
+    window.update(&mut cx, |v, _, cx| v.show_open_view(id, OpenView::Groups, cx)).unwrap();
+    assert_eq!(naming(&window, &mut cx, id), None);
+    press(&mut cx, "open-new-group", MouseButton::Left);
+    type_name(&mut cx, "Zoo", "");
+    let next = window.update(&mut cx, |v, _, cx| v.open_blank_tab(cx)).unwrap();
+    assert_eq!((naming(&window, &mut cx, id), naming(&window, &mut cx, next)), (None, None));
+    assert_eq!(tree(&window, &mut cx), drawn(&sample(), ""), "none made");
+}
+
+#[gpui::test]
+fn a_filter_shows_the_box_and_goes_if_it_would_hide_the_new_group(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt, id) = open(cx, sample());
+    let filter = |cx: &mut VisualTestContext, to: Option<&str>| {
+        window
+            .update(cx, |v, _, cx| {
+                let input = v.open_tab(id).unwrap().groups_filter.clone();
+                if let Some(to) = to {
+                    input.update(cx, |i, cx| i.set_text(to, cx));
+                    cx.notify();
+                }
+                input.read(cx).text().to_string()
+            })
+            .unwrap()
+    };
+    filter(&mut cx, Some("nothing like it"));
+    press(&mut cx, "open-new-group", MouseButton::Left);
+    anchor_y(&mut cx, "open-group-naming");
+    type_name(&mut cx, "Zoo", "enter");
+    assert_eq!(filter(&mut cx, None), "");
+    filter(&mut cx, Some("api"));
+    press(&mut cx, "open-group-row:api", MouseButton::Right);
+    pick(&mut cx, "New group inside…");
+    type_name(&mut cx, "Yard", "enter");
+    assert_eq!(filter(&mut cx, None), "api", "shown with the one it's in");
+}
+
+#[gpui::test]
+fn a_repositorys_groups_list_makes_the_one_typed_and_stays(cx: &mut TestAppContext) {
+    let (window, mut cx, _rt, _) =
+        open(cx, profile(&[group("work", None, &["harbor"]), group("api", Some("work"), &[])]));
+    press(&mut cx, "open-group-row:work:/r/harbor", MouseButton::Right);
+    pick(&mut cx, "Groups…");
+    let foot = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let (rows, on) = cx.update(|_, cx| crate::ui::picker::actions_shown(cx));
+        let (label, why) = rows.into_iter().next().expect("the list is open");
+        (label, why.unwrap_or_default(), on.is_some())
+    };
+    let greyed = |why: &str| ("New group…".to_string(), why.to_string(), false);
+    assert_eq!(foot(&mut cx), greyed("Type its name above"));
+    type_name(&mut cx, "API", "");
+    assert_eq!(foot(&mut cx), greyed("A group named API already exists"));
+    type_name(&mut cx, " docs", "");
+    assert_eq!(foot(&mut cx), ("New group \"API docs\"".into(), String::new(), true), "nothing matches: Enter runs it");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, cx| crate::ui::picker::shown(cx)), ["API docs"], "still open");
+    assert_eq!(foot(&mut cx), greyed("A group named API docs already exists"));
+    assert_eq!(named(&window, &mut cx, "API docs").repos, [repo("harbor")]);
+    // The cursor is on the one made: Enter takes the repository out of it.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(named(&window, &mut cx, "API docs").repos.is_empty());
+    // With a match the cursor is on it, and ↓ reaches the action.
+    cx.simulate_keystrokes("secondary-a");
+    type_name(&mut cx, "wor", "");
+    assert!(!foot(&mut cx).2);
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+    assert_eq!(named(&window, &mut cx, "wor").repos, [repo("harbor")]);
+}
+
 /// The two UIs say the same (`ui/src/open/`).
 #[test]
 fn the_web_uis_groups_say_the_same() {
@@ -549,7 +771,22 @@ fn the_web_uis_groups_say_the_same() {
     ] {
         assert!(menu.contains(line), "the web UI lacks: {line}");
     }
-    assert!(include_str!("../../../../../ui/src/open/GroupsPicker.tsx").contains("Groups of "));
+    for line in ["New group inside…", "Make a group in ", "Rename…", "Give this group another name"] {
+        assert!(menu.contains(line), "the web UI lacks: {line}");
+    }
+    let picker = include_str!("../../../../../ui/src/open/GroupsPicker.tsx");
+    for line in [
+        "Groups of ",
+        "New group…",
+        "New group \"",
+        "Type its name above",
+        "A group named ",
+        " already exists",
+        " in it",
+    ] {
+        assert!(picker.contains(line), "the web UI lacks: {line}");
+    }
+    assert!(include_str!("../../../../../ui/src/open/useNaming.tsx").contains("Group name"));
     let list = include_str!("../../../../../ui/src/open/AddRepos.tsx");
     for line in ["Repositories in ", "Choose a directory…", "Add a repository that isn't listed here"] {
         assert!(list.contains(line), "the web UI lacks: {line}");

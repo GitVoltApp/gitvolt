@@ -5,7 +5,6 @@ import { EMPTY_PROFILE, useAppState } from '../app/state';
 import { ContextMenu } from '../menu/ContextMenu';
 import { useMenu } from '../menu/menuStore';
 import { ArmLayer } from '../ui/arm/ArmLayer';
-import { PromptDialog } from '../ui/PromptDialog';
 import { useToast } from '../ui/toastStore';
 import { TooltipHost } from '../ui/TooltipHost';
 import { useTooltip } from '../ui/tooltipStore';
@@ -30,7 +29,7 @@ let shut: string[] = [];
 function show(...list: RepoGroup[]) {
   const all = setAllOpen({ ...EMPTY_PROFILE, id: 'p', repoGroups: list }, true);
   useAppState.setState({ loaded: true, profile: shut.reduce((p, row) => setGroupOpen(p, row, false), all) });
-  render(<><RepoGroups shown folders={FOLDERS} onOpen={onOpen} onOpenAll={onOpenAll} /><GroupsPicker /><ContextMenu /><ArmLayer /><PromptDialog /><TooltipHost /></>);
+  render(<><RepoGroups shown folders={FOLDERS} onOpen={onOpen} onOpenAll={onOpenAll} /><GroupsPicker /><ContextMenu /><ArmLayer /><TooltipHost /></>);
 }
 const rows = () => screen.queryAllByRole('treeitem').map((r) => `${'.'.repeat(Number(r.getAttribute('aria-level')) - 1)}${r.getAttribute('aria-label')}`);
 const row = (name: string) => screen.getByRole('treeitem', { name });
@@ -245,22 +244,138 @@ describe('the Groups view', () => {
     await asked.get('f')!(counts(0));
   });
 
-  it("New group asks for a name, an empty one refused; from a repository's menu it starts with that one in it", async () => {
+  const box = () => screen.queryByRole<HTMLInputElement>('textbox', { name: 'Group name' });
+  const newGroup = () => fireEvent.click(screen.getByRole('button', { name: 'New group' }));
+  const fromMenu = (group: string, item: string) => { fireEvent.contextMenu(row(group)); fireEvent.click(screen.getByRole('menuitem', { name: item })); };
+  const type = (value: string, k?: string) => { fireEvent.change(box()!, { target: { value } }); if (k) fireEvent.keyDown(box()!, { key: k }); };
+  /** The keyboard's row, if the tree has it. */
+  const keyRow = () => (document.activeElement === screen.queryByRole('tree', { name: 'Groups' }) ? active() : null);
+
+  it('the first group is named under the sentence, an empty name refused, and the keyboard goes on from it', () => {
     show();
     expect(screen.queryByRole('tree')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'New group' }));
-    const dialog = screen.getByRole('dialog');
-    expect((within(dialog).getByRole('button', { name: 'Create' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Work' } });
-    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Create' })); });
-    expect(rows()).toEqual(['Work']);
-    act(() => useAppState.getState().updateProfile((p) => setAllOpen({ ...p, repoGroups: [group('Work', null, ['harbor'])] }, true)));
-    fireEvent.contextMenu(row('harbor'));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Groups…' }));
-    fireEvent.click(screen.getByText('New group…'));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Group name' }), { target: { value: 'Home' } });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create' })); });
-    expect(rows()).toEqual(['Home', '.harbor', 'Work', '.harbor']);
+    newGroup();
+    expect([rows(), document.activeElement]).toEqual([['New group'], box()]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    type(' ', 'Enter');
+    expect([groups(), box()?.value], 'nothing made, the box stays').toEqual([[], ' ']);
+    fireEvent.keyDown(box()!, { key: 'Escape' });
+    expect([rows(), document.activeElement?.textContent]).toEqual([[], ' New group']);
+    newGroup();
+    type('Work ', 'Enter');
+    expect([rows(), keyRow(), box()]).toEqual([['Work'], 'Work', null]);
+    key('ArrowRight');
+    key('F10', { shiftKey: true });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New group inside…' }));
+    type('Backend', 'Enter');
+    expect([rows(), keyRow()]).toEqual([['Work', '.Backend'], 'Backend']);
+  });
+
+  it('one in a closed group is named as the first in it, in the colour it will get; Esc leaves it closed', () => {
+    shut = ['work'];
+    show(group('work', null, ['harbor']), group('api', 'work', []));
+    fromMenu('work', 'New group inside…');
+    expect(rows()).toEqual(['work', '.New group', '.api', '.harbor']);
+    expect(row('New group').querySelector<HTMLElement>('.open-group-dot')!.style.background).toBe('var(--tg-purple)');
+    type('Tools', 'Escape');
+    expect([rows(), keyRow(), groups().length]).toEqual([['work'], 'work', 2]);
+    fromMenu('work', 'New group inside…');
+    type('Tools', 'Enter');
+    expect([rows(), keyRow()]).toEqual([['work', '.api', '.Tools', '.harbor'], 'Tools']);
+    expect(groups()[2]).toMatchObject({ name: 'Tools', color: 'purple', parent: 'work' });
+  });
+
+  it("Rename puts the box in the name's place, all of it selected", () => {
+    show(group('work', null, ['harbor']), group('api', 'work', []));
+    fromMenu('api', 'Rename…');
+    expect([box()!.value, box()!.selectionStart, box()!.selectionEnd, row('api').contains(box())]).toEqual(['api', 0, 3, true]);
+    fireEvent.click(row('api'));
+    expect(row('api').getAttribute('aria-expanded'), 'the row is no target').toBe('true');
+    fireEvent.keyDown(box()!, { key: ' ' });
+    fireEvent.keyDown(box()!, { key: 'ArrowUp' });
+    expect(active(), "the keys are the text's").toBe('api');
+    type('Services', 'Escape');
+    expect(rows()).toEqual(['work', '.api', '.harbor']);
+    fromMenu('api', 'Rename…');
+    type(' Services ', 'Enter');
+    expect([rows(), keyRow()]).toEqual([['work', '.Services', '.harbor'], 'Services']);
+    fromMenu('Services', 'Rename…');
+    type('', 'Enter');
+    expect(box(), 'a group has a name').not.toBeNull();
+    fireEvent.blur(box()!);
+    expect([rows(), box()]).toEqual([['work', '.Services', '.harbor'], null]);
+  });
+
+  it('leaving the box keeps a name and drops none; a press on the tree is for the row it was on', async () => {
+    show(group('work', null, ['harbor']), group('api', 'work', []));
+    newGroup();
+    type('Zoo');
+    fireEvent.blur(box()!);
+    expect([rows(), box()]).toEqual([['work', '.api', '.harbor', 'Zoo'], null]);
+    newGroup();
+    fireEvent.pointerDown(row('api'));
+    fireEvent.blur(box()!);
+    expect(box(), 'the rows stay until the click').not.toBeNull();
+    fireEvent.pointerUp(row('api'));
+    fireEvent.click(row('api'));
+    await vi.waitFor(() => expect(box()).toBeNull());
+    expect([rows(), row('api').getAttribute('aria-expanded')]).toEqual([['work', '.api', '.harbor', 'Zoo'], 'false']);
+  });
+
+  it('the window losing the focus keeps the box; leaving the page or the profile drops it', () => {
+    show(group('work', null, []));
+    newGroup();
+    type('Zoo');
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    fireEvent.blur(box()!);
+    vi.mocked(document.hasFocus).mockRestore();
+    expect(box()?.value).toBe('Zoo');
+    act(() => useAppState.setState((s) => ({ profile: { ...s.profile, id: 'other' } })));
+    expect([rows(), box()]).toEqual([['work'], null]);
+    cleanup();
+    const view = (shown: boolean) => <RepoGroups shown={shown} folders={FOLDERS} onOpen={onOpen} onOpenAll={onOpenAll} />;
+    const { rerender } = render(view(true));
+    newGroup();
+    type('Zoo');
+    rerender(view(false));
+    rerender(view(true));
+    expect([rows(), box()]).toEqual([['work'], null]);
+  });
+
+  it('a filter shows the new row, and goes if it would hide the group', () => {
+    show(group('work', null, []));
+    const filter = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Filter groups' });
+    fireEvent.change(filter(), { target: { value: 'zzz' } });
+    newGroup();
+    expect(rows()).toEqual(['New group']);
+    type('Home', 'Enter');
+    expect([filter().value, rows(), keyRow()]).toEqual(['', ['Home', 'work'], 'Home']);
+    fireEvent.change(filter(), { target: { value: 'work' } });
+    fromMenu('work', 'New group inside…');
+    type('Tools', 'Enter');
+    expect([filter().value, rows()], 'shown with the one it is in').toEqual(['work', ['work', '.Tools']]);
+  });
+
+  it("a repository's Groups… list makes the group typed in its box, with the repository in it, and stays", () => {
+    show(group('Work', null, ['harbor']), group('api', 'Work', []));
+    fromMenu('harbor', 'Groups…');
+    const search = screen.getByRole('combobox', { name: 'Groups of harbor' });
+    const foot = () => { const el = document.querySelector('[data-action="new"]')!; return [el.textContent, el.getAttribute('aria-disabled'), el.getAttribute('aria-selected')]; };
+    const press = (k: string) => fireEvent.keyDown(search, { key: k });
+    const options = () => [...document.querySelectorAll('.picker-rows [role="option"]')].map((o) => [o.textContent, o.getAttribute('aria-checked'), o.getAttribute('aria-selected')]);
+    expect(foot()).toEqual(['New group…', 'true', 'false']);
+    fireEvent.change(search, { target: { value: 'API' } });
+    expect(foot(), 'a group has it').toEqual(['New group…', 'true', 'false']);
+    fireEvent.change(search, { target: { value: ' API docs ' } });
+    expect(foot(), 'nothing matches: Enter runs it').toEqual(['New group "API docs"', null, 'true']);
+    press('Enter');
+    expect(options(), 'the cursor is on it').toEqual([['API docs', 'true', 'true']]);
+    expect(foot()).toEqual(['New group…', 'true', 'false']);
+    expect(groups()[2]).toMatchObject({ name: 'API docs', parent: null, repos: [repo('harbor')] });
+    fireEvent.change(search, { target: { value: 'wor' } });
+    expect(foot()).toEqual(['New group "wor"', null, 'false']);
+    press('ArrowDown'); press('ArrowDown'); press('Enter');
+    expect(options()).toEqual([['wor', 'true', 'true'], ['Work', 'true', 'false'], ['Work / api', 'false', 'false']]);
   });
 
   it("a group's menu, from the menu key: a group can't move into itself or where it is, or take the colour it has", () => {

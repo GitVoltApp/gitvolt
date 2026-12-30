@@ -94,10 +94,20 @@ export function setGroupOpen(p: Profile, id: string, open: boolean): Profile {
 
 export const setAllOpen = (p: Profile, open: boolean): Profile => ({ ...p, openRepoGroups: open ? repoGroups(p).map((g) => g.id) : [] });
 
-/** A new group, open, in `parent`, which opens to show it (null: the top level), with the first colour no group uses, and `repo` in it if given. */
+/** The colour the next group gets: the first none uses. */
+export const newGroupColor = (groups: RepoGroup[]): string =>
+  GROUP_COLORS.find((c) => !groups.some((g) => g.color === c)) ?? GROUP_COLORS[groups.length % GROUP_COLORS.length];
+
+/** Whether a group is called `name`, by itself or after those it's in, whatever its case. */
+export function isGroupName(groups: RepoGroup[], name: string): boolean {
+  const q = name.toLowerCase();
+  return groups.some((g) => g.name.toLowerCase() === q || groupPath(groups, g.id).toLowerCase() === q);
+}
+
+/** A new group, open, in `parent`, which opens to show it (null: the top level), with `repo` in it if given. */
 export function addRepoGroup(p: Profile, name: string, parent: string | null, repo?: GroupedRepo, id = newGroupId()): Profile {
   const groups = repoGroups(p);
-  const color = GROUP_COLORS.find((c) => !groups.some((g) => g.color === c)) ?? GROUP_COLORS[groups.length % GROUP_COLORS.length];
+  const color = newGroupColor(groups);
   const added = setGroupOpen({ ...p, repoGroups: [...groups, { id, name: name.trim(), color, parent, repos: repo ? [repo] : [] }] }, id, true);
   return parent ? setGroupOpen(added, parent, true) : added;
 }

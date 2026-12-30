@@ -756,7 +756,7 @@ impl Render for GitVolt {
         self.show_stale(cx);
         self.shown_tab_side_reads(cx);
         self.background_infos(cx);
-        self.sync_group_changes(cx);
+        self.sync_group_changes(window, cx);
         self.mr_focus_frame(window, cx);
         // A file opened over the rebase editor takes the keyboard from it: Esc closes the file.
         if self.tabs.get(self.active).is_some_and(|t| t.rebase_covered_with_keyboard(window, cx)) {

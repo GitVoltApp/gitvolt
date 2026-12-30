@@ -12,9 +12,8 @@ import { ICONS } from '../menu/icons';
 import type { MenuRow } from '../menu/types';
 import { colorLabel } from '../tabs/groupUi';
 import { confirmAction } from '../ui/ConfirmDialog';
-import { promptText } from '../ui/PromptDialog';
 import { useToast } from '../ui/toastStore';
-import { addRepoGroup, deleteRepoGroup, groupPath, groupsInOrder, groupsToOpen, groupTree, moveRepoGroup, renameRepoGroup, repoCount, repoGroups, setRepoGroupColor, setRepoInGroup, type GroupToOpen } from './groupModel';
+import { deleteRepoGroup, groupPath, groupsInOrder, groupsToOpen, groupTree, moveRepoGroup, repoCount, repoGroups, setRepoGroupColor, setRepoInGroup, type GroupToOpen } from './groupModel';
 
 const update = (fn: (p: Profile) => Profile) => useAppState.getState().updateProfile(fn);
 const groupsNow = () => repoGroups(useAppState.getState().profile);
@@ -26,18 +25,8 @@ type ActionRow = Extract<MenuRow, { kind: 'action' }>;
 const row = (id: string, label: string, icon: LucideIcon, tooltip: string, run: () => void, extra: Partial<ActionRow> = {}): MenuRow =>
   ({ kind: 'action', id, label, icon, tooltip, run, ...extra });
 
-const named = (value: string) => (value.trim() ? null : 'A group needs a name');
-
-/** Asks for a name, then makes the group in `parent` (null: the top level), with `repo` in it if given. */
-export async function newGroup(parent: string | null, repo?: GroupedRepo): Promise<void> {
-  const a = await promptText({ title: 'New group', label: 'Group name', confirmLabel: 'Create', validate: named });
-  if (a) update((p) => addRepoGroup(p, a.value, parent, repo));
-}
-
-async function renameGroup(g: RepoGroup): Promise<void> {
-  const a = await promptText({ title: 'Rename group', label: 'Group name', initial: g.name, confirmLabel: 'Rename', validate: named, requireChange: true });
-  if (a) update((p) => renameRepoGroup(p, g.id, a.value));
-}
+/** A group being named in the tree: one to make in `parent` (null: the top level), or the one renamed. */
+export type Named = { parent: string | null } | { id: string };
 
 /** The repository whose groups are being chosen, and the box the list opens under (`GroupsPicker`). */
 export const useGroupsPicker = create<{ req: { repo: GroupedRepo; anchor: DOMRect } | null }>(() => ({ req: null }));
@@ -64,8 +53,9 @@ export function openAllText(name: string, opens: GroupToOpen[]): string {
   return `Open all ${n} repositories in ${name}, ${opens.length > 1 ? 'each group in its own tab group' : 'in a tab group'}`;
 }
 
-/** A group's row; `openAll` opens the repositories in it, `addRepos` the list of those to put in it, under `anchor`. */
-export function groupRowMenu(g: RepoGroup, openAll: () => void, addRepos: (anchor: DOMRect) => void): MenuRow[] {
+/** A group's row; `openAll` opens the repositories in it, `addRepos` the list of those to put in it, under `anchor`, and
+ * `name` the box to name a group in. */
+export function groupRowMenu(g: RepoGroup, openAll: () => void, addRepos: (anchor: DOMRect) => void, name: (what: Named) => void): MenuRow[] {
   const groups = groupsNow();
   const opens = groupsToOpen(groups, g.id);
   const inside = groupTree(groups, g.id);
@@ -77,8 +67,8 @@ export function groupRowMenu(g: RepoGroup, openAll: () => void, addRepos: (ancho
   return [
     row('repoGroup.openAll', 'Open all', ICONS.reveal, openAllText(g.name, opens), openAll, opens.length ? {} : { disabledReason: `${g.name} has no repositories yet` }),
     row('repoGroup.addRepos', 'Add repositories…', FolderGit2, `Choose the repositories in ${g.name}`, () => addRepos(anchorNow())),
-    row('repoGroup.newInside', 'New group inside…', FolderPlus, `Make a group in ${g.name}`, () => { void newGroup(g.id); }),
-    row('repoGroup.rename', 'Rename…', ICONS.rename, 'Give this group another name', () => { void renameGroup(g); }),
+    row('repoGroup.newInside', 'New group inside…', FolderPlus, `Make a group in ${g.name}`, () => name({ parent: g.id })),
+    row('repoGroup.rename', 'Rename…', ICONS.rename, 'Give this group another name', () => name({ id: g.id })),
     {
       kind: 'submenu', id: 'repoGroup.colour', label: 'Colour', icon: Palette, tooltip: "Choose the group's colour",
       rows: GROUP_COLORS.map((c) => row(`repoGroup.colour.${c}`, colorLabel(c), Palette, `Make the group ${c}`, () => update((p) => setRepoGroupColor(p, g.id, c)), { swatch: groupColour(c), ...(g.color === c ? { disabledReason: `${g.name} is already ${c}` } : {}) })),

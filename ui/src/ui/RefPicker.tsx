@@ -33,6 +33,9 @@ interface Props {
   /** An optional toggle right of the search box (the branch picker's alphabetical/recent). */
   toggle?: { icon: LucideIcon; label: string; onToggle(): void };
   actions?: PickAction[];
+  /** An action after `actions`, made from what's typed (the Groups… list's New group). It runs with the picker open, the
+   * cursor then on the item it made; nothing matching, the cursor starts on it unless it's greyed. */
+  typed?(q: string): PickAction;
 }
 
 const WIDTH = 300;
@@ -53,8 +56,10 @@ export function closePickers(): void {
  * While open it owns the keyboard, as a menu does: it's in the key router's `menu` layer, so no key reaches the app behind it. Esc closes the picker and nothing else, never the open
  * file too, and Ctrl+W or F7 do nothing behind it. Every other key goes on to the search box.
  */
-export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore, toggle, actions = NO_ACTIONS }: Props) {
+export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore, toggle, actions: fixed = NO_ACTIONS, typed }: Props) {
   const [q, setQ] = useState('');
+  const last = typed?.(q);
+  const actions = last ? [...fixed, last] : fixed;
   // The current item is active from the very first render (no effect after mount): the
   // cursor starts there, and a filter change re-aims it in the change handler itself.
   const [cursor, setCursor] = useState(() => home(items));
@@ -86,9 +91,15 @@ export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore,
   // A re-sort (the toggle) or new items: the cursor follows the current item again. Not on the
   // first render — the cursor's initial state already aims there.
   const lastItems = useRef(items);
+  // `typed`'s action just ran on these items: the one it made takes the cursor.
+  const madeFrom = useRef<PickItem[] | null>(null);
   useLayoutEffect(() => {
     if (lastItems.current === items) return;
     lastItems.current = items;
+    const had = madeFrom.current;
+    madeFrom.current = null;
+    const made = had ? shown.findIndex((i) => !had.some((h) => h.id === i.id)) : -1;
+    if (made >= 0) return setCursor(made);
     // Items to turn on and off: a pick changes them, and the cursor stays where it was.
     if (items.some((i) => i.checked !== undefined)) setCursor((c) => Math.min(c < 0 ? 0 : c, shown.length + actions.length - 1));
     else setCursor(home(shown));
@@ -123,7 +134,8 @@ export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore,
 
   const runAction = (a: PickAction | undefined) => {
     if (!a || a.disabledReason) return;
-    onClose();
+    if (a === last) madeFrom.current = items;
+    else onClose();
     a.run();
   };
   useKeys('menu', (e) => {
@@ -165,7 +177,8 @@ export function RefPicker({ anchor, items, placeholder, onPick, onClose, ignore,
           // The render that follows reuses this filtering (`useFilter`): once per key.
           const next = filter(e.target.value);
           setQ(e.target.value);
-          setCursor(home(next));
+          const action = next.length ? undefined : typed?.(e.target.value);
+          setCursor(action && !action.disabledReason ? fixed.length : home(next));
         }}
         onClear={() => { setQ(''); setCursor(home(items)); }}
       />
