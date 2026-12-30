@@ -1,8 +1,7 @@
-.add-remote { width: 520px; }
 .add-remote-detected { display: flex; align-items: center; gap: 6px; margin: -4px 0 8px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .add-remote-forks { border-top: 1px solid var(--section-border); padding-top: 10px; }
 .add-remote-forks h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--text-selected); }
-.fork-box { height: min(240px, 40vh); display: flex; flex-direction: column; }
+.fork-box { height: min(120px, 40vh); display: flex; flex-direction: column; }
 .fork-box > p { margin: 0 0 4px; }
 .fork-list { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .fork-more { min-height: 28px; display: flex; align-items: center; justify-content: center; padding: 2px 6px; font-size: 12px; }

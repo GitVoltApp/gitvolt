@@ -7,6 +7,7 @@ import { useRuntime } from '../../app/runtime';
 import { checkoutLocal, checkoutRemote } from '../../branches/checkout';
 import { addForkRemote } from '../../remotes/addRemote';
 import { hostName } from '../../remotes/match';
+import { panelFrom } from '../../ui/FormPanel';
 import { useToast } from '../../ui/toastStore';
 import { openCreateWorktree } from '../../worktrees/CreateWorktreeDialog';
 import { forgeOf } from '../mrStore';
@@ -129,10 +130,11 @@ export async function checkoutMr(tabId: string, mr: ForgeMr): Promise<void> {
  * name): the local branch already tracking it, or a new one from the remote branch.
  */
 export async function checkoutMrInWorktree(tabId: string, mr: ForgeMr): Promise<void> {
+  const from = panelFrom('worktree.create');
   const b = await resolveMrBranch(tabId, mr);
   if (!b) return;
   if (b.kind === 'remote') {
-    openCreateWorktree({ tabId, at: b.tip, branch: { kind: 'remote', remote: b.remote, branch: mr.sourceBranch, name: b.name } });
+    openCreateWorktree({ tabId, at: b.tip, branch: { kind: 'remote', remote: b.remote, branch: mr.sourceBranch, name: b.name } }, from);
     return;
   }
   const local = tabOf(tabId)?.sidebar?.locals.find((l) => l.name === b.name);
@@ -140,5 +142,5 @@ export async function checkoutMrInWorktree(tabId: string, mr: ForgeMr): Promise<
     useToast.getState().show(`${b.name} is checked out in ${local.checkedOut}`);
     return;
   }
-  openCreateWorktree({ tabId, at: local?.target ?? mr.headSha ?? '', branch: { kind: 'existing', name: b.name } });
+  openCreateWorktree({ tabId, at: local?.target ?? mr.headSha ?? '', branch: { kind: 'existing', name: b.name } }, from);
 }

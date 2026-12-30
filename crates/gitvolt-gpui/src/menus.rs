@@ -12,6 +12,7 @@ use crate::open_in::{
     Opener, RUNS_AS_PROGRAM, menu_rows, opener_icon, opener_label, opener_tip, opens_stored, row_disabled,
 };
 use crate::ui::menu::{MenuRow, Variant, grouped};
+use crate::ui::modal::PanelAt;
 use gitvolt_graph::{NodeKind, TagRemoteState};
 use gpui::prelude::*;
 use gpui::*;
@@ -363,6 +364,7 @@ impl GitVolt {
                                 weak.update(cx, |v, cx| {
                                     v.open_create_worktree(
                                         serde_json::json!({ "kind": "existing", "name": name }),
+                                        PanelAt::menu(cx),
                                         window,
                                         cx,
                                     )
@@ -397,7 +399,7 @@ impl GitVolt {
                         format!("A worktree on a new {branch_name} tracking {remote}/{branch_name}"),
                         move |window, cx| {
                             let b = serde_json::json!({ "kind": "remote", "remote": remote, "branch": branch_name, "name": branch_name });
-                            weak.update(cx, |v, cx| v.open_create_worktree(b, window, cx)).ok();
+                            weak.update(cx, |v, cx| v.open_create_worktree(b, PanelAt::menu(cx), window, cx)).ok();
                         },
                     ));
                 }
@@ -442,7 +444,8 @@ impl GitVolt {
                 move |window, cx| {
                     let at = at.clone();
                     weak.update(cx, |v, cx| {
-                        v.open_create_worktree(serde_json::json!({ "kind": "new", "name": "", "at": at }), window, cx)
+                        let branch = serde_json::json!({ "kind": "new", "name": "", "at": at });
+                        v.open_create_worktree(branch, PanelAt::menu(cx), window, cx)
                     })
                     .ok();
                 },

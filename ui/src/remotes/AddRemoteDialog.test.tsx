@@ -104,7 +104,7 @@ describe('Add remote', () => {
     const box = () => screen.getByTestId('fork-box');
     it('the forks box has a fixed height in the stylesheet and holds loading, forks, empty and error alike', async () => {
       const css = readFileSync('src/remotes/remotes.css', 'utf8');
-      expect(css).toMatch(/\.fork-box \{ height: min\(240px, 40vh\);/);
+      expect(css).toMatch(/\.fork-box \{ height: min\(120px, 40vh\);/);
       expect(css).toMatch(/\.fork-list \{[^}]*flex: 1; min-height: 0; overflow: auto;/);
       let release!: (v: unknown) => void;
       api.forgeForks.mockImplementationOnce(() => new Promise((r) => { release = r; }));

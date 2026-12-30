@@ -6,6 +6,7 @@ import type { GitflowKind } from '../api/gen/GitflowKind';
 import { useModalKeys } from '../app/modalKeys';
 import { useRuntime } from '../app/runtime';
 import { registerAppSlot } from '../app/slots';
+import { closeFormPanel, FormPanel, panelFrom, type PanelFrom } from '../ui/FormPanel';
 import { ctxOf } from '../branches/checkout';
 import { finishGitflow, flowOf, initGitflow, startGitflow } from './actions';
 import { tagNameError } from '../tags/tagName';
@@ -19,15 +20,19 @@ type Req =
   | { kind: 'start'; tabId: string; flow: GitflowKind }
   | { kind: 'finish'; tabId: string; branch: string };
 
-const useDialog = create<{ req: Req | null; seq: number }>(() => ({ req: null, seq: 0 }));
-export const openGitflowDialog = (req: Req) => useDialog.setState((s) => ({ req, seq: s.seq + 1 }));
+const useDialog = create<{ req: Req | null; from: PanelFrom; seq: number }>(() => ({ req: null, from: { el: null, rect: null }, seq: 0 }));
+export const openGitflowDialog = (req: Req) => {
+  closeFormPanel();
+  const from = panelFrom('gitflow.start');
+  useDialog.setState((s) => ({ req, from, seq: s.seq + 1 }));
+};
 const close = () => useDialog.setState({ req: null });
 
 export function GitflowDialog() {
-  const { req, seq } = useDialog();
+  const { req, from, seq } = useDialog();
   if (!req) return null;
   if (req.kind === 'init') return <InitForm key={seq} req={req} />;
-  if (req.kind === 'start') return <StartForm key={seq} req={req} />;
+  if (req.kind === 'start') return <StartForm key={seq} req={req} from={from} />;
   return <FinishForm key={seq} req={req} />;
 }
 
@@ -89,7 +94,7 @@ function InitForm({ req }: { req: Extract<Req, { kind: 'init' }> }) {
   );
 }
 
-function StartForm({ req }: { req: Extract<Req, { kind: 'start' }> }) {
+function StartForm({ req, from }: { req: Extract<Req, { kind: 'start' }>; from: PanelFrom }) {
   const config = flowOf(req.tabId);
   const locals = useRuntime((s) => s.tabs[req.tabId]?.sidebar?.locals);
   const [kind, setKind] = useState<GitflowKind>(req.flow);
@@ -104,7 +109,7 @@ function StartForm({ req }: { req: Extract<Req, { kind: 'start' }> }) {
     void startGitflow(ctx, config, kind, name);
   };
   return (
-    <Modal title={`Start a ${KIND_LABEL[kind].toLowerCase()}`}>
+    <FormPanel title={`Start a ${KIND_LABEL[kind].toLowerCase()}`} from={from} typed={name !== ''} close={close} width={360}>
       <form onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <div className="gitflow-kinds" role="radiogroup" aria-label="Kind of branch">
           {KINDS.map((k) => (
@@ -127,7 +132,7 @@ function StartForm({ req }: { req: Extract<Req, { kind: 'start' }> }) {
           <button type="submit" disabled={!!error}>Start {KIND_LABEL[kind].toLowerCase()}</button>
         </div>
       </form>
-    </Modal>
+    </FormPanel>
   );
 }
 

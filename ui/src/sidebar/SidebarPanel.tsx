@@ -20,6 +20,7 @@ import { useToast } from '../ui/toastStore';
 import { HoverCard } from './HoverCard';
 import { HEADER_H, ROW_H, rowIndent } from './layout';
 import { sectionKey, type FlatRow, type Panel, type SideItem } from './model';
+import { PANEL_ACTION } from '../ui/FormPanel';
 import { useHeaderActions, sidebarDoubleClick, type HeaderAction } from './itemActions';
 import { SectionIcon } from './SectionIcon';
 import { UpstreamWarning } from '../branches/UpstreamWarning';
@@ -275,7 +276,7 @@ export const SidebarPanel = memo(function SidebarPanel({ panel, height, tabId, r
         {/* --- section header actions (the Worktrees header's +) --- */}
         {headerActions.map((a) => (
           <HoverTooltip key={a.id} content={a.label}>
-            <button type="button" className="icon-button sb-head-action" aria-label={a.label} onClick={(e) => { e.stopPropagation(); a.run({ tabId }); }}>
+            <button type="button" className="icon-button sb-head-action" aria-label={a.label} {...{ [PANEL_ACTION]: a.id }} onClick={(e) => { e.stopPropagation(); a.run({ tabId }); }}>
               <a.icon size={13} aria-hidden />
             </button>
           </HoverTooltip>

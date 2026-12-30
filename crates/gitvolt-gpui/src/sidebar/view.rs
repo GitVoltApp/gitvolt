@@ -10,6 +10,7 @@ use crate::model::SHORT_SHA;
 use crate::theme;
 use crate::ui::controls::clearable;
 use crate::ui::menu;
+use crate::ui::modal::PanelAt;
 use crate::ui::scrollbar::OneAxis;
 use crate::ui::tooltip::{Anchor, Placement, tip};
 use gpui::prelude::*;
@@ -216,7 +217,7 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                         SectionKind::Submodules => ("plus", "Add submodule"),
                         _ => ("folder-plus", "Create worktree"),
                     };
-                    d.child(tip(
+                    let button = tip(
                         label,
                         div()
                             .id(("side-add", kind as usize))
@@ -246,13 +247,15 @@ pub(crate) fn sidebar(this: &GitVolt, body_h: f32, window: &Window, cx: &mut Con
                                     };
                                     this.open_create_worktree(
                                         serde_json::json!({ "kind": "new", "name": "", "at": at }),
+                                        add_button(kind),
                                         window,
                                         cx,
                                     );
                                 }
                             }))
                             .child(icon(glyph, 13., theme::text_secondary())),
-                    ))
+                    );
+                    d.child(crate::ui::anchor(add_key(kind), button))
                 },
             )
             .when(kind == SectionKind::Mrs, |d| d.children(crate::forge::section::head_actions(tab, window, cx)))
@@ -485,6 +488,15 @@ struct RowMarks<'a> {
     tab: u32,
     /// The folder rows the open preset hides (`.sb-row.is-hidden`), by their keys.
     hidden_folders: &'a std::collections::HashSet<String>,
+}
+
+fn add_key(kind: SectionKind) -> SharedString {
+    format!("side-add:{}", kind.key()).into()
+}
+
+/// A section's + as the place its form's panel opens at.
+pub(crate) fn add_button(kind: SectionKind) -> PanelAt {
+    PanelAt::Control(add_key(kind))
 }
 
 fn panel_label(tab: &Tab, kind: SectionKind) -> &'static str {

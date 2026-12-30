@@ -1,0 +1,6 @@
+/* A small form at what was clicked (FormPanel.tsx): the app's dialog without its shade, scrolling inside when it's
+   taller than the window. It covers the status bar (810), where a dialog's shade doesn't reach, but not an auth prompt. */
+.form-panel-backdrop { position: fixed; inset: 0; z-index: 800; }
+.modal.form-panel { position: fixed; z-index: 850; box-sizing: border-box; min-width: 0; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; padding: 12px 14px; background: var(--panel-bg1); }
+body:has(.auth-backdrop) .modal.form-panel { z-index: 800; }
+.modal.form-panel h2 { margin: 0; font-size: 14px; }

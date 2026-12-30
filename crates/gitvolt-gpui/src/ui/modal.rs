@@ -16,6 +16,9 @@ use gpui::prelude::*;
 use gpui::*;
 use std::rc::Rc;
 
+mod panel;
+pub(crate) use panel::{PanelAt, watch_tab};
+
 actions!(modal, [CloseModal, FocusNext, FocusPrev]);
 
 pub(crate) fn bind_keys(cx: &mut App) {
@@ -54,6 +57,8 @@ pub(crate) struct Modal {
     chords: Vec<(String, super::Action)>,
     /// Its form's submit: Ctrl/Cmd+Enter runs it from whatever in the dialog has the keyboard (`submitOnModEnter`).
     submit: Option<super::Action>,
+    /// A form at what was clicked, not a dialog over the window.
+    panel: Option<panel::Panel>,
     /// Keeps what the dialog's entities need alive for as long as it's open.
     pub(crate) keep: Vec<Subscription>,
 }
@@ -78,6 +83,7 @@ impl Modal {
             pass_through: None,
             chords: Vec::new(),
             submit: None,
+            panel: None,
             keep: Vec::new(),
         }
     }
@@ -94,6 +100,17 @@ impl Modal {
 
     pub(crate) fn anchored(mut self, anchor: Option<Bounds<Pixels>>) -> Self {
         self.anchored = Some(anchor.map_or(super::place::Rect::at(0., 0.), super::place::Rect::of));
+        self
+    }
+
+    /// A form's panel at `at`, headed by `title`. `typed`: whether something's typed in it, which a press outside keeps.
+    pub(crate) fn panel(
+        mut self,
+        at: PanelAt,
+        title: impl Fn() -> SharedString + 'static,
+        typed: impl Fn(&App) -> bool + 'static,
+    ) -> Self {
+        self.panel = Some(panel::Panel::new(at, title, typed));
         self
     }
 
@@ -146,7 +163,12 @@ pub(crate) fn open(mut modal: Modal, window: &mut Window, cx: &mut App) {
     // One dialog per id: opening one that's up (About's Check for updates opens About) takes its place, on top, with
     // where the keyboard goes back to kept. Two would stack two backdrops, and their elements' ids would collide.
     let ui = Ui::get_mut(cx);
-    let earlier = ui.modals.iter().position(|m| m.id == modal.id).map(|at| ui.modals.remove(at));
+    // So with form panels, whichever form they are.
+    let earlier = ui
+        .modals
+        .iter()
+        .position(|m| m.id == modal.id || (m.panel.is_some() && modal.panel.is_some()))
+        .map(|at| ui.modals.remove(at));
     modal.return_to = match earlier {
         Some(m) => m.return_to,
         None => window.focused(cx),
@@ -228,6 +250,7 @@ type Shown = (
     FocusHandle,
     FocusHandle,
     Option<SharedString>,
+    Option<panel::Panel>,
 );
 
 pub(super) fn elements(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
@@ -245,13 +268,17 @@ pub(super) fn elements(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
                 m.focus.clone().expect("set on opening"),
                 m.trap.clone().expect("set on opening"),
                 m.pass_through.clone(),
+                m.panel.clone(),
             )
         })
         .collect();
     items
         .into_iter()
-        .map(|(id, width, framed, top, anchored, build, focus, trap, pass_through)| {
+        .map(|(id, width, framed, top, anchored, build, focus, trap, pass_through, panel)| {
             let content = build(window, cx);
+            if let Some(panel) = panel {
+                return panel::element(id, width, panel, content, focus, trap, window);
+            }
             let body = div()
                 .id(ElementId::Name(SharedString::from(format!("{id}-dialog"))))
                 .role(Role::Dialog)

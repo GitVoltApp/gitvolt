@@ -10,6 +10,8 @@ const fetching = vi.hoisted(() => ({ runFetch: vi.fn(async () => {}) }));
 vi.mock('../../app/fetchSchedule', () => fetching);
 const dialog = vi.hoisted(() => ({ openCreateWorktree: vi.fn() }));
 vi.mock('../../worktrees/CreateWorktreeDialog', () => dialog);
+// Where the menu stood, asked before anything's awaited.
+vi.mock('../../ui/FormPanel', () => ({ panelFrom: () => 'the menu' }));
 
 const nav = vi.hoisted(() => ({ selectCommit: vi.fn(() => true) }));
 vi.mock('../../app/graphNav', () => nav);
@@ -142,21 +144,21 @@ describe('checking out an MR/PR in a new worktree (the sidebar row menu)', () =>
   it('opens Create worktree with the remote branch, under its own name', async () => {
     tab({ remotes: [group('origin', ['dev', DEV])] });
     await checkoutMrInWorktree('t', mrOf(12));
-    expect(dialog.openCreateWorktree).toHaveBeenCalledWith({ tabId: 't', at: DEV, branch: { kind: 'remote', remote: 'origin', branch: 'dev', name: 'dev' } });
+    expect(dialog.openCreateWorktree).toHaveBeenCalledWith({ tabId: 't', at: DEV, branch: { kind: 'remote', remote: 'origin', branch: 'dev', name: 'dev' } }, 'the menu');
     expect(branches.checkoutRemote).not.toHaveBeenCalled();
   });
 
   it('uses the local branch that already tracks it', async () => {
     tab({ locals: [{ name: 'dev', upstream: 'refs/remotes/origin/dev', target: DEV }] });
     await checkoutMrInWorktree('t', mrOf(12));
-    expect(dialog.openCreateWorktree).toHaveBeenCalledWith({ tabId: 't', at: DEV, branch: { kind: 'existing', name: 'dev' } });
+    expect(dialog.openCreateWorktree).toHaveBeenCalledWith({ tabId: 't', at: DEV, branch: { kind: 'existing', name: 'dev' } }, 'the menu');
     expect(branches.checkoutLocal).not.toHaveBeenCalled();
   });
 
   it('a same-named local branch tracking something else: <remote>-<branch>', async () => {
     tab({ locals: [{ name: 'dev', upstream: 'refs/remotes/other/dev' }], remotes: [group('origin', ['dev', DEV])] });
     await checkoutMrInWorktree('t', mrOf(12));
-    expect(dialog.openCreateWorktree).toHaveBeenCalledWith({ tabId: 't', at: DEV, branch: { kind: 'remote', remote: 'origin', branch: 'dev', name: 'origin-dev' } });
+    expect(dialog.openCreateWorktree).toHaveBeenCalledWith({ tabId: 't', at: DEV, branch: { kind: 'remote', remote: 'origin', branch: 'dev', name: 'origin-dev' } }, 'the menu');
   });
 
   it('adds the fork as a remote (which fetches it) first, then opens the dialog', async () => {
@@ -166,7 +168,7 @@ describe('checking out an MR/PR in a new worktree (the sidebar row menu)', () =>
     tab({ remotes: [group('origin')] }, { remotes: [group('origin'), group('alice', ['fix', FIX])] });
     await checkoutMrInWorktree('t', mrOf(14, { sourceProject: 'alice/project', sourceBranch: 'fix' }));
     expect(remotes.addForkRemote).toHaveBeenCalledWith('t', fork);
-    expect(dialog.openCreateWorktree).toHaveBeenCalledWith({ tabId: 't', at: FIX, branch: { kind: 'remote', remote: 'alice', branch: 'fix', name: 'fix' } });
+    expect(dialog.openCreateWorktree).toHaveBeenCalledWith({ tabId: 't', at: FIX, branch: { kind: 'remote', remote: 'alice', branch: 'fix', name: 'fix' } }, 'the menu');
     expect(first(remotes.addForkRemote)).toBeLessThan(first(dialog.openCreateWorktree));
   });
 

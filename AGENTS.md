@@ -72,7 +72,10 @@ substantial:
   clicking elsewhere or Esc cancels. No timers, and no modal dialogs.
 - **A bulk destructive action (several branches at once) confirms in a modal that lists everything it will do,**
   the one exception to arming in place: its red button names the exact action, and the keyboard starts on Cancel.
-- **Popovers are for real choices only,** or for actions started from the keyboard.
+- **Input goes where the click was, not in a dialog over the window.** One name is typed in place (the row, the chip, the
+  list that's open); a small form opens in a panel at its control or in its menu's place (`ui/modal/panel.rs`,
+  `ui/src/ui/FormPanel.tsx`), without a shade.
+- **Other popovers are for real choices only,** or for actions started from the keyboard.
 - **No layout shift:** loading and armed states reserve or overlay their own space.
 - **Every action is reachable by keyboard.** New shortcuts go in the shortcuts registry, so the
   Keyboard Shortcuts panel lists them.

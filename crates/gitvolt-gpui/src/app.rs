@@ -974,6 +974,7 @@ impl Render for GitVolt {
         self.window_height = viewport.height.as_f32();
         let settings = crate::settings::frame::settings_overlay(self, window, cx);
         let font_picker = crate::settings::fonts::font_picker_overlay(self, window, cx);
+        crate::ui::modal::watch_tab(self.tabs.get(self.active).map(|t| t.id), window, cx);
         let overlays = crate::ui::overlays(window, cx);
         crate::zoom::frame_rendered();
         let app = div()

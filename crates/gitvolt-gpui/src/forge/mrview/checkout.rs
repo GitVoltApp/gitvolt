@@ -331,6 +331,8 @@ impl GitVolt {
     ) {
         let source = mr.source_branch.clone();
         let head = mr.head_sha.clone().unwrap_or_default();
+        // Its menu's place now: another may have opened since, by the time the branch is found.
+        let at = crate::ui::modal::PanelAt::menu(cx);
         self.mr_resolve_branch(tab, mr, cx, move |v, b, cx| {
             let kind = match b {
                 MrBranch::Remote { remote, name, tip } => {
@@ -349,7 +351,7 @@ impl GitVolt {
             };
             let weak = cx.weak_entity();
             v.with_window(cx, move |window, cx| {
-                weak.update(cx, |v, cx| v.open_create_worktree(kind, window, cx)).ok();
+                weak.update(cx, |v, cx| v.open_create_worktree(kind, at, window, cx)).ok();
             });
         });
     }

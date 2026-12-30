@@ -462,6 +462,16 @@ impl GitVolt {
             cx.focus_handle().tab_stop(true),
         ];
         let submit = send.clone();
+        let (title, typed) = (
+            {
+                let chosen = chosen.clone();
+                move || SharedString::from(format!("Start a {}", kind_label(chosen.get()).to_lowercase()))
+            },
+            {
+                let name = name.clone();
+                move |cx: &App| !name.read(cx).text().is_empty()
+            },
+        );
         let mut m = modal::Modal::new(ID, move |window, cx| {
             let k = chosen.get();
             let n = name.read(cx).text().to_string();
@@ -508,7 +518,6 @@ impl GitVolt {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .child(modal::title(format!("Start a {}", kind_label(k).to_lowercase())))
                 .child(div().flex().gap(px(16.)).children(radios))
                 .child(
                     div().flex().flex_col().gap(px(4.)).child(if k == "feature" { "Name" } else { "Version" }).child(
@@ -560,7 +569,8 @@ impl GitVolt {
                 )
                 .into_any_element()
         })
-        .width(460.)
+        .panel(crate::sidebar::add_button(crate::sidebar::SectionKind::Gitflow), title, typed)
+        .width(360.)
         .focus(focus)
         .submit(submit);
         m.keep.push(keep);

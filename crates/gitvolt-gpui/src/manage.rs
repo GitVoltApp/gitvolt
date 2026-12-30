@@ -4,6 +4,7 @@
 
 use crate::app::GitVolt;
 use crate::refs::branch_name_error;
+use crate::sidebar::SectionKind;
 use crate::theme;
 use crate::ui::arm::{self, ArmRequest, Origin};
 use crate::ui::controls::{self, ButtonKind};
@@ -280,6 +281,10 @@ impl GitVolt {
         let overrides = self.profile["hostOverrides"].clone();
         let stops = [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)];
         let submit = send.clone();
+        let typed = {
+            let (url, name, edited) = (url.clone(), name.clone(), edited.clone());
+            move |cx: &App| !url.read(cx).text().is_empty() || (edited.get() && !name.read(cx).text().is_empty())
+        };
         let mut m = modal::Modal::new(ID, move |window, cx| {
             let u = url.read(cx).text().trim().to_string();
             let n = effective(&u, cx);
@@ -309,7 +314,6 @@ impl GitVolt {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .child(modal::title("Add remote"))
                 .child(boxed("URL", &url, focused_field(&url, cx)))
                 .children(parsed.map(|(host, path)| {
                     // The forge's mark and name before the host (web: `RemoteIcon`, `HOST_KIND_NAMES`), as Settings › Hosts
@@ -354,7 +358,8 @@ impl GitVolt {
                 .when_some(forks_ui.as_ref(), |d, f| d.child(crate::forge::accounts::forks::section(f, ID, window, cx)))
                 .into_any_element()
         })
-        .width(520.)
+        .panel(crate::sidebar::add_button(SectionKind::Remote), || "Add remote".into(), typed)
+        .width(420.)
         .focus(focus)
         .submit(submit);
         m.keep.extend(keep);
@@ -538,7 +543,13 @@ impl GitVolt {
     }
 
     /// Create worktree: the branch, a directory that follows it until it's edited, Browse…, and Open in a new tab.
-    pub(crate) fn open_create_worktree(&mut self, branch: Value, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_create_worktree(
+        &mut self,
+        branch: Value,
+        at: modal::PanelAt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         const ID: &str = "create-worktree";
         let Some(tab) = self.tabs.get(self.active) else { return };
         let ctx = tab.write_target();
@@ -677,6 +688,10 @@ impl GitVolt {
         ];
         let weak = cx.weak_entity();
         let submit = send.clone();
+        let typed = {
+            let (name, dir, edited) = (name.clone(), dir.clone(), edited.clone());
+            move |cx: &App| name.read(cx).text() != first || (edited.get() && !dir.read(cx).text().is_empty())
+        };
         let mut m = modal::Modal::new(ID, move |window, cx| {
             let (n, path) = (name.read(cx).text().to_string(), dir.read(cx).text().to_string());
             let error = check(&n).filter(|_| !n.is_empty());
@@ -727,7 +742,6 @@ impl GitVolt {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .child(modal::title("Create worktree"))
                 .child(
                     div()
                         .flex()
@@ -791,6 +805,8 @@ impl GitVolt {
                 )
                 .into_any_element()
         })
+        .panel(at, || "Create worktree".into(), typed)
+        .width(420.)
         .focus(focus)
         .submit(submit);
         m.keep.extend(keep);

@@ -13,6 +13,20 @@ export function placePopover(anchor: { left: number; top: number; bottom: number
   return { left, top: Math.max(M, Math.min(top, vp.h - size.h - M)) };
 }
 
+/** What a panel hangs from: a control's box, or a menu's place. */
+export interface AnchorBox { left: number; top: number; bottom: number }
+
+/** A form's panel: a popover's place, on the side of its anchor it opened on (`above`, also returned) as it grows; with
+ * no anchor, centred where the palette is. */
+export function placePanel(anchor: AnchorBox | null, size: { w: number; h: number }, vp: { w: number; h: number }, above?: boolean): { left: number; top: number; above: boolean } {
+  const onScreen = (top: number) => Math.max(M, Math.min(top, vp.h - size.h - M));
+  if (!anchor) return { left: Math.max(M, Math.round((vp.w - size.w) / 2)), top: onScreen(Math.round(vp.h * 0.12)), above: false };
+  const under = anchor.bottom + GAP;
+  const over = anchor.top - GAP - size.h;
+  const up = above ?? (under + size.h > vp.h - M && over >= M);
+  return { left: Math.max(M, Math.min(anchor.left, vp.w - size.w - M)), top: onScreen(up ? over : under), above: up };
+}
+
 /** The most height a popover at `anchor` has on screen: the larger room, below it or above. */
 export function popoverRoom(anchor: { top: number; bottom: number }, vpHeight: number): number {
   return Math.max(vpHeight - M - anchor.bottom - GAP, anchor.top - GAP - M);

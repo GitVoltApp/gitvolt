@@ -361,7 +361,7 @@ pub(crate) fn section(ui: &ForksUi, modal_id: &'static str, window: &mut Window,
                 .text_color(theme::text_selected())
                 .child(title),
         )
-        .child(div().flex().flex_col().h(px(240.)).child(body))
+        .child(div().flex().flex_col().h(px(120.)).child(body))
         .into_any_element()
 }
 

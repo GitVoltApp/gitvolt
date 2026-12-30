@@ -13,7 +13,7 @@ pub(crate) use model::{
 };
 pub(crate) use picks::Picked;
 pub(crate) use state::{Edge, LastPush, PushCache, SideDrag, SideState, push_key};
-pub(crate) use view::{narrow_strip, sidebar, tilde, upstream_warning};
+pub(crate) use view::{add_button, narrow_strip, sidebar, tilde, upstream_warning};
 
 const HEADER_H: f32 = 26.;
 const ROW_H: f32 = 24.;

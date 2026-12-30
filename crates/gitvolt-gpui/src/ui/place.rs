@@ -131,6 +131,26 @@ pub(crate) fn place_popover(anchor: Option<Rect>, w: f32, h: f32, vw: f32, vh: f
     (left, POPOVER_M.max(top.min(vh - h - POPOVER_M)))
 }
 
+/// A form's panel: a popover's place, on the side of its anchor it opened on (`above`, also returned) as it grows; with
+/// no anchor, centred where the palette is (web: `placePanel`).
+pub(crate) fn place_panel(
+    anchor: Option<Rect>,
+    w: f32,
+    h: f32,
+    vw: f32,
+    vh: f32,
+    above: Option<bool>,
+) -> (f32, f32, bool) {
+    let on_screen = |top: f32| POPOVER_M.max(top.min(vh - h - POPOVER_M));
+    let Some(a) = anchor else {
+        return (POPOVER_M.max(((vw - w) / 2.).round()), on_screen((vh * 0.12).round()), false);
+    };
+    let (under, over) = (a.bottom + POPOVER_GAP, a.top - POPOVER_GAP - h);
+    let above = above.unwrap_or(under + h > vh - POPOVER_M && over >= POPOVER_M);
+    let left = POPOVER_M.max(a.left.min(vw - w - POPOVER_M));
+    (left, on_screen(if above { over } else { under }), above)
+}
+
 /// The most height a popover at `anchor` has, the larger room below it or above (web: `popoverRoom`).
 pub(crate) fn popover_room(anchor: Rect, vh: f32) -> f32 {
     (vh - POPOVER_M - anchor.bottom - POPOVER_GAP).max(anchor.top - POPOVER_GAP - POPOVER_M)
@@ -342,6 +362,24 @@ mod tests {
             arm_placement((merge.left, merge.right), arm_bounds(merge, [], 1600.), 250., None).0,
             "the window had room right"
         );
+    }
+
+    #[test]
+    fn a_forms_panel_flips_shifts_and_keeps_its_side_as_it_grows() {
+        assert_eq!(place_panel(None, 300., 100., 1000., 800., None), (350., 96., false));
+        assert_eq!(place_panel(None, 300., 784., 1000., 800., None), (350., 8., false), "taller: up from there");
+        let high = Rect { left: 100., right: 118., top: 40., bottom: 58. };
+        assert_eq!(place_panel(Some(high), 300., 100., 1000., 800., None), (100., 64., false));
+        assert_eq!(place_panel(Some(Rect::at(990., 40.)), 300., 100., 1000., 800., None), (692., 46., false));
+        let low = Rect { left: 100., right: 118., top: 640., bottom: 658. };
+        assert_eq!(place_panel(Some(low), 300., 100., 1000., 800., None), (100., 664., false));
+        assert_eq!(place_panel(Some(low), 300., 160., 1000., 800., None), (100., 474., true));
+        assert_eq!(
+            place_panel(Some(low), 300., 160., 1000., 800., Some(false)),
+            (100., 632., false),
+            "it grew: shifted"
+        );
+        assert_eq!(place_panel(Some(low), 300., 100., 1000., 800., Some(true)), (100., 534., true));
     }
 
     #[test]

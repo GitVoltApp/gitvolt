@@ -592,6 +592,13 @@ impl GitVolt {
         let focus = url.read(cx).focus.clone();
         let stops = [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)];
         let submit = send.clone();
+        let typed = {
+            let (inputs, path, edited) = ([url.clone(), branch.clone()], path.clone(), edited.clone());
+            move |cx: &App| {
+                inputs.iter().any(|i| !i.read(cx).text().is_empty())
+                    || (edited.get() && !path.read(cx).text().is_empty())
+            }
+        };
         let mut m = modal::Modal::new(ID, move |window, cx| {
             let (u, p, _, error) = check(cx);
             if !edited.get() && path.read(cx).text() != p {
@@ -602,7 +609,6 @@ impl GitVolt {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .child(modal::title("Add submodule"))
                 .child(labelled("URL", &url, window, cx))
                 .child(labelled("Path", &path, window, cx))
                 .child(labelled("Branch", &branch, window, cx))
@@ -629,6 +635,8 @@ impl GitVolt {
                 )
                 .into_any_element()
         })
+        .panel(crate::sidebar::add_button(crate::sidebar::SectionKind::Submodules), || "Add submodule".into(), typed)
+        .width(380.)
         .focus(focus)
         .submit(submit);
         m.keep.extend(keep);
