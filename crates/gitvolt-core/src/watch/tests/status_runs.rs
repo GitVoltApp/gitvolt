@@ -14,8 +14,8 @@ async fn ui_refresh(api: &Api, id: u32, side: bool) {
     }
 }
 
-/// One save: one status, one pair of numstats for the lists, and the graph the UI reloads
-/// then runs no git process at all.
+/// One save: one status, from which the lists are made, and the graph the UI reloads then runs no
+/// git process at all.
 #[cfg(target_os = "linux")]
 // exact git-run counts in a time window: inotify's timing (Windows' notifications and macOS's FSEvents batch changes differently)
 #[tokio::test(flavor = "multi_thread")]
@@ -32,14 +32,7 @@ async fn a_single_save_runs_one_status_and_the_graph_reload_none() {
     ui_refresh(&api, id, false).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(ran_since(&api, m, "status", None), 1, "{:?}", ran_after(&api, m));
-    assert_eq!(ran_since(&api, m, "diff --numstat", None), 1, "{:?}", ran_after(&api, m));
-    assert_eq!(
-        ran_since(&api, m, "diff --numstat --cached", None),
-        0,
-        "nothing staged: no staged diff: {:?}",
-        ran_after(&api, m)
-    );
-    assert_eq!(ran_after(&api, m).len(), 2, "nothing else: {:?}", ran_after(&api, m));
+    assert_eq!(ran_after(&api, m).len(), 1, "nothing else: {:?}", ran_after(&api, m));
 }
 
 /// Opening a repository runs one `git status` per worktree: the shown tab's watch starts
@@ -78,7 +71,7 @@ async fn opening_a_repository_runs_one_status() {
 }
 
 /// Showing a tab again (watch, graph, WIP lists) runs one `git status` per worktree, and
-/// the lists' one numstat.
+/// the lists' line counts are made without a git of their own.
 #[tokio::test(flavor = "multi_thread")]
 async fn showing_a_tab_again_runs_one_status() {
     let r = TestRepo::new();
@@ -103,7 +96,7 @@ async fn showing_a_tab_again_runs_one_status() {
         "{:?}",
         ran_after(&api, m)
     );
-    assert_eq!(ran_since(&api, m, "diff --numstat", None), 1, "{:?}", ran_after(&api, m));
+    assert_eq!(ran_since(&api, m, "diff --numstat", None), 0, "{:?}", ran_after(&api, m));
 }
 
 /// A file dated in the future stays racily clean, so every refreshing status rewrites the
@@ -345,6 +338,8 @@ async fn ignored_build_output_runs_no_git() {
 async fn concurrent_reads_of_a_worktrees_lists_share_one_computation() {
     let r = TestRepo::new();
     fixtures::basic(&r);
+    // Line counts only git can give (`diff::counts`): a process to count.
+    r.git(&["config", "diff.algorithm", "patience"]);
     let (api, id, _rx) = watched(&r).await;
     let wt = canonical(r.path());
     let m = mark(&api);

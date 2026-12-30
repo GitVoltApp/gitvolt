@@ -13,6 +13,7 @@ pub(crate) mod gitflow;
 pub(crate) mod config;
 pub(crate) mod discard;
 pub(crate) mod names;
+pub(crate) mod objects;
 // --- delete a branch ---
 pub(crate) mod branch_delete;
 // --- checkout ---

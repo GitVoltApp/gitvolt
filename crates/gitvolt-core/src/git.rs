@@ -379,6 +379,32 @@ impl GitCli {
         std_cmd
     }
 
+    /// Whether a git started now reads the configuration, the attributes and the objects this process does (gix), so
+    /// that what it would say can be worked out here (`crate::rules`). `false` when its environment says otherwise.
+    pub(crate) async fn reads_alike(&self) -> bool {
+        let shell_vars = match &self.shell_env {
+            Some(shell) => shell.get().await,
+            None => None,
+        };
+        let inv = GitInvocation::new(".", ["version"]);
+        let cmd = self.command_for(&self.bin, true, &inv, shell_vars.as_ref(), false);
+        alike::reads_alike(&cmd, shell_vars.is_some())
+            && self.include_path().is_none_or(|profile| alike::says_who_only(&profile))
+    }
+
+    /// `name` in the environment a git started now gets.
+    pub(crate) async fn child_var(&self, name: &str) -> Option<OsString> {
+        if let Some((_, v)) = self.env.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(name)) {
+            return Some(v.clone());
+        }
+        match &self.shell_env {
+            Some(shell) if let Some(vars) = shell.get().await => {
+                vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
+            }
+            _ => std::env::var_os(name),
+        }
+    }
+
     /// Forgets where `bin` was found: it didn't start from there (removed, moved), so the next
     /// command searches `PATH` again.
     fn lost(&self, bin: &Path) {
@@ -1164,6 +1190,7 @@ fn index_lock_detail(stderr: &str) -> Option<crate::error::ErrorDetail> {
     Some(crate::error::ErrorDetail::IndexLock { path: path.into(), mtime_ms, ino, dev })
 }
 
+mod alike;
 mod launcher;
 mod locks;
 #[cfg(test)]

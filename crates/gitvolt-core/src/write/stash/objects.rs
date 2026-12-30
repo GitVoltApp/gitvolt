@@ -1,12 +1,13 @@
 //! The commits, trees and blobs the stash operations read and make. Read in this process: an object's id is a hash of
 //! what it holds, so nothing about it can change between two reads (what can, the index, the files, HEAD and the
-//! stash list, is read where it's needed). Written by git, several in one process: each is made here, and what git
-//! says it stored is checked against it.
+//! stash list, is read where it's needed). Made here too, and stored here (`write::objects`) or by git, several in one
+//! process, where only git may: what it says it stored is checked against them.
 
 use super::Bytes;
 use super::merge::{Change, Entry, Pair};
 use crate::error::{GbError, gix_err};
 use crate::write::WriteCx;
+use crate::write::objects::{Made, tree_bytes};
 use gix::ObjectId;
 use gix::bstr::ByteSlice;
 use gix::objs::tree::{EntryKind, EntryMode};
@@ -99,12 +100,6 @@ pub(super) fn files(repo: &gix::Repository, treeish: &str) -> Result<BTreeMap<By
 /// A tree to make: `base`'s (a commit's or a tree) with the changes made, a later one of a path over an earlier one.
 pub(super) type Edited<'a> = (&'a str, Vec<&'a Change>);
 
-/// A tree object, and its lines as `git mktree -z` takes them.
-struct NewTree {
-    id: ObjectId,
-    lines: Vec<u8>,
-}
-
 /// `edited`'s tree: what a temp index of `base` would write (`git update-index --replace --index-info`, `write-tree`),
 /// and the trees to store for it, a folder's before the one that holds it.
 fn edited_tree(repo: &gix::Repository, (base, changes): &Edited<'_>) -> Result<(String, Vec<NewTree>), GbError> {
@@ -135,58 +130,84 @@ fn edited_tree(repo: &gix::Repository, (base, changes): &Edited<'_>) -> Result<(
     }
     let mut new = Vec::new();
     let id = editor.write(|t| {
-        use gix::objs::WriteTo;
-        let mut data = Vec::new();
-        t.write_to(&mut data).map_err(GbError::from)?;
+        let data = tree_bytes(t)?;
         let id = gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Tree, &data).map_err(gix_err)?;
-        let mut lines = Vec::new();
-        for e in &t.entries {
-            let kind = match e.mode.kind() {
-                EntryKind::Tree => "tree",
-                EntryKind::Commit => "commit",
-                _ => "blob",
-            };
-            lines.extend_from_slice(format!("{:o} {kind} {}\t", e.mode.value(), e.oid).as_bytes());
-            lines.extend_from_slice(&e.filename);
-            lines.push(0);
-        }
-        new.push(NewTree { id, lines });
+        new.push((id, data));
         Ok::<_, GbError>(id)
     })?;
     Ok((id.to_string(), new))
 }
 
+/// A tree object's id and content.
+type NewTree = (ObjectId, Vec<u8>);
+
 /// Trees to store in one go.
 pub(super) struct NewTrees {
     /// Each wanted tree's id.
     pub ids: Vec<String>,
-    /// The ids `git mktree --batch -z` prints for `input`, a folder's before the one that holds it.
-    pub stored: Vec<String>,
-    pub input: Vec<u8>,
+    /// What to store, each once, a folder's before the one that holds it.
+    pub trees: Vec<NewTree>,
+}
+
+impl NewTrees {
+    /// The trees as `git mktree --batch -z` takes them.
+    pub(super) fn input(&self) -> Result<Vec<u8>, GbError> {
+        let mut lines = Vec::new();
+        for (id, data) in &self.trees {
+            for e in gix::objs::TreeRefIter::from_bytes(data, id.kind()) {
+                let e = e.map_err(gix_err)?;
+                let kind = match e.mode.kind() {
+                    EntryKind::Tree => "tree",
+                    EntryKind::Commit => "commit",
+                    _ => "blob",
+                };
+                lines.extend_from_slice(format!("{:o} {kind} {}\t", e.mode.value(), e.oid).as_bytes());
+                lines.extend_from_slice(e.filename);
+                lines.push(0);
+            }
+            lines.push(0);
+        }
+        Ok(lines)
+    }
 }
 
 pub(super) fn new_trees(repo: &gix::Repository, wanted: &[Edited<'_>]) -> Result<NewTrees, GbError> {
-    let mut out = NewTrees { ids: Vec::new(), stored: Vec::new(), input: Vec::new() };
+    let mut out = NewTrees { ids: Vec::new(), trees: Vec::new() };
     let mut seen = HashSet::new();
     for w in wanted {
         let (id, new) = edited_tree(repo, w)?;
         out.ids.push(id);
-        for t in new.into_iter().filter(|t| seen.insert(t.id)) {
-            out.stored.push(t.id.to_string());
-            out.input.extend_from_slice(&t.lines);
-            out.input.push(0);
-        }
+        out.trees.extend(new.into_iter().filter(|t| seen.insert(t.0)));
     }
     Ok(out)
 }
 
-/// Each of `wanted`'s trees, stored by one `git mktree --batch`, which refuses an entry whose object isn't there.
+/// Each of `wanted`'s trees, stored: here, once every file changed is found to be stored itself, or by one
+/// `git mktree --batch`, which refuses such an entry too.
 pub(super) async fn write_trees(cx: &WriteCx<'_>, wanted: &[Edited<'_>]) -> Result<Vec<String>, GbError> {
     let new = new_trees(&cx.objects()?, wanted)?;
-    if !new.stored.is_empty() {
-        let out = cx.api.cli.run(cx.git_stash(["mktree", "--batch", "-z"]).stdin(new.input)).await?;
-        check_stored("tree", &new.stored, &out.stdout)?;
+    if new.trees.is_empty() {
+        return Ok(new.ids);
     }
+    let mut made = Made::open(&cx.api.cli, &cx.token, cx.root).await?;
+    if made.here() {
+        for (path, entry) in wanted.iter().flat_map(|(_, changes)| changes) {
+            let Some((mode, id)) = entry.as_ref().filter(|(mode, _)| mode != "160000") else { continue };
+            let blob = made.repo.find_header(id_of(&made.repo, id)?).is_ok_and(|h| h.kind() == gix::objs::Kind::Blob);
+            if !blob {
+                return Err(GbError::other(format!("{}: {mode} {id} isn't stored", path.as_bstr())));
+            }
+        }
+        for (_, data) in &new.trees {
+            made.put(gix::objs::Kind::Tree, data)?;
+        }
+        made.store()?;
+        return Ok(new.ids);
+    }
+    drop(made);
+    let out = cx.api.cli.run(cx.git_stash(["mktree", "--batch", "-z"]).stdin(new.input()?)).await?;
+    let stored: Vec<String> = new.trees.iter().map(|(id, _)| id.to_string()).collect();
+    check_stored("tree", &stored, &out.stdout)?;
     Ok(new.ids)
 }
 
@@ -239,9 +260,17 @@ pub(super) fn commit_like(
     Ok(NewCommit { id: id.to_string(), data })
 }
 
-/// Stores `commits`, each after those it names as parents, in one `git hash-object -w`, which checks they're
-/// well-formed.
+/// Stores `commits`, each after those it names as parents: here, or in one `git hash-object -w`. They're well-formed:
+/// each is one git made, with another tree and other parents.
 pub(super) async fn write_commits(cx: &WriteCx<'_>, commits: &[&NewCommit]) -> Result<(), GbError> {
+    let mut made = Made::open(&cx.api.cli, &cx.token, cx.root).await?;
+    if made.here() {
+        for c in commits {
+            made.put(gix::objs::Kind::Commit, &c.data)?;
+        }
+        return made.store();
+    }
+    drop(made);
     let dir = tempfile::Builder::new().prefix("stash-commits-").tempdir_in(&cx.tmp)?;
     let mut paths = Vec::new();
     for (n, c) in commits.iter().enumerate() {

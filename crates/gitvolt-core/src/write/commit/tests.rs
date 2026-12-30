@@ -1,6 +1,7 @@
 use crate::api::Api;
 use crate::error::GbErrorKind;
 use crate::events::AppEvent;
+use crate::status::EntryKind;
 use crate::testing::TestRepo;
 use crate::testing::state::RepoState;
 use crate::write::test_support::{api, call, halves, journal_step, open, open_at, repo, wt};
@@ -667,4 +668,55 @@ async fn conflicts_and_amend_in_a_merge_are_refused() {
     }
     let err = commit(&api, id, &r, "Merge", true, false).await.unwrap_err();
     assert_eq!(err.kind, GbErrorKind::InProgress);
+}
+
+/// What a commit checks first, from the index itself, against `git status`.
+#[tokio::test]
+async fn the_index_says_what_status_says_of_a_commit() {
+    for r in TestRepo::both() {
+        let cli = crate::testing::write::api(100).cli;
+        let same = async |what: &str| {
+            let entries = crate::status::status(&cli, r.path()).await.unwrap();
+            let conflicted = entries.iter().filter(|e| e.kind == EntryKind::Unmerged).count();
+            let staged = entries.iter().any(|e| e.kind == EntryKind::Unmerged || !matches!(e.index, '.' | '?' | '!'));
+            let said = super::index_says(&cli, r.path()).await.unwrap();
+            assert_eq!(said, Some((conflicted, staged)), "{what}");
+            staged
+        };
+        assert!(!same("nothing at all").await);
+        r.write("a", "a\n");
+        r.write("d/b", "b\n");
+        assert!(!same("untracked").await);
+        r.git(&["add", "."]);
+        assert!(same("the first commit's").await);
+        r.git(&["commit", "-q", "-m", "one"]);
+        r.write("a", "2\n");
+        r.write("ita", "i\n");
+        r.git(&["add", "-N", "ita"]);
+        assert!(!same("unstaged, and an intent to add").await);
+        r.git(&["update-index", "--chmod=+x", "d/b"]);
+        assert!(same("a mode").await);
+        r.git(&["update-index", "--chmod=-x", "d/b"]);
+        assert!(!same("put back").await);
+        r.git(&["rm", "-q", "--cached", "d/b"]);
+        assert!(same("a folder gone").await);
+        r.git(&["reset", "-q", "--hard"]);
+        // HEAD's tree writes the mode as old gits did.
+        let blob = r.git(&["rev-parse", "HEAD:a"]);
+        let raw: Vec<u8> = [&b"100664 a\0"[..], gix::ObjectId::from_hex(blob.as_bytes()).unwrap().as_slice()].concat();
+        std::fs::write(r.root().join("raw"), raw).unwrap();
+        let file = r.root().join("raw").display().to_string();
+        let tree = r.git(&["hash-object", "-t", "tree", "-w", "--literally", &file]);
+        let old = r.git(&["commit-tree", "-m", "old", &tree]);
+        r.git(&["reset", "-q", "--hard", &old]);
+        assert!(!same("an old mode").await);
+        r.switch_new("side");
+        r.write("a", "side\n");
+        r.git(&["commit", "-q", "-am", "side"]);
+        r.switch("main");
+        r.write("a", "main\n");
+        r.git(&["commit", "-q", "-am", "main"]);
+        r.try_git(&["merge", "-q", "side"]).unwrap_err();
+        assert!(same("a conflict").await);
+    }
 }

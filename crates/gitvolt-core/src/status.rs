@@ -30,6 +30,32 @@ pub struct StatusEntry {
     pub kind: EntryKind,
     /// A submodule's own state (porcelain v2's `S<c><m><u>` field); `None` for any other path.
     pub submodule: Option<SubmoduleFlags>,
+    /// What HEAD, the index and the worktree have at the path; `None` for an unmerged or untracked one.
+    pub sides: Option<Box<Sides>>,
+}
+
+/// `<mH> <mI> <mW> <hH> <hI>` of a changed path: modes (0: absent) and full ids, as git prints them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sides {
+    pub head_mode: u32,
+    pub index_mode: u32,
+    pub worktree_mode: u32,
+    pub head: String,
+    pub index: String,
+}
+
+impl Sides {
+    /// From a line's fields, the modes at `f[3..6]` and the ids at `f[6..8]`.
+    fn of(f: &[&str]) -> Option<Box<Self>> {
+        let mode = |n: usize| u32::from_str_radix(f[n], 8).ok();
+        Some(Box::new(Self {
+            head_mode: mode(3)?,
+            index_mode: mode(4)?,
+            worktree_mode: mode(5)?,
+            head: f[6].to_string(),
+            index: f[7].to_string(),
+        }))
+    }
 }
 
 /// What `git status` says about a submodule: `S<c><m><u>`.
@@ -78,6 +104,7 @@ pub fn parse_porcelain_v2(out: &[u8]) -> Vec<StatusEntry> {
                         worktree: y,
                         kind: EntryKind::Ordinary,
                         submodule: submodule_flags(f[2]),
+                        sides: Sides::of(&f),
                     }
                 })
             }
@@ -93,6 +120,7 @@ pub fn parse_porcelain_v2(out: &[u8]) -> Vec<StatusEntry> {
                         worktree: y,
                         kind: EntryKind::Renamed,
                         submodule: submodule_flags(f[2]),
+                        sides: Sides::of(&f),
                     }
                 })
             }
@@ -107,6 +135,7 @@ pub fn parse_porcelain_v2(out: &[u8]) -> Vec<StatusEntry> {
                         worktree: y,
                         kind: EntryKind::Unmerged,
                         submodule: submodule_flags(f[2]),
+                        sides: None,
                     }
                 })
             }
@@ -117,6 +146,7 @@ pub fn parse_porcelain_v2(out: &[u8]) -> Vec<StatusEntry> {
                 worktree: '?',
                 kind: EntryKind::Untracked,
                 submodule: None,
+                sides: None,
             }),
             b'!' => Some(StatusEntry {
                 path: line[2..].to_string(),
@@ -125,6 +155,7 @@ pub fn parse_porcelain_v2(out: &[u8]) -> Vec<StatusEntry> {
                 worktree: '!',
                 kind: EntryKind::Ignored,
                 submodule: None,
+                sides: None,
             }),
             _ => None, // `# ...` headers
         };

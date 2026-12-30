@@ -19,7 +19,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 - **On Windows, git commands start faster:** GitVolt starts Git for Windows's git itself, not the launcher in front of
   it, with the environment the launcher sets.
-- **Stashing is faster,** most of all some of the files or a part added to the latest stash.
+- **Stashing, staging, discarding and undo are faster,** most of all on Windows, and most of all stashing some of the
+  files or adding a part to the latest stash.
 - **On macOS, a repository with linked worktrees opens with less work:** each worktree's status is read once, not twice.
 
 ### Fixed

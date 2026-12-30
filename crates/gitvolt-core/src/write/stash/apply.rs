@@ -11,7 +11,8 @@ use crate::error::{ErrorDetail, GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::git::{GitCli, GitInvocation};
 use crate::journal::{StashMove, UndoKind, snapshot};
-use crate::write::{Plan, Pre, WriteCx, WriteIntent, precheck};
+use crate::write::objects::{Made, index_tree};
+use crate::write::{Plan, Pre, WriteCx, WriteIntent, WriteToken, precheck};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -59,10 +60,10 @@ async fn index_aside(cx: &WriteCx<'_>, oid: &str) -> Result<Option<Aside>, GbErr
         paths.dedup();
         (index_part, paths)
     };
-    if index_part.is_empty() || nothing_staged(root)? {
+    if index_part.is_empty() {
         return Ok(None);
     }
-    let staged = raw_names(cli, root, &["diff-index", "--cached", "--name-only", "--no-renames", "-z", "HEAD"]).await?;
+    let staged = staged_names(cli, &cx.token, root).await?;
     if staged.is_empty() {
         return Ok(None);
     }
@@ -79,11 +80,27 @@ async fn index_aside(cx: &WriteCx<'_>, oid: &str) -> Result<Option<Aside>, GbErr
     Ok(Some(Aside { _dir: dir, index, paths }))
 }
 
-/// The index is HEAD's tree, as it says itself (its cache-tree, read now). `false`: git is to be asked.
-fn nothing_staged(root: &Path) -> Result<bool, GbError> {
-    let repo = gix::open(root).map_err(gix_err)?;
-    let Ok(head) = repo.head_tree_id() else { return Ok(false) };
-    Ok(crate::journal::staging::known_tree(&repo)?.is_some_and(|tree| tree == head))
+/// The files whose index entry isn't HEAD's (`git diff-index --cached --name-only --no-renames HEAD`), read now: from
+/// the index's own tree, or by git where it lists what no tree has (an intent to add), or leaves a submodule out.
+pub(super) async fn staged_names(cli: &GitCli, token: &WriteToken, root: &Path) -> Result<Vec<Bytes>, GbError> {
+    {
+        use gix::index::entry::{Flags, Mode};
+        // Only read: what's made of the index isn't stored.
+        let made = Made::open(cli, token, root).await?;
+        let index = made.repo.index_or_empty().map_err(gix_err)?;
+        let odd = |e: &gix::index::Entry| e.flags.contains(Flags::INTENT_TO_ADD) || e.mode == Mode::COMMIT;
+        if made.here()
+            && !index.entries().iter().any(odd)
+            && let Ok(head) = made.repo.head_tree_id()
+            && let Some(tree) = index_tree(&made, &index)?
+        {
+            let pairs = objects::pairs(&made.repo, &head.to_string(), &tree.to_string())?;
+            if pairs.iter().all(|(_, old, _)| old.as_ref().is_none_or(|(mode, _)| mode != "160000")) {
+                return Ok(pairs.into_iter().map(|(p, ..)| p).collect());
+            }
+        }
+    }
+    raw_names(cli, root, &["diff-index", "--cached", "--name-only", "--no-renames", "-z", "HEAD"]).await
 }
 
 /// The stash's paths as the apply left them in the temp index (conflict stages too), written

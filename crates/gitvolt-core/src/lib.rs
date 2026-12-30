@@ -49,6 +49,7 @@ pub mod refs;
 pub mod remote_tags;
 pub mod remotes;
 pub mod repo_holds;
+mod rules;
 pub mod scan;
 pub mod settings;
 pub mod shelldata;

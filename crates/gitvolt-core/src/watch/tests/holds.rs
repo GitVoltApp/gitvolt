@@ -79,11 +79,11 @@ async fn a_writes_own_echo_runs_no_status() {
     assert_eq!(ran_since(&api, m, "status", None), 0, "{:?}", ran_after(&api, m));
 }
 
-/// A commit reads status twice (its plan, then the fresh lists), and the watcher none for
+/// A commit reads status once (the fresh lists; its plan asks the index), and the watcher none for
 /// what it changed; creating a branch reads none and announces only refs.
 #[cfg(target_os = "linux")] // exact git-run counts in a time window (inotify's timing)
 #[tokio::test(flavor = "multi_thread")]
-async fn a_commit_reads_status_twice_and_a_new_branch_never() {
+async fn a_commit_reads_status_once_and_a_new_branch_never() {
     let r = TestRepo::new();
     fixtures::basic(&r);
     r.write("file_1.txt", "changed\n");
@@ -96,7 +96,7 @@ async fn a_commit_reads_status_twice_and_a_new_branch_never() {
     call(&api, serde_json::json!({"method": "commit", "params": {"repo": id, "worktree": wt, "summary": "Saved"}}))
         .await;
     tokio::time::sleep(Duration::from_millis(800)).await;
-    assert_eq!(ran_since(&api, m, "status", None), 2, "{:?}", ran_after(&api, m));
+    assert_eq!(ran_since(&api, m, "status", None), 1, "{:?}", ran_after(&api, m));
     while rx.try_recv().is_ok() {}
     let m = mark(&api);
     let head = r.git(&["rev-parse", "HEAD"]);

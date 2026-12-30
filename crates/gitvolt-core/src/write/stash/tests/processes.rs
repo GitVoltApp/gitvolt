@@ -3,13 +3,13 @@ use super::*;
 /// How many git commands each operation may start, git's own children not counted. One costs 10 to 60 ms on Windows, and
 /// these run on a click: a read asked twice shows here. Each row is one repository's steps, in order.
 const CEILINGS: &[&[(&str, usize)]] = &[
-    &[("push all", 3), ("undo", 5), ("redo", 3), ("pop", 14), ("undo", 6), ("redo", 15)],
-    &[("push two lines", 5), ("apply", 5), ("drop", 4), ("undo", 4), ("redo", 4)],
-    &[("push paths", 9), ("undo", 8), ("redo", 10)],
-    &[("push staged", 14), ("undo", 13), ("redo", 15)],
-    &[("push unstaged", 10), ("undo", 6), ("redo", 11), ("add staged", 22), ("undo", 13), ("redo", 23)],
-    &[("push other", 10), ("add unstaged", 18), ("undo", 7), ("redo", 19), ("pop", 17)],
-    &[("stage", 6), ("unstage", 5), ("discard", 13), ("commit", 4)],
+    &[("push all", 3), ("undo", 3), ("redo", 3), ("pop", 3), ("undo", 6), ("redo", 3)],
+    &[("push two lines", 5), ("apply", 2), ("drop", 2), ("undo", 2), ("redo", 2)],
+    &[("push paths", 5), ("undo", 5), ("redo", 6)],
+    &[("push staged", 9), ("undo", 8), ("redo", 10)],
+    &[("push unstaged", 6), ("undo", 3), ("redo", 7), ("add staged", 14), ("undo", 7), ("redo", 15)],
+    &[("push other", 6), ("add unstaged", 12), ("undo", 4), ("redo", 13), ("pop", 3)],
+    &[("stage", 2), ("unstage", 2), ("discard", 4), ("commit", 2)],
 ];
 
 #[tokio::test(flavor = "multi_thread")]

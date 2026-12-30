@@ -9,6 +9,7 @@ use crate::error::{GbError, gix_err};
 use crate::events::{ChangeKind, OpKind};
 use crate::journal::resolve_step::{self, PathState};
 use crate::journal::{HeadState, UndoKind};
+use crate::write::objects::{Made, index_tree};
 use crate::write::stage::nul_list;
 use crate::write::types::{Expect, StagingUndoState, WriteResult};
 use crate::write::{Staging, WriteClass, WriteCx, WriteIntent, run_write};
@@ -164,7 +165,10 @@ pub(crate) struct Captured {
 
 /// Whether the index has unmerged entries, and its intent-to-add paths (gix, no git process).
 fn index_flags(root: &Path) -> Result<(bool, Vec<String>), GbError> {
-    let repo = gix::open(root).map_err(gix_err)?;
+    flags_of(&gix::open(root).map_err(gix_err)?)
+}
+
+fn flags_of(repo: &gix::Repository) -> Result<(bool, Vec<String>), GbError> {
     let index = repo.index_or_empty().map_err(gix_err)?;
     let mut conflicted = false;
     let mut ita = Vec::new();
@@ -180,30 +184,38 @@ fn index_flags(root: &Path) -> Result<(bool, Vec<String>), GbError> {
 /// The tree the index at hand would write, when it says so itself: git keeps it there (the cache-tree) until an entry
 /// changes, and `git write-tree` answers from it too, once its trees are found to exist. `None`: git has to write it.
 pub(crate) fn known_tree(repo: &gix::Repository) -> Result<Option<gix::ObjectId>, GbError> {
-    use gix::index::extension::Tree;
     let index = repo.index_or_empty().map_err(gix_err)?;
-    fn whole(repo: &gix::Repository, t: &Tree) -> bool {
-        t.num_entries.is_some() && repo.has_object(t.id) && t.children.iter().all(|c| whole(repo, c))
-    }
     let known = index.tree().filter(|t| {
-        !index.is_sparse() && t.num_entries.is_some_and(|n| n as usize == index.entries().len()) && whole(repo, t)
+        !index.is_sparse()
+            && t.num_entries.is_some_and(|n| n as usize == index.entries().len())
+            && crate::write::objects::whole(repo, t)
     });
     Ok(known.map(|t| t.id))
 }
 
-/// `git write-tree` (it writes only tree objects, dangling like snapshots) and the i-t-a paths.
+/// The index's tree (only tree objects are written, dangling like snapshots: `index_tree`, else `git write-tree`) and
+/// the i-t-a paths.
 /// `None` while files are conflicted: `write-tree` refuses unmerged entries, so no step is
 /// recorded then.
 pub(crate) async fn capture(cx: &WriteCx<'_>) -> Result<Option<Captured>, GbError> {
-    let (conflicted, ita) = index_flags(cx.root)?;
+    let mut made = Made::open(&cx.api.cli, &cx.token, cx.root).await?;
+    let (conflicted, ita) = flags_of(&made.repo)?;
     if conflicted {
         return Ok(None);
     }
-    if ita.is_empty()
-        && let Some(tree) = known_tree(&gix::open(cx.root).map_err(gix_err)?)?
-    {
+    let tree = if made.here() {
+        let index = made.repo.index_or_empty().map_err(gix_err)?;
+        index_tree(&made, &index)?
+    } else if ita.is_empty() {
+        known_tree(&made.repo)?
+    } else {
+        None
+    };
+    if let Some(tree) = tree {
+        made.store()?;
         return Ok(Some(Captured { tree: tree.to_string(), ita }));
     }
+    drop(made);
     let out = cx.api.cli.run(cx.git(["write-tree"])).await?;
     Ok(Some(Captured { tree: String::from_utf8_lossy(&out.stdout).trim().to_string(), ita }))
 }

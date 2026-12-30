@@ -6,7 +6,11 @@ use crate::testing::isolated_git_env;
 use crate::write::stash::merge::{Change, Pair, index_records};
 use crate::write::stash::objects::{self, commit_like, new_trees};
 use crate::write::stash::seen::Seen;
-use crate::write::stash::{Bytes, apply::index_differs, at, listed, stash_list};
+use crate::write::stash::{
+    Bytes,
+    apply::{index_differs, staged_names},
+    at, listed, stash_list,
+};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 fn cli() -> GitCli {
@@ -131,8 +135,9 @@ fn trees_read_and_made_here_are_gits() {
                     let want = text(git(&r, &["write-tree"], &envs, b""));
                     let new = new_trees(&repo, &[(a, some.iter().collect())]).unwrap();
                     assert_eq!(new.ids, [want.as_str()], "{a} with {some:?}");
-                    let printed = text(git(&r, &["mktree", "--batch", "-z"], &[], &new.input));
-                    assert_eq!(printed.lines().collect::<Vec<_>>(), new.stored, "what git stores");
+                    let printed = text(git(&r, &["mktree", "--batch", "-z"], &[], &new.input().unwrap()));
+                    let stored: Vec<String> = new.trees.iter().map(|(id, _)| id.to_string()).collect();
+                    assert_eq!(printed.lines().collect::<Vec<_>>(), stored, "what git stores");
                 }
             }
         }
@@ -310,6 +315,16 @@ async fn the_status_says_what_five_reads_did() {
         let names = |out: Vec<u8>| -> BTreeSet<Bytes> {
             out.split(|b| *b == 0).filter(|p| !p.is_empty()).map(<[u8]>::to_vec).collect()
         };
+        let token = crate::write::WriteToken::for_tests();
+        let same_staged = async |what: &str| {
+            let gits = names(read(&["diff-index", "--cached", "--name-only", "--no-renames", "-z", "HEAD"]));
+            let log = std::sync::Arc::new(crate::log::CommandLog::new(10));
+            let cli = GitCli::new(log.clone()).with_env(isolated_git_env());
+            let ours = staged_names(&cli, &token, r.path()).await.unwrap();
+            assert_eq!(ours.into_iter().collect::<BTreeSet<_>>(), gits, "{what}");
+            log.entries().len()
+        };
+        assert_eq!(same_staged("an intent to add, a submodule").await, 1, "git's to say");
         for submodule_dirt in [false, true] {
             if submodule_dirt {
                 r.git(&["add", "sub"]);
@@ -342,6 +357,14 @@ async fn the_status_says_what_five_reads_did() {
         r.git(&["config", "status.renames", "false"]);
         r.git(&["config", "diff.renames", "false"]);
         assert_eq!(Seen::read(&cli(), r.path()).await.unwrap().renames.len(), 2);
+        r.git(&["rm", "-q", "-f", "--cached", "sub", "ita"]);
+        assert_eq!(same_staged("a submodule taken out").await, 1);
+        std::fs::remove_dir_all(r.path().join("sub")).unwrap();
+        r.git(&["commit", "-q", "-m", "without it"]);
+        assert_eq!(same_staged("nothing").await, 0);
+        r.git(&["rm", "-q", "-r", "--cached", "d", "m"]);
+        r.git(&["update-index", "--chmod=+x", "s"]);
+        assert_eq!(same_staged("files gone, a mode").await, 0);
     }
     let r = repo();
     r.switch_new("side");

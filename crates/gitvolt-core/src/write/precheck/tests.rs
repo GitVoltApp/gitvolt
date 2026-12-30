@@ -226,3 +226,30 @@ fn a_non_utf8_directory_name_is_checked_as_bytes() {
     assert_eq!(scan.repos.into_iter().collect::<Vec<_>>(), ["d\u{FFFD}/sub"]);
     assert!(!dir_on_disk(r.path(), "d\u{FFFD}".as_bytes()), "the lossy name is another path");
 }
+
+/// Git is asked for the untracked paths only when one may be.
+#[tokio::test]
+async fn untracked_paths_are_told_from_the_index_when_it_knows_them_all() {
+    let r = TestRepo::new();
+    r.write(".gitignore", "*.log\n");
+    r.write("a", "a\n");
+    r.write("d/a", "a\n");
+    r.git(&["add", "."]);
+    r.git(&["commit", "-q", "-m", "one"]);
+    r.git(&["rm", "-q", "--cached", "d/a"]);
+    r.write("ita", "i\n");
+    r.git(&["add", "-N", "ita"]);
+    r.write("a.log", "log\n");
+    for (paths, asked) in
+        [(&["a", "none", "a/below", "ita"][..], false), (&["a", "d/a"], true), (&["d"], true), (&["a.log"], true)]
+    {
+        let log = Arc::new(CommandLog::new(100));
+        let cli = GitCli::new(log.clone()).with_env(isolated_git_env());
+        let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+        let args = ["ls-files", "--others", "--exclude-standard", "--"];
+        let gits = r.git(&args.into_iter().chain(paths.iter().map(String::as_str)).collect::<Vec<_>>());
+        let ours = untracked_among(&cli, r.path(), &paths).await.unwrap();
+        assert_eq!(ours, gits.lines().collect::<Vec<_>>(), "{paths:?}");
+        assert_eq!(!log.entries().is_empty(), asked, "{paths:?}");
+    }
+}

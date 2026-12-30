@@ -49,7 +49,8 @@ substantial:
 - **Tests never use the real keyring or a real forge;** use the harness's fake forge.
 - **Tokens never appear** in logs, errors, UI, test output or fixtures.
 - **Writes go through the `git` CLI** (hooks, config and credentials must behave as in a
-  terminal). Never pass `-c user.*` or otherwise override the user's git identity.
+  terminal). In process, only objects may be written (`write/objects.rs`), never refs, the index or
+  files. Never pass `-c user.*` or otherwise override the user's git identity.
 - **The network is the core's alone.** The native app has no webview: anything that needs the
   network goes through `gitvolt-core` or `gitvolt-forge`, and a new remote resource needs a
   PRIVACY.md update.

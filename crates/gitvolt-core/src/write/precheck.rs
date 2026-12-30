@@ -287,9 +287,21 @@ pub(crate) async fn ignored_among(cli: &GitCli, root: &Path, paths: &[String]) -
 }
 
 // --- untracked among (moved from the test intents) ---
+/// Each of `paths` is a file of the index, or has nothing at it: none is untracked. `false`: git is to say.
+fn none_untracked(root: &Path, paths: &[String]) -> Result<bool, GbError> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let repo = gix::open(root).map_err(gix_err)?;
+    let index = repo.index_or_empty().map_err(gix_err)?;
+    Ok(paths.iter().all(|p| match root.join(p).symlink_metadata() {
+        Ok(m) => !m.is_dir() && index.entry_by_path(p.as_bytes().as_bstr()).is_some(),
+        Err(e) => matches!(e.kind(), NotFound | NotADirectory),
+    }))
+}
+
 /// The untracked (not ignored) ones among `paths`: a read, with `GIT_OPTIONAL_LOCKS=0`.
 pub(crate) async fn untracked_among(cli: &GitCli, root: &Path, paths: &[String]) -> Result<Vec<String>, GbError> {
-    if paths.is_empty() {
+    let (r, all) = (root.to_path_buf(), paths.to_vec());
+    if paths.is_empty() || crate::api::blocking(move || none_untracked(&r, &all)).await? {
         return Ok(Vec::new());
     }
     let args = ["ls-files", "-z", "--others", "--exclude-standard", "--"]

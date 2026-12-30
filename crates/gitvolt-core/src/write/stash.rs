@@ -216,6 +216,11 @@ pub(crate) async fn refuse_stash_apply_in_the_way(pre: &Pre<'_>, oid: &str, what
     }
 }
 
+/// Whether git sees a change between two trees (one that wrote a file's mode another way is no change).
+pub(crate) fn trees_differ(repo: &gix::Repository, from: &str, to: &str) -> Result<bool, GbError> {
+    Ok(!objects::pairs(repo, from, to)?.is_empty())
+}
+
 /// The paths a stash's apply writes: its worktree and index changes, and its untracked files.
 fn stash_paths(root: &Path, oid: &str) -> Result<Vec<String>, GbError> {
     let repo = gix::open(root).map_err(gix_err)?;

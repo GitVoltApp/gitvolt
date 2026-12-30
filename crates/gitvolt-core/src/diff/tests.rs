@@ -175,6 +175,8 @@ async fn wip_lists_diff_only_the_sides_status_lists() {
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     r.git(&["add", "-A"]);
     r.git(&["commit", "-q", "-m", "everything"]);
+    // Counts only git can give (`counts::records`).
+    r.git(&["config", "diff.algorithm", "patience"]);
     let log = Arc::new(CommandLog::new(100));
     let cli = GitCli::new(log.clone()).with_env(isolated_git_env());
     let diffs = |since: u64| {
@@ -206,6 +208,12 @@ async fn wip_lists_diff_only_the_sides_status_lists() {
         (vec!["src/app.php".to_string()], vec!["u.txt".to_string()], vec![true]),
         "the staged diff alone"
     );
+    r.git(&["config", "--unset", "diff.algorithm"]);
+    assert_eq!(
+        lists(&cli).await,
+        (vec!["src/app.php".to_string()], vec!["u.txt".to_string()], vec![]),
+        "no diff: the counts are made here"
+    );
 }
 
 /// The unstaged diff names the tracked paths status found changed (literally: `many/f1[0-9].txt`
@@ -223,6 +231,8 @@ async fn the_unstaged_diff_covers_the_paths_status_found_changed() {
         r.write(&format!("many/f{i}.txt"), "same\n");
     }
     r.commit_all_as("c", "Ada Lovelace", "ada@example.com");
+    // Counts only git can give (`counts::records`).
+    r.git(&["config", "diff.algorithm", "patience"]);
     let repo = gix::ThreadSafeRepository::discover(r.path()).unwrap();
     let wt = crate::platform::fs::canonicalize(r.path()).unwrap();
     for i in 0..200 {

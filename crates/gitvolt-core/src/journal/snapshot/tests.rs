@@ -471,3 +471,98 @@ async fn restore_refuses_a_repository_standing_at_a_snapshot_path() {
     assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "a1\n", "W wasn't checked out either");
     assert!(r.path().join("c.txt/.git").is_dir());
 }
+
+/// Snapshots made here and by git are the same commits, of every kind of path: a rename's two sides, a mode, a file
+/// for a folder, an intent to add, conversions and filters, names of all sorts, untracked files.
+#[tokio::test]
+async fn a_snapshot_made_here_is_the_one_git_makes() {
+    for r in TestRepo::both() {
+        let ten = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n";
+        r.write(".gitattributes", "*.flt filter=up\n*.lf eol=lf\n*.auto text=auto\n");
+        r.git(&["config", "filter.up.clean", "sed s/shown/STORED/"]);
+        for f in [
+            "m", "s", "gone", "gone2", "ren", "mode", "f2d", "d2f/x", "e.flt", "e.lf", "e.auto", "d/a b", "-x",
+            "d/\u{e9}",
+        ] {
+            r.write(f, ten);
+        }
+        r.git(&["add", "."]);
+        r.git(&["commit", "-q", "-m", "one"]);
+        for f in ["m", "s", "e.flt", "e.lf"] {
+            r.write(f, &ten.replace("5\n", "shown\n"));
+        }
+        r.git(&["add", "."]);
+        r.git(&["mv", "ren", "d/renamed"]);
+        r.git(&["rm", "-q", "--cached", "gone2"]);
+        r.git(&["update-index", "--chmod=+x", "mode"]);
+        std::fs::remove_file(r.path().join("gone")).unwrap();
+        std::fs::remove_file(r.path().join("f2d")).unwrap();
+        r.write("f2d/in", "in\n");
+        std::fs::remove_dir_all(r.path().join("d2f")).unwrap();
+        r.write("d2f", "file\n");
+        for f in ["m", "e.flt", "e.lf", "e.auto", "d/a b", "-x", "d/\u{e9}", "d/renamed"] {
+            r.write(f, &ten.replace("8\n", "shown\r\n"));
+        }
+        for f in ["n", "deep/er/n", "n.flt", "n.auto", "ita"] {
+            r.write(f, "shown\r\n");
+        }
+        r.git(&["add", "-N", "ita"]);
+        let tracked = [
+            "m",
+            "s",
+            "gone",
+            "gone2",
+            "ren",
+            "mode",
+            "f2d",
+            "d2f",
+            "d2f/x",
+            "e.flt",
+            "e.lf",
+            "e.auto",
+            "d/a b",
+            "-x",
+            "d/\u{e9}",
+            "d/renamed",
+            "ita",
+            "never/there",
+        ];
+        let untracked = ["n", "deep/er/n", "n.flt", "n.auto", "f2d/in"];
+        let mut sets: Vec<(Vec<&str>, Vec<&str>)> = tracked.iter().map(|p| (vec![*p], vec![])).collect();
+        sets.extend(untracked.iter().map(|p| (vec!["m"], vec![*p])));
+        sets.extend([(tracked.to_vec(), untracked.to_vec()), (vec!["m", "s"], vec!["n", "deep"]), (vec![], vec![])]);
+        for config in ["false", "true"] {
+            r.git(&["config", "core.autocrlf", config]);
+            for (tracked, untracked) in &sets {
+                let mut commits = Vec::new();
+                let mut ran = Vec::new();
+                // A variable only git knows: nothing is made here.
+                for by_git in [false, true] {
+                    let mut env = isolated_git_env();
+                    env.push(("GIT_AUTHOR_DATE".into(), "@1767300000 +0200".into()));
+                    env.push(("GIT_COMMITTER_DATE".into(), "@1767300060 -0330".into()));
+                    if by_git {
+                        env.push(("GIT_UNKNOWN_HERE".into(), "1".into()));
+                    }
+                    let log = Arc::new(CommandLog::new(100));
+                    let cli = GitCli::new(log.clone()).with_env(env);
+                    let (tmp, token) = (tempfile::tempdir().unwrap(), WriteToken::for_tests());
+                    let cx = SnapshotCx { cli: &cli, token: &token, root: r.path(), tmp: tmp.path() };
+                    let paths = strings(&[&tracked[..], untracked].concat());
+                    let snap = create(&cx, "x", &paths, &strings(untracked)).await.unwrap();
+                    restore_check(&r, &snap);
+                    commits.push(snap);
+                    ran.push(log.entries().len());
+                }
+                assert_eq!(commits[0].commit, commits[1].commit, "{tracked:?} {untracked:?} autocrlf={config}");
+                assert!(ran[0] < ran[1], "git made less: {ran:?}");
+            }
+        }
+        r.git(&["fsck", "--strict", "--no-dangling"]);
+    }
+}
+
+/// Everything a restore reads is stored.
+fn restore_check(r: &TestRepo, snap: &Snapshot) {
+    r.git(&["rev-list", "--objects", "--quiet", &snap.commit]);
+}

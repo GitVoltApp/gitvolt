@@ -19,6 +19,10 @@ use std::sync::Mutex;
 use std::time::Duration;
 use ts_rs::TS;
 
+mod counts;
+
+use counts::{Rest, Side};
+
 /// Above this size (either side), the diff viewer asks before loading.
 pub const LARGE_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// The same for a side read raw (an image, a PDF, audio, video, a font): its bytes go to the UI
@@ -530,6 +534,28 @@ fn totals(files: Vec<FileChange>) -> FileListPayload {
     FileListPayload { files, added, deleted, version: None }
 }
 
+/// `wip_staged` of a worktree whose status is known: git diffs only the files whose records can't be made here.
+async fn wip_staged_after(
+    repo: &gix::ThreadSafeRepository,
+    cli: &GitCli,
+    wt: &Path,
+    (mut raw, rest): (Vec<RawChange>, Rest),
+) -> Result<Vec<FileChange>, GbError> {
+    let paths = match rest {
+        Rest::None => Vec::new(),
+        Rest::Paths(paths) => paths,
+        Rest::All => return wip_staged(repo, cli, wt).await,
+    };
+    let Some(chunks) = pathspec_chunks(&paths) else { return wip_staged(repo, cli, wt).await };
+    for chunk in chunks {
+        let args = diff_porcelain(&["-M", "--cached", "--"]).into_iter().chain(chunk.iter().cloned());
+        let out = cli.run(GitInvocation::new(wt, args).env("GIT_LITERAL_PATHSPECS", "1")).await?;
+        raw.extend(parse_raw_numstat(&out.stdout)?);
+    }
+    raw.sort_by(|a, b| a.path.cmp(&b.path));
+    with_submodule_states(wt, changes(repo, raw, None).await?, HashMap::new()).await
+}
+
 /// A worktree's staged changes: index vs HEAD.
 async fn wip_staged(repo: &gix::ThreadSafeRepository, cli: &GitCli, wt: &Path) -> Result<Vec<FileChange>, GbError> {
     let raw = run(cli, wt, diff_porcelain(&["-M", "--cached"])).await?;
@@ -540,30 +566,36 @@ async fn wip_staged(repo: &gix::ThreadSafeRepository, cli: &GitCli, wt: &Path) -
 /// untracked files, given that worktree's `git status` (`entries`). An untracked file in `reuse`
 /// takes that line count instead of being read. The diff covers only the tracked paths status
 /// found changed in the worktree: a worktree full of stat-dirty files (a fresh clone, a tool
-/// that touched them) costs what its real changes do.
+/// that touched them) costs what its real changes do. `made`: the records made without git (`counts::records`).
 async fn wip_unstaged(
     repo: &gix::ThreadSafeRepository,
     cli: &GitCli,
     wt: &Path,
     entries: Vec<StatusEntry>,
+    (made, rest): (Vec<RawChange>, Rest),
     reuse: &HashMap<String, Option<u32>>,
     permit: Option<&RefreshPermit<'_>>,
 ) -> Result<Vec<FileChange>, GbError> {
     let name = wt.to_string_lossy().into_owned();
     let dirty = worktree_dirty_paths(&entries);
-    let mut changed: Vec<String> = entries
-        .iter()
-        .filter(|e| !matches!(e.kind, EntryKind::Untracked | EntryKind::Ignored) && e.worktree != '.')
-        .map(|e| e.path.clone())
-        .collect();
+    let mut changed: Vec<String> = match rest {
+        Rest::None => Vec::new(),
+        Rest::Paths(paths) => paths,
+        Rest::All => entries
+            .iter()
+            .filter(|e| !matches!(e.kind, EntryKind::Untracked | EntryKind::Ignored) && e.worktree != '.')
+            .map(|e| e.path.clone())
+            .collect(),
+    };
     changed.sort();
     changed.dedup();
-    // Nothing tracked changed in the worktree: the diff could only list phantoms, so it's skipped.
-    let raw = if changed.is_empty() {
+    // Nothing (else) tracked changed in the worktree: the diff could only list phantoms, so it's skipped.
+    let mut raw = if changed.is_empty() {
         Vec::new()
     } else {
         drop_phantom_stat_dirty(collapse_unmerged(unstaged_raw(cli, wt, &changed, permit).await?), &dirty)
     };
+    raw.extend(made);
     let conflicts: HashMap<String, crate::payload::ConflictKind> = entries
         .iter()
         .filter(|e| e.kind == EntryKind::Unmerged)
@@ -625,7 +657,8 @@ async fn wip_unstaged(
 /// written to since (by path). With `permit`, the unstaged diff refreshes the index as in a
 /// terminal; without, it changes nothing, like `file_list`.
 /// Each diff runs only when `entries` lists a change on its side: a write that leaves the
-/// worktree clean (most do) costs no diff, and a dirty one only the side it touched.
+/// worktree clean (most do) costs no diff, and a dirty one only the side it touched. And only over the files whose
+/// records aren't made here from that status (`counts`).
 pub(crate) async fn wip_lists(
     repo: &gix::ThreadSafeRepository,
     cli: &GitCli,
@@ -634,11 +667,17 @@ pub(crate) async fn wip_lists(
     reuse: &HashMap<String, Option<u32>>,
     permit: Option<&RefreshPermit<'_>>,
 ) -> Result<(FileListPayload, FileListPayload), GbError> {
-    let any_staged =
-        entries.iter().any(|e| !matches!(e.kind, EntryKind::Untracked | EntryKind::Ignored) && e.index != '.');
-    let staged = async { if any_staged { wip_staged(repo, cli, wt).await } else { Ok(Vec::new()) } };
-    let (staged, unstaged) =
-        futures_util::future::join(staged, wip_unstaged(repo, cli, wt, entries, reuse, permit)).await;
+    let tracked: Vec<StatusEntry> =
+        entries.iter().filter(|e| !matches!(e.kind, EntryKind::Untracked | EntryKind::Ignored)).cloned().collect();
+    let alike = !tracked.is_empty() && cli.reads_alike().await;
+    let tracked = std::sync::Arc::new(tracked);
+    let records = |side: Side| {
+        let (wt, tracked) = (wt.to_path_buf(), tracked.clone());
+        off_runtime(move || counts::records(&wt, &tracked, side, alike))
+    };
+    let staged = async { wip_staged_after(repo, cli, wt, records(Side::Staged).await?).await };
+    let unstaged = async { wip_unstaged(repo, cli, wt, entries, records(Side::Unstaged).await?, reuse, permit).await };
+    let (staged, unstaged) = futures_util::future::join(staged, unstaged).await;
     Ok((totals(staged?), totals(unstaged?)))
 }
 
@@ -742,7 +781,7 @@ async fn unstaged_kept(
         (stamps, reuse)
     })
     .await?;
-    let files = wip_unstaged(repo, cli, wt, entries, &reuse, None).await?;
+    let files = wip_unstaged(repo, cli, wt, entries, (Vec::new(), Rest::All), &reuse, None).await?;
     let counts = files
         .iter()
         .filter(|f| f.old == BlobSource::Absent)
@@ -849,7 +888,10 @@ pub(crate) async fn file_list_kept(
             let wt = resolved(worktree)?;
             match memo {
                 Some(memo) => unstaged_kept(repo, cli, wt, memo).await?,
-                None => wip_unstaged(repo, cli, wt, status(cli, wt).await?, &HashMap::new(), None).await?,
+                None => {
+                    let all = (Vec::new(), Rest::All);
+                    wip_unstaged(repo, cli, wt, status(cli, wt).await?, all, &HashMap::new(), None).await?
+                }
             }
         }
     };

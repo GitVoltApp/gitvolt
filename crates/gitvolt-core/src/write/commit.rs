@@ -8,9 +8,11 @@ use crate::events::{ChangeKind, OpKind};
 use crate::git::{GitCli, GitInvocation};
 use crate::journal::UndoKind;
 use crate::status::EntryKind;
+use crate::write::objects::{Made, index_tree};
 use crate::write::types::{Expect, WriteResult};
-use crate::write::{Plan, Pre, WriteCx, WriteIntent, head_state, run_write};
+use crate::write::{Plan, Pre, WriteCx, WriteIntent, WriteToken, head_state, run_write};
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::OnceLock;
 use ts_rs::TS;
@@ -120,6 +122,24 @@ fn resolve_first(n: usize) -> GbError {
     )
 }
 
+/// How many files are conflicted, and whether any is staged, as the index and HEAD say; `None`: git is to say.
+async fn index_says(cli: &GitCli, root: &Path) -> Result<Option<(usize, bool)>, GbError> {
+    let made = Made::open(cli, &WriteToken::mint(), root).await?;
+    // Not made here, its trees would be stored.
+    if !made.here() {
+        return Ok(None);
+    }
+    let index = made.repo.index_or_empty().map_err(gix_err)?;
+    let unmerged: BTreeSet<_> = index.entries().iter().filter(|e| e.stage_raw() != 0).map(|e| e.path(&index)).collect();
+    if !unmerged.is_empty() {
+        return Ok(Some((unmerged.len(), true)));
+    }
+    let head = made.repo.head_tree_id_or_empty().map_err(gix_err)?;
+    let Some(tree) = index_tree(&made, &index)? else { return Ok(None) };
+    let staged = tree != head && crate::write::stash::trees_differ(&made.repo, &head.to_string(), &tree.to_string())?;
+    Ok(Some((0, staged)))
+}
+
 impl WriteIntent for Commit {
     type Outcome = CommitOutcome;
     fn kind(&self) -> OpKind {
@@ -185,19 +205,25 @@ impl WriteIntent for Commit {
             return Err(GbError::in_progress("merge"));
         }
         // What git would refuse with a generic error (its "nothing to commit" is on stdout).
-        let entries = crate::status::status(&pre.api.cli, pre.root).await?;
-        let conflicted = entries.iter().filter(|e| e.kind == EntryKind::Unmerged).count();
+        let index = if self.stage_all { None } else { index_says(&pre.api.cli, pre.root).await? };
+        let (conflicted, some) = match index {
+            Some(said) => said,
+            None => {
+                let entries = crate::status::status(&pre.api.cli, pre.root).await?;
+                let staged = entries
+                    .iter()
+                    .any(|e| matches!(e.kind, EntryKind::Ordinary | EntryKind::Renamed) && e.index != '.');
+                let changed = entries.iter().any(|e| e.kind != EntryKind::Ignored);
+                let conflicted = entries.iter().filter(|e| e.kind == EntryKind::Unmerged).count();
+                (conflicted, staged || self.stage_all && changed)
+            }
+        };
         if conflicted > 0 {
             return Err(resolve_first(conflicted));
         }
         // A merge commits even with nothing staged (its result may equal HEAD's tree).
-        if !self.amend && !merging {
-            let staged =
-                entries.iter().any(|e| matches!(e.kind, EntryKind::Ordinary | EntryKind::Renamed) && e.index != '.');
-            let changed = entries.iter().any(|e| e.kind != EntryKind::Ignored);
-            if !(staged || self.stage_all && changed) {
-                return Err(GbError::new(GbErrorKind::InvalidInput, "Nothing to commit"));
-            }
+        if !self.amend && !merging && !some {
+            return Err(GbError::new(GbErrorKind::InvalidInput, "Nothing to commit"));
         }
         note_detached(pre, &self.detached);
         Ok(Plan::default())

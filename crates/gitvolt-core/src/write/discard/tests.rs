@@ -867,6 +867,8 @@ async fn the_label_counts_what_plan_found() {
 async fn a_file_discard_costs_what_the_file_does() {
     let data = tempfile::tempdir().unwrap();
     let r = dirty();
+    // The lists after it end in a diff of git's, with counts only git gives (`diff::counts`).
+    r.git(&["config", "diff.algorithm", "patience"]);
     let api = api(data.path());
     let id = open(&api, &r).await;
     let skip = api.cli.log().entries().len();

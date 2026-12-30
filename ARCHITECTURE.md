@@ -249,8 +249,9 @@ when it can't take the lock. Every other read runs with `GIT_OPTIONAL_LOCKS=0`.
 
 ### Writes
 
-Every write runs the git CLI, never gix, and every write goes through one function, `run_write`
-(`write/mod.rs`). A write is a `WriteIntent`; only the write module can mint the `WriteToken` that
+Every write runs the git CLI, and every write goes through one function, `run_write`
+(`write/mod.rs`). Refs, the index and the files are git's alone to change; what GitVolt may write
+itself is objects (below). A write is a `WriteIntent`; only the write module can mint the `WriteToken` that
 `GitInvocation::write` requires, so a read path can't build a write by accident. An API test
 (`WRITE_METHODS` in `api/tests/never_writes.rs`) checks that every method either is a declared write or never writes
 (an index refresh aside: the index's entries stay as they were).
@@ -261,10 +262,18 @@ per-repo settings), commit signing works however it's configured, and credential
 agents are used as usual.
 
 A process costs 10 to 60 ms on Windows, so an operation asks git each question once. A stash of some files picks them
-from one `git status` read under the lock (`write/stash/seen.rs`), reads the commits, trees, blobs and stash list it
-works with in process, and makes its trees and commits there too, stored by git several at a time and checked against
-the ids git prints (`write/stash/objects.rs`). What guards against another program's change stays a read of its own,
-made just before the step it guards.
+from one `git status` read under the lock (`write/stash/seen.rs`) and reads the commits, trees, blobs and stash list it
+works with in process. What guards against another program's change stays a read of its own, made just before the step
+it guards.
+
+Trees, commits and blobs that only GitVolt makes (undo snapshots, a narrowed stash, the staging log's trees) are stored
+in process (`write/objects.rs`): an object is named by its content, so the same bytes are git's object whoever wrote
+them. Each is written whole beside the others, flushed to the disk where git would flush it (`core.fsync`), then moved
+to its name, what it names before it. A worktree's file goes in that way only when `rules.rs` is sure of the blob `git
+add` would make: no filter, `ident` or encoding, and line endings only by the plain `autocrlf` and `text=auto` rule. The
+WIP lists' line counts are made the same way from the status just read (`diff/counts.rs`), where git's diff can only be
+a shortest one. Anything else, a git whose environment isn't this process's (`git/alike.rs`) or a setting that has
+objects stored otherwise goes to git, as before.
 
 `run_write`'s steps, in order:
 
@@ -324,8 +333,8 @@ The journal (`journal/`) records GitVolt's own operations, one file per worktree
 (`<data>/journal/<hash>.json`, mode 0600), never inside `.git`. It keeps the last 50 operations. An
 entry holds the ref moves (applied back with compare-and-swap, so a change made outside GitVolt
 isn't overwritten) and, where files were at risk, a snapshot: stash-shaped commits of the index,
-the worktree and the untracked files involved, built through a temporary index so the real one is
-never touched. No ref points at them, so git's default prune expiry (two weeks) keeps them, and
+the worktree and the untracked files involved, built in process or through a temporary index, so the
+real one is never touched. No ref points at them, so git's default prune expiry (two weeks) keeps them, and
 the journal lets them go after the same 14 days. Undo and redo are writes themselves. Redo replays the
 recorded result; it never re-runs the original command, so hooks and signing don't run twice.
 

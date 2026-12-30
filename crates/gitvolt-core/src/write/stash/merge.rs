@@ -7,6 +7,7 @@ use super::{Bytes, nul_bytes};
 use crate::error::{GbError, gix_err};
 use crate::git::{GitCli, GitInvocation};
 use crate::write::WriteCx;
+use crate::write::objects::{Made, index_tree};
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -85,11 +86,17 @@ async fn merge_file(cx: &WriteCx<'_>, ours: &str, base: &str, theirs: &str) -> R
         args.push(path.into_os_string());
     }
     match cx.api.cli.run(GitInvocation::new(cx.root, args)).await {
-        Ok(out) => Ok(Ok(String::from_utf8_lossy(
-            &cx.api.cli.run(cx.git_stash(["hash-object", "-w", "--stdin"]).stdin(out.stdout)).await?.stdout,
-        )
-        .trim()
-        .to_string())),
+        Ok(out) => {
+            let mut made = Made::open(&cx.api.cli, &cx.token, cx.root).await?;
+            if made.here() {
+                let id = made.put(gix::objs::Kind::Blob, &out.stdout)?;
+                made.store()?;
+                return Ok(Ok(id.to_string()));
+            }
+            drop(made);
+            let stored = cx.api.cli.run(cx.git_stash(["hash-object", "-w", "--stdin"]).stdin(out.stdout)).await?;
+            Ok(Ok(String::from_utf8_lossy(&stored.stdout).trim().to_string()))
+        }
         // `error: Cannot merge binary files: …`; otherwise its exit code counts the conflicts.
         Err(e) if e.stderr.as_deref().unwrap_or_default().contains("binary") => Ok(Err(Clash::Binary)),
         Err(_) => Ok(Err(Clash::Lines)),
@@ -112,6 +119,21 @@ impl TempIndex {
             std::fs::copy(&real, &path)?;
         }
         Ok(Self { _dir: dir, path })
+    }
+
+    /// Its tree (`git write-tree`).
+    async fn tree(&self, cx: &WriteCx<'_>) -> Result<String, GbError> {
+        let mut made = Made::open(&cx.api.cli, &cx.token, cx.root).await?;
+        if made.here()
+            && let Ok(index) = gix::index::File::at(&self.path, made.repo.object_hash(), false, Default::default())
+            && let Some(tree) = index_tree(&made, &index)?
+        {
+            made.store()?;
+            return Ok(tree.to_string());
+        }
+        drop(made);
+        let out = cx.api.cli.run(cx.git_stash(["write-tree"]).env("GIT_INDEX_FILE", &self.path)).await?;
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 
     /// Its entries, the unmerged ones left out.
@@ -204,11 +226,7 @@ pub(super) async fn index_records(cli: &GitCli, root: &Path, index: &Path) -> Re
 /// writes them, through a two-way `read-tree -m -u` on the temp index: it refuses a file that
 /// changed since `files_now` read it. The other permission bits are kept.
 pub(super) async fn write_files(cx: &mut WriteCx<'_>, temp: &TempIndex, results: &[Change]) -> Result<(), GbError> {
-    let old = String::from_utf8_lossy(
-        &cx.api.cli.run(cx.git_stash(["write-tree"]).env("GIT_INDEX_FILE", &temp.path)).await?.stdout,
-    )
-    .trim()
-    .to_string();
+    let old = temp.tree(cx).await?;
     let new = write_trees(cx, &[(&old, results.iter().collect())]).await?.remove(0);
     move_files(cx, temp, results, &old, &new).await
 }
