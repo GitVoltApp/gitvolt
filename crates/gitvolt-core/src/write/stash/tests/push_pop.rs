@@ -430,8 +430,8 @@ async fn undoing_a_conflicting_pop_keeps_a_resolution_made_since() {
     assert_eq!(RepoState::capture(&c), held, "the resolution is kept");
 }
 
-/// A stash with line 1 staged, under a commit that changed line 4: git refuses its index
-/// part (the hunk's context moved), but its changes merge cleanly.
+/// Line 1 staged, then put back in the file, whose line 8 changed. Stashed, and line 1 committed otherwise
+/// (`commit_line_1`): git refuses the index part, but the file's changes merge cleanly.
 fn refused_index_repo() -> TestRepo {
     let r = TestRepo::new();
     identity(&r);
@@ -440,12 +440,13 @@ fn refused_index_repo() -> TestRepo {
     r.git(&["commit", "-q", "-m", "one"]);
     r.write("a.txt", "one\n2\n3\n4\n5\n6\n7\n8\n");
     r.git(&["add", "a.txt"]);
+    r.write("a.txt", "1\n2\n3\n4\n5\n6\n7\neight\n");
     r
 }
 
-fn move_line_4(r: &TestRepo) {
-    r.write("a.txt", "1\n2\n3\nfour\n5\n6\n7\n8\n");
-    r.git(&["commit", "-q", "-am", "four"]);
+fn commit_line_1(r: &TestRepo) {
+    r.write("a.txt", "uno\n2\n3\n4\n5\n6\n7\n8\n");
+    r.git(&["commit", "-q", "-am", "uno"]);
 }
 
 /// The undo of a push asks "Apply without restoring what was staged?" as Apply
@@ -458,13 +459,13 @@ async fn a_pushs_undo_can_apply_without_the_index() {
     send(&env.api, json!({"method": "stashPush", "params": {"repo": id, "worktree": wt(&r), "message": "s"}}))
         .await
         .unwrap();
-    move_line_4(&r);
+    commit_line_1(&r);
     let entry = journal(&env.api, id, &r).await["undo"]["entry"].clone();
     let undo = |without: bool| json!({"method": "undo", "params": {"repo": id, "worktree": wt(&r), "entry": entry, "withoutIndex": without}});
     let e = send(&env.api, undo(false)).await.unwrap_err();
     assert_eq!(serde_json::to_value(&e).unwrap()["detail"], json!({"kind": "applyWithoutIndex"}));
     send(&env.api, undo(true)).await.unwrap();
-    assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "one\n2\n3\nfour\n5\n6\n7\n8\n");
+    assert_eq!(std::fs::read_to_string(r.path().join("a.txt")).unwrap(), "uno\n2\n3\n4\n5\n6\n7\neight\n");
     assert_eq!(r.git(&["stash", "list"]), "");
 }
 
@@ -474,7 +475,7 @@ async fn a_pop_made_without_the_index_redoes_without_it() {
     let env = WriteEnv::new();
     let r = refused_index_repo();
     r.git(&["stash", "push", "-q", "-m", "s"]);
-    move_line_4(&r);
+    commit_line_1(&r);
     let id = open(&env.api, &r).await;
     let oid = top(&r);
     let pop = |without: bool| json!({"method": "stashApply", "params": {"repo": id, "worktree": wt(&r), "oid": oid, "pop": true, "withoutIndex": without}});

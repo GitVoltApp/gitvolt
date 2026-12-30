@@ -211,7 +211,7 @@ pub fn classify_stderr(stderr: &str) -> GbErrorKind {
         ),
         (
             Conflict,
-            &["CONFLICT (", "Merge conflict", "needs merge", "resolve your current index first", "Conflicts in index"],
+            &["CONFLICT (", "Merge conflict", "needs merge", "resolve your current index first", "onflicts in index"],
         ),
         // `read-tree -m -u` (undo's Rewind) refusing over local changes: "Entry 'a' not uptodate. Cannot merge."
         (
@@ -285,6 +285,8 @@ mod tests {
         use GbErrorKind::*;
         let cases = [
             ("Conflicts in index. Try without --index.", Conflict),
+            // git 2.98's.
+            ("error: conflicts in index. Try without --index.", Conflict),
             (
                 "error: The following untracked working tree files would be overwritten by checkout:\n\ta.txt",
                 DirtyWorktree,

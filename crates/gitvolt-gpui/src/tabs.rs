@@ -903,6 +903,13 @@ impl GitVolt {
         self.active = self.tabs.iter().position(|t| Some(&t.state_id) == active.as_ref()).unwrap_or(self.active);
     }
 
+    /// Where a tab opened from the active one goes: right after it, or after the group it's in, which stays together.
+    pub(crate) fn place_after_active(&self) -> usize {
+        let Some(t) = self.tabs.get(self.active) else { return self.tabs.len() };
+        let group = self.group_of_tab(&t.state_id).and_then(|g| g["id"].as_str().map(str::to_string));
+        group.and_then(|g| self.group_id_tabs(&g).last().copied()).unwrap_or(self.active) + 1
+    }
+
     /// The last tab of group `id`, in strip order.
     fn group_last_tab(&self, id: &str) -> Option<String> {
         self.group_id_tabs(id).last().and_then(|i| self.tabs.get(*i)).map(|t| t.state_id.clone())
@@ -1681,6 +1688,29 @@ mod tests {
                     (group["collapsed"].as_bool(), group["tabs"].as_array().map(Vec::len)),
                     (Some(false), Some(3))
                 );
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn an_open_tab_from_inside_a_group_goes_after_it(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        window
+            .update(&mut cx, |v, _, cx| {
+                let ids = three_tabs(v, cx);
+                v.tab_new_group(ids[0].clone(), cx);
+                let g = v.groups()[0]["id"].as_str().unwrap().to_string();
+                v.tab_add_to_group(ids[1].clone(), g, cx);
+                let mut opened_at = |active: usize| {
+                    v.active = active;
+                    v.open_blank_tab(cx);
+                    let at = v.active;
+                    v.tabs.remove(at);
+                    at
+                };
+                assert_eq!(opened_at(0), 2, "not between its tabs");
+                assert_eq!(opened_at(1), 2);
+                assert_eq!(opened_at(2), 3, "in none: right after it");
             })
             .unwrap();
     }

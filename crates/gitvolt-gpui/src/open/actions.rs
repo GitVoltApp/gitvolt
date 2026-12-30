@@ -114,8 +114,7 @@ impl GitVolt {
 
     /// A new tab on the Open Repository screen, after the active one.
     pub(crate) fn open_blank_tab(&mut self, cx: &mut Context<Self>) -> u32 {
-        let at = if self.tabs.is_empty() { 0 } else { (self.active + 1).min(self.tabs.len()) };
-        self.open_blank_tab_at(at, cx)
+        self.open_blank_tab_at(self.place_after_active(), cx)
     }
 
     /// After the active tab, or at `at` (the strip's empty space asks for the end).
