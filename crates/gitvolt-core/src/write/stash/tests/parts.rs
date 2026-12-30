@@ -156,7 +156,7 @@ async fn both_parts_of_a_mixed_file_pop_back_in_either_order() {
 
 /// A terminal's pop: a Staged stash pops back with `--index` onto unedited files (nothing
 /// else staged: git's resets the whole index first); an Unstaged one with `--index` while the
-/// index is its index part, else without it (git's `--index` refuses a staged part).
+/// index is its index part, else without it (before 2.98, git's `--index` refuses a staged part).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_terminals_pop_restores_each_part() {
     let env = WriteEnv::new();
@@ -181,15 +181,16 @@ async fn a_terminals_pop_restores_each_part() {
     // The index is the stash's index part whole: git skips it.
     r.git(&["stash", "pop", "-q", "--index"]);
     assert_eq!(RepoState::capture(&r), before);
-    // Another file staged since: git's `--index` refuses ("Conflicts in index"), and without it
-    // the stash comes back the same.
+    // Another file staged since: git's `--index` refuses before 2.98 ("Conflicts in index"), and without it the stash
+    // comes back the same.
     stash_part(&env.api, id, &r, &["a.txt", "b.txt", "n.txt"], "unstaged").await.unwrap();
     r.write("c.txt", "c\n");
     r.git(&["add", "c.txt"]);
     let before = RepoState::capture(&r);
-    assert!(r.try_git(&["stash", "apply", "-q", "--index"]).is_err());
-    assert_eq!(RepoState::capture(&r), before, "git's refusal changed nothing");
-    r.git(&["stash", "pop", "-q"]);
+    if r.try_git(&["stash", "apply", "-q", "--index"]).is_err() {
+        assert_eq!(RepoState::capture(&r), before, "git's refusal changed nothing");
+        r.git(&["stash", "pop", "-q"]);
+    }
     assert_eq!(r.git(&["status", "--porcelain"]), "MM a.txt\n M b.txt\nA  c.txt\n?? n.txt");
 }
 
