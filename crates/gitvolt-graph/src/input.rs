@@ -130,7 +130,7 @@ pub struct GraphInput {
     pub refs: RefsIn,
     pub worktrees: Vec<WorktreeIn>,
     /// (index into `worktrees`, its counts) for every worktree with a WIP row, in worktree order.
-    #[ts(type = "Array<[number, import('./WipCounts').WipCounts]>")]
+    #[ts(type = "Array<[number, import('../../api/gen/WipCounts').WipCounts]>")]
     pub wip: Vec<(usize, WipCounts)>,
     /// Each worktree's operation in progress, keyed by its `path`. Copied into the payload as
     /// given: the caller lists only usable worktrees (neither bare nor prunable).

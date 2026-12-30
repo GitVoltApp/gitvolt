@@ -6,6 +6,7 @@ import type { HostKind } from "./HostKind";
 import type { ProxyMode } from "./ProxyMode";
 import type { RecentRepo } from "./RecentRepo";
 import type { RemoteConnection } from "./RemoteConnection";
+import type { RepoGroup } from "./RepoGroup";
 import type { RepoSettings } from "./RepoSettings";
 import type { SavedTabGroup } from "./SavedTabGroup";
 import type { TabGroup } from "./TabGroup";
@@ -29,6 +30,14 @@ closedTabs: Array<ClosedTab>,
  * Newest first.
  */
 recent: Array<RecentRepo>, 
+/**
+ * The Open Repository screen's groups of repositories, in the order they were made (the screen sorts them by name).
+ */
+repoGroups?: Array<RepoGroup>, 
+/**
+ * Those open in the tree of them, by id.
+ */
+openRepoGroups?: Array<string>, 
 /**
  * Repositories opened on other machines through the remote form, newest first.
  */

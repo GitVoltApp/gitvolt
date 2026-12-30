@@ -103,6 +103,11 @@
 .tab-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-close { all: unset; display: inline-flex; padding: 3px; border-radius: 3px; opacity: 0.6; cursor: pointer; transition: opacity var(--motion-fast), background-color var(--motion-fast); }
 .tab-close:hover { opacity: 1; background: var(--control-hover-bg); }
+/* While its repository opens, a spinner in the ×'s place, which is back under the pointer. */
+.tab-close:has(.tab-opening) { position: relative; }
+.tab-opening { position: absolute; animation: spinner-turns 60s linear infinite; }
+.tab:hover .tab-opening, .tab:not(:hover) .tab-opening + svg { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .tab-opening { animation: none; } }
 .tab-rename { width: 100%; font: inherit; color: inherit; background: var(--panel-bg1); border: 1px solid var(--blue); border-radius: 3px; padding: 1px 4px; cursor: text; }
 
 .profile-switcher { all: unset; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; color: var(--text-secondary); cursor: pointer; transition: background-color var(--motion-fast), color var(--motion-fast); }

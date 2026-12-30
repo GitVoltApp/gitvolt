@@ -8,6 +8,12 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 ### Added
 
 - **macOS menu bar:** GitVolt, Edit, Window and Help, so Cmd+H, Cmd+M and Ctrl+Cmd+F work (#52).
+- **Groups of repositories**, a tab of the Open repository screen: a repository can be in several, and groups can hold
+  groups. They fold like a file tree, one at a time or all at once. Each says how many files changed and aren't committed
+  yet in its repositories, added up, and each repository its own. A group's + chooses the repositories in it, its folder
+  button opens them all, each group in a tab group of its name and colour, and a right-click on a repository chooses the
+  groups it's in.
+- **A middle click on a tab group's chip** saves and closes the group. The tab bar's menu has it under Saved groups.
 
 ### Changed
 

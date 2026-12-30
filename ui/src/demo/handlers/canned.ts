@@ -8,6 +8,7 @@ import { redact } from '../engine/remotes';
 import { compareBytewise } from '../engine/read/bytes';
 import { fail, viewOf } from '../engine/read/seam';
 import { listWorktrees } from '../engine/read/worktrees';
+import { statusEntries, summarize } from '../engine/write/status';
 import { commandEntries, requestEntries } from '../log';
 import type { HandlerTable } from '../transport';
 
@@ -115,7 +116,7 @@ export function checkEditorTemplate(template: string): void {
 
 export const cannedHandlers: Pick<
   HandlerTable,
-  'commandLog' | 'requestLog' | 'diagnostics' | 'updateStatus' | 'updateCheck' | 'updateCancel' | 'fontFamilies' | 'listOpeners' | 'listOpenersFor' | 'scanRepos' | 'scanFolders' | 'suggestReposFolder' | 'validateEditorTemplate' | 'networkStatus'
+  'commandLog' | 'requestLog' | 'diagnostics' | 'updateStatus' | 'updateCheck' | 'updateCancel' | 'fontFamilies' | 'listOpeners' | 'listOpenersFor' | 'scanRepos' | 'scanFolders' | 'wipCounts' | 'suggestReposFolder' | 'validateEditorTemplate' | 'networkStatus'
 > = {
   commandLog: async () => commandEntries(),
   requestLog: async () => requestEntries(),
@@ -141,6 +142,13 @@ export const cannedHandlers: Pick<
     const byPath = new Map<string, ScannedRepo>();
     for (const root of new Set(roots)) for (const r of await scan(ctx, root)) if (!byPath.has(r.path)) byPath.set(r.path, r);
     return [...byPath.values()].sort((a, b) => b.modified - a.modified || compareBytewise(a.path, b.path));
+  },
+  // Of one whose bundle is open, as `scan`'s branches.
+  wipCounts: async ({ path }, ctx) => {
+    const open = path.startsWith(`${DEMO_ROOT}/`) ? ctx.repos.loaded(path.slice(DEMO_ROOT.length + 1)) : undefined;
+    const main = open && (await listWorktrees(viewOf(open))).find((w) => w.isMain);
+    if (!main) return fail('NotFound', `not open in the demo: ${path}`);
+    return summarize(await statusEntries(viewOf(open), main.path));
   },
   validateEditorTemplate: async ({ template }) => {
     checkEditorTemplate(template);

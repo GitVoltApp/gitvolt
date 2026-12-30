@@ -1,8 +1,8 @@
 //! The Open screen's GitVolt handlers: the profile's recents and folders, Open tabs, scanning, picking a folder, cloning.
 
 use super::{
-    OPEN_TAB_IDS, OpenScreen, add_recent, clone_dest_problem, clone_url_problem, repo_name_from_url, repos_folders,
-    scanned_of,
+    OPEN_TAB_IDS, OpenScreen, OpenView, add_recent, clone_dest_problem, clone_url_problem, repo_name_from_url,
+    repos_folders, scanned_of,
 };
 use crate::app::{GitVolt, Tab};
 use gitvolt_core::api::Request;
@@ -127,21 +127,36 @@ impl GitVolt {
 
     /// An Open tab at `at` in the strip, made the active one.
     pub(crate) fn open_blank_tab_at(&mut self, at: usize, cx: &mut Context<Self>) -> u32 {
-        let id = self.next_open_id();
-        let mut tab = Tab::new(id, "Open repository".into(), cx);
-        tab.open_screen = Some(Box::new(OpenScreen::new(id, cx)));
+        let tab = self.new_open_tab(cx);
+        let id = tab.id;
         let at = at.min(self.tabs.len());
         self.tabs.insert(at, tab);
         self.active = at;
+        self.fill_open_tab(id, cx);
+        id
+    }
+
+    /// An Open tab, not in the strip yet.
+    pub(crate) fn new_open_tab(&mut self, cx: &mut Context<Self>) -> Tab {
+        let id = self.next_open_id();
+        let mut tab = Tab::new(id, "Open repository".into(), cx);
+        let mut screen = OpenScreen::new(id, cx);
+        screen.view = self.open_view;
+        tab.open_screen = Some(Box::new(screen));
+        tab
+    }
+
+    /// Reads what the page of Open tab `id` lists.
+    pub(crate) fn fill_open_tab(&mut self, id: u32, cx: &mut Context<Self>) {
         self.refresh_open_tabs(cx);
         self.load_ssh_hosts(id, cx);
         cx.notify();
-        id
     }
 
     /// `file.clone`: a new Open tab with the keyboard in its URL.
     pub(crate) fn open_clone_tab(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
         let id = self.open_blank_tab_or_at(at, cx);
+        self.show_open_view(id, OpenView::Repositories, cx);
         if let Some(handle) = self.open_tab(id).map(|s| s.url.read(cx).focus.clone()) {
             self.focus_next_frame = Some(handle);
         }
@@ -151,6 +166,7 @@ impl GitVolt {
     /// are off, on the Remote box's "Download and enable".
     pub(crate) fn open_remote_form_tab(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
         let id = self.open_blank_tab_or_at(at, cx);
+        self.show_open_view(id, OpenView::Repositories, cx);
         let on = self.remote_enabled();
         let handle = self.open_tab_mut(id).map(|s| match on {
             true => s.remote.host.read(cx).focus.clone(),
@@ -161,7 +177,21 @@ impl GitVolt {
         }
     }
 
-    fn open_tab(&self, id: u32) -> Option<&OpenScreen> {
+    pub(super) fn show_open_view(&mut self, id: u32, view: OpenView, cx: &mut Context<Self>) {
+        if let Some(s) = self.open_tab_mut(id) {
+            s.view = view;
+        }
+        cx.notify();
+    }
+
+    /// A press on one of the page's tabs: the next page opens on it too.
+    pub(super) fn choose_open_view(&mut self, id: u32, view: OpenView, cx: &mut Context<Self>) {
+        self.open_view = view;
+        self.save_layout();
+        self.show_open_view(id, view, cx);
+    }
+
+    pub(super) fn open_tab(&self, id: u32) -> Option<&OpenScreen> {
         self.tabs.iter().find(|t| t.id == id)?.open_screen.as_deref()
     }
 
@@ -182,6 +212,7 @@ impl GitVolt {
         let want: Vec<u32> = self
             .tabs
             .iter()
+            .filter(|t| !t.opening)
             .filter(|t| t.open_screen.as_ref().is_some_and(|s| s.repos.is_none() || s.scanned != folders))
             .map(|t| t.id)
             .collect();

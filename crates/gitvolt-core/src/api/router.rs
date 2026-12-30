@@ -168,6 +168,7 @@ routes! { self, req;
     WorktreeFiles { repo, worktree } -> Vec<String> => self.worktree_files(repo, worktree).await,
     WorktreePathKind { repo, worktree, path } -> Option<PathKind> => self.worktree_path_kind(repo, worktree, path).await,
     PeekRepo { path } -> RepoPeek => blocking(move || crate::details::peek_repo(Path::new(&path))).await,
+    WorktreeAt { path } -> String => blocking(move || Ok(super::repos::discover(&path)?.1.display().to_string())).await,
     Signature { repo, id } -> SignaturePayload => self.signature(repo, id).await,
     #[cfg(feature = "desktop")]
     Avatar { email, repo, name } -> Option<AvatarPayload> => self.avatar(email, repo, name).await,
@@ -365,6 +366,7 @@ routes! { self, req;
     SetProxyPassword { password } -> Option<crate::forge::TokenStorage> => self.set_proxy_password(password).await,
     ScanRepos { root, refresh } -> Vec<ScannedRepo> => self.scan_root(root, refresh).await,
     ScanFolders { roots, refresh } -> Vec<ScannedRepo> => self.scan_folders(roots, refresh).await,
+    WipCounts { path } -> crate::status::WipCounts => self.wip_counts(&path).await,
     SuggestReposFolder -> Option<String> => Ok(crate::scan::suggest_repos_folder(self.home.as_deref())),
     ListFolders { path } -> FolderListing => {
         let home = self.home.clone();

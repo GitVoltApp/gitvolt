@@ -22,6 +22,13 @@ describe('repo handlers', () => {
     await expect(t.call({ method: 'peekRepo', params: { path: '/demo/basic/src' } })).rejects.toMatchObject({ kind: 'NotFound' });
   });
 
+  test('worktreeAt: the worktree a path is in', async () => {
+    const t = transport();
+    expect(await t.call({ method: 'worktreeAt', params: { path: '/demo/basic/src' } })).toBe('/demo/basic');
+    expect(await t.call({ method: 'worktreeAt', params: { path: '/demo/.extra/basic/wt-hotfix' } })).toBe('/demo/.extra/basic/wt-hotfix');
+    await expect(t.call({ method: 'worktreeAt', params: { path: '/home/someone' } })).rejects.toMatchObject({ kind: 'NotFound' });
+  });
+
   test('repoInfo', async () => {
     const t = transport();
     await t.call({ method: 'openRepo', params: { path: '/demo/basic' } });

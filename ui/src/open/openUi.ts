@@ -1,8 +1,11 @@
 import { create } from 'zustand';
 
-/** `file.clone` asks the Open tab `focusClone` to focus its URL field (`CloneForm`). */
-export const useOpenUi = create<{ focusClone: string | null; requestClone(tabId: string): void; consume(): void }>((set) => ({
-  focusClone: null,
-  requestClone: (tabId) => set({ focusClone: tabId }),
-  consume: () => set({ focusClone: null }),
+/**
+ * What the Open tab `tab` was opened for (`file.clone`, `file.openRemote`): its page starts on Repositories, where both
+ * are, whichever view was chosen last. Clone's URL field takes the focus too (`CloneForm`).
+ */
+export const useOpenUi = create<{ asked: { tab: string; form: 'clone' | 'remote' } | null; ask(tab: string, form: 'clone' | 'remote'): void; consume(): void }>((set) => ({
+  asked: null,
+  ask: (tab, form) => set({ asked: { tab, form } }),
+  consume: () => set({ asked: null }),
 }));

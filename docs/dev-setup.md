@@ -222,7 +222,8 @@ A few things that matter while developing:
 - **Open Repository** (Ctrl+O, or the automatic tab of an empty profile): Recent (pinned first,
   filterable), "Your repos" (a scan of the profile's default repos folder; a banner offers to set
   one), **Open folder…** and Clone. Any folder inside a repository opens that repository; a linked
-  worktree opens as its own tab. **Open folder…** needs the desktop portal on Linux (above).
+  worktree opens as its own tab. **Open folder…** needs the desktop portal on Linux (above). Its
+  Groups tab is a tree of groups of repositories, kept in the profile's `repoGroups`.
 - **Command palette:** Ctrl+P. Prefixes narrow it to one group: `>` actions, `@` branches and
   tags, `/` files at HEAD, `#` settings (opens the Settings dialog on that setting). The Settings
   dialog itself is Ctrl+, (or the hamburger's File menu).

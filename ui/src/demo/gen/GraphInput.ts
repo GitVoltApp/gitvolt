@@ -12,7 +12,7 @@ export type GraphInput = { refs: RefsIn, worktrees: Array<WorktreeIn>,
 /**
  * (index into `worktrees`, its counts) for every worktree with a WIP row, in worktree order.
  */
-wip: Array<[number, import('./WipCounts').WipCounts]>, 
+wip: Array<[number, import('../../api/gen/WipCounts').WipCounts]>, 
 /**
  * Each worktree's operation in progress, keyed by its `path`. Copied into the payload as
  * given: the caller lists only usable worktrees (neither bare nor prunable).

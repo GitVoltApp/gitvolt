@@ -43,8 +43,26 @@ fn tab_element(
         None => div().flex_1().min_w_0().truncate().child(tab.name.clone()),
     };
     let group_id: SharedString = format!("tab-close-group-{i}").into();
+    let tab_group: SharedString = format!("tab-group-{i}").into();
+    let close = icon("x", 12., Hsla { a: fg.a * 0.6, ..fg }).group_hover(group_id.clone(), move |d| d.text_color(fg));
+    // While its repository opens, a spinner in the ×'s place, which is back under the pointer.
+    let close = match tab.opening {
+        true => div()
+            .relative()
+            .child(div().invisible().group_hover(tab_group.clone(), |d| d.visible()).child(close))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .group_hover(tab_group.clone(), |d| d.invisible())
+                    .child(crate::commit_box::spinner(("tab-opening", i), 12., theme::text_secondary())),
+            )
+            .into_any_element(),
+        false => close.into_any_element(),
+    };
     div()
         .id(("tab", i))
+        .group(tab_group)
         .role(Role::Tab)
         .aria_label(tab.name.clone())
         .aria_selected(active)
@@ -147,7 +165,7 @@ fn tab_element(
                     cx.stop_propagation();
                     this.close_tab(i, cx);
                 }))
-                .child(icon("x", 12., Hsla { a: fg.a * 0.6, ..fg }).group_hover(group_id, move |d| d.text_color(fg))),
+                .child(close),
         )
 }
 
@@ -218,6 +236,19 @@ fn chip_element(this: &GitVolt, g: &Value, ring: bool, running: &mut bool, cx: &
                     cx.notify();
                 }),
             )
+            // On the release there, as a tab's.
+            .on_mouse_down(MouseButton::Middle, {
+                let key = format!("chip:{id}");
+                cx.listener(move |this, _, _, _| this.strip_ui.middle = Some(key.clone()))
+            })
+            .on_mouse_up(MouseButton::Middle, {
+                let id = id.clone();
+                cx.listener(move |this, _, _, cx| {
+                    if this.strip_ui.middle.take() == Some(format!("chip:{id}")) {
+                        this.close_tab_group(&id, cx);
+                    }
+                })
+            })
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |v, _, window, cx| {

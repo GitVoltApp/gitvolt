@@ -479,6 +479,7 @@ pub(super) fn branch_items(this: &GitVolt) -> Vec<crate::ui::picker::PickItem> {
                 label: b.name.into(),
                 detail,
                 icon: Some(if on { "check" } else { "git-branch" }),
+                checked: None,
                 current: on,
                 tooltip: None,
             }

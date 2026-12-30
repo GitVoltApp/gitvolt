@@ -374,6 +374,47 @@ async fn scan_folders_merges_dedupes_and_skips_bad_folders() {
     assert!(api.dispatch(scan(serde_json::json!([]))).await.unwrap().as_array().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn wip_counts_reads_a_repository_that_isnt_open_and_says_so_of_what_git_cant() {
+    let (changed, clean, plain) = (TestRepo::new(), TestRepo::new(), tempfile::tempdir().unwrap());
+    changed.write("a.txt", "a\n");
+    changed.git(&["add", "a.txt"]);
+    changed.commit("a");
+    changed.write("a.txt", "b\n");
+    changed.write("new/one.txt", "1\n");
+    changed.write("new/two.txt", "2\n");
+    clean.commit("c");
+    let api = api();
+    let read = |path: &std::path::Path| {
+        api.dispatch(req(serde_json::json!({"method": "wipCounts", "params": {"path": path}})))
+    };
+    let counts = |modified: u32, added: u32| serde_json::json!({"modified": modified, "added": added, "deleted": 0, "renamed": 0, "conflicted": 0});
+    assert_eq!(read(changed.path()).await.unwrap(), counts(1, 2));
+    assert_eq!(read(clean.path()).await.unwrap(), counts(0, 0));
+    let inside = changed.path().join("new"); // git itself would answer for the repository it's in
+    for bad in [plain.path(), &inside, "/no/such/dir".as_ref(), "relative".as_ref()] {
+        assert!(read(bad).await.is_err(), "{}", bad.display());
+    }
+}
+
+#[tokio::test]
+async fn worktree_at_names_the_worktree_a_folder_is_in_and_opens_nothing() {
+    let (r, plain) = (TestRepo::new(), tempfile::tempdir().unwrap());
+    r.write("src/a.txt", "a\n");
+    r.commit("a");
+    let linked = plain.path().join("linked");
+    r.git(&["worktree", "add", "-q", "--detach", &linked.to_string_lossy()]);
+    let api = api();
+    let at = |path: &std::path::Path| {
+        api.dispatch(req(serde_json::json!({"method": "worktreeAt", "params": {"path": path}})))
+    };
+    let root = |path: &std::path::Path| serde_json::json!(crate::platform::fs::canonicalize(path).unwrap());
+    assert_eq!(at(&r.path().join("src")).await.unwrap(), root(r.path()));
+    assert_eq!(at(&linked).await.unwrap(), root(&linked), "a linked one as itself");
+    assert!(at(plain.path()).await.is_err());
+    assert!(api.repos.lock().unwrap().is_empty());
+}
+
 #[cfg(unix)] // /bin/echo and /bin/sh as editors
 #[tokio::test]
 async fn the_custom_editor_template_opens_through_the_launcher() {

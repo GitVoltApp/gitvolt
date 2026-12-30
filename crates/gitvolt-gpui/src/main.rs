@@ -687,6 +687,7 @@ fn main() {
                         if window.is_window_active() {
                             this.settings_on_focus(cx);
                             this.lfs_on_focus(cx);
+                            this.read_group_changes(cx);
                             this.videos_on_focus(cx);
                             this.fetch_on_focus(cx);
                         }

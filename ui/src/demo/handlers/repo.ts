@@ -46,6 +46,7 @@ export const repoHandlers = {
     if (!w || !path.startsWith('/') || normalisePath(path) !== worktree) throw gbError('NotFound', `not a repository: ${path}`);
     return { remotes: await remotePayloads(repo), branch: shorten(w.branch) };
   },
+  worktreeAt: async ({ path }, ctx) => (await ctx.repos.locate(path)).worktree,
   repoInfo: async ({ repo }, ctx) => repoInfo(ctx.repos.get(repo)),
   loadState: async (_params, ctx) => ({ settings: ctx.state.settings, profile: ctx.state.profile, profiles: ctx.state.profiles }),
   saveSettings: async ({ settings }, ctx) => {

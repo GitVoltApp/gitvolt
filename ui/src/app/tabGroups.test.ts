@@ -4,7 +4,7 @@ import type { TabGroup } from '../api/gen/TabGroup';
 import { EMPTY_PROFILE } from './state';
 import {
   addToGroup, deleteGroup, deleteSavedGroup, GROUP_COLORS, groupOf, groupOnto, isTabHidden, moveGroup, newGroupWith, newTabInGroup, nextGroupColor,
-  normalizeGroups, placeTab, removeFromGroup, renameGroup, reopenSavedGroup, saveAndCloseGroup, setGroupColor, stripItems, toggleGroupCollapsed, ungroup,
+  normalizeGroups, openAllTabs, placeTab, removeFromGroup, renameGroup, reopenSavedGroup, saveAndCloseGroup, setGroupColor, stripItems, toggleGroupCollapsed, ungroup,
 } from './tabGroups';
 import { closeTab, cycleTab } from './tabs';
 
@@ -209,6 +209,74 @@ describe('save and close, then reopen', () => {
   it('a saved group can be deleted', () => {
     const saved = saveAndCloseGroup(profile(['a', 'b'], [group('g1', ['b'])]), 'g1');
     expect(deleteSavedGroup(saved, 'g1').savedGroups).toEqual([]);
+  });
+});
+
+describe('opening a group of repositories', () => {
+  const WORK = { id: 'w', name: 'Work', color: 'pink' };
+  const blank = (id: string) => ({ id, kind: 'open' as const, path: null, alias: null, worktree: null });
+  /** `ids` with an Open tab, `o`, active. */
+  const start = (ids: string[], groups: TabGroup[] = []): Profile => ({ ...profile(ids, groups, 'o'), tabs: ids.map((id) => (id === 'o' ? blank(id) : tab(id))) });
+  const API = { id: 'i', name: 'API', color: 'cyan' };
+  /** `inside`: those of a group in it. */
+  const openAll = (p: Profile, paths: string[], inside: string[] = []) => {
+    let n = 0;
+    const opens = [{ group: WORK, repos: paths }, { group: API, repos: inside }].filter((o) => o.repos.length);
+    return openAllTabs(p, opens.map((o) => ({ ...o, repos: o.repos.map((path) => ({ path })) })), 'o', () => `n${++n}`);
+  };
+  const shown = (p: Profile) => p.tabs.map((t) => t.path).join('');
+
+  it("is a tab group with its name and colour in the Open tab's place, in order, the first shown", () => {
+    const p = openAll(start(['a', 'o', 'b']), ['/c', '/d', '/e']);
+    expect([shown(p), order(p), p.activeTab]).toEqual(['/a/c/d/e/b', 'an1n2n3b', 'n1']);
+    expect(p.tabGroups).toEqual([group('w', ['n1', 'n2', 'n3'], { name: 'Work', color: 'pink' })]);
+  });
+
+  it('a group in it has a tab group of its own, next to it', () => {
+    const p = openAll(start(['a', 'o', 'b']), ['/c', '/d'], ['/e', '/a']);
+    expect([shown(p), p.activeTab]).toEqual(['/c/d/e/a/b', 'n1']);
+    expect(p.tabGroups).toEqual([group('w', ['n1', 'n2'], { name: 'Work', color: 'pink' }), group('i', ['n3', 'a'], { name: 'API', color: 'cyan' })]);
+    // Again, with one more repository in the first: it goes to that one's end.
+    const again = openAll({ ...p, tabs: [blank('o'), ...p.tabs] }, ['/c', '/d', '/b'], ['/e', '/a']);
+    expect([shown(again), again.activeTab]).toEqual(['/c/d/b/e/a', 'n1']);
+  });
+
+  it("a tab showing one already joins, in its place among them; one in another group stays there", () => {
+    const p = openAll(start(['a', 'b', 'o', 'c'], [group('g1', ['a'])]), ['/d', '/c', '/a', '/b']);
+    expect([shown(p), p.activeTab]).toEqual(['/a/d/c/b', 'n1']);
+    expect(members(p)).toEqual({ g1: 'a', w: 'n1cb' });
+  });
+
+  it('again: its tab group opens and takes what it lacks at its end, keeping what was done to it', () => {
+    const mine = group('w', ['a', 'b'], { name: 'Mine', color: 'red', collapsed: true });
+    const p = openAll(start(['a', 'b', 'c', 'o'], [mine]), ['/b', '/d', '/a']);
+    expect([shown(p), p.activeTab]).toEqual(['/a/b/d/c', 'b']);
+    expect(p.tabGroups).toEqual([{ ...mine, collapsed: false, tabs: ['a', 'b', 'n1'] }]);
+    const all = openAll(start(['a', 'b', 'o'], [mine]), ['/a', '/b']);
+    expect([shown(all), all.activeTab], 'nothing left for the Open tab').toEqual(['/a/b', 'a']);
+  });
+
+  it("from an Open tab in a group, goes after that group", () => {
+    const p = openAll(start(['a', 'o', 'b'], [group('g1', ['a', 'o', 'b'])]), ['/c']);
+    expect([shown(p), members(p)]).toEqual(['/a/b/c', { g1: 'ab', w: 'n1' }]);
+  });
+
+  it("a tab on another worktree of a repository isn't that repository's", () => {
+    const p = start(['a', 'o']);
+    p.tabs[0] = { ...p.tabs[0], worktree: '/a-fix' };
+    expect(members(openAll(p, ['/a', '/a-fix']))).toEqual({ w: 'n1a' });
+  });
+
+  it('saved before a linked worktree loaded, it leaves the tab open on that one where it is', () => {
+    const saved = saveAndCloseGroup(openAll(start(['a', 'o']), ['/a-fix']), 'w');
+    const p = { ...saved, tabs: [...saved.tabs, { ...tab('b'), path: '/a', worktree: '/a-fix' }] };
+    expect(reopenSavedGroup(p, 'w').tabs).toEqual(p.tabs);
+  });
+
+  it('saved and closed again, it takes the place of the one saved before', () => {
+    const once = saveAndCloseGroup(openAll(start(['a', 'o']), ['/c']), 'w');
+    const twice = saveAndCloseGroup(openAll({ ...once, tabs: [...once.tabs, blank('o')] }, ['/d']), 'w');
+    expect(twice.savedGroups.map((s) => [s.id, s.tabs.map((t) => t.path)])).toEqual([['w', ['/d']]]);
   });
 });
 

@@ -394,9 +394,9 @@ pub enum InProgress {
     Other { what: String },
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(default)]
-#[ts(export, export_to = "../../demo/gen/")]
+#[ts(export)]
 pub struct WipCounts {
     pub modified: u32,
     pub added: u32,

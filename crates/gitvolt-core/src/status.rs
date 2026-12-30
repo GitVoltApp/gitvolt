@@ -360,6 +360,12 @@ pub async fn status(cli: &GitCli, worktree: &Path) -> Result<Vec<StatusEntry>, G
     Ok(parse_porcelain_v2(&status_raw(cli, worktree).await?))
 }
 
+/// [`status`] of a worktree no tab may show, in the background reads' share of the slots (`status_slots`).
+pub(crate) async fn status_in_background(cli: &GitCli, worktree: &Path) -> Result<Vec<StatusEntry>, GbError> {
+    let _slot = status_slots(false).acquire().await;
+    status(cli, worktree).await
+}
+
 /// Past this many bytes of paths, [`status_of`] reads the whole status: `status` takes its
 /// pathspecs on the command line only (no `--pathspec-from-file`), which Windows caps at 32K.
 const STATUS_OF_ARGV: usize = 8 * 1024;

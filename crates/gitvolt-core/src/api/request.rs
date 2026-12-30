@@ -195,6 +195,11 @@ pub enum Request {
     PeekRepo {
         path: String,
     },
+    /// The root of the worktree `path` is in, for a path that's kept rather than shown (a group's repository): `string`.
+    /// No handle is kept.
+    WorktreeAt {
+        path: String,
+    },
     /// The commit's signature status, verified through the user's own gpg/ssh config (an
     /// OpenPGP signature by one gpg run) and cached per repository and commit id: a settled
     /// verdict for the process lifetime, an unknown or untrusted key briefly.
@@ -482,6 +487,11 @@ pub enum Request {
     ScanFolders {
         roots: Vec<String>,
         refresh: bool,
+    },
+    /// The changes not committed yet in the repository at `path` (its root), which needn't be open: `WipCounts`. It waits
+    /// its turn among the `git status` running.
+    WipCounts {
+        path: String,
     },
     /// `~/repos` when it exists, else `null`.
     SuggestReposFolder,
@@ -1854,6 +1864,7 @@ impl Request {
             | Request::WorktreeFiles { .. }
             | Request::WorktreePathKind { .. }
             | Request::PeekRepo { .. }
+            | Request::WorktreeAt { .. }
             | Request::Signature { .. }
             | Request::Avatar { .. }
             | Request::ForgeAvatarImage { .. }
@@ -1882,6 +1893,7 @@ impl Request {
             | Request::GitIdentity { .. }
             | Request::ScanRepos { .. }
             | Request::ScanFolders { .. }
+            | Request::WipCounts { .. }
             | Request::SuggestReposFolder
             | Request::ListFolders { .. }
             | Request::WatchRepo { .. }
