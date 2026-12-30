@@ -308,7 +308,11 @@ async fn first_answer(loader: &str, script: &str) -> String {
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(60), answer).await.expect("an answer")
+    let answer = tokio::time::timeout(Duration::from_secs(60), answer).await.expect("an answer");
+    // Before its input ends, which it cleans up for: a folder it made without an agent goes.
+    child.kill().await.unwrap();
+    drop(stdin);
+    answer
 }
 
 /// A .NET without the private parts the bootstrap reaches into says which, rather than failing in PowerShell's words.
