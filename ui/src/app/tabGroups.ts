@@ -1,4 +1,6 @@
 import type { Profile } from '../api/gen/Profile';
+import type { RemoteConnection } from '../api/gen/RemoteConnection';
+import type { SavedTab } from '../api/gen/SavedTab';
 import type { SavedTabGroup } from '../api/gen/SavedTabGroup';
 import type { TabGroup } from '../api/gen/TabGroup';
 import type { TabState } from '../api/gen/TabState';
@@ -206,6 +208,19 @@ export function deleteGroup(p: Profile, id: string): Profile {
   return normalizeGroups(ungroup(g.tabs.reduce(closeTab, p), id));
 }
 
+/** A tab as a saved group keeps it: another machine's (the desktop app's) with how that's reached; none for an Open tab. */
+function savedTab(t: TabState): SavedTab[] {
+  if (t.remote) return [{ path: t.remote.path, alias: t.alias, worktree: t.remote.path, remote: t.remote }];
+  return t.kind === 'repo' && t.path ? [{ path: t.path, alias: t.alias, worktree: t.worktree ?? null }] : [];
+}
+
+/** A saved group's tab, back in the strip. */
+const tabOf = (s: SavedTab, id: string): TabState =>
+  s.remote ? { id, kind: 'open', path: null, alias: s.alias, remote: s.remote } : { id, kind: 'repo', path: s.path, alias: s.alias, worktree: s.worktree };
+
+const sameRemote = (a: RemoteConnection, b: RemoteConnection) =>
+  a.transport === b.transport && a.target === b.target && a.user === b.user && a.path === b.path;
+
 /**
  * "Save and close group": the group (name, colour, its repo tabs in order) goes on the saved list
  * and its tabs close, without going on the closed stack (the saved group is how they come back).
@@ -220,7 +235,7 @@ export function saveAndCloseGroup(p: Profile, id: string): Profile {
   const tabs = p.tabs.filter((t) => !mine.has(t.id));
   const saved: SavedTabGroup = {
     id: g.id, name: g.name, color: g.color,
-    tabs: p.tabs.filter((t) => mine.has(t.id) && t.kind === 'repo' && t.path).map((t) => ({ path: t.path!, alias: t.alias, worktree: t.worktree ?? null })),
+    tabs: p.tabs.filter((t) => mine.has(t.id)).flatMap(savedTab),
   };
   const activeTab = p.activeTab && mine.has(p.activeTab) ? tabs[Math.min(first, tabs.length - 1)]?.id ?? null : p.activeTab;
   const savedGroups = saved.tabs.length ? [...(p.savedGroups ?? []).filter((s) => s.id !== g.id), saved] : p.savedGroups ?? [];
@@ -259,8 +274,10 @@ export function reopenSavedGroup(p: Profile, savedId: string, mkId: () => string
   if (!s) return p;
   const savedGroups = (p.savedGroups ?? []).filter((x) => x !== s);
   // By the worktree alone: one saved before it was loaded has the worktree's path as its own.
-  const isOpen = (worktree: string) => p.tabs.some((t) => t.kind === 'repo' && tabWorktree(t) === worktree);
-  const fresh: TabState[] = s.tabs.filter((t) => !isOpen(t.worktree ?? t.path)).map((t) => ({ id: mkId(), kind: 'repo', path: t.path, alias: t.alias, worktree: t.worktree }));
+  const isOpen = (saved: SavedTab) => p.tabs.some((t) => (saved.remote
+    ? !!t.remote && sameRemote(t.remote, saved.remote)
+    : t.kind === 'repo' && tabWorktree(t) === (saved.worktree ?? saved.path)));
+  const fresh = s.tabs.filter((t) => !isOpen(t)).map((t) => tabOf(t, mkId()));
   if (!fresh.length) return { ...p, savedGroups };
   const id = groupById(p, s.id) ? newGroupId() : s.id;
   const g: TabGroup = { id, name: s.name, color: s.color, collapsed: false, tabs: fresh.map((t) => t.id) };

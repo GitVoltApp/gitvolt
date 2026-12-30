@@ -1135,9 +1135,11 @@ impl GitVolt {
         let Some(tab) = self.tabs.get(ix) else { return Vec::new() };
         let only = self.tabs.len() == 1;
         let last = ix + 1 == self.tabs.len();
-        // A repository tab's (one that couldn't open too, by its path): the repository's path, its worktree's folder.
-        let repo_path = tab.unopened.clone().unwrap_or_else(|| tab.repo_path.clone());
-        let is_repo = !tab.is_open_tab() || tab.unopened.is_some();
+        // A repository tab's (one that couldn't open or isn't connected too, by its path): the repository's path, its
+        // worktree's folder.
+        let unopened = tab.unopened.as_deref().or(tab.waiting_path());
+        let repo_path = unopened.unwrap_or(&tab.repo_path).to_string();
+        let is_repo = !tab.is_open_tab() || unopened.is_some();
         let (path, repo) = (tab.worktree.clone(), tab.id);
         let close = |id: &'static str,
                      label: &'static str,
@@ -1228,9 +1230,9 @@ impl GitVolt {
                         },
                     )
                     .disabled_if(tab.unopened.is_some().then_some("Still loading").or(self.not_here(tab.id))),
-                    match tab.unopened {
+                    match unopened {
                         Some(_) => MenuRow::action("tab.openEditor", "Open in editor", "code", "", |_, _| {})
-                            .disabled("Still loading"),
+                            .disabled(self.not_here(tab.id).unwrap_or("Still loading")),
                         None => self.open_in_editor(
                             Some(tab),
                             "tab.openEditor",

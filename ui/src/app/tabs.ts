@@ -13,10 +13,11 @@ export const newTabId = (): string =>
 export { basename };
 
 /** What a tab shows: the alias, else the repo's name (a linked worktree's folder name, as
- * before worktrees shared one handle with their repo), else the folder name. */
+ * before worktrees shared one handle with their repo), else the folder name. The desktop app's tab on another
+ * machine's repository (`remote`) is an Open tab here, with that repository's name. */
 export function tabLabel(tab: TabState, repoName?: string | null): string {
   if (tab.alias) return tab.alias;
-  if (tab.kind === 'open') return 'Open repository';
+  if (tab.kind === 'open') return tab.remote ? basename(tab.remote.path) : 'Open repository';
   if (tab.worktree && tab.path && tab.worktree !== tab.path) return basename(tab.worktree);
   return repoName ?? (tab.path ? basename(tab.path) : 'Repository');
 }
@@ -51,7 +52,7 @@ export function openRepoTab(p: Profile, path: string, worktree: string | null = 
  */
 export function tabForPath(p: Profile, path: string, id = newTabId()): { profile: Profile; tabId: string } {
   const active = p.tabs.find((t) => t.id === p.activeTab);
-  if (active?.kind === 'open' && !p.tabs.some((t) => sameTab(t, path, null))) return { profile: p, tabId: active.id };
+  if (active?.kind === 'open' && !active.remote && !p.tabs.some((t) => sameTab(t, path, null))) return { profile: p, tabId: active.id };
   return openRepoTab(p, path, null, id);
 }
 
@@ -69,7 +70,7 @@ export function openBlankTab(p: Profile, id = newTabId(), atEnd = false): { prof
 export function setTabRepo(p: Profile, id: string, path: string, worktree: string | null = null): Profile {
   const dup = p.tabs.find((t) => t.id !== id && sameTab(t, path, worktree));
   if (dup) return { ...p, tabs: p.tabs.filter((t) => t.id !== id), activeTab: dup.id };
-  return { ...p, tabs: p.tabs.map((t) => (t.id === id ? { ...t, kind: 'repo' as const, path, worktree } : t)) };
+  return { ...p, tabs: p.tabs.map((t) => (t.id === id ? { ...t, kind: 'repo' as const, path, worktree, remote: undefined } : t)) };
 }
 
 /** Closes a tab; the active one hands over to its right neighbour (else its left). Repo tabs go

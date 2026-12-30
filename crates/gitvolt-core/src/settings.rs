@@ -387,6 +387,10 @@ pub struct TabState {
     /// made before then has none.
     #[ts(optional = nullable)]
     pub worktree: Option<String>,
+    /// For a repository on another machine, how it's reached and its path there. The tab is then an Open one with no
+    /// `path`, so that nothing (a version before this field too) takes it for a repository of this machine.
+    #[ts(optional = nullable)]
+    pub remote: Option<RemoteConnection>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]

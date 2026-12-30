@@ -614,7 +614,8 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   then the forge is asked; another machine, or another transport to one of the same name, asks again.
 - **`GitVolt::open_remote_tab(label, connect, path)`** (`app/lifecycle.rs`) connects, opens the repository,
   tells the agent the worktree shown, asks it to watch, and adds the tab after the active one. The tab
-  isn't a recent and isn't saved with the profile's tabs or the closed ones: a start couldn't reconnect it.
+  isn't a recent and isn't saved: it's given a connector, not how the machine is reached (`GitVolt::reached`),
+  which only the form knows.
 - **What a remote tab disables** (`Tab::remote`): the openers. Its Open in lists say "Not on this
   machine", with why ("This repository is on another machine: its files can't be opened here"); its Open
   in file manager rows are disabled with it; the diff header's Open in button doesn't show; and the actions
@@ -692,7 +693,27 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   browser closed, let go of their connection the same way. Several tabs on one machine share one
   connection.
 - **Tabs:** a server icon before a remote tab's name; its tooltip and the title say `host:path` and
-  `host:name`. Remote tabs still aren't saved for the next start: Recent connections reopens them.
+  `host:name`.
+- **After a restart** (`open/remote/waiting.rs`): a remote tab is saved in its place, with its alias, its tab group
+  and how its machine is reached (`TabState::remote`, a `RemoteConnection` whose path is the worktree shown: never
+  a secret). A start, or its profile's tabs coming up, puts it back in the strip at once and **contacts nothing**:
+  no ssh, no docker, no DNS, no prompt, whether it's the active tab, clicked or in the background. It's an Open
+  tab (`Tab::reconnect`) with a page of its own: the repository's name, `host:path`, "Not connected", **Connect**
+  (the keyboard's on it, so Enter connects; an Enter still held from elsewhere doesn't) and "Edit connection…",
+  the Remote box's form, filled in. The start's steps, Cancel, a failure and the `noexec` question show on the
+  page. In the strip its name and server icon are a shade under the others', no dot, and a spinner stands in the
+  ×'s place while it connects.
+  - *Connect opens the machine's other waiting tabs too* (the same transport, target and user: the connection's
+    key), each in its place, in the background: the user just allowed that machine, and they share the connection,
+    so nothing asks twice. One that fails says so in its own tab. One whose connection is being edited is left.
+  - *It's never a local path.* The saved tab is an Open one with no `path`; how it's reached is only in `remote`.
+    A version before the field shows an Open tab in its place, in its group, and forgets the connection once it
+    saves its tabs (Recent connections still has it); with `path` set it would have opened whatever repository
+    this machine has there. A path opened doesn't take a waiting tab's place, as it does a blank Open tab's.
+  - *Turned off* in the settings, the tab stays and shows the opt-in's explanation with "Download and enable".
+  - *A profile switch* ends the connections of the profile left, and starts in progress; its tabs wait when it
+    comes back. A saved group reopened still connects by itself: reopening it is the user's click.
+  - Closed by itself, a remote tab isn't on the closed stack: `ClosedTab` has a path and nothing else.
 - **The web UI** can't start ssh or docker: its Open screen's Remote section shows the opt-in's
   explanation, shortened (what it is, and three of its five points, in the same words; a test keeps
   them so), then "Open remote repository…" disabled with "Desktop app only…", and its
@@ -708,8 +729,8 @@ are flags: `0x80` compressed, `0x40` more frames of this message follow.
   connection (`OpenAs::from`), and a tab is "already showing" a path only on the same connection. The
   other requests that take a path and no repository stay the app's on purpose: the Open screen's
   (`openRepo` of a folder, `scanFolders`, `suggestReposFolder`, `clone`'s destination, `pickFolder`), the
-  openers (disabled in a remote tab), a launch's or a dropped folder's path, and the profile's saved tabs
-  (remote tabs aren't saved). A remote tab's worktree dialog has no Browse… (this machine's folder
+  openers (disabled in a remote tab), a launch's or a dropped folder's path, and the profile's saved tabs with a
+  path (a remote one has none). A remote tab's worktree dialog has no Browse… (this machine's folder
   dialog); `listFolders` goes to the connection by name.
 
 ### What the next steps get
@@ -876,7 +897,11 @@ downloaded and pinned). `just licenses` checks the agent's crates against the al
   Reconnect working again (only the user's starts may prompt), a reconnect that needs a password waiting
   for Reconnect, Close connection closing the tabs and the connection, and Forget; a worktree's and a
   submodule's tab from a remote tab opening on its machine; the forge question answered for the machine,
-  once; the `file.openRemote` command. `backend::tests::agent` builds the agent with a connector that's an `Fn` now.
+  once; the `file.openRemote` command. Its `waiting` tests: a remote tab saved and back in its place with its alias
+  and group, nothing secret in the profile; no start however it's shown, clicked or edited, then one Connect
+  opening the machine's others and no other machine's; a failure, a cancel, a tab closed and a profile switched
+  while it connects; turned off; an edited connection; the `noexec` answer kept for the machine's tabs; and a path
+  opened, the menu, the title and a saved group not taking it for a local one. `backend::tests::agent` builds the agent with a connector that's an `Fn` now.
   The opt-in, against a fake release (`open::remote::tests::Release`): off by default, the explanation and no
   form, a saved connection connecting nothing; Download and enable downloading both agents, then the setting on
   and the form; a failed download's words (Settings › Network for an offline one) leaving it off; a build from

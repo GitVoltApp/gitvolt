@@ -17,6 +17,7 @@ use std::collections::HashMap;
 mod actions;
 pub(crate) mod optin;
 pub(super) mod view;
+pub(crate) mod waiting;
 
 #[cfg(test)]
 mod container;
@@ -97,6 +98,10 @@ pub(crate) struct RemoteForm {
     pub(crate) key: Option<String>,
     /// Each start's number: a step or an answer of an earlier one is ignored.
     pub(crate) attempt: u64,
+    /// It started because another tab's Connect reached its machine: it starts no others itself (`connect_others`).
+    pub(crate) follows: bool,
+    /// The page of a tab waiting to be connected shows the form (`waiting`).
+    pub(crate) editing: bool,
     /// The last start was Browse…'s: the `noexec` question's answer starts it again.
     pub(crate) want_browse: bool,
     pub(crate) error: Option<String>,
@@ -154,6 +159,8 @@ impl RemoteForm {
             task: None,
             key: None,
             attempt: 0,
+            follows: false,
+            editing: false,
             want_browse: false,
             error: None,
             no_exec: None,
@@ -430,19 +437,36 @@ pub(crate) fn forget_connection(profile: &mut Value, saved: &Value) {
     }
 }
 
+/// A saved connection's machine, as tabs name it: the SSH host, or the container (`user@container` with a user).
+pub(crate) fn machine_of(c: &Value) -> String {
+    let target = c["target"].as_str().unwrap_or_default();
+    match c["user"].as_str() {
+        Some(u) => format!("{u}@{target}"),
+        None => target.to_string(),
+    }
+}
+
+/// Its repository's place, `host:path`.
+pub(crate) fn place_of(c: &Value) -> String {
+    format!("{}:{}", machine_of(c), c["path"].as_str().unwrap_or_default())
+}
+
+/// The connection it would share (`Transport::key`): the same transport, target and user. `None`: it can't be one.
+pub(crate) fn connection_key(c: &Value) -> Option<String> {
+    let text = |k: &str| c[k].as_str().unwrap_or_default().to_string();
+    let transport = transport_of(&text("transport"));
+    let fields = match transport {
+        RemoteTransport::Ssh => Fields { transport, host: text("target"), ..Default::default() },
+        _ => Fields { transport, container: text("target"), user: text("user"), ..Default::default() },
+    };
+    fields.transport().ok().map(|t| t.key())
+}
+
 /// The profile's connections, newest first: `target:path` and the saved entry.
 pub(crate) fn connections_shown(profile: &Value) -> Vec<(String, Value)> {
     let mut list: Vec<Value> = profile["remoteConnections"].as_array().cloned().unwrap_or_default();
     list.sort_by_key(|c| -c["openedAt"].as_i64().unwrap_or(0));
-    list.into_iter()
-        .map(|c| {
-            let who = match c["user"].as_str() {
-                Some(u) => format!("{u}@{}", c["target"].as_str().unwrap_or_default()),
-                None => c["target"].as_str().unwrap_or_default().to_string(),
-            };
-            (format!("{who}:{}", c["path"].as_str().unwrap_or_default()), c)
-        })
-        .collect()
+    list.into_iter().map(|c| (place_of(&c), c)).collect()
 }
 
 /// The saved options the form takes on for the machine it names: the newest connection to it.

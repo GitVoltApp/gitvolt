@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Profile } from '../api/gen/Profile';
+import type { RemoteConnection } from '../api/gen/RemoteConnection';
 import type { TabGroup } from '../api/gen/TabGroup';
+import type { TabState } from '../api/gen/TabState';
 import { EMPTY_PROFILE } from './state';
 import {
   addToGroup, deleteGroup, deleteSavedGroup, GROUP_COLORS, groupOf, groupOnto, isTabHidden, moveGroup, newGroupWith, newTabInGroup, nextGroupColor,
   normalizeGroups, openAllTabs, placeTab, removeFromGroup, renameGroup, reopenSavedGroup, saveAndCloseGroup, setGroupColor, stripItems, toggleGroupCollapsed, ungroup,
 } from './tabGroups';
-import { closeTab, cycleTab } from './tabs';
+import { closeTab, cycleTab, renameTab, setTabRepo, tabForPath } from './tabs';
 
 const tab = (id: string) => ({ id, kind: 'repo' as const, path: `/${id}`, alias: null, worktree: null });
 const group = (id: string, tabs: string[], extra: Partial<TabGroup> = {}): TabGroup => ({ id, name: '', color: 'blue', collapsed: false, tabs, ...extra });
@@ -206,6 +208,19 @@ describe('save and close, then reopen', () => {
     expect(members(p)).toEqual({ g1: 'n' });
   });
 
+  it("another machine's tab (the desktop app's) keeps how it's reached, and is never a repository of this one", () => {
+    const remote: RemoteConnection = { transport: 'ssh', target: 'devbox', user: null, path: '/b', folder: 'tmp', keep: true, openedAt: 1 };
+    const far: TabState = { id: 'far', kind: 'open', path: null, alias: 'Far', remote };
+    const p = profile(['a', 'b'], [group('g1', ['b', 'far'])]);
+    const saved = saveAndCloseGroup({ ...p, tabs: [...p.tabs, far] }, 'g1');
+    expect(saved.savedGroups[0].tabs[1]).toEqual({ path: '/b', alias: 'Far', worktree: '/b', remote });
+    let n = 0;
+    const back = reopenSavedGroup({ ...saved, tabs: [...saved.tabs, tab('b')] }, 'g1', () => `n${++n}`);
+    expect(back.tabs.at(-1)).toEqual({ ...far, id: 'n1' });
+    expect(tabForPath({ ...back, activeTab: 'n1' }, '/c', 'new').tabId, "a folder opened doesn't take its place").toBe('new');
+    expect(setTabRepo(back, 'n1', '/c').tabs.at(-1)?.remote).toBeUndefined();
+    expect(renameTab(back, 'n1', '').tabs.at(-1)).toEqual({ ...far, id: 'n1', alias: null });
+  });
   it('a saved group can be deleted', () => {
     const saved = saveAndCloseGroup(profile(['a', 'b'], [group('g1', ['b'])]), 'g1');
     expect(deleteSavedGroup(saved, 'g1').savedGroups).toEqual([]);

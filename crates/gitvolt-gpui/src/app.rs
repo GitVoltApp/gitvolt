@@ -176,9 +176,11 @@ pub(crate) struct GitVolt {
     /// What the start was asked to open, once the profile's read.
     pub(crate) start_path: Option<String>,
     pub(crate) state_loaded: bool,
-    /// How each machine connected to was reached (`RemoteConnection`, its path aside), by connection key: what a group
-    /// saves its remote tabs with.
+    /// How each machine connected to was reached (`RemoteConnection`, its path aside), by connection key: what the profile
+    /// and a saved group keep its tabs with.
     pub(crate) reached: std::collections::HashMap<String, serde_json::Value>,
+    /// The tab waiting to be connected that's shown, and its Connect (`waiting_focus`).
+    pub(crate) waiting_shown: Option<(u32, FocusHandle)>,
     pub(crate) fetch_schedule: Option<(u32, Task<()>)>,
     pub(crate) relative_clock: Option<Task<()>>,
     pub(crate) editor_font_dirty: bool,
@@ -381,6 +383,7 @@ impl GitVolt {
             start_path: None,
             state_loaded: false,
             reached: Default::default(),
+            waiting_shown: None,
             fetch_schedule: None,
             relative_clock: None,
             editor_font_dirty: false,
@@ -759,6 +762,7 @@ impl Render for GitVolt {
         if self.tabs.get(self.active).is_some_and(|t| t.rebase_covered_with_keyboard(window, cx)) {
             window.focus(&self.focus, cx);
         }
+        self.waiting_focus(window, cx);
         if let Some(handle) = self.focus_next_frame.take() {
             window.focus(&handle, cx);
         }

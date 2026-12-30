@@ -153,11 +153,13 @@ agent's own release in GitVolt's repository, `agent/v<version>`
   `GITVOLT_AGENT_BINARY` names a local build to send instead.
 - **The machines themselves:** GitVolt connects only to the hosts and containers you name, through
   your own `ssh`, `docker exec` or `podman exec`; it sends them the agent and your requests about
-  the repository there, and nothing else goes anywhere new. To suggest hosts and containers, the
+  the repository there, and nothing else goes anywhere new. After a restart your tabs there are back,
+  not connected: GitVolt contacts no machine, and looks no host name up, until you press Connect,
+  which opens your other tabs on the same machine too. To suggest hosts and containers, the
   Remote form reads the `Host` lines of your `~/.ssh/config` (never written) and runs
   `docker ps` / `podman ps` on your computer. What you connected to (the host or container, the
   path and the agent's options, never a password or key) is kept in the profile, under Recent
-  connections, until you forget it.
+  connections until you forget it, and with its tab and its saved group while there's one.
 - **The forge, for a repository there:** its remotes are what that machine says, so GitVolt asks a
   forge about one with your account only once you've agreed to that project on that machine (the
   MR section asks; your answer is kept in the profile, `remoteForgeProjects`). Until then no forge

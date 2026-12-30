@@ -26,9 +26,24 @@ enum Started {
     Listed(Value),
 }
 
+/// Where a start was asked for: whether in a tab waiting to be connected, and the profile.
+#[derive(Clone, PartialEq)]
+struct Origin {
+    waiting: bool,
+    profile: Value,
+}
+
 impl GitVolt {
+    fn start_origin(&self, id: u32) -> Origin {
+        let waiting = self.tabs.iter().any(|t| t.id == id && t.reconnect.is_some());
+        Origin { waiting, profile: self.profile["id"].clone() }
+    }
+
     /// Connect: the repository at the path opens in this Open tab's place.
     pub(crate) fn connect_remote(&mut self, id: u32, cx: &mut Context<Self>) {
+        if let Some(f) = self.remote_form_mut(id) {
+            f.follows = false;
+        }
         self.start_remote(id, false, cx);
     }
 
@@ -52,7 +67,7 @@ impl GitVolt {
         self.start_remote(id, true, cx);
     }
 
-    fn start_remote(&mut self, id: u32, browse: bool, cx: &mut Context<Self>) {
+    pub(super) fn start_remote(&mut self, id: u32, browse: bool, cx: &mut Context<Self>) {
         // Off, the box explains the feature instead: connecting needs it on (a saved connection's row too).
         if !self.remote_enabled() {
             return;
@@ -78,6 +93,17 @@ impl GitVolt {
         f.key = Some(key.clone());
         f.attempt += 1;
         let attempt = f.attempt;
+        // A waiting tab is what was last asked of it, connected or not.
+        let tab = self.tabs.iter_mut().find(|t| t.id == id);
+        if let Some((tab, was)) = tab.filter(|_| !browse).and_then(|t| t.reconnect.clone().map(|was| (t, was))) {
+            let asked = fields.saved(&fields.path, was["openedAt"].as_i64().unwrap_or(0));
+            if asked != was {
+                tab.reconnect = Some(asked);
+                tab.relabel();
+                self.save_tabs(cx);
+            }
+        }
+        let origin = self.start_origin(id);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<BootStep>();
         // Let go once connected, so the steps' reader ends; a reconnect's steps go nowhere.
         let sender = Arc::new(Mutex::new(Some(tx)));
@@ -143,7 +169,10 @@ impl GitVolt {
         let job = std::future::ready(self.rt.block_on(job));
         cx.spawn(async move |this, cx| {
             let result = job.await;
-            this.update(cx, |this, cx| this.remote_started(id, attempt, (key, label, asked), result, failed, cx)).ok();
+            this.update(cx, |this, cx| {
+                this.remote_started((id, attempt, origin), (key, label, asked), result, failed, cx)
+            })
+            .ok();
         })
         .detach();
     }
@@ -158,8 +187,7 @@ impl GitVolt {
 
     fn remote_started(
         &mut self,
-        id: u32,
-        attempt: u64,
+        (id, attempt, origin): (u32, u64, Origin),
         (key, label, fields): (String, String, super::Fields),
         result: Result<Result<Started, GbError>, tokio::task::JoinError>,
         failed: BootFailure,
@@ -169,11 +197,17 @@ impl GitVolt {
             self.reached.insert(key.clone(), fields.saved("", chrono::Utc::now().timestamp()));
         }
         if self.remote_form_mut(id).is_none_or(|f| f.attempt != attempt) {
-            // The Open tab went (or was cancelled): what opened gets its own tab.
+            // The Open tab went (or was cancelled): what opened gets its own tab. Not one waiting to be connected, which
+            // was closed, nor another profile's.
             if let (true, Ok(Ok(Started::Opened(o)))) = (self.remote_form_mut(id).is_none(), result) {
-                let at = (self.active + 1).min(self.tabs.len());
-                self.add_opened_tab(o, None, None, at, cx);
-                self.save_tabs(cx);
+                if !origin.waiting && origin == self.start_origin(id) {
+                    let at = (self.active + 1).min(self.tabs.len());
+                    self.add_opened_tab(o, None, None, at, cx);
+                    self.save_tabs(cx);
+                } else if self.tabs_on(o.id).is_empty() {
+                    self.let_go_repo(crate::tabs::new_tab_state_id(), o.id);
+                    self.stop_watching(o.id);
+                }
             }
             return self.drop_idle_connections(cx);
         }
@@ -187,16 +221,23 @@ impl GitVolt {
                 f.browser = Some(Browser { key, label, listing: Some(listing_of(&v)), error: None });
             }
             Ok(Ok(Started::Opened(o))) => {
+                let follows = f.follows;
                 let saved = fields.saved(&o.path, chrono::Utc::now().timestamp());
                 self.update_profile(move |p| remember_connection(p, saved), cx);
                 if let Some(s) = self.tabs.iter().position(|t| t.id == id) {
                     let was = self.tabs.remove(s);
-                    self.add_opened_tab(o, was.alias, Some(was.state_id), s, cx);
-                    // One of a reopened group's connects in the background; asked for in the form, it's the one shown.
-                    if was.reconnect.is_none() {
+                    // One that waited opens where it is, read once it's shown; asked for in the form, it's the one shown.
+                    let behind = was.reconnect.is_some() && s != self.active;
+                    if behind {
+                        self.asked_infos = false;
+                    } else {
                         self.active = s;
                     }
+                    self.add_tab_on(o, was.alias, Some(was.state_id), s, behind, cx);
                     self.save_tabs(cx);
+                }
+                if !follows {
+                    self.connect_others(&key, cx);
                 }
                 self.drop_idle_connections(cx);
             }
@@ -308,6 +349,7 @@ impl GitVolt {
         f.fallback = Some(folder);
         f.no_exec = None;
         f.error = None;
+        f.follows = false;
         let browse = f.want_browse;
         self.start_remote(id, browse, cx);
     }

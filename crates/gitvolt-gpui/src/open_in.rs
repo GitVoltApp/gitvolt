@@ -216,9 +216,11 @@ pub(crate) fn with_activation(mut request: Request, token: Option<Secret>) -> Re
 pub(crate) const NOT_HERE: &str = "This repository is on another machine: its files can't be opened here";
 
 impl GitVolt {
-    /// Why tab `tab` can't open its files with this machine's programs: it's on another machine (`Tab::remote`).
+    /// Why tab `tab` can't open its files with this machine's programs: it's on another machine (`Tab::remote`), connected
+    /// or not.
     pub(crate) fn not_here(&self, tab: u32) -> Option<&'static str> {
-        self.tabs.iter().find(|t| t.id == tab).and_then(|t| t.remote.as_ref()).map(|_| NOT_HERE)
+        let tab = self.tabs.iter().find(|t| t.id == tab)?;
+        (tab.remote.is_some() || tab.reconnect.is_some()).then_some(NOT_HERE)
     }
 
     /// Dispatches an open (`OpenIn`, `OpenFolder`) with the click's activation token, asked for

@@ -92,8 +92,9 @@ fn saved_path(t: &Value) -> Option<&str> {
 }
 
 impl crate::app::Tab {
-    /// The repository and worktree it's saved with; `None` for an Open tab, and a remote repository's, which opens through
-    /// its connection. One that couldn't be opened (its drive isn't there, say) has the path it was asked for.
+    /// The repository and worktree it's saved with; `None` for an Open tab, and a remote repository's, which is saved with
+    /// its connection (`GitVolt::connection_of`). One that couldn't be opened (its drive isn't there, say) has the path it
+    /// was asked for.
     pub(crate) fn saved_place(&self) -> Option<(&str, Option<&str>)> {
         match &self.unopened {
             _ if self.remote.is_some() => None,
@@ -136,18 +137,7 @@ impl GitVolt {
             self.tabs.sort_by_key(|t| want.iter().position(|x| *x == t.state_id));
             self.active = self.tabs.iter().position(|t| Some(&t.state_id) == active_id.as_ref()).unwrap_or(self.active);
         }
-        // A remote repository's tab opens through its connection, which a start doesn't make (yet).
-        let tabs: Vec<Value> = self
-            .tabs
-            .iter()
-            .filter(|t| t.remote.is_none() && t.reconnect.is_none())
-            .map(|t| match t.saved_place() {
-                Some((path, worktree)) => {
-                    json!({ "id": t.state_id, "kind": "repo", "path": path, "alias": t.alias, "worktree": worktree })
-                }
-                None => json!({ "id": t.state_id, "kind": "open", "path": null, "alias": t.alias }),
-            })
-            .collect();
+        let tabs: Vec<Value> = self.tabs.iter().filter_map(|t| self.saved_tab(t)).collect();
         let closed: Vec<Value> =
             self.closed_tabs.iter().map(|c| json!({ "path": c.path, "alias": c.alias, "index": c.index })).collect();
         self.update_profile(
@@ -162,7 +152,33 @@ impl GitVolt {
         self.fetch_if_due(cx);
     }
 
-    /// The profile's tabs, in their order, each opened anew; one that can't be is left out.
+    /// A tab as the profile keeps it (`TabState`). Another machine's has no path outside `remote`: a version that doesn't
+    /// know that field shows an Open tab there, not a repository of this machine that happens to be at the same path.
+    fn saved_tab(&self, t: &crate::app::Tab) -> Option<Value> {
+        if t.remote.is_some() || t.reconnect.is_some() {
+            let remote = self.connection_of(t)?;
+            return Some(json!({ "id": t.state_id, "kind": "open", "path": null, "alias": t.alias, "remote": remote }));
+        }
+        Some(match t.saved_place() {
+            Some((path, worktree)) => {
+                json!({ "id": t.state_id, "kind": "repo", "path": path, "alias": t.alias, "worktree": worktree })
+            }
+            None => json!({ "id": t.state_id, "kind": "open", "path": null, "alias": t.alias }),
+        })
+    }
+
+    /// How a tab's machine is reached and the worktree it shows there (`RemoteConnection`); `None` for one of this machine.
+    fn connection_of(&self, t: &crate::app::Tab) -> Option<Value> {
+        if let Some(c) = &t.reconnect {
+            return Some(c.clone());
+        }
+        let mut c = self.reached.get(t.conn.as_ref()?.as_ref())?.clone();
+        c["path"] = json!(t.worktree);
+        Some(c)
+    }
+
+    /// The profile's tabs, in their order, each opened anew. Another machine's waits for its Connect: nothing contacts the
+    /// machine before (`open::remote::waiting`).
     pub(crate) fn restore_tabs(&mut self, extra: Option<String>, cx: &mut Context<Self>) {
         let list = self.profile["tabs"].as_array().cloned().unwrap_or_default();
         let active = self.profile["activeTab"].as_str().map(str::to_string);
@@ -177,22 +193,18 @@ impl GitVolt {
                 })
                 .collect()
         });
-        let wanted: Vec<(String, String, Option<String>, Option<String>)> = list
+        let wanted: Vec<Wanted> = list
             .iter()
-            .map(|t| {
-                (
-                    t["id"].as_str().unwrap_or_default().to_string(),
-                    t["kind"].as_str().unwrap_or("repo").to_string(),
-                    saved_path(t).map(str::to_string),
-                    t["alias"].as_str().map(str::to_string),
-                )
+            .map(|t| Wanted {
+                id: t["id"].as_str().unwrap_or_default().to_string(),
+                kind: t["kind"].as_str().unwrap_or("repo").to_string(),
+                path: saved_path(t).map(str::to_string).filter(|_| !t["remote"].is_object()),
+                alias: t["alias"].as_str().map(str::to_string),
+                remote: Some(t["remote"].clone()).filter(Value::is_object),
             })
             .collect();
         if wanted.is_empty() && extra.is_none() {
             self.open_blank_tab(cx);
-            return;
-        }
-        if cfg!(test) {
             return;
         }
         self.restoring_tabs = true;
@@ -200,20 +212,25 @@ impl GitVolt {
         self.shown_worktree = None;
         // The one to show opens first, and alone; the others behind it a few at a time, each in the strip as it
         // opens, in the background until shown (`show_stale`). A path asked for is shown instead, once all are in.
-        let shown = if extra.is_some() { None } else { wanted.iter().position(|w| Some(&w.0) == active.as_ref()) };
+        let shown = if extra.is_some() { None } else { wanted.iter().position(|w| Some(&w.id) == active.as_ref()) };
+        for (i, w) in wanted.iter().enumerate() {
+            if w.remote.is_some() || (w.path.is_none() && w.kind == "open") {
+                self.place_restored(&wanted, i, None, shown, cx);
+            }
+        }
+        // A test opens no repository here.
+        if cfg!(test) {
+            self.restoring_tabs = false;
+            return;
+        }
         let mut jobs: Vec<(Option<usize>, String)> =
-            wanted.iter().enumerate().filter_map(|(i, w)| Some((Some(i), w.2.clone()?))).collect();
+            wanted.iter().enumerate().filter_map(|(i, w)| Some((Some(i), w.path.clone()?))).collect();
         if let Some(at) = jobs.iter().position(|j| j.0.is_some() && j.0 == shown) {
             let job = jobs.remove(at);
             jobs.insert(0, job);
         }
         if let Some(path) = extra.clone() {
             jobs.insert(0, (None, path));
-        }
-        for (i, w) in wanted.iter().enumerate() {
-            if w.2.is_none() && w.1 == "open" {
-                self.place_restored(&wanted, i, None, shown, cx);
-            }
         }
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         let (graph_tx, graph_rx) = futures::channel::oneshot::channel();
@@ -318,21 +335,26 @@ impl GitVolt {
     }
 
     /// Saved tab `i` in the strip, after the saved tabs before it and before those after it that are in already, so
-    /// they keep their order whatever order they open in. `opened`: `None` for an Open tab. The tab shown stays so;
-    /// `shown` is, once in. The others are in the background, read once shown.
+    /// they keep their order whatever order they open in. `opened`: `None` for an Open tab, and another
+    /// machine's. The tab shown stays so; `shown` is, once in. The others are in the background, read once shown.
     fn place_restored(
         &mut self,
-        wanted: &[(String, String, Option<String>, Option<String>)],
+        wanted: &[Wanted],
         i: usize,
         opened: Option<Result<Opened, String>>,
         shown: Option<usize>,
         cx: &mut Context<Self>,
     ) {
-        let (state_id, kind, path, alias) = wanted[i].clone();
-        let later: std::collections::HashSet<&str> = wanted[i + 1..].iter().map(|w| w.0.as_str()).collect();
+        let Wanted { id: state_id, kind, path, alias, remote } = wanted[i].clone();
+        let later: std::collections::HashSet<&str> = wanted[i + 1..].iter().map(|w| w.id.as_str()).collect();
         let at = self.tabs.iter().position(|t| later.contains(t.state_id.as_str())).unwrap_or(self.tabs.len());
         let kept = self.tabs.get(self.active).map(|t| t.id);
         match opened {
+            _ if remote.is_some() => {
+                let mut tab = self.new_waiting_tab(remote.unwrap_or_default(), alias, cx);
+                tab.state_id = state_id;
+                self.tabs.insert(at, tab);
+            }
             Some(Ok(o)) => {
                 self.add_tab_on(o, alias, Some(state_id), at, shown != Some(i), cx);
             }
@@ -557,7 +579,7 @@ impl GitVolt {
     }
 
     /// A profile's state becomes what's on screen.
-    fn adopt_state(&mut self, state: Value, cx: &mut Context<Self>) {
+    pub(crate) fn adopt_state(&mut self, state: Value, cx: &mut Context<Self>) {
         self.flush_drafts();
         // Tabs on repositories the next profile doesn't show stop being watched.
         let api = self.api.clone();
@@ -571,8 +593,13 @@ impl GitVolt {
                 api.dispatch(gitvolt_core::api::Request::UnwatchRepo { repo }).await.ok();
             }
         });
+        // Another machine's connections end with them, and starts in progress.
+        for t in &self.tabs {
+            t.stop_connecting();
+        }
         self.tabs.clear();
         self.active = 0;
+        self.drop_idle_connections(cx);
         self.profile = state["profile"].clone();
         self.settings = state["settings"].clone();
         self.profiles = state["profiles"].clone();
@@ -1166,13 +1193,10 @@ impl GitVolt {
     /// A tab as its saved group keeps it (`SavedTab`): on another machine, with how that one is reached. `None` for an
     /// Open tab.
     fn saved_in_group(&self, t: &crate::app::Tab) -> Option<Value> {
-        if let Some(c) = &t.reconnect {
-            return Some(json!({ "path": c["path"], "alias": t.alias, "worktree": c["path"], "remote": c }));
-        }
-        if let Some(key) = &t.conn {
-            let mut c = self.reached.get(key.as_ref())?.clone();
-            c["path"] = json!(t.worktree);
-            return Some(json!({ "path": t.repo_path, "alias": t.alias, "worktree": t.worktree, "remote": c }));
+        if t.conn.is_some() || t.reconnect.is_some() {
+            let c = self.connection_of(t)?;
+            let path = if t.conn.is_some() { json!(t.repo_path) } else { c["path"].clone() };
+            return Some(json!({ "path": path, "alias": t.alias, "worktree": c["path"], "remote": c }));
         }
         let (path, worktree) = t.saved_place()?;
         Some(json!({ "path": path, "alias": t.alias, "worktree": worktree }))
@@ -1240,15 +1264,19 @@ impl GitVolt {
             let path = saved_path(t).unwrap_or_default().to_string();
             let alias = t["alias"].as_str().map(str::to_string);
             let remote = t["remote"].is_object().then(|| t["remote"].clone());
-            let id = self.next_open_id();
-            let name = alias.clone().unwrap_or_else(|| crate::os_path::basename(&path).to_string());
-            let mut tab = crate::app::Tab::new(id, name.into(), cx);
-            tab.open_screen = Some(Box::new(crate::open::OpenScreen::new(id, cx)));
-            tab.alias = alias.clone();
-            match &remote {
-                Some(_) => tab.reconnect = remote.clone(),
-                None => tab.unopened = Some(path.clone()),
-            }
+            let tab = match &remote {
+                Some(c) => self.new_waiting_tab(c.clone(), alias.clone(), cx),
+                None => {
+                    let id = self.next_open_id();
+                    let name = alias.clone().unwrap_or_else(|| crate::os_path::basename(&path).to_string());
+                    let mut tab = crate::app::Tab::new(id, name.into(), cx);
+                    tab.open_screen = Some(Box::new(crate::open::OpenScreen::new(id, cx)));
+                    tab.alias = alias.clone();
+                    tab.unopened = Some(path.clone());
+                    tab
+                }
+            };
+            let id = tab.id;
             states.push(tab.state_id.clone());
             self.tabs.push(tab);
             opening.push((id, path, alias, remote));
@@ -1276,6 +1304,9 @@ impl GitVolt {
     /// Whether `tab` is on what a saved group's `saved` is, or is to open it: the same worktree, on the same machine. The
     /// repository's own path says nothing: one saved before it was open has the worktree's there.
     fn shows_saved(&self, tab: &crate::app::Tab, saved: &Value) -> bool {
+        if let Some(waits) = &tab.reconnect {
+            return ["transport", "target", "user", "path"].iter().all(|k| waits[*k] == saved["remote"][*k]);
+        }
         let reached = tab.conn.as_ref().and_then(|k| self.reached.get(k.as_ref())).unwrap_or(&Value::Null);
         let shown = tab.unopened.as_deref().or((!tab.is_open_tab()).then_some(tab.worktree.as_str()));
         shown.is_some()
@@ -1476,6 +1507,18 @@ impl GitVolt {
     }
 }
 
+/// A tab of the profile's, as a start brings it back.
+#[derive(Clone, Default)]
+struct Wanted {
+    id: String,
+    kind: String,
+    /// What it opens; none for an Open tab, or another machine's.
+    path: Option<String>,
+    alias: Option<String>,
+    /// How its machine is reached (`RemoteConnection`), once Connect is pressed.
+    remote: Option<Value>,
+}
+
 pub(crate) struct Opened {
     pub(crate) id: u32,
     pub(crate) name: String,
@@ -1564,7 +1607,7 @@ mod tests {
                     worktree: format!("/r/{name}"),
                     path: format!("/r/{name}"),
                 };
-                let saved = |id: &str, kind: &str| (id.to_string(), kind.to_string(), None, None);
+                let saved = |id: &str, kind: &str| Wanted { id: id.into(), kind: kind.into(), ..Default::default() };
                 let wanted = vec![saved("s1", "repo"), saved("s2", "open"), saved("s3", "repo"), saved("s4", "open")];
                 let shown = Some(2);
                 // As a start places them: the Open tabs at once, then the shown one, then the others as they open.
@@ -1994,7 +2037,8 @@ mod tests {
             .update(&mut cx, |v, _, cx| {
                 let ids = three_tabs(v, cx);
                 let failed = |v: &mut GitVolt, path: &str, cx: &mut Context<GitVolt>| {
-                    let wanted = [("x".to_string() + path, "repo".into(), Some(path.to_string()), None)];
+                    let (id, path) = ("x".to_string() + path, Some(path.to_string()));
+                    let wanted = [Wanted { id, kind: "repo".into(), path, ..Default::default() }];
                     v.place_restored(&wanted, 0, Some(Err("not there".into())), None, cx);
                     let tab = v.tabs.pop().unwrap();
                     v.tabs.insert(1, tab);

@@ -584,7 +584,13 @@ fn browser_panel(this: &mut GitVolt, id: u32, cx: &mut Context<GitVolt>) -> Opti
 }
 
 /// The temp folder doesn't run programs: `~/.cache/gitvolt-agent/`, or a folder the user names, then the start again.
-fn no_exec_ask(f: &mut RemoteForm, folder: String, id: u32, window: &Window, cx: &mut Context<GitVolt>) -> Div {
+pub(super) fn no_exec_ask(
+    f: &mut RemoteForm,
+    folder: String,
+    id: u32,
+    window: &Window,
+    cx: &mut Context<GitVolt>,
+) -> Div {
     let weak = cx.weak_entity();
     let (cache_focus, named_focus) = (f.stop("use-cache", cx), f.stop("use-named", cx));
     let w = weak.clone();

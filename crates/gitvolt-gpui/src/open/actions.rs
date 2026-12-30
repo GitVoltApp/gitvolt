@@ -212,7 +212,7 @@ impl GitVolt {
         let want: Vec<u32> = self
             .tabs
             .iter()
-            .filter(|t| !t.opening)
+            .filter(|t| !t.opening && t.reconnect.is_none())
             .filter(|t| t.open_screen.as_ref().is_some_and(|s| s.repos.is_none() || s.scanned != folders))
             .map(|t| t.id)
             .collect();

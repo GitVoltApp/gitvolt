@@ -23,16 +23,32 @@ fn tab_element(
     let outlined = menu::is_target(&format!("tab:{}", tab.id), cx);
     let key: SharedString = format!("tab:{}", tab.id).into();
     let renaming = this.strip_ui.renaming.as_ref().filter(|(id, _)| *id == tab.id).map(|(_, input)| input.clone());
-    let (fg, state_key) =
-        (if active { theme::text_selected() } else { theme::text_secondary() }, format!("tab:{}", tab.state_id));
+    // Not connected, it's a shade under the others.
+    let waiting = tab.waiting_place();
+    let fg = match (active, waiting.is_some()) {
+        (true, false) => theme::text_selected(),
+        (true, true) | (false, false) => theme::text_secondary(),
+        (false, true) => theme::text_disabled(),
+    };
+    let state_key = format!("tab:{}", tab.state_id);
     // A remote tab's machine before its path (`host:path`).
-    let path = (!tab.is_open_tab()).then(|| match &tab.remote {
-        Some(host) => format!("{host}:{}", tab.repo_path),
-        None => tab.repo_path.clone(),
+    let unconnected = waiting.map(|place| match tab.connecting() {
+        true => format!("{place} (connecting)"),
+        false => format!("{place} (not connected)"),
     });
-    let label = match tab.remote {
+    let said = match unconnected {
+        Some(_) if !tab.connecting() => SharedString::from(format!("{}, not connected", tab.name)),
+        _ => tab.name.clone(),
+    };
+    let path = unconnected.or_else(|| {
+        (!tab.is_open_tab()).then(|| match &tab.remote {
+            Some(host) => format!("{host}:{}", tab.repo_path),
+            None => tab.repo_path.clone(),
+        })
+    });
+    let label = match tab.remote.is_some() || tab.reconnect.is_some() {
         // On another machine: the server before its name.
-        Some(_) => div()
+        true => div()
             .flex()
             .flex_1()
             .min_w_0()
@@ -40,13 +56,13 @@ fn tab_element(
             .gap(px(4.))
             .child(icon("server", 11., fg))
             .child(div().flex_1().min_w_0().truncate().child(tab.name.clone())),
-        None => div().flex_1().min_w_0().truncate().child(tab.name.clone()),
+        false => div().flex_1().min_w_0().truncate().child(tab.name.clone()),
     };
     let group_id: SharedString = format!("tab-close-group-{i}").into();
     let tab_group: SharedString = format!("tab-group-{i}").into();
     let close = icon("x", 12., Hsla { a: fg.a * 0.6, ..fg }).group_hover(group_id.clone(), move |d| d.text_color(fg));
     // While its repository opens, a spinner in the ×'s place, which is back under the pointer.
-    let close = match tab.opening {
+    let close = match tab.opening || tab.connecting() {
         true => div()
             .relative()
             .child(div().invisible().group_hover(tab_group.clone(), |d| d.visible()).child(close))
@@ -64,7 +80,7 @@ fn tab_element(
         .id(("tab", i))
         .group(tab_group)
         .role(Role::Tab)
-        .aria_label(tab.name.clone())
+        .aria_label(said)
         .aria_selected(active)
         .flex()
         // `.tab`'s `flex: 0 1 auto`: too many tabs shrink to their minimum before the strip scrolls.
@@ -81,8 +97,9 @@ fn tab_element(
         .cursor_pointer()
         .border_r_1()
         .border_color(if separator { theme::section_border() } else { transparent_black() })
-        .when(active, |d| d.bg(theme::action_bar_bg()).text_color(theme::text_selected()))
-        .when(!active, |d| d.text_color(theme::text_secondary()).hover(|d| d.bg(theme::hover_row())))
+        .text_color(fg)
+        .when(active, |d| d.bg(theme::action_bar_bg()))
+        .when(!active, |d| d.hover(|d| d.bg(theme::hover_row())))
         .relative()
         .when(outlined, |d| d.child(crate::ui::outline()))
         .when(ring, |d| d.child(focus_ring()))

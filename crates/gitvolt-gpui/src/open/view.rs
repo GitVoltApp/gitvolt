@@ -260,6 +260,9 @@ pub(crate) fn open_screen(this: &mut GitVolt, id: u32, window: &Window, cx: &mut
         let page = div().size_full().flex().items_center().justify_center();
         return page.text_color(theme::text_disabled()).child("Loading…").into_any_element();
     }
+    if this.tabs.iter().any(|t| t.id == id && t.reconnect.is_some()) {
+        return super::remote::waiting::page(this, id, window, cx);
+    }
     let Some(screen) = this.open_tab_mut(id) else { return div().into_any_element() };
     let folders = repos_folders(&profile);
     let default_folder = profile["reposFolder"].as_str().map(str::to_string);

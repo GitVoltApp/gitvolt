@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, DuplexStream};
 
+mod waiting;
+
 const SSH_CONFIG: &str = "# A fictional machine's config
 Host devbox
     HostName devbox.example.test

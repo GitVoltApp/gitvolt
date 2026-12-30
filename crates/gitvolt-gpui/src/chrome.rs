@@ -718,6 +718,9 @@ pub(crate) fn window_buttons(window: &Window, cx: &mut Context<GitVolt>) -> Opti
 fn title_text(this: &GitVolt) -> String {
     let tab = this.tabs.get(this.active);
     let name = tab.and_then(|t| tab_title(t.is_open_tab(), &t.repo_name, &t.worktree, &t.repo_path));
+    if let Some(waiting) = tab.and_then(|t| t.waiting_title()) {
+        return title_of(Some(waiting));
+    }
     // A remote tab's machine before it (`host:name`).
     title_of(name.map(|n| match tab.and_then(|t| t.remote.as_ref()) {
         Some(host) => format!("{host}:{n}"),

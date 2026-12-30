@@ -295,11 +295,13 @@ impl GitVolt {
                     .as_array()
                     .map_or(&[][..], Vec::as_slice)
                     .iter()
-                    // By the repository a tab is on, whatever its worktree (web: `tabEntries`).
+                    // By the repository a tab is on, whatever its worktree (web: `tabEntries`). Another machine's isn't
+                    // this one's at the same path.
                     .filter(|r| {
                         !self
                             .tabs
                             .iter()
+                            .filter(|t| t.remote.is_none())
                             .any(|t| Some(t.unopened.as_deref().unwrap_or(&t.repo_path)) == r["path"].as_str())
                     })
                     .map(|r| {
@@ -668,6 +670,24 @@ mod tests {
 
     fn labels(p: &Prepared, found: &[usize]) -> Vec<String> {
         found.iter().map(|i| p.entries[*i].label.to_string()).collect()
+    }
+
+    /// A recent repository is left out while a tab is on it, not for another machine's tab at the same path.
+    #[gpui::test]
+    fn a_recent_repository_is_offered_beside_a_remote_one_at_its_path(cx: &mut gpui::TestAppContext) {
+        let (window, mut cx, _rt) = crate::app::tests::with_rows(cx, 0);
+        window
+            .update(&mut cx, |v, _, cx| {
+                v.profile = serde_json::json!({ "recent": [{ "path": "/srv/shop", "name": "shop" }] });
+                v.tabs[0].repo_path = "/srv/shop".into();
+                let offered = |v: &GitVolt, cx: &mut Context<GitVolt>| {
+                    v.tab_entries(&cx.weak_entity()).iter().any(|e| e.detail.as_deref() == Some("/srv/shop"))
+                };
+                assert!(!offered(v, cx));
+                v.tabs[0].remote = Some("devbox".into());
+                assert!(offered(v, cx));
+            })
+            .unwrap();
     }
 
     #[test]

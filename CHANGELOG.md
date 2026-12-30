@@ -13,6 +13,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   yet in its repositories, added up, and each repository its own. A group's + chooses the repositories in it, its folder
   button opens them all, each group in a tab group of its name and colour, and a right-click on a repository chooses the
   groups it's in.
+- **Remote repositories' tabs stay after a restart** (desktop app), in their place and group. GitVolt contacts the machine
+  only when you press Connect in one, which opens the others on that machine too.
 - **A middle click on a tab group's chip** saves and closes the group. The tab bar's menu has it under Saved groups.
 
 ### Changed

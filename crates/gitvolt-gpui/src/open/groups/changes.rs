@@ -84,7 +84,7 @@ impl GitVolt {
     /// Each frame: reads the changes as the Groups view is shown and as its repositories change, and stops as it's left.
     /// Nothing polls.
     pub(crate) fn sync_group_changes(&mut self, cx: &mut Context<Self>) {
-        let tab = self.tabs.get(self.active).filter(|t| !t.opening);
+        let tab = self.tabs.get(self.active).filter(|t| !t.opening && t.reconnect.is_none());
         let on = tab.filter(|t| t.open_screen.as_ref().is_some_and(|s| s.view == OpenView::Groups)).map(|t| t.id);
         let now = on.map(|id| {
             (id, groups_of(&self.profile).into_iter().flat_map(|g| g.repos).map(|r| r.path).collect::<BTreeSet<_>>())

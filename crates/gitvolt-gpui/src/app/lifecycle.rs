@@ -58,7 +58,8 @@ impl GitVolt {
 
     /// Opens a path; an active Open tab takes it (a fresh start opens the folder in its only tab).
     pub(crate) fn open(&mut self, path: String, cx: &mut Context<Self>) {
-        let here = self.tabs.get(self.active).filter(|t| t.is_open_tab()).map(|t| t.id);
+        // One waiting to be connected isn't blank: it's another repository's.
+        let here = self.tabs.get(self.active).filter(|t| t.is_open_tab() && t.reconnect.is_none()).map(|t| t.id);
         self.open_in(path, here, cx);
     }
 
@@ -182,8 +183,8 @@ impl GitVolt {
 
     /// A tab on `path` on another machine, through the remote agent `connect` starts there (the bootstrap; the built
     /// agent in tests), `label` naming that machine: the connection already open to it, else a new one. The tab
-    /// opens after the active one and shows; a failure is a toast. Not a recent, and not saved for the next start: the
-    /// connection form that would reopen it is the remote plan's next step (docs/decisions/remote-agent.md).
+    /// opens after the active one and shows; a failure is a toast. Not a recent, and not saved for the next start, which
+    /// needs how the machine is reached: the connection form's tabs have it (`reached`).
     #[cfg_attr(
         not(all(test, unix)),
         allow(dead_code, reason = "the connection form calls it: remote-agent.md's plan, step 3")
@@ -797,6 +798,20 @@ impl GitVolt {
         self.drop_idle_connections(cx);
     }
 
+    /// The last tab on `repo` went: it isn't watched, and a remote one isn't opened again when its connection reconnects.
+    /// Unless a tab opened it again meanwhile: it's kept, and watched again (that tab's watch may have gone first).
+    pub(crate) fn stop_watching(&self, repo: u32) {
+        let api = self.api.clone();
+        let opens = api.remote_opens(repo);
+        self.rt.spawn(async move {
+            let unwatched = api.dispatch(Request::UnwatchRepo { repo }).await;
+            if !api.forget_remote(repo, opens) {
+                return api.dispatch(Request::WatchRepo { repo }).await;
+            }
+            unwatched
+        });
+    }
+
     fn drop_tab(&mut self, ix: usize, remember: bool, cx: &mut Context<Self>) {
         if ix >= self.tabs.len() {
             return;
@@ -812,25 +827,18 @@ impl GitVolt {
                 self.closed_tabs.remove(0);
             }
         }
+        // Closed while it connected: it stops.
+        if tab.reconnect.is_some() {
+            tab.stop_connecting();
+        }
         if !tab.is_open_tab() {
             self.release_repo(tab.state_id.clone());
             if self.tabs_on(core_repo(tab.id)).is_empty() {
                 self.sidebars.remove(&core_repo(tab.id));
             }
-            // The last tab on it stops watching; a remote one isn't opened again when its connection reconnects. Unless a
-            // tab opened it again meanwhile: it's kept, and watched again (that tab's watch may have gone first).
             if !self.tabs.iter().any(|t| core_repo(t.id) == core_repo(tab.id) && !t.is_open_tab()) {
                 crate::forge::forget_picker_answers(core_repo(tab.id));
-                let api = self.api.clone();
-                let repo = core_repo(tab.id);
-                let opens = api.remote_opens(repo);
-                self.rt.spawn(async move {
-                    let unwatched = api.dispatch(Request::UnwatchRepo { repo }).await;
-                    if !api.forget_remote(repo, opens) {
-                        return api.dispatch(Request::WatchRepo { repo }).await;
-                    }
-                    unwatched
-                });
+                self.stop_watching(core_repo(tab.id));
             }
         }
         // A tab on the left closing keeps the active tab the same one.

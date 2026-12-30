@@ -881,8 +881,9 @@ Kept as they are; an audit against the web UI shouldn't count them as gaps:
   settings types one. Both draw the section as the same box, captioned Remote, between Clone and Your repos; only
   the desktop's holds the form, its agent's options folded under "Agent options" and Recent connections below a rule.
   What only a remote tab has, the web UI has no place for: a credential prompt saying which machine asks
-  ("build-01 asks:"), and the MR section asking "Use your GitLab account for group/project on build-01?" before the
-  forge hears of a remote repository's project (`forge.useAccountRemote` in Ctrl+P too).
+  ("build-01 asks:"), the MR section asking "Use your GitLab account for group/project on build-01?" before the
+  forge hears of a remote repository's project (`forge.useAccountRemote` in Ctrl+P too), and after a restart the
+  tab's page with Connect (`open/remote/waiting.rs`). The web UI keeps such a tab in the profile as it is.
 
 ## Dependency
 

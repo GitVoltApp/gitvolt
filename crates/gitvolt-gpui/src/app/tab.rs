@@ -80,7 +80,7 @@ pub(crate) struct Tab {
     /// The repository's main path (on its machine, for a remote one).
     pub(crate) repo_path: String,
     /// On a remote agent's machine: its name (`backend::Connection::label`). What needs the repository's files on this
-    /// machine (an editor, the file manager) says it can't, and the tab isn't saved for the next start.
+    /// machine (an editor, the file manager) says it can't, and a start doesn't connect it by itself (`reconnect`).
     pub(crate) remote: Option<SharedString>,
     /// And the connection it's reached through (`backend::Connection::key`): two machines may show the same name.
     pub(crate) conn: Option<SharedString>,
@@ -169,8 +169,8 @@ pub(crate) struct Tab {
     pub(crate) unopened: Option<String>,
     /// And one of "Open all" (`GitVolt::open_all`) while its repository is being opened.
     pub(crate) opening: bool,
-    /// A reopened group's Open tab for a repository on another machine, until it's connected: the connection it was saved
-    /// with (`RemoteConnection`).
+    /// An Open tab for a repository on another machine, until it's connected: how it's reached (`RemoteConnection`). A
+    /// reopened group's connects by itself, any other once the user presses Connect (`open::remote::waiting`).
     pub(crate) reconnect: Option<serde_json::Value>,
     pub(crate) compare: Option<crate::selection::Compare>,
     /// A compare's or multi-selection's rows; `selected` is then the keyboard's row among them.
@@ -277,6 +277,8 @@ impl Tab {
     pub(crate) fn relabel(&mut self) {
         if let Some(a) = &self.alias {
             self.name = a.clone().into();
+        } else if let Some(path) = self.waiting_path() {
+            self.name = crate::os_path::basename(path).to_string().into();
         } else if let Some(n) = worktree_label(&self.repo_name, &self.worktree, &self.repo_path) {
             self.name = n.into();
         }
