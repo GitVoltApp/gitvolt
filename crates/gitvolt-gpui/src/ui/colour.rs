@@ -1128,7 +1128,7 @@ mod tests {
         cx.simulate_keystrokes("shift-tab space tab tab");
         cx.run_until_parked();
         assert_eq!(picked(&mut cx).2, Stop::Number(Slot::Lightness));
-        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("20");
         cx.run_until_parked();
         assert_eq!(picked(&mut cx).1.l.round(), 20.);

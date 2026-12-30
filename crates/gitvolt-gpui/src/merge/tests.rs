@@ -294,11 +294,11 @@ fn a_panes_caret_takes_monacos_keys_and_clicks(cx: &mut TestAppContext) {
     assert_eq!(caret(&mut cx).1, (2, 3));
     cx.simulate_keystrokes("home shift-down");
     assert_eq!(caret(&mut cx), (Some((2, 0)), (3, 0)), "Shift+↓ selects");
-    cx.simulate_keystrokes("ctrl-right");
+    cx.simulate_keystrokes(crate::app::tests::by_os("alt-right", "ctrl-right"));
     assert_eq!(caret(&mut cx), (None, (3, 3)), "the end of the next word");
-    cx.simulate_keystrokes("ctrl-c");
+    cx.simulate_keystrokes("secondary-c");
     assert_eq!(cx.read_from_clipboard().and_then(|i| i.text()).as_deref(), Some("two\n"), "the caret's line");
-    cx.simulate_keystrokes("ctrl-shift-home");
+    cx.simulate_keystrokes(crate::app::tests::by_os("cmd-shift-up", "ctrl-shift-home"));
     assert_eq!(caret(&mut cx), (Some((3, 3)), (0, 0)));
     // A double click on `mid`, dragged into `end`: by words, from `mid`'s start.
     let p = at(&mut cx, 2, 1);
@@ -537,7 +537,7 @@ fn ctrl_f_searches_the_editor_with_the_keyboard(cx: &mut TestAppContext) {
     };
     // The caret in Current's second `kite`: its word seeds the box, and Current's three are found.
     click_in(&window, &mut cx, 0, (1, 6));
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes("secondary-f");
     assert_eq!(found(&mut cx), (true, 0, 3, Some(0), "kite".into()));
     assert_eq!(merge(&mut cx, |m| m.panes[0].caret), (1, 0), "the first, from the top, is current");
     cx.simulate_keystrokes("enter");
@@ -572,7 +572,7 @@ fn ctrl_f_searches_the_editor_with_the_keyboard(cx: &mut TestAppContext) {
     assert!(focused(&mut cx, 2));
     // Esc in the box gives the keyboard back to the pane it searched.
     click_in(&window, &mut cx, 0, (3, 1));
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes("secondary-f");
     assert_eq!(found(&mut cx), (true, 0, 1, Some(0), "two".into()));
     assert!(!focused(&mut cx, 0), "the box has it");
     cx.simulate_keystrokes("escape");
@@ -585,7 +585,7 @@ fn ctrl_f_searches_the_editor_with_the_keyboard(cx: &mut TestAppContext) {
 fn ctrl_f_in_a_pane_seeds_the_box_from_its_selection(cx: &mut TestAppContext) {
     let (window, mut cx, _rt) = shown(cx, kites());
     click_in(&window, &mut cx, 0, (1, 0));
-    cx.simulate_keystrokes("shift-end ctrl-f");
+    cx.simulate_keystrokes("shift-end secondary-f");
     let query = |cx: &mut gpui::VisualTestContext| {
         window
             .read_with(cx, |v, cx| {
@@ -594,7 +594,7 @@ fn ctrl_f_in_a_pane_seeds_the_box_from_its_selection(cx: &mut TestAppContext) {
             .unwrap()
     };
     assert_eq!(query(&mut cx), ("kite kite kite".into(), 1));
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes("secondary-f");
     assert_eq!(query(&mut cx), ("kite kite kite".into(), 1), "from the box, the same search");
 }
 

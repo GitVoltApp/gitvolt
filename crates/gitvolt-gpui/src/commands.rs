@@ -146,6 +146,12 @@ pub(crate) fn resolve_on_linux(chord: &str) -> String {
     resolve_on(chord, false)
 }
 
+/// The commands with their Linux keys, for the same list.
+#[cfg(test)]
+pub(crate) fn table_on_linux() -> Vec<Command> {
+    all_on(false)
+}
+
 fn resolve_on(chord: &str, mac: bool) -> String {
     match chord.strip_prefix("Mod+") {
         Some(rest) => format!("{}+{rest}", if mac { "Cmd" } else { "Ctrl" }),
@@ -735,6 +741,10 @@ impl GitVolt {
             return false;
         };
         if c.yields_to_typing && typing || c.yields_to_editor && self.editor_has_keys() {
+            return false;
+        }
+        // The caret's own keys in a read-only text: on macOS Option+←/→ move it by words, not Back and Forward.
+        if self.editor_has_keys() && crate::diff::view::text_key(k, cfg!(target_os = "macos")).is_some() {
             return false;
         }
         // A held chord runs again on each repeat but is logged once, on its press.

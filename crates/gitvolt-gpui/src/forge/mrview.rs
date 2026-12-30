@@ -1025,12 +1025,12 @@ mod tests {
         };
         let description = body(&mut vcx, "description");
         drag(&mut vcx, &description, 6, 11);
-        assert_eq!(copied(&mut vcx, "ctrl-c").as_deref(), Some("bravo"), "the description's");
+        assert_eq!(copied(&mut vcx, "secondary-c").as_deref(), Some("bravo"), "the description's");
         let primary = |vcx: &mut VisualTestContext| vcx.update(|_, cx| crate::ui::written_primary(cx));
         assert_eq!(primary(&mut vcx).as_deref(), Some("bravo"), "the primary selection too");
         let comment = body(&mut vcx, "n1");
         drag(&mut vcx, &comment, 0, 10);
-        assert_eq!(copied(&mut vcx, "ctrl-c").as_deref(), Some("Delta echo"), "a comment's");
+        assert_eq!(copied(&mut vcx, "secondary-c").as_deref(), Some("Delta echo"), "a comment's");
         assert_eq!(
             primary(&mut vcx).as_deref(),
             Some("Delta echo"),
@@ -1039,11 +1039,11 @@ mod tests {
         let selected = |vcx: &mut VisualTestContext, view: &Entity<MdView>| {
             view.read_with(vcx, |v, _| v.state.borrow().selected_text())
         };
-        vcx.simulate_keystrokes("ctrl-a");
+        vcx.simulate_keystrokes("secondary-a");
         assert_eq!(selected(&mut vcx, &comment).as_deref(), Some("Delta echo foxtrot"), "Ctrl+A: the comment's all");
         assert_eq!(selected(&mut vcx, &description).as_deref(), Some("bravo"), "and only the comment's");
         assert_eq!(primary(&mut vcx).as_deref(), Some("Delta echo foxtrot"));
-        assert_eq!(copied(&mut vcx, "ctrl-c").as_deref(), Some("Delta echo foxtrot"));
+        assert_eq!(copied(&mut vcx, "secondary-c").as_deref(), Some("Delta echo foxtrot"));
         vcx.update(|_, cx| {
             cx.clear_key_bindings();
             crate::app::bind_keys_on(cx, true);

@@ -1,5 +1,6 @@
 use super::*;
 use crate::Opened as _;
+use crate::app::tests::by_os;
 use std::prelude::v1::test;
 
 fn buf(text: &str) -> Buffer {
@@ -147,11 +148,11 @@ fn keys_edit_the_field(cx: &mut TestAppContext) {
     };
     cx.simulate_input("hello world");
     assert_eq!(text(&view, &mut cx), "hello world");
-    cx.simulate_keystrokes("ctrl-backspace");
+    cx.simulate_keystrokes(by_os("alt-backspace", "ctrl-backspace"));
     assert_eq!(text(&view, &mut cx), "hello ");
-    cx.simulate_keystrokes("ctrl-a backspace");
+    cx.simulate_keystrokes("secondary-a backspace");
     assert_eq!(text(&view, &mut cx), "");
-    cx.simulate_keystrokes("ctrl-z");
+    cx.simulate_keystrokes("secondary-z");
     assert_eq!(text(&view, &mut cx), "hello ");
     cx.simulate_keystrokes("home delete");
     assert_eq!(text(&view, &mut cx), "ello ");
@@ -171,7 +172,7 @@ fn a_capped_field_takes_typing_and_pastes_up_to_its_length(cx: &mut TestAppConte
     cx.simulate_input("abcdefg");
     assert_eq!(text(&mut cx), "abcde");
     cx.write_to_clipboard(ClipboardItem::new_string("xyz".into()));
-    cx.simulate_keystrokes("home shift-right ctrl-v");
+    cx.simulate_keystrokes("home shift-right secondary-v");
     assert_eq!(text(&mut cx), "xbcde", "a paste fills what the selection frees");
 }
 
@@ -186,7 +187,7 @@ fn a_textarea_breaks_lines_and_moves_between_them(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("up");
     cx.run_until_parked();
     view.read_with(&cx, |h, cx| assert!(h.input.read(cx).buffer.caret() <= 2));
-    cx.simulate_keystrokes("ctrl-end");
+    cx.simulate_keystrokes(by_os("cmd-down", "ctrl-end"));
     view.read_with(&cx, |h, cx| assert_eq!(h.input.read(cx).buffer.caret(), 5));
 }
 
@@ -235,10 +236,10 @@ fn a_read_only_field_selects_and_copies_but_takes_no_edit(cx: &mut TestAppContex
         })
     });
     cx.simulate_input("x");
-    cx.simulate_keystrokes("backspace ctrl-z ctrl-a ctrl-x");
+    cx.simulate_keystrokes("backspace secondary-z secondary-a secondary-x");
     cx.run_until_parked();
     view.read_with(&cx, |h, cx| assert_eq!(h.input.read(cx).text(), "1.0"));
-    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    cx.simulate_keystrokes("secondary-a secondary-c");
     assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("1.0"));
 }
 
@@ -252,7 +253,7 @@ fn a_read_only_fields_cut_leaves_the_clipboard(cx: &mut TestAppContext) {
         })
     });
     cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
-    cx.simulate_keystrokes("ctrl-a ctrl-x");
+    cx.simulate_keystrokes("secondary-a secondary-x");
     assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("before"));
 }
 
@@ -569,7 +570,7 @@ fn a_misspelled_words_menu_offers_suggestions_and_a_pick_is_one_undo_step(cx: &m
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     input.read_with(&cx, |i, _| assert_eq!(i.text(), format!("fix {first} bug")));
-    cx.simulate_keystrokes("ctrl-z");
+    cx.simulate_keystrokes("secondary-z");
     input.read_with(&cx, |i, _| assert_eq!(i.text(), "fix teh bug"));
 }
 
@@ -919,7 +920,7 @@ fn a_fields_up_and_down_go_to_its_ends(cx: &mut TestAppContext) {
     assert_eq!(sel(&input, &cx), (11..11, false));
     cx.simulate_keystrokes("shift-up");
     assert_eq!(sel(&input, &cx), (0..11, true));
-    cx.simulate_keystrokes("ctrl-down");
+    cx.simulate_keystrokes(by_os("cmd-down", "ctrl-down"));
     assert_eq!(sel(&input, &cx), (11..11, false));
 }
 
@@ -930,15 +931,20 @@ fn typing_after_backspace_is_one_undo_step(cx: &mut TestAppContext) {
     cx.simulate_input("abc");
     cx.simulate_keystrokes("backspace");
     cx.simulate_input("de");
-    cx.simulate_keystrokes("ctrl-z");
+    cx.simulate_keystrokes("secondary-z");
     assert_eq!(input.read_with(&cx, |i, _| i.text().to_string()), "abc");
-    cx.simulate_keystrokes("ctrl-z");
+    cx.simulate_keystrokes("secondary-z");
     assert_eq!(input.read_with(&cx, |i, _| i.text().to_string()), "");
 }
 
+/// Linux's and Windows' keys: a Mac's keyboard has no Insert.
 #[gpui::test]
 fn shift_delete_cuts_and_ctrl_insert_copies(cx: &mut TestAppContext) {
     let (view, mut cx) = pair(cx, false, 20., "hello");
+    cx.update(|_, cx| {
+        cx.clear_key_bindings();
+        bind_keys_on(cx, false);
+    });
     let input = input_of(&view, &cx);
     input.update(&mut cx, |i, _| i.buffer.sel = 1..4);
     cx.simulate_keystrokes("ctrl-insert");
@@ -1006,7 +1012,7 @@ fn a_dragged_selection_moves_in_one_undo_step(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     assert_eq!(input.read_with(&cx, |i, _| i.text().to_string()), "alpha  gammabeta", "Chromium 153's");
     assert_eq!(sel(&input, &cx).0, 12..16, "the moved text selected");
-    cx.simulate_keystrokes("ctrl-z");
+    cx.simulate_keystrokes("secondary-z");
     assert_eq!(input.read_with(&cx, |i, _| i.text().to_string()), "alpha beta gamma");
     // A press on the selection and no drag: the caret there.
     input.update(&mut cx, |i, _| i.buffer.sel = 2..12);
@@ -1055,7 +1061,7 @@ fn a_pages_text_selects_as_chromiums_and_takes_only_copy(cx: &mut TestAppContext
     assert_eq!(sel(&input, &cx).0, 4..7);
     press(&mut cx, at, 3, Modifiers::none());
     assert_eq!(sel(&input, &cx).0, 0..20, "the paragraph and its line break");
-    cx.simulate_keystrokes("ctrl-c");
+    cx.simulate_keystrokes("secondary-c");
     assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("Fix the ferry times\n"));
     cx.simulate_keystrokes("x backspace up");
     assert_eq!(input.read_with(&cx, |i, _| i.text().to_string()), "Fix the ferry times\n\nThe timetable's late boats.");

@@ -121,6 +121,23 @@ async fn an_overflow_with_nothing_changed_emits_nothing() {
     assert_eq!(wakeups(&api, id), 1, "one rescan, and no loop");
 }
 
+/// A file written while events were lost: the rescan finds it, and reports its worktree.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_lost_to_an_overflow_is_reported_by_its_rescan() {
+    let r = TestRepo::new();
+    fixtures::basic(&r);
+    let deaf = Arc::new(AtomicBool::new(false));
+    let (api, id, mut rx) = watched_tuned(&r, Tuning { deaf: Some(deaf.clone()), ..Default::default() }).await;
+    tokio::time::sleep(DEBOUNCE * 2).await; // past the first pass's own-overflow window
+    deaf.store(true, Ordering::SeqCst);
+    r.write("brand-new.txt", "x\n");
+    assert!(next_change(&mut rx, Duration::from_millis(600)).await.is_none(), "lost");
+    with_watcher(&api, id, |w| w.inject(overflow()));
+    let (kinds, worktrees) = next_change(&mut rx, Duration::from_secs(5)).await.expect("the rescan's find");
+    assert!(kinds.contains(&ChangeKind::Worktree), "{kinds:?}");
+    assert_eq!(worktrees, vec![canonical(r.path())]);
+}
+
 /// On a huge repo the watcher's own status reads can overflow the queue; those overflows are
 /// its own doing and must not start another rescan (which would overflow again, forever),
 /// even when they arrive with its refresh's index write.

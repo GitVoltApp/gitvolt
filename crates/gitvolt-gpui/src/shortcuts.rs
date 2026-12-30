@@ -145,7 +145,11 @@ const LIST: &str = include_str!("../assets/shortcuts.json");
 
 /// What this build binds to `id`: the command table's chords, else the hint's keys, as they're written (`Mod+…`).
 fn bound(id: &str) -> Vec<String> {
-    if let Some(c) = commands::table().iter().find(|c| c.id == id) {
+    bound_in(&commands::table(), id)
+}
+
+fn bound_in(table: &[commands::Command], id: &str) -> Vec<String> {
+    if let Some(c) = table.iter().find(|c| c.id == id) {
         return c.shortcuts.clone();
     }
     HINTS.iter().find(|h| h.id == id).map_or(Vec::new(), |h| h.keys.iter().map(|k| k.to_string()).collect())
@@ -425,17 +429,19 @@ mod tests {
     }
 
     /// Every row of the CEF list is bound here with the same keys (the command table's chords, or a hint's keys, by its
-    /// id), but for `NOT_BOUND`.
+    /// id), but for `NOT_BOUND`. The list is Linux's, and so are the keys it's held against: a Mac's own are
+    /// `commands.rs`'s to test.
     #[test]
     fn every_cef_row_is_bound_here_with_its_keys() {
         let all: Vec<serde_json::Value> = serde_json::from_str(LIST).unwrap();
+        let linux = commands::table_on_linux();
         let mut wrong = Vec::new();
         for r in all.iter().flat_map(|s| s["rows"].as_array().unwrap()) {
             let id = r["id"].as_str().unwrap();
             if NOT_BOUND.iter().any(|(n, _)| *n == id) {
                 continue;
             }
-            let ours: Vec<String> = bound(id).iter().map(|k| commands::resolve_on_linux(k)).collect();
+            let ours: Vec<String> = bound_in(&linux, id).iter().map(|k| commands::resolve_on_linux(k)).collect();
             let cef: Vec<String> =
                 r["keys"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect();
             if ours != cef {

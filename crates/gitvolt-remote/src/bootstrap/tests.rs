@@ -654,7 +654,9 @@ mod local {
         std::fs::create_dir(r.folder()).unwrap();
         std::fs::set_permissions(r.folder(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let ls = r.bin.path().join("ls");
-        std::fs::write(&ls, "#!/bin/sh\n/bin/ls \"$@\" | sed 's/^drwx------ /drwx------+ /'\n").unwrap();
+        // The real one, the next in PATH, may mark the mode itself: a `.` with SELinux.
+        let script = "#!/bin/sh\nPATH=${PATH#*:}\nls \"$@\" | sed 's/^drwx------[^ ]* /drwx------+ /'\n";
+        std::fs::write(&ls, script).unwrap();
         std::fs::set_permissions(&ls, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut c = r.command(&["sh"], &source, &r.options(true));
         c.env("PATH", format!("{}:{}", r.bin.path().display(), std::env::var("PATH").unwrap()));

@@ -2,6 +2,7 @@
 //! double or a triple click.
 
 use super::*;
+use crate::app::tests::by_os;
 use crate::details::{FileChange, Origin};
 use crate::diff::edit::EditState;
 use serde_json::json;
@@ -135,23 +136,23 @@ fn the_read_only_caret_moves_by_monacos_keys_past_removed_lines(cx: &mut TestApp
     assert_eq!(f.ends().1, (gamma, 0), "Home at the first character goes to the line's start");
     f.keys("home");
     assert_eq!(f.ends().1, (gamma, 4), "then back to the first character");
-    f.keys("ctrl-right");
+    f.keys(by_os("alt-right", "ctrl-right"));
     assert_eq!(f.ends().1, (gamma, 9), "the end of `gamma`");
-    f.keys("ctrl-right");
+    f.keys(by_os("alt-right", "ctrl-right"));
     assert_eq!(f.ends().1, (gamma, 15), "past the lone `.`, the end of `delta`");
     // Shift+↑ selects in the text (no change is stepped to), keeping the column it can.
     f.keys("shift-up");
     assert_eq!(f.ends(), ((gamma, 15), (beta, 13)));
     assert_eq!(f.diff(DiffState::selected_text).as_deref(), Some("\n    gamma.delta"));
-    f.keys("ctrl-c");
+    f.keys("secondary-c");
     assert_eq!(f.clipboard().as_deref(), Some("\n    gamma.delta"));
     f.keys("left");
     assert_eq!(f.ends(), ((beta, 13), (beta, 13)), "← with a selection goes to its start");
-    f.keys("ctrl-c");
+    f.keys("secondary-c");
     assert_eq!(f.clipboard().as_deref(), Some("let beta = 3;\n"), "nothing selected: the line and its break");
-    f.keys("ctrl-home");
+    f.keys(by_os("cmd-up", "ctrl-home"));
     assert_eq!(f.ends().1, (first, 0));
-    f.keys("ctrl-shift-end shift-left");
+    f.keys(by_os("cmd-shift-down shift-left", "ctrl-shift-end shift-left"));
     assert_eq!(f.ends().0, (first, 0), "the anchor stays");
     // Read-only: typing and the editing keys change nothing, and say so near the caret, as Monaco does.
     let before = f.diff(|d| d.data.as_ref().unwrap().new.lines.len());
@@ -165,7 +166,7 @@ fn the_read_only_caret_moves_by_monacos_keys_past_removed_lines(cx: &mut TestApp
     f.cx.executor().advance_clock(std::time::Duration::from_secs(3));
     f.cx.run_until_parked();
     assert_eq!(hint(&mut f), None, "and after 3 s");
-    f.keys("backspace enter tab alt-up ctrl-shift-k");
+    f.keys("backspace enter tab alt-up secondary-shift-k");
     assert_eq!(f.diff(|d| d.data.as_ref().unwrap().new.lines.len()), before);
     assert_eq!(f.diff(|d| d.data.as_ref().unwrap().new.lines[0].text.to_string()), "let alpha = 1;");
 }
@@ -219,8 +220,8 @@ fn ctrl_shift_k_in_a_read_only_editor_isnt_push(cx: &mut TestAppContext) {
     assert!(!has(&mut f), "before a press in the text, the keys are the app's");
     f.click(first, 0, false);
     assert!(has(&mut f));
-    assert!(!ran(&mut f, "ctrl-shift-k"));
-    assert!(!ran(&mut f, "ctrl-v"));
+    assert!(!ran(&mut f, by_os("cmd-shift-k", "ctrl-shift-k")));
+    assert!(!ran(&mut f, by_os("cmd-v", "ctrl-v")));
 }
 
 #[gpui::test]
@@ -234,7 +235,7 @@ fn split_keys_move_the_caret_of_the_side_pressed(cx: &mut TestAppContext) {
     f.keys("shift-down");
     assert_eq!(f.diff(DiffState::selected_text).as_deref(), Some("\n    gamma.del"), "the old side's lines");
     f.click(beta, 2, false);
-    f.keys("ctrl-a");
+    f.keys("secondary-a");
     assert!(!f.sel().old_side, "a press on the new side: its keys, its Select all");
     assert!(f.diff(DiffState::selected_text).unwrap().contains("let beta = 3;"));
 }
@@ -299,28 +300,28 @@ fn the_editor_takes_monacos_keys(cx: &mut TestAppContext) {
     f.cx.simulate_input("x");
     f.cx.run_until_parked();
     assert_eq!(f.edit_text(), "fn go() {\n    xlet a = 1;\n    let b = 2;\n}\n", "Home: the first character");
-    f.keys("ctrl-z");
+    f.keys("secondary-z");
     assert_eq!(f.edit_text(), old);
-    f.keys("ctrl-shift-z ctrl-z");
+    f.keys("secondary-shift-z secondary-z");
     assert_eq!(f.edit_text(), old, "Ctrl+Shift+Z redoes, Ctrl+Z undoes again");
     f.keys("alt-down");
     assert_eq!(f.edit_text(), "fn go() {\n    let b = 2;\n    let a = 1;\n}\n", "Alt+↓ moves the line");
-    f.keys("ctrl-z ctrl-y");
+    f.keys(by_os("cmd-z cmd-shift-z", "ctrl-z ctrl-y"));
     assert_eq!(f.edit_text(), "fn go() {\n    let b = 2;\n    let a = 1;\n}\n", "Ctrl+Y redoes");
-    f.keys("ctrl-z");
+    f.keys("secondary-z");
     // Copy with nothing selected, then a paste: the whole line, above the caret's.
     f.click(b, 6, false);
-    f.keys("ctrl-c");
+    f.keys("secondary-c");
     assert_eq!(f.clipboard().as_deref(), Some("    let b = 2;\n"));
-    f.keys("up ctrl-v");
+    f.keys("up secondary-v");
     assert_eq!(f.edit_text(), "fn go() {\n    let b = 2;\n    let a = 1;\n    let b = 2;\n}\n");
-    f.keys("ctrl-z ctrl-shift-k");
+    f.keys("secondary-z secondary-shift-k");
     assert_eq!(f.edit_text(), "fn go() {\n    let b = 2;\n}\n", "Ctrl+Shift+K deletes the line, not Push");
-    f.keys("ctrl-z end enter");
+    f.keys("secondary-z end enter");
     f.cx.simulate_input("c");
     f.cx.run_until_parked();
     assert_eq!(f.edit_text(), "fn go() {\n    let a = 1;\n    c\n    let b = 2;\n}\n", "Enter keeps the indent");
-    f.keys("ctrl-z ctrl-z ctrl-l ctrl-l tab");
+    f.keys("secondary-z secondary-z secondary-l secondary-l tab");
     assert_eq!(
         f.edit_text(),
         "fn go() {\n        let a = 1;\n        let b = 2;\n}\n",
@@ -371,11 +372,11 @@ fn alt_page_keys_scroll_a_page_and_leave_the_caret(cx: &mut TestAppContext, edit
         f.diff(|d| if editable { (0, d.edit.as_ref().unwrap().head()) } else { (d.selection.unwrap().head.row, 0) })
     };
     let before = caret(&mut f);
-    f.keys("alt-pagedown");
+    f.keys(by_os("cmd-pagedown", "alt-pagedown"));
     let (scroll, page) = f.diff(|d| (d.scroll, d.layout.height));
     assert!(scroll > page / 2., "a page down: {scroll} of a {page} px view");
     assert_eq!(caret(&mut f), before, "the caret stays");
-    f.keys("alt-pageup");
+    f.keys(by_os("cmd-pageup", "alt-pageup"));
     assert_eq!(f.diff(|d| d.scroll), 0.);
     assert_eq!(caret(&mut f), before);
 }
@@ -413,7 +414,7 @@ fn the_line_bar_follows_any_selection_and_a_scroll_hides_the_gutters_button(cx: 
     assert_eq!(lines(&mut f), Some(((vec![2], vec![2]), 2)), "the counts are read again for the new selection");
     f.keys("shift-up shift-up");
     assert_eq!(lines(&mut f), None, "nothing to stage: no bar");
-    f.keys("ctrl-a");
+    f.keys("secondary-a");
     assert_eq!(lines(&mut f), Some(((vec![2], vec![2]), 2)), "Ctrl+A");
     let gamma = f.row(false, 2);
     let at = f.point(gamma, 2, false);
@@ -486,9 +487,9 @@ fn a_copy_gives_the_files_tabs(cx: &mut TestAppContext) {
     let mut f = open(cx, text, text, Mode::Inline, false);
     let r = f.row(false, 1);
     f.click(r, 0, false);
-    f.keys("ctrl-c");
+    f.keys("secondary-c");
     assert_eq!(f.clipboard().as_deref(), Some("\t\tgo();\n"));
-    f.keys("shift-end ctrl-c");
+    f.keys("shift-end secondary-c");
     assert_eq!(f.clipboard().as_deref(), Some("\t\tgo();"));
 }
 
@@ -581,7 +582,7 @@ fn ctrl_f_seeds_the_box_from_the_selection_or_the_caret_word(cx: &mut TestAppCon
     let mut f = open(cx, KITES_OLD, KITES_NEW, Mode::Inline, false);
     let row = f.row(false, 7);
     f.click(row, 1, false);
-    f.keys("ctrl-f");
+    f.keys("secondary-f");
     let query = |f: &mut Fx| {
         f.window.read_with(&f.cx, |v, cx| v.tabs[v.active].find.input.read(cx).text().to_string()).unwrap()
     };

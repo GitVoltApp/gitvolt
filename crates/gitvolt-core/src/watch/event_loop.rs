@@ -576,6 +576,8 @@ impl Loop {
                 batch.lost.as_deref().unwrap_or("overflow")
             );
             status.extend(self.roots());
+            // Whatever those reads find changed is reported (`emit` drops these when nothing did).
+            kinds.extend([ChangeKind::Worktree, ChangeKind::Index]);
         }
         // What the focus check found that no event told: the shown worktree's index or HEAD
         // changed since its last status (its file changes aren't checked: that's a full status).

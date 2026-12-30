@@ -501,7 +501,8 @@ mod tests {
         let ada = SearchOption { key: "1".into(), label: "Ada Example".into(), detail: None, color: None, user: None };
         CACHE.with(|c| c.borrow_mut().insert(source.key(""), (Instant::now(), vec![ada])));
         let picked = Rc::new(RefCell::new(Vec::<String>::new()));
-        let anchor = Bounds::new(point(px(10.), px(10.)), size(px(40.), px(20.)));
+        // Below the title bar, which a press dragged would move the window by.
+        let anchor = Bounds::new(point(px(10.), px(200.)), size(px(40.), px(20.)));
         let open_it = |cx: &mut VisualTestContext| {
             let (p, source) = (picked.clone(), source.clone());
             cx.simulate_mouse_down(anchor.center(), MouseButton::Left, Modifiers::none());

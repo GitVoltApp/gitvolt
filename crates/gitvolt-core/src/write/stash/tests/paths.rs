@@ -244,7 +244,11 @@ async fn a_stash_of_a_folder_keeps_names_that_arent_utf8() {
     let env = WriteEnv::new();
     let r = repo();
     r.write("d/x.txt", "x\n");
-    std::fs::write(r.path().join(name), "base\n").unwrap();
+    match std::fs::write(r.path().join(name), "base\n") {
+        // APFS takes only UTF-8 names: no such file can be in a worktree there.
+        Err(_) if cfg!(target_os = "macos") => return,
+        written => written.unwrap(),
+    }
     r.git(&["add", "."]);
     r.git(&["commit", "-q", "-m", "two"]);
     std::fs::write(r.path().join(name), "edited\n").unwrap();

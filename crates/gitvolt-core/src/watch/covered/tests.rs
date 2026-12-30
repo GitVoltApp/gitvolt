@@ -1,13 +1,13 @@
 use super::*;
-use notify::event::{CreateKind, EventKind, ModifyKind, RenameMode};
+use notify::event::{CreateKind, EventKind, Flag, ModifyKind, RenameMode};
 use std::sync::Mutex;
 
-/// Stands in for `notify`'s FSEvents watcher: records each restart (a committed batch) with
-/// what it then watches, and lets a test send events through the handler.
+/// Stands in for `notify`'s FSEvents watcher, one stream: what it watches, and a test sends events
+/// through its handler. It starts once: a second batch would restart it.
 struct Fake {
     handler: Box<dyn EventHandler>,
     watched: BTreeSet<PathBuf>,
-    restarts: Arc<Mutex<Vec<BTreeSet<PathBuf>>>>,
+    started: bool,
 }
 
 struct FakeBatch<'a>(&'a mut Fake);
@@ -21,19 +21,19 @@ impl PathsMut for FakeBatch<'_> {
         self.0.watched.insert(path.to_path_buf());
         Ok(())
     }
-    fn remove(&mut self, path: &Path) -> Result<()> {
-        self.0.watched.remove(path);
-        Ok(())
+    fn remove(&mut self, _: &Path) -> Result<()> {
+        unreachable!("a stream's folders stay as it started")
     }
     fn commit(self: Box<Self>) -> Result<()> {
-        self.0.restarts.lock().unwrap().push(self.0.watched.clone());
+        assert!(!self.0.started, "a restart loses what's queued");
+        self.0.started = true;
         Ok(())
     }
 }
 
 impl Watcher for Fake {
     fn new<F: EventHandler>(handler: F, _config: Config) -> Result<Self> {
-        Ok(Self { handler: Box::new(handler), watched: BTreeSet::new(), restarts: Default::default() })
+        Ok(Self { handler: Box::new(handler), watched: BTreeSet::new(), started: false })
     }
     fn watch(&mut self, _: &Path, _: RecursiveMode) -> Result<()> {
         unreachable!("batched")
@@ -60,6 +60,16 @@ fn sync(w: &mut Covered<Fake>, add: &[(&Path, RecursiveMode)], remove: &[&Path])
     b.commit().unwrap();
 }
 
+/// What each running stream watches, oldest first.
+fn streams(w: &Covered<Fake>) -> Vec<BTreeSet<PathBuf>> {
+    w.streams.iter().map(|s| s.inner.watched.clone()).collect()
+}
+
+/// An event of the oldest stream's.
+fn fire(w: &mut Covered<Fake>, ev: Event) {
+    w.streams[0].inner.handler.handle_event(Ok(ev));
+}
+
 fn dirs(root: &Path, rel: &[&str]) -> Vec<PathBuf> {
     rel.iter()
         .map(|r| {
@@ -70,10 +80,11 @@ fn dirs(root: &Path, rel: &[&str]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Thousands of flat folders become one recursive watch of the worktree, and new or gone
-/// untracked folders under it never restart the stream (a restart drops queued events).
+/// Thousands of flat folders become one recursive watch of the worktree, new or gone untracked
+/// folders under it change nothing, and a worktree added later gets a stream of its own, ended
+/// with it: the first one goes on, and loses nothing.
 #[test]
-fn the_stream_watches_the_outermost_folders_and_restarts_only_when_they_change() {
+fn a_stream_watches_the_outermost_folders_and_later_ones_get_their_own() {
     let tmp = tempfile::tempdir().unwrap();
     let (root, linked) = (tmp.path().join("repo"), tmp.path().join("linked"));
     let flat = RecursiveMode::NonRecursive;
@@ -81,25 +92,23 @@ fn the_stream_watches_the_outermost_folders_and_restarts_only_when_they_change()
     let tracked = dirs(&root, &tracked.iter().map(String::as_str).collect::<Vec<_>>());
     let [git, refs, scratch] = dirs(&root, &[".git", ".git/refs", "pkg3/scratch"]).try_into().unwrap();
     let mut w: Covered<Fake> = Covered::new(|_: Result<Event>| {}, Config::default()).unwrap();
-    let restarts = w.inner.restarts.clone();
     let mut add: Vec<(&Path, RecursiveMode)> = vec![(&root, flat), (&git, flat), (&refs, RecursiveMode::Recursive)];
     add.extend(tracked.iter().map(|d| (d.as_path(), flat)));
     sync(&mut w, &add, &[]);
-    assert_eq!(*restarts.lock().unwrap(), vec![BTreeSet::from([root.clone()])]);
+    let first = BTreeSet::from([root.clone()]);
+    assert_eq!(streams(&w), std::slice::from_ref(&first));
 
     sync(&mut w, &[(&scratch, flat)], &[]);
     sync(&mut w, &[], &[&scratch, &tracked[7]]);
-    assert_eq!(restarts.lock().unwrap().len(), 1, "folders under the worktree change nothing");
+    assert_eq!(streams(&w), std::slice::from_ref(&first), "folders under the worktree change nothing");
 
     std::fs::create_dir_all(&linked).unwrap();
     sync(&mut w, &[(&linked, flat)], &[]);
-    assert_eq!(
-        restarts.lock().unwrap().last(),
-        Some(&BTreeSet::from([linked.clone(), root.clone()])),
-        "a new worktree is watched"
-    );
+    assert_eq!(streams(&w), [first.clone(), BTreeSet::from([linked.clone()])], "a new worktree is watched");
     sync(&mut w, &[], &[&linked]);
-    assert_eq!(restarts.lock().unwrap().last(), Some(&BTreeSet::from([root.clone()])));
+    assert_eq!(streams(&w), std::slice::from_ref(&first));
+    sync(&mut w, &[(&linked, flat)], &[]);
+    assert_eq!(streams(&w), [first, BTreeSet::from([linked.clone()])], "and again once it's back");
     assert!(matches!(
         w.paths_mut().add(&root.join("missing"), flat),
         Err(Error { kind: notify::ErrorKind::PathNotFound, .. })
@@ -119,7 +128,6 @@ fn events_are_kept_as_the_plans_watches_would_report_them() {
         Covered::new(move |res: Result<Event>| got.lock().unwrap().push(res.unwrap()), Config::default()).unwrap();
     let flat = RecursiveMode::NonRecursive;
     sync(&mut w, &[(&root, flat), (&src, flat), (&git, flat), (&refs, RecursiveMode::Recursive)], &[]);
-    let fire = |w: &mut Covered<Fake>, ev: Event| w.inner.handler.handle_event(Ok(ev));
     let at = |p: PathBuf| Event::new(EventKind::Create(CreateKind::File)).add_path(p);
     for p in [
         src.join("a.rs"),
@@ -145,7 +153,7 @@ fn events_are_kept_as_the_plans_watches_would_report_them() {
             .add_path(root.join("ignored/x"))
             .add_path(src.join("moved.rs")),
     );
-    fire(&mut w, Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan).add_path(root.join("target")));
+    fire(&mut w, Event::new(EventKind::Other).set_flag(Flag::Rescan).add_path(root.join("target")));
     let seen = seen.lock().unwrap();
     let paths: Vec<PathBuf> =
         seen.iter().filter(|e| !e.need_rescan()).map(|e| e.paths.last().unwrap().clone()).collect();
@@ -184,7 +192,7 @@ fn a_rescan_is_kept_only_where_the_plan_has_folders_or_events_were_dropped() {
     sync(&mut w, &[(&root, flat), (&src, flat), (&deep, flat), (&git, flat), (&refs, RecursiveMode::Recursive)], &[]);
     let kept = |w: &mut Covered<Fake>, ev: Event| {
         let before = seen.lock().unwrap().len();
-        w.inner.handler.handle_event(Ok(ev));
+        fire(w, ev);
         seen.lock().unwrap().len() > before
     };
     for p in [
@@ -227,48 +235,62 @@ fn a_folder_spelled_in_another_case_is_matched_without_case() {
     std::fs::create_dir_all(&cafe).unwrap();
     sync(&mut w, &[(&root, flat), (&docs, flat), (&cafe, flat)], &[]);
     // As the disk may: decomposed (NFD), in another case.
-    w.inner
-        .handler
-        .handle_event(Ok(Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("CAFE\u{301}/menu.txt"))));
+    fire(&mut w, Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("CAFE\u{301}/menu.txt")));
     assert_eq!(seen.lock().unwrap().len(), 1, "a decomposed spelling");
-    w.inner
-        .handler
-        .handle_event(Ok(Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("docs/guide.md"))));
-    w.inner
-        .handler
-        .handle_event(Ok(Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("docs/sub/deep.md"))));
+    fire(&mut w, Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("docs/guide.md")));
+    fire(&mut w, Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("docs/sub/deep.md")));
     assert_eq!(seen.lock().unwrap().len(), 2);
     sync(&mut w, &[], &[&docs]);
-    w.inner
-        .handler
-        .handle_event(Ok(Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("docs/guide.md"))));
+    fire(&mut w, Event::new(EventKind::Create(CreateKind::File)).add_path(root.join("docs/guide.md")));
     assert_eq!(seen.lock().unwrap().len(), 2, "unwatched again");
 }
 
-/// A top folder that couldn't be watched (deleted in between) doesn't restart the stream on
-/// every later sync; a restart that does happen is followed by a rescan (it lost events).
+/// A linked worktree open first, then the repository it's in: the stream of the folder above it
+/// starts beside the first one, whose queue may hold changes from before.
 #[test]
-fn a_folder_that_could_not_be_watched_restarts_nothing_and_a_restart_asks_for_a_rescan() {
+fn a_folder_above_a_watched_one_leaves_its_stream_running() {
     let tmp = tempfile::tempdir().unwrap();
-    let (root, linked) = (tmp.path().join("repo"), tmp.path().join("linked"));
-    let [src, scratch] = dirs(&root, &["src", "scratch"]).try_into().unwrap();
-    std::fs::create_dir_all(&linked).unwrap();
+    let repo = tmp.path().join("repo");
+    let [linked, git] = dirs(&repo, &["worktrees/side", ".git"]).try_into().unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let got = seen.clone();
     let mut w: Covered<Fake> =
         Covered::new(move |res: Result<Event>| got.lock().unwrap().push(res.unwrap()), Config::default()).unwrap();
-    let restarts = w.inner.restarts.clone();
     let flat = RecursiveMode::NonRecursive;
-    sync(&mut w, &[(&root, flat), (&src, flat)], &[]);
-    assert!(seen.lock().unwrap().is_empty(), "the first start loses nothing");
+    sync(&mut w, &[(&linked, flat), (&git, flat)], &[]);
+    let first = BTreeSet::from([linked.clone(), git.clone()]);
+    assert_eq!(streams(&w), std::slice::from_ref(&first));
+    sync(&mut w, &[(&repo, flat)], &[]);
+    assert_eq!(streams(&w), [first.clone(), BTreeSet::from([repo.clone()])]);
+    assert!(seen.lock().unwrap().is_empty(), "nothing lost: no rescan");
+    fire(&mut w, Event::new(EventKind::Create(CreateKind::File)).add_path(linked.join("queued.txt")));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    // One of a stream's folders gone: it runs for the other.
+    sync(&mut w, &[], &[&linked]);
+    assert_eq!(streams(&w).len(), 2);
+    sync(&mut w, &[], &[&repo, &git]);
+    assert!(streams(&w).is_empty());
+}
+
+/// A top folder that couldn't be watched (deleted in between) isn't tried again on every later
+/// sync, and the others are watched.
+#[test]
+fn a_folder_that_could_not_be_watched_starts_nothing_more() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (root, linked) = (tmp.path().join("repo"), tmp.path().join("linked"));
+    let [src, scratch] = dirs(&root, &["src", "scratch"]).try_into().unwrap();
+    std::fs::create_dir_all(&linked).unwrap();
+    let mut w: Covered<Fake> = Covered::new(|_: Result<Event>| {}, Config::default()).unwrap();
+    let flat = RecursiveMode::NonRecursive;
+    sync(&mut w, &[(&src, flat)], &[]);
     let mut b = w.paths_mut();
     b.add(&linked, flat).unwrap();
+    b.add(&scratch, flat).unwrap();
     std::fs::remove_dir(&linked).unwrap();
     assert!(b.commit().is_err());
-    assert_eq!(restarts.lock().unwrap().len(), 2);
-    assert_eq!(seen.lock().unwrap().iter().filter(|e| e.need_rescan()).count(), 1, "the restart's rescan");
-    sync(&mut w, &[(&scratch, flat)], &[]);
-    sync(&mut w, &[], &[&scratch]);
-    assert_eq!(restarts.lock().unwrap().len(), 2, "no restart per sync for the folder that's gone");
-    assert_eq!(seen.lock().unwrap().len(), 1);
+    let both = [BTreeSet::from([src.clone()]), BTreeSet::from([scratch.clone()])];
+    assert_eq!(streams(&w), both);
+    std::fs::create_dir_all(src.join("new")).unwrap();
+    sync(&mut w, &[(&src.join("new"), flat)], &[]);
+    assert_eq!(streams(&w), both, "the folder that's gone isn't tried again");
 }

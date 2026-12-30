@@ -1265,6 +1265,12 @@ pub(crate) mod tests {
         }
     }
 
+    /// `mac` on a Mac, else `other`: keys that aren't Cmd there for Ctrl elsewhere (the word moves, the text's ends, a
+    /// page's scroll). For those, `simulate_keystrokes` takes `secondary-`; `Keystroke::parse` doesn't.
+    pub(crate) fn by_os(mac: &'static str, other: &'static str) -> &'static str {
+        if cfg!(target_os = "macos") { mac } else { other }
+    }
+
     pub(crate) fn with_rows(
         cx: &mut TestAppContext,
         count: usize,

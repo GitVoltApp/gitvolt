@@ -177,7 +177,7 @@ pub(super) struct Watches {
 
 impl Watches {
     /// Unwatches what `next` drops and watches what it adds (until the limit, if hit), as one
-    /// batch: FSEvents (macOS) restarts its stream once per batch rather than once per path.
+    /// batch: FSEvents (macOS) starts one stream per batch rather than one per path.
     pub(super) fn sync(&mut self, next: &WatchPlan) {
         let gone: Vec<PathBuf> = self
             .applied

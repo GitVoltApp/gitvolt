@@ -135,8 +135,9 @@ async fn a_background_fetch_that_changed_nothing_lists_only_an_old_list() {
     assert_eq!(ls_remotes(&api), 1, "not listed yet this session");
     fetch(true).await.unwrap();
     assert_eq!(ls_remotes(&api), 1, "nothing changed: the list is fresh");
-    // Someone else pushes a branch: the fetch changes a ref.
-    r.git(&["push", "-q", r.root().join("origin.git").to_str().unwrap(), &format!("{one}:refs/heads/side")]);
+    // Someone else pushes a branch: the fetch changes a ref. (Not pushed from here by origin's URL: since git
+    // 2.56 that updates origin/side too, which leaves the fetch nothing to do.)
+    r.git_in(&r.root().join("origin.git"), &["update-ref", "refs/heads/side", &one]);
     fetch(true).await.unwrap();
     assert_eq!(ls_remotes(&api), 2, "a ref changed");
     fetch(true).await.unwrap();

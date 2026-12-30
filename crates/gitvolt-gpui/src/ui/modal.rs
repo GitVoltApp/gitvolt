@@ -699,7 +699,7 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert!(got.borrow().is_empty(), "invalid");
-        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("new");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();

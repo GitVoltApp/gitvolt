@@ -7,10 +7,14 @@
 //! and FSEvents reports everything under the worktree (ignored build output, `node_modules`, a
 //! busy agent's scratch files, `.git/objects`), so its queue fell minutes behind. And each change
 //! of the paths (a new untracked folder) restarted the stream "since now", dropping what was
-//! still queued: a commit's ref write could be lost outright. Here the stream watches the few
-//! outermost folders (the worktrees, the common dir), restarted only when those change (and
-//! followed by a rescan, since a restart loses events), and an event is kept when the plan has
+//! still queued: a commit's ref write could be lost outright. Here FSEvents watches the few
+//! outermost folders (the worktrees, the common dir), and an event is kept when the plan has
 //! its folder (a lookup) or it's under a recursive one.
+//!
+//! A stream is never restarted: folders watched later (the other worktrees', once the shown
+//! one's first status is read; a new worktree) get a stream of their own, beside those already
+//! running, and a stream ends once nothing planned is left under it. So nothing queued is lost,
+//! and no rescan is needed for it.
 //!
 //! The plan's folders are spelled as the index spells them, which on a case-insensitive volume
 //! may differ in case from the disk (a case-only rename in a `core.ignorecase` repository), and
@@ -19,7 +23,6 @@
 //! volume that only keeps a few events for a folder differing in case alone, which status then
 //! finds unchanged.
 
-use notify::event::{EventKind, Flag};
 use notify::{Config, Error, Event, EventHandler, PathsMut, RecursiveMode, Result, Watcher, WatcherKind};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -108,6 +111,14 @@ impl Plan {
         })
     }
 
+    /// Whether a planned folder is `root` or under it.
+    fn has_under(&self, root: &Path) -> bool {
+        let from = (Bound::Included(root), Bound::Unbounded);
+        [&self.flat, &self.recursive]
+            .iter()
+            .any(|set| set.range::<Path, _>(from).next().is_some_and(|p| p.starts_with(root)))
+    }
+
     fn wants_event(&self, ev: &Event) -> bool {
         if ev.need_rescan() { self.wants_rescan(ev) } else { ev.paths.iter().any(|p| self.wants(p)) }
     }
@@ -130,51 +141,80 @@ impl Plan {
     }
 }
 
-pub struct Covered<W: Watcher> {
+/// One of `W`'s streams, and the folders it was started on (recursively) that are still planned.
+struct Stream<W> {
+    /// Held: dropping it ends the stream.
+    #[cfg_attr(not(test), allow(dead_code))]
     inner: W,
-    plan: Arc<RwLock<Plan>>,
-    handler: Arc<Mutex<dyn EventHandler>>,
-    /// The plan's outermost folders as of the last commit: what `inner` was asked to watch.
-    wanted: BTreeSet<PathBuf>,
-    /// What `inner` watches (recursively): `wanted`, less any it couldn't (gone meanwhile).
     roots: BTreeSet<PathBuf>,
 }
 
+pub struct Covered<W: Watcher> {
+    /// Those running, oldest first. Two may watch the same folder (one started on a folder above
+    /// another's): an event told twice is one change.
+    streams: Vec<Stream<W>>,
+    config: Config,
+    plan: Arc<RwLock<Plan>>,
+    handler: Arc<Mutex<dyn EventHandler>>,
+    /// The plan's outermost folders as of the last commit, even any that couldn't be watched
+    /// (gone meanwhile).
+    wanted: BTreeSet<PathBuf>,
+}
+
 impl<W: Watcher> Covered<W> {
-    /// Brings `inner`'s watches in line with the plan's outermost folders: one restart of its
-    /// stream, and only if they changed. A restart (after the first start) loses what was
-    /// queued, so a rescan follows it.
+    /// Brings the streams in line with the plan's outermost folders, if they changed: a new
+    /// stream for those no other watches, then the end of those with nothing planned left.
     fn apply(&mut self) -> Result<()> {
-        let next = self.plan.read().expect("plan poisoned").outermost();
-        if next == self.wanted {
-            return Ok(());
-        }
-        let restart = !self.wanted.is_empty();
-        self.wanted = next.clone();
+        let next = {
+            let plan = self.plan.read().expect("plan poisoned");
+            let next = plan.outermost();
+            if next == self.wanted {
+                return Ok(());
+            }
+            for s in &mut self.streams {
+                s.roots.retain(|r| plan.has_under(r));
+            }
+            next
+        };
+        let watched = |p: &PathBuf| self.streams.iter().any(|s| s.roots.iter().any(|r| p.starts_with(r)));
+        let fresh: Vec<&PathBuf> = next.iter().filter(|p| !watched(p)).collect();
+        let res = if fresh.is_empty() { Ok(()) } else { self.start(&fresh) };
+        self.streams.retain(|s| !s.roots.is_empty());
+        self.wanted = next;
+        res
+    }
+
+    /// Starts a stream on `folders`, less any that can't be watched (the error says one).
+    fn start(&mut self, folders: &[&PathBuf]) -> Result<()> {
+        let (plan, handler) = (self.plan.clone(), self.handler.clone());
+        let sorted = move |res: Result<Event>| {
+            if let Ok(ev) = &res
+                && !plan.read().expect("plan poisoned").wants_event(ev)
+            {
+                return;
+            }
+            handler.lock().expect("handler poisoned").handle_event(res);
+        };
+        let mut inner = W::new(sorted, self.config)?;
+        let mut roots = BTreeSet::new();
         let mut res = Ok(());
-        let mut paths = self.inner.paths_mut();
-        for p in self.roots.difference(&next) {
-            let _ = paths.remove(p);
-        }
-        let mut roots: BTreeSet<PathBuf> = self.roots.intersection(&next).cloned().collect();
-        for p in next.difference(&self.roots) {
+        let mut paths = inner.paths_mut();
+        for p in folders {
             match paths.add(p, RecursiveMode::Recursive) {
                 Ok(()) => {
-                    roots.insert(p.clone());
+                    roots.insert(p.to_path_buf());
                 }
                 Err(e) => res = Err(e),
             }
         }
         paths.commit()?;
-        tracing::debug!(
-            "FSEvents stream restarted on {} folders: {}",
-            roots.len(),
-            roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
-        );
-        self.roots = roots;
-        if restart {
-            let lost = Event::new(EventKind::Other).set_flag(Flag::Rescan).set_info("rescan: stream restarted");
-            self.handler.lock().expect("handler poisoned").handle_event(Ok(lost));
+        if !roots.is_empty() {
+            tracing::debug!(
+                "FSEvents stream started on {} folders: {}",
+                roots.len(),
+                roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+            );
+            self.streams.push(Stream { inner, roots });
         }
         res
     }
@@ -207,20 +247,7 @@ impl<W: Watcher> PathsMut for Batch<'_, W> {
 impl<W: Watcher> Watcher for Covered<W> {
     fn new<F: EventHandler>(handler: F, config: Config) -> Result<Self> {
         let plan = Arc::new(RwLock::new(Plan { fold: cfg!(target_os = "macos"), ..Plan::default() }));
-        let handler: Arc<Mutex<dyn EventHandler>> = Arc::new(Mutex::new(handler));
-        let (sorting, passing) = (plan.clone(), handler.clone());
-        let inner = W::new(
-            move |res: Result<Event>| {
-                if let Ok(ev) = &res
-                    && !sorting.read().expect("plan poisoned").wants_event(ev)
-                {
-                    return;
-                }
-                passing.lock().expect("handler poisoned").handle_event(res);
-            },
-            config,
-        )?;
-        Ok(Self { inner, plan, handler, wanted: BTreeSet::new(), roots: BTreeSet::new() })
+        Ok(Self { streams: Vec::new(), config, plan, handler: Arc::new(Mutex::new(handler)), wanted: BTreeSet::new() })
     }
 
     fn watch(&mut self, path: &Path, mode: RecursiveMode) -> Result<()> {

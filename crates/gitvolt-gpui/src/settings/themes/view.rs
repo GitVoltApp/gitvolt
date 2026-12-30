@@ -1384,9 +1384,9 @@ mod tests {
         let input = field(&window, "theme-name", &mut cx);
         let text = |cx: &mut VisualTestContext| input.read_with(cx, |i, _| i.text().to_string());
         window.update(&mut cx, |_, window, cx| window.focus(&input.read(cx).focus.clone(), cx)).unwrap();
-        cx.simulate_keystrokes("ctrl-a backspace enter");
+        cx.simulate_keystrokes("secondary-a backspace enter");
         assert_eq!(text(&mut cx), "Mine");
-        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_keystrokes("secondary-a");
         cx.simulate_input(&"x".repeat(100));
         assert_eq!(text(&mut cx).len(), 80);
     }

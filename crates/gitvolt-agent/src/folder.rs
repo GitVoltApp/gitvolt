@@ -283,12 +283,13 @@ fn check_private(root: &Path) -> io::Result<()> {
 }
 
 /// Whether programs run from `dir`: false on a file system mounted `noexec`.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn runs_programs(dir: &Path) -> bool {
     nix::sys::statvfs::statvfs(dir).is_ok_and(|s| !s.flags().contains(nix::sys::statvfs::FsFlags::ST_NOEXEC))
 }
 
-#[cfg(not(unix))]
+/// Windows has no such mount, and the agent isn't built for macOS.
+#[cfg(not(target_os = "linux"))]
 pub fn runs_programs(_dir: &Path) -> bool {
     true
 }

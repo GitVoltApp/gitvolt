@@ -87,7 +87,8 @@ of each was already here, the branch building against their core:
   commits jumped to (a pasted id, a SHA link, an MR/PR's commit row) and File Histories visited, at most 50; a file of
   the same list in File View and the sidebar's arrow keys through MRs/PRs replace the current place. Alt+←/→, the
   mouse's side buttons (not while a menu or a dialog is open, or a field or the editable working copy has the
-  keyboard: the web's go by what's under the pointer, a field or any Monaco, the read-only diff's too) and the
+  keyboard: the web's go by what's under the pointer, a field or any Monaco, the read-only diff's too; on macOS
+  Option+←/→ are the word moves of a read-only diff's or a merge pane's caret once it has one, and ⌘[ / ⌘] still go) and the
   palette's Go back / Go forward step through it; the place left keeps its scroll, its Markdown view and its Blame, and
   one that can't be shown says so and is passed (an MR/PR nothing is known about once loaded: "Couldn't load !12").
 - **Ported, text:** a forced push says "Force pushed X with lease (rebased locally)".

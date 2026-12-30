@@ -14,6 +14,7 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 - **On Windows, git commands start faster:** GitVolt starts Git for Windows's git itself, not the launcher in front of
   it, with the environment the launcher sets.
 - **Stashing is faster,** most of all some of the files or a part added to the latest stash.
+- **On macOS, a repository with linked worktrees opens with less work:** each worktree's status is read once, not twice.
 
 ### Fixed
 
@@ -23,6 +24,10 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   save and close, and can be reopened once closed.
 - **Save and close group** remembers how a remote repository is reached, and reopening the group connects to it again. A
   repository that can't be opened stays in the reopened group instead of going missing.
+- **File changes after lost file events:** when the system drops file events (a very busy disk), GitVolt reads every
+  worktree again, but a changed file it found that way didn't show until the next change.
+- **On macOS, Option+← and Option+→ in a read-only diff or a merge pane** (desktop app) move the caret by words. They
+  went Back and Forward.
 
 ## [2.3.0] - 2026-12-23
 

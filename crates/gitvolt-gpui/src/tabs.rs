@@ -1552,7 +1552,10 @@ mod tests {
                 assert!(press(v, "ctrl-tab", true, window, cx));
                 assert_eq!(v.tabs[v.active].name.as_ref(), "c", "each repeat steps");
                 assert_eq!(v.activity.actions.len(), 1, "logged on the press only");
-                assert!(press(v, "ctrl-v", true, window, cx), "a repeat of it is still the app's");
+                assert!(
+                    press(v, crate::app::tests::by_os("cmd-v", "ctrl-v"), true, window, cx),
+                    "a repeat of it is still the app's"
+                );
                 assert_eq!(v.activity.actions.len(), 1);
                 assert!(!crate::commands::get("edit.gotoClipboard").unwrap().repeats);
             })

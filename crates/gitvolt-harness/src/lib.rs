@@ -723,6 +723,47 @@ fn error_reply(id: serde_json::Value, message: String) -> Message {
     text_frame(serde_json::json!({"id": id, "err": err}))
 }
 
+// --- a forge account without the Settings form ---
+#[derive(serde::Deserialize)]
+struct TestForgeAccount {
+    host: String,
+    kind: gitvolt_core::forge::ForgeKind,
+    token: String,
+}
+
+impl Harness {
+    /// The app's own `addForgeAccount` (tests only: the fake forge's tokens).
+    pub async fn add_forge_account_for_test(
+        &self,
+        host: &str,
+        kind: gitvolt_core::forge::ForgeKind,
+        token: &str,
+    ) -> Result<serde_json::Value, GbError> {
+        self.api
+            .dispatch(Request::AddForgeAccount {
+                host: host.to_string(),
+                kind,
+                token: gitvolt_core::redact::Secret::new(token),
+                account: None,
+            })
+            .await
+    }
+}
+
+async fn test_forge_account(
+    State(h): State<Arc<Harness>>,
+    headers: HeaderMap,
+    Json(b): Json<TestForgeAccount>,
+) -> Response {
+    if foreign_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match h.add_forge_account_for_test(&b.host, b.kind, &b.token).await {
+        Ok(v) => Json(serde_json::json!({ "ok": v })).into_response(),
+        Err(e) => Json(serde_json::json!({ "err": e })).into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -832,46 +873,5 @@ mod tests {
             .await
             .unwrap();
         assert!(res["journal"]["undo"].is_null(), "{res}");
-    }
-}
-
-// --- a forge account without the Settings form ---
-#[derive(serde::Deserialize)]
-struct TestForgeAccount {
-    host: String,
-    kind: gitvolt_core::forge::ForgeKind,
-    token: String,
-}
-
-impl Harness {
-    /// The app's own `addForgeAccount` (tests only: the fake forge's tokens).
-    pub async fn add_forge_account_for_test(
-        &self,
-        host: &str,
-        kind: gitvolt_core::forge::ForgeKind,
-        token: &str,
-    ) -> Result<serde_json::Value, GbError> {
-        self.api
-            .dispatch(Request::AddForgeAccount {
-                host: host.to_string(),
-                kind,
-                token: gitvolt_core::redact::Secret::new(token),
-                account: None,
-            })
-            .await
-    }
-}
-
-async fn test_forge_account(
-    State(h): State<Arc<Harness>>,
-    headers: HeaderMap,
-    Json(b): Json<TestForgeAccount>,
-) -> Response {
-    if foreign_origin(&headers) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    match h.add_forge_account_for_test(&b.host, b.kind, &b.token).await {
-        Ok(v) => Json(serde_json::json!({ "ok": v })).into_response(),
-        Err(e) => Json(serde_json::json!({ "err": e })).into_response(),
     }
 }

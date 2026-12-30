@@ -29,7 +29,30 @@ async fn call(api: &Api, v: serde_json::Value) -> serde_json::Value {
     api.dispatch(serde_json::from_value::<Request>(v).unwrap()).await.unwrap()
 }
 
+/// Waits until the system has told every change made under `dir` so far. FSEvents tells a new
+/// stream of changes from just before it, so a watch started right after a fixture is written
+/// has them to read again. It tells in order: once a file written now is told, so is the rest.
+#[cfg(target_os = "macos")]
+fn past_changes_told(dir: &Path) {
+    use notify::Watcher;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut w = notify::recommended_watcher(move |ev| drop(tx.send(ev))).unwrap();
+    w.watch(dir, notify::RecursiveMode::Recursive).unwrap();
+    // Its own name each time: an earlier call's file is one of the past changes.
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let name = format!("past-changes-told-{}", CALLS.fetch_add(1, Ordering::Relaxed));
+    std::fs::write(dir.join(&name), "").unwrap();
+    let told = |ev: notify::Result<notify::Event>| {
+        ev.is_ok_and(|ev| ev.paths.iter().any(|p| p.file_name().is_some_and(|n| *n == *name)))
+    };
+    while !told(rx.recv_timeout(Duration::from_secs(30)).expect("FSEvents tells of the file")) {}
+}
+
+#[cfg(not(target_os = "macos"))]
+fn past_changes_told(_: &Path) {}
+
 async fn watched(r: &TestRepo) -> (Api, u32, broadcast::Receiver<AppEvent>) {
+    past_changes_told(r.root());
     let api = api();
     let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": r.path()}})).await["id"]
         .as_u64()
@@ -102,6 +125,7 @@ async fn watched_tuned(r: &TestRepo, tuning: Tuning) -> (Api, u32, broadcast::Re
 
 /// `watched_tuned`, the repository opened from `path` (a linked worktree's, say).
 async fn watched_tuned_at(path: &Path, tuning: Tuning) -> (Api, u32, broadcast::Receiver<AppEvent>) {
+    past_changes_told(path.parent().expect("a test's own folder"));
     let api = api();
     let id = call(&api, serde_json::json!({"method": "openRepo", "params": {"path": path}})).await["id"]
         .as_u64()
