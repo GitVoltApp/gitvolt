@@ -235,7 +235,7 @@ impl WriteIntent for LfsTrack {
             return Err(GbError::new(GbErrorKind::InvalidInput, message));
         }
         cx.after = Some(
-            snapshot::create(&cx.snapshots(), &self.label(), &snap.paths, &untracked_of(cx.root, ATTRIBUTES)?).await?,
+            snapshot::create_after(&cx.snapshots(), &self.label(), &snap, &untracked_of(cx.root, ATTRIBUTES)?).await?,
         );
         cx.touch(ChangeKind::Worktree);
         Ok(())

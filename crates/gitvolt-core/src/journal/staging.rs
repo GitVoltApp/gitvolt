@@ -177,6 +177,20 @@ fn index_flags(root: &Path) -> Result<(bool, Vec<String>), GbError> {
     Ok((conflicted, ita))
 }
 
+/// The tree the index at hand would write, when it says so itself: git keeps it there (the cache-tree) until an entry
+/// changes, and `git write-tree` answers from it too, once its trees are found to exist. `None`: git has to write it.
+pub(crate) fn known_tree(repo: &gix::Repository) -> Result<Option<gix::ObjectId>, GbError> {
+    use gix::index::extension::Tree;
+    let index = repo.index_or_empty().map_err(gix_err)?;
+    fn whole(repo: &gix::Repository, t: &Tree) -> bool {
+        t.num_entries.is_some() && repo.has_object(t.id) && t.children.iter().all(|c| whole(repo, c))
+    }
+    let known = index.tree().filter(|t| {
+        !index.is_sparse() && t.num_entries.is_some_and(|n| n as usize == index.entries().len()) && whole(repo, t)
+    });
+    Ok(known.map(|t| t.id))
+}
+
 /// `git write-tree` (it writes only tree objects, dangling like snapshots) and the i-t-a paths.
 /// `None` while files are conflicted: `write-tree` refuses unmerged entries, so no step is
 /// recorded then.
@@ -184,6 +198,11 @@ pub(crate) async fn capture(cx: &WriteCx<'_>) -> Result<Option<Captured>, GbErro
     let (conflicted, ita) = index_flags(cx.root)?;
     if conflicted {
         return Ok(None);
+    }
+    if ita.is_empty()
+        && let Some(tree) = known_tree(&gix::open(cx.root).map_err(gix_err)?)?
+    {
+        return Ok(Some(Captured { tree: tree.to_string(), ita }));
     }
     let out = cx.api.cli.run(cx.git(["write-tree"])).await?;
     Ok(Some(Captured { tree: String::from_utf8_lossy(&out.stdout).trim().to_string(), ita }))

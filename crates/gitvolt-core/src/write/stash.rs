@@ -1,6 +1,6 @@
 //! Stashes. Identity is the stash commit's oid, never a list position:
-//! `stash@{n}` is found by oid in `git stash list` (a read) under the lock, just before each
-//! command, and checked again (`rev-parse`) so a stack that shifted is never acted on blindly.
+//! `stash@{n}` is found by oid in the stash's reflog (what `git stash list` prints) under the lock,
+//! just before each command, and checked again so a stack that shifted is never acted on blindly.
 //! - Push: `git stash push --include-untracked -m <message> [-- <paths>]`; journaled (undo
 //!   applies it with `--index` and drops it; redo pushes again and records the new oid). A push
 //!   of some paths takes a staged rename's both sides, and keeps only their changes (`narrow`).
@@ -36,14 +36,17 @@ use ts_rs::TS;
 mod add;
 mod apply;
 mod merge;
+mod objects;
 mod parts;
 mod push;
+mod seen;
 mod undo;
 
 use add::StashAdd;
 use apply::StashApply;
 pub(crate) use apply::StashApplyOutcome;
 use push::StashPush;
+use seen::Seen;
 pub(crate) use undo::undo_stash;
 
 /// `On main: Fix x` → `Fix x`; `WIP on main: 1a2b3c4 x` → `1a2b3c4 x`.
@@ -62,8 +65,31 @@ fn gone() -> GbError {
     GbError::new(GbErrorKind::NotFound, "That stash is gone")
 }
 
+/// `stash_list` from the reflog itself, read now: what `git stash list` prints. `None` when the files don't say it
+/// plainly (reftable, a line that isn't an entry, a newest entry that isn't `refs/stash`): git is asked then.
+fn listed(root: &Path) -> Option<Vec<(String, String)>> {
+    let repo = gix::open(root).ok()?;
+    let common = repo.common_dir();
+    if common.join("reftable").is_dir() {
+        return None;
+    }
+    let top = crate::write::refs::read_ref(&repo, "refs/stash").ok()?;
+    let log = common.join("logs/refs/stash");
+    let Some(top) = top else {
+        // No stash: git lists none, whatever a leftover log says. A ref there that doesn't read is git's to judge.
+        return (!common.join("refs/stash").exists()).then(Vec::new);
+    };
+    let lines = std::fs::read(&log).ok()?.iter().filter(|b| **b == b'\n').count();
+    let list = crate::reflog::read_reflog(common, "refs/stash").ok()?;
+    (list.len() == lines && list.first().is_some_and(|e| e.new == top[..]))
+        .then(|| list.into_iter().map(|e| (e.new.to_string(), e.message)).collect())
+}
+
 /// `(oid, reflog subject)` of every stash, newest first (a read).
 pub(crate) async fn stash_list(cli: &GitCli, root: &Path) -> Result<Vec<(String, String)>, GbError> {
+    if let Some(list) = listed(root) {
+        return Ok(list);
+    }
     let out = cli.run(GitInvocation::new(root, ["stash", "list", "--format=%H%x00%gs"])).await?;
     Ok(String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -76,8 +102,11 @@ async fn subject_of(cli: &GitCli, root: &Path, oid: &str) -> Result<String, GbEr
     stash_list(cli, root).await?.into_iter().find(|(o, _)| o == oid).map(|(_, s)| s).ok_or_else(gone)
 }
 
-/// What `stash@{n}` is now (a read).
-async fn at(cli: &GitCli, root: &Path, n: usize) -> Option<String> {
+/// What `stash@{n}` is now: read again each time, as another process may have changed the stack since.
+pub(crate) async fn at(cli: &GitCli, root: &Path, n: usize) -> Option<String> {
+    if let Some(list) = listed(root) {
+        return list.into_iter().nth(n).map(|(oid, _)| oid);
+    }
     let at = format!("stash@{{{n}}}");
     let out = cli.run(GitInvocation::new(root, ["rev-parse", "--verify", "-q", at.as_str()])).await.ok()?;
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -88,6 +117,8 @@ async fn at(cli: &GitCli, root: &Path, n: usize) -> Option<String> {
 /// in between is stored back at once, and the drop refused. `cancellable: false`: the op's
 /// Cancel can't stop it midway (the multi-line push's drop/store pair).
 pub(crate) async fn drop_at(cx: &mut WriteCx<'_>, n: usize, oid: &str, cancellable: bool) -> Result<(), GbError> {
+    #[cfg(test)]
+    tests::meanwhile(cx.root, tests::When::Drop);
     if at(&cx.api.cli, cx.root, n).await.as_deref() != Some(oid) {
         return Err(GbError::stale("The stash list changed; nothing was dropped"));
     }
@@ -155,39 +186,23 @@ async fn unrecord_if_listed(cx: &mut WriteCx<'_>, oid: &str) -> bool {
     true
 }
 
-/// NUL-separated names from a read.
-async fn names(cli: &GitCli, root: &Path, args: &[&str]) -> Result<Vec<String>, GbError> {
-    let out = cli.run(GitInvocation::new(root, args.iter().copied())).await?;
-    Ok(out
-        .stdout
-        .split(|b| *b == 0)
-        .filter(|s| !s.is_empty())
-        .map(|s| String::from_utf8_lossy(s).into_owned())
-        .collect())
-}
-
 /// A `stash push -u` (the Stash button, a file's Stash, the redo of one) is refused where
-/// HEAD's file would be written over a repository (`precheck::stash_push_in_the_way`).
+/// HEAD's file would be written over a repository (`precheck::stash_push_in_the_way`). Returns the
+/// status it read, for the push that follows at once.
 pub(crate) async fn refuse_stash_push_in_the_way(
     pre: &Pre<'_>,
     what: &str,
     paths: Option<&[String]>,
-) -> Result<(), GbError> {
-    let tracked = precheck::dirty(&pre.api.cli, pre.root).await?.tracked;
+) -> Result<Seen, GbError> {
+    let seen = Seen::read(&pre.api.cli, pre.root).await?;
     // The check reads paths as text: a rename's other side whose name isn't UTF-8 isn't checked.
-    let scope = match paths {
-        Some(p) => Some(
-            with_renames(&pre.api.cli, pre.root, p)
-                .await?
-                .into_iter()
-                .filter_map(|p| String::from_utf8(p).ok())
-                .collect::<Vec<_>>(),
-        ),
-        None => None,
-    };
-    match Box::pin(precheck::stash_push_in_the_way(&pre.api.cli, pre.root, &tracked, scope.as_deref())).await?.first() {
+    let scope = paths.map(|p| {
+        seen.with_renames(bytes_of(p)).into_iter().filter_map(|p| String::from_utf8(p).ok()).collect::<Vec<_>>()
+    });
+    let found = Box::pin(precheck::stash_push_in_the_way(&pre.api.cli, pre.root, &seen.tracked, scope.as_deref()));
+    match found.await?.first() {
         Some(p) => Err(precheck::repository_in_the_way(p, what)),
-        None => Ok(()),
+        None => Ok(seen),
     }
 }
 
@@ -202,17 +217,21 @@ pub(crate) async fn refuse_stash_apply_in_the_way(pre: &Pre<'_>, oid: &str, what
 }
 
 /// The paths a stash's apply writes: its worktree and index changes, and its untracked files.
-async fn stash_paths(cli: &GitCli, root: &Path, oid: &str) -> Result<Vec<String>, GbError> {
-    let (base, index, third) = (format!("{oid}^1"), format!("{oid}^2"), format!("{oid}^3"));
-    let mut paths = names(cli, root, &["diff", "--no-renames", "--name-only", "-z", &base, oid]).await?;
-    paths.extend(names(cli, root, &["diff", "--no-renames", "--name-only", "-z", &base, &index]).await?);
-    // `-q`: a stash without untracked files has no third parent.
-    if cli.run(GitInvocation::new(root, ["rev-parse", "--verify", "-q", third.as_str()])).await.is_ok() {
-        paths.extend(names(cli, root, &["ls-tree", "-r", "-z", "--name-only", &third]).await?);
+fn stash_paths(root: &Path, oid: &str) -> Result<Vec<String>, GbError> {
+    let repo = gix::open(root).map_err(gix_err)?;
+    let parents = objects::parents(&repo, oid)?;
+    let [base, index, untracked @ ..] = parents.as_slice() else {
+        return Err(GbError::new(GbErrorKind::InvalidInput, "That stash isn't shaped as git makes one"));
+    };
+    let mut paths = std::collections::BTreeSet::new();
+    for to in [oid, index] {
+        paths.extend(objects::changes(&repo, base, to)?.into_iter().map(|(p, _)| p));
     }
-    paths.sort();
-    paths.dedup();
-    Ok(paths)
+    // A stash without untracked files has no third parent.
+    if let Some(u) = untracked.first() {
+        paths.extend(objects::files(&repo, u)?.into_keys());
+    }
+    Ok(paths.iter().map(|p| String::from_utf8_lossy(p).into_owned()).collect())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -267,43 +286,8 @@ fn nul_bytes(paths: &[Bytes]) -> Vec<u8> {
     paths.iter().flat_map(|p| p.iter().copied().chain([0])).collect()
 }
 
-/// A read's output, its last newline dropped.
-async fn read_text(cli: &GitCli, root: &Path, args: &[&str]) -> Result<String, GbError> {
-    Ok(String::from_utf8_lossy(&cli.run(GitInvocation::new(root, args.iter().copied())).await?.stdout)
-        .trim()
-        .to_string())
-}
-
-/// `paths` and the other side of each staged rename with a side in them: a stash of one side
-/// alone would leave half the rename staged (a deletion, or a copy).
-async fn with_renames(cli: &GitCli, root: &Path, paths: &[String]) -> Result<Vec<Bytes>, GbError> {
-    renames_of(cli, root, paths.iter().map(|p| p.as_bytes().to_vec()).collect()).await
-}
-
-/// `with_renames` of git's bytes.
-async fn renames_of(cli: &GitCli, root: &Path, asked: Vec<Bytes>) -> Result<Vec<Bytes>, GbError> {
-    let mut out = asked.clone();
-    // No HEAD: git refuses the stash, and there's no rename.
-    if cli.run(GitInvocation::new(root, ["rev-parse", "--verify", "-q", "HEAD"])).await.is_err() {
-        return Ok(out);
-    }
-    let mut it =
-        raw_names(cli, root, &["diff-index", "--cached", "-M", "--name-status", "-z", "HEAD"]).await?.into_iter();
-    while let Some(status) = it.next() {
-        let Some(a) = it.next() else { break };
-        if !status.starts_with(b"R") {
-            continue;
-        }
-        let Some(b) = it.next() else { break };
-        if within(&a, &asked) || within(&b, &asked) {
-            for p in [a, b] {
-                if !within(&p, &out) {
-                    out.push(p);
-                }
-            }
-        }
-    }
-    Ok(out)
+fn bytes_of(paths: &[String]) -> Vec<Bytes> {
+    paths.iter().map(|p| p.as_bytes().to_vec()).collect()
 }
 
 fn no_paths() -> GbError {
@@ -381,8 +365,14 @@ pub(crate) async fn stash_push(
         ));
     };
     let subject = request_subject(api, repo, worktree, &into).await?;
-    run_write(api, repo, worktree, Default::default(), StashAdd { into, subject, message: push.message, paths, part })
-        .await
+    run_write(
+        api,
+        repo,
+        worktree,
+        Default::default(),
+        StashAdd { into, subject, message: push.message, paths, part, seen: Default::default() },
+    )
+    .await
 }
 
 /// `stashApply` (Apply, or Pop).

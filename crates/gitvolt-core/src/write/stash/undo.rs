@@ -3,10 +3,9 @@
 use super::add::{add, undo_add};
 use super::apply::{NO_AFTER, apply};
 use super::push::{push, relist};
-use super::{drop_oid, read_text, stash_paths, subject_of, user_message};
+use super::{drop_oid, objects, stash_paths, subject_of, user_message};
 use crate::error::{GbError, GbErrorKind};
 use crate::events::ChangeKind;
-use crate::git::GitInvocation;
 use crate::journal::{JournalEntry, StashMove, snapshot};
 use crate::write::{WriteCx, precheck};
 
@@ -59,8 +58,9 @@ pub(crate) async fn undo_stash(
             let (Some(paths), Some(part)) = (&m.paths, m.part) else {
                 return Err(GbError::other("the added files aren't recorded"));
             };
-            let full = read_text(&cx.api.cli, cx.root, &["show", "-s", "--format=%B", added]).await?;
-            match add(cx, &replaced.oid, &replaced.message, user_message(&full), paths, part, Some(entry.id)).await? {
+            let full = objects::message(&cx.objects()?, added)?;
+            let message = user_message(full.trim());
+            match add(cx, &replaced.oid, &replaced.message, message, paths, part, Some(entry.id), None).await? {
                 Some(_) => Ok(()),
                 None => Err(GbError::new(GbErrorKind::InvalidInput, "Nothing to stash")),
             }
@@ -77,15 +77,11 @@ pub(crate) async fn undo_stash(
             } else {
                 // The whole message (summary and description) from the old stash commit, which
                 // is still there (dangling); the reflog subject is only its first line.
-                let full = cx
-                    .api
-                    .cli
-                    .run(GitInvocation::new(cx.root, ["show", "-s", "--format=%B", m.oid.as_str()]))
-                    .await
-                    .map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+                let full = objects::message(&cx.objects()?, &m.oid)
+                    .map(|text| text.trim_end().to_string())
                     .unwrap_or_else(|_| m.message.clone());
                 let message = user_message(&full).to_string();
-                let Some((oid, subject)) = push(cx, &message, m.paths.as_deref(), m.part).await? else {
+                let Some((oid, subject)) = push(cx, &message, m.paths.as_deref(), m.part, None).await? else {
                     return Err(GbError::new(GbErrorKind::InvalidInput, "Nothing to stash"));
                 };
                 // Written ahead of the relist's drop.
@@ -137,7 +133,7 @@ pub(crate) async fn undo_stash(
                 let oid = m.oid.clone();
                 let without = without_index || m.without_index;
                 subject_of(&cx.api.cli, cx.root, &oid).await?;
-                let paths = stash_paths(&cx.api.cli, cx.root, &oid).await?;
+                let paths = stash_paths(cx.root, &oid)?;
                 let untracked = precheck::untracked_among(&cx.api.cli, cx.root, &paths).await?;
                 let snap = snapshot::create(&cx.snapshots(), label, &paths, &untracked).await?;
                 if apply(cx, &oid, !without).await?.is_some() {
@@ -145,7 +141,7 @@ pub(crate) async fn undo_stash(
                     return Err(GbError::new(GbErrorKind::Conflict, "The stash's changes conflict; it was kept"));
                 }
                 drop_oid(cx, &oid).await?;
-                let after = snapshot::create(&cx.snapshots(), label, &snap.paths, &[]).await;
+                let after = snapshot::create_after(&cx.snapshots(), label, &snap, &[]).await;
                 if let Err(e) = &after {
                     tracing::warn!(target: "gitvolt_core::write", "redo {label}: the after snapshot failed: {e}");
                 }

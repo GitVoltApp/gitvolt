@@ -181,7 +181,7 @@ impl SequenceIntent {
         self.widen(cx, &before_dirty).await;
         let snap = cx.snapshot.clone().ok_or_else(|| GbError::other("the pick has no snapshot"))?;
         cx.after =
-            Some(crate::journal::snapshot::create(&cx.snapshots(), &self.label(), &snap.paths, &snap.untracked).await?);
+            Some(crate::journal::snapshot::create_after(&cx.snapshots(), &self.label(), &snap, &snap.untracked).await?);
         Ok(SequenceOutcome::Done { commits: applied, committed: false })
     }
 

@@ -402,9 +402,12 @@ async fn a_staged_stash_refusal_says_why() {
     r.write("new.txt", "new, edited\n");
     r.git(&["rm", "-q", "b.txt"]);
     r.write("b.txt", "back\n");
+    r.write("later.txt", "later\n");
+    r.git(&["add", "-N", "later.txt"]);
     let id = open(&env.api, &r).await;
     let held = RepoState::capture(&r);
     for (path, why) in [
+        ("later.txt", "later.txt is a new file with unstaged edits, which would have no file to stay in"),
         ("new.txt", "new.txt is a new file with unstaged edits, which would have no file to stay in"),
         ("b.txt", "b.txt is staged as deleted, but there's a file there again"),
     ] {

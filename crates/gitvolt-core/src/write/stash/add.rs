@@ -1,20 +1,19 @@
 //! Add to the latest stash: the part is pushed, then folded into stash@{0} (`fold`).
 
 use super::apply::apply;
-use super::merge::{Change, Clash, Entry, Pair, TempIndex, commit_like, files_now, merged, pairs, tree_with};
-use super::parts::unstaged_in;
+use super::merge::{Change, Clash, Entry, TempIndex, files_now, merged};
+use super::objects::{self, commit_like, write_commits, write_trees};
 use super::push::push;
+use super::seen::Seen;
 use super::undo::{edit, store};
 use super::{
-    Bytes, StashPart, StashPushOutcome, at, drop_oid, forget_kept, no_paths, read_text, refuse_stash_push_in_the_way,
-    renames_of, subject_of, user_message, with_renames, within,
+    Bytes, StashPart, StashPushOutcome, at, bytes_of, drop_oid, forget_kept, no_paths, refuse_stash_push_in_the_way,
+    subject_of, user_message, within,
 };
-use crate::error::{GbError, GbErrorKind};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::{ChangeKind, OpKind};
-use crate::git::{GitCli, GitInvocation};
 use crate::journal::{StashMove, UndoKind};
 use crate::write::{Plan, Pre, WriteCx, WriteIntent};
-use std::path::Path;
 
 /// One side of a stash on its base: each changed file's `(base, new)` entries (`None`: absent).
 type Side = std::collections::BTreeMap<Bytes, (Option<Entry>, Option<Entry>)>;
@@ -42,46 +41,22 @@ struct Shape {
     parts: Parts,
 }
 
-/// Every file of `treeish`, as `(mode, oid)`.
-pub(super) async fn ls_tree(
-    cli: &GitCli,
-    root: &Path,
-    treeish: &str,
-) -> Result<std::collections::BTreeMap<Bytes, Entry>, GbError> {
-    let out = cli.run(GitInvocation::new(root, ["ls-tree", "-r", "-z", treeish])).await?.stdout;
-    // `<mode> <type> <oid>\t<path>`.
-    Ok(out
-        .split(|b| *b == 0)
-        .filter_map(|r| {
-            let tab = r.iter().position(|b| *b == b'\t')?;
-            let meta = String::from_utf8_lossy(&r[..tab]);
-            let f: Vec<&str> = meta.split(' ').collect();
-            Some((r[tab + 1..].to_vec(), (f.first()?.to_string(), f.get(2)?.to_string())))
-        })
-        .collect())
-}
-
-async fn shape_of(cli: &GitCli, root: &Path, oid: &str) -> Result<Shape, GbError> {
+fn shape_of(repo: &gix::Repository, oid: &str) -> Result<Shape, GbError> {
     let odd = || GbError::new(GbErrorKind::InvalidInput, "That stash isn't shaped as git makes one; nothing was added");
-    let parents = read_text(cli, root, &["show", "-s", "--format=%P", oid]).await?;
-    let (base, index, untracked) = match parents.split(' ').collect::<Vec<_>>().as_slice() {
-        [b, i] => (b.to_string(), i.to_string(), None),
-        [b, i, u] => (b.to_string(), i.to_string(), Some(u.to_string())),
+    let (base, index, untracked) = match objects::parents(repo, oid)?.as_slice() {
+        [b, i] => (b.clone(), i.clone(), None),
+        [b, i, u] => (b.clone(), i.clone(), Some(u.clone())),
         _ => return Err(odd()),
     };
-    if read_text(cli, root, &["show", "-s", "--format=%P", &index]).await? != base {
+    if objects::parents(repo, &index)? != [base.as_str()] {
         return Err(odd());
     }
-    let side = async |to: &str| -> Result<Side, GbError> {
-        Ok(pairs(cli, root, &["diff-tree", "-r", "-z", "--no-renames", &base, to])
-            .await?
-            .into_iter()
-            .map(|(p, b, n)| (p, (b, n)))
-            .collect())
+    let side = |to: &str| -> Result<Side, GbError> {
+        Ok(objects::pairs(repo, &base, to)?.into_iter().map(|(p, b, n)| (p, (b, n))).collect())
     };
-    let (i, w) = (side(&index).await?, side(oid).await?);
+    let (i, w) = (side(&index)?, side(oid)?);
     let u = match &untracked {
-        Some(u) => ls_tree(cli, root, u).await?,
+        Some(u) => objects::files(repo, u)?,
         None => Default::default(),
     };
     Ok(Shape { base, index, untracked, parts: Parts { i, w, u } })
@@ -143,47 +118,42 @@ async fn combine(cx: &WriteCx<'_>, old: &Parts, new: &Parts, into: &str) -> Resu
 }
 
 /// What a push of `paths`' `part` would stash, for the files in `keys` only (the old stash's),
-/// picked as `push` picks them: Staged's staged changes as both parts; Unstaged's files
-/// (`unstaged_in`), their staged changes as the index part, the files as they are now as the
+/// picked as `push` picks them from the status: Staged's staged changes as both parts; Unstaged's files
+/// (`Seen::unstaged_in`), their staged changes as the index part, the files as they are now as the
 /// worktree part, and the untracked ones.
 async fn predicted(
     cx: &WriteCx<'_>,
     paths: &[String],
     part: StashPart,
     keys: &std::collections::BTreeSet<Bytes>,
+    seen: &Seen,
 ) -> Result<Parts, GbError> {
-    let (cli, root) = (&cx.api.cli, cx.root);
-    let scope = with_renames(cli, root, paths).await?;
+    let scope = seen.with_renames(bytes_of(paths));
     let scope = match part {
         StashPart::Staged => scope,
-        StashPart::Unstaged => renames_of(cli, root, unstaged_in(cli, root, &scope).await?).await?,
+        StashPart::Unstaged => seen.with_renames(seen.unstaged_in(&scope)),
     };
     let ours = |p: &Bytes| keys.contains(p) && within(p, &scope);
-    let staged: Side = pairs(cli, root, &["diff-index", "--cached", "-r", "-z", "--no-renames", "HEAD"])
-        .await?
-        .into_iter()
-        .filter(|(p, _, _)| ours(p))
-        .map(|(p, b, s)| (p, (b, s)))
-        .collect();
+    let staged: Side =
+        seen.staged.iter().filter(|(p, _, _)| ours(p)).map(|(p, b, s)| (p.clone(), (b.clone(), s.clone()))).collect();
     if part == StashPart::Staged {
         return Ok(Parts { i: staged.clone(), w: staged, u: Default::default() });
     }
-    // The files against HEAD (one whose stat alone changed is listed too), and the untracked ones.
-    let head: Vec<Pair> = pairs(cli, root, &["diff-index", "-r", "-z", "--no-renames", "HEAD"])
-        .await?
-        .into_iter()
-        .filter(|(p, _, _)| ours(p))
+    // The files against HEAD, and the untracked ones.
+    let head: Vec<_> = seen.changed.iter().filter(|(p, _)| ours(p)).cloned().collect();
+    let untracked: Vec<Bytes> = seen
+        .unstaged
+        .iter()
+        .filter(|p| ours(p) && !staged.contains_key(*p) && !head.iter().any(|(h, _)| h == *p))
+        .cloned()
         .collect();
-    let listed = unstaged_in(cli, root, &keys.iter().filter(|p| ours(p)).cloned().collect::<Vec<_>>()).await?;
-    let untracked: Vec<Bytes> =
-        listed.into_iter().filter(|p| !staged.contains_key(p) && !head.iter().any(|(h, _, _)| h == p)).collect();
-    let all: Vec<Bytes> = head.iter().map(|(p, _, _)| p.clone()).chain(untracked.iter().cloned()).collect();
+    let all: Vec<Bytes> = head.iter().map(|(p, _)| p.clone()).chain(untracked.iter().cloned()).collect();
     let temp = TempIndex::new(cx)?;
     let files = files_now(cx, &temp, &all).await?;
     let w = head
         .into_iter()
-        .filter(|(p, b, _)| files.get(p) != b.as_ref())
-        .map(|(p, b, _)| (p.clone(), (b, files.get(&p).cloned())))
+        .filter(|(p, b)| files.get(p) != b.as_ref())
+        .map(|(p, b)| (p.clone(), (b, files.get(&p).cloned())))
         .collect();
     let u = untracked.into_iter().filter_map(|p| files.get(&p).cloned().map(|e| (p, e))).collect();
     Ok(Parts { i: staged, w, u })
@@ -204,8 +174,7 @@ async fn fold(
     if super::tests::FOLD_FAILS.lock().unwrap().iter().any(|r| r.as_path() == cx.root) {
         return Err(GbError::other("folding fails (test)"));
     }
-    let (cli, root) = (&cx.api.cli, cx.root);
-    let n = shape_of(cli, root, new).await?;
+    let n = shape_of(&cx.objects()?, new)?;
     if n.base != old.base {
         return Err(GbError::stale("HEAD moved during the stash"));
     }
@@ -213,25 +182,43 @@ async fn fold(
     let base = old.base.as_str();
     let changes = |s: &Side| s.iter().map(|(p, (_, e))| (p.clone(), e.clone())).collect::<Vec<Change>>();
     let (i, w) = (changes(&c.i), changes(&c.w));
-    let i_commit =
-        commit_like(cx, &old.index, &tree_with(cx, base, &i.iter().collect::<Vec<_>>()).await?, &[base]).await?;
-    let untracked = match (&old.untracked, &n.untracked) {
-        (Some(o), Some(_)) if !c.u.is_empty() => {
-            Some(commit_like(cx, o, &tree_with(cx, o, &c.u.iter().collect::<Vec<_>>()).await?, &[]).await?)
-        }
-        (o, n) => o.clone().or_else(|| n.clone()),
+    // Both have untracked files, and the new one some the old one lacks: they need a commit of their own.
+    let joined = match (&old.untracked, &n.untracked) {
+        (Some(o), Some(_)) if !c.u.is_empty() => Some(o),
+        _ => None,
     };
-    let parents: Vec<&str> = [base, i_commit.as_str()].into_iter().chain(untracked.as_deref()).collect();
-    let stash = commit_like(cx, oid, &tree_with(cx, base, &w.iter().collect::<Vec<_>>()).await?, &parents).await?;
-    // Checked before anything goes: git's shape, each part both stashes' changes and nothing
-    // else, and both's untracked files.
-    let (cli, root) = (&cx.api.cli, cx.root);
-    let now = shape_of(cli, root, &stash).await?;
+    let mut trees = vec![(base, i.iter().collect()), (base, w.iter().collect())];
+    trees.extend(joined.map(|o| (o.as_str(), c.u.iter().collect())));
+    let trees = write_trees(cx, &trees).await?;
+    let (new_commits, parents) = {
+        let repo = cx.objects()?;
+        let mut made = vec![commit_like(&repo, &old.index, &trees[0], &[base])?];
+        let mut parents = vec![base.to_string(), made[0].id.clone()];
+        match joined {
+            Some(o) => {
+                let u = commit_like(&repo, o, &trees[2], &[])?;
+                parents.push(u.id.clone());
+                made.push(u);
+            }
+            None => parents.extend(old.untracked.clone().or_else(|| n.untracked.clone())),
+        }
+        let on: Vec<&str> = parents.iter().map(String::as_str).collect();
+        made.push(commit_like(&repo, oid, &trees[1], &on)?);
+        (made, parents)
+    };
+    write_commits(cx, &new_commits.iter().collect::<Vec<_>>()).await?;
+    let stash = new_commits.last().map(|c| c.id.clone()).unwrap_or_default();
+    // Read back from what git stored before anything goes: git's shape, each part both stashes'
+    // changes and nothing else, and both's untracked files.
+    let (now, parents_now) = {
+        let repo = cx.objects()?;
+        (shape_of(&repo, &stash)?, objects::parents(&repo, &stash)?)
+    };
     let differs =
         |s: &Side| s.iter().filter(|(_, (b, e))| b != e).map(|(p, (_, e))| (p.clone(), e.clone())).collect::<Vec<_>>();
     let mut u = old.parts.u.clone();
     u.extend(n.parts.u.clone());
-    if read_text(cli, root, &["show", "-s", "--format=%P", &stash]).await? != parents.join(" ")
+    if parents_now != parents
         || differs(&now.parts.i) != differs(&c.i)
         || differs(&now.parts.w) != differs(&c.w)
         || now.parts.u != u
@@ -256,7 +243,9 @@ fn write_moves(cx: &mut WriteCx<'_>, entry: Option<u64>, moves: Vec<StashMove>) 
 /// Adds `paths`' `part` to the stash `into` (stash@{0}, listed as `subject`): they're stashed
 /// (`push`, and its checks), then that stash is folded into `into` (`fold`); only once the
 /// combined one is stored and checked do the two go. A file whose changes don't combine is
-/// refused first, nothing changed. Returns the combined stash; `None`: nothing to stash.
+/// refused first, nothing changed. Returns the combined stash; `None`: nothing to stash. `seen`: the
+/// status, when it was read just now.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn add(
     cx: &mut WriteCx<'_>,
     into: &str,
@@ -265,16 +254,16 @@ pub(super) async fn add(
     paths: &[String],
     part: StashPart,
     entry: Option<u64>,
+    seen: Option<Seen>,
 ) -> Result<Option<String>, GbError> {
     let name = user_message(subject).to_string();
     let (cli, root) = (&cx.api.cli, cx.root);
     if at(cli, root, 0).await.as_deref() != Some(into) {
         return Err(GbError::stale("The latest stash changed; nothing was added"));
     }
-    let old = shape_of(cli, root, into).await?;
-    if read_text(cli, root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"]).await.ok().as_deref()
-        != Some(old.base.as_str())
-    {
+    let old = shape_of(&cx.objects()?, into)?;
+    let head = gix::open(root).map_err(gix_err)?.head_commit().ok().map(|c| c.id.to_string());
+    if head.as_ref() != Some(&old.base) {
         return Err(GbError::new(
             GbErrorKind::InvalidInput,
             format!(
@@ -284,9 +273,14 @@ pub(super) async fn add(
     }
     let keys = old.parts.paths();
     if !keys.is_empty() {
-        combine(cx, &old.parts, &predicted(cx, paths, part, &keys).await?, &name).await??;
+        let seen = match seen {
+            Some(s) => s,
+            None => Seen::read(cli, root).await?,
+        };
+        combine(cx, &old.parts, &predicted(cx, paths, part, &keys, &seen).await?, &name).await??;
     }
-    let Some((new, new_subject)) = push(cx, message, Some(paths), Some(part)).await? else { return Ok(None) };
+    // The push reads the status again: the merges above took a while, and a file may have changed meanwhile.
+    let Some((new, new_subject)) = push(cx, message, Some(paths), Some(part), None).await? else { return Ok(None) };
     let stash = match fold(cx, &old, into, &new, subject, &name).await {
         Ok(s) => s,
         Err(e) => {
@@ -375,6 +369,8 @@ pub(crate) struct StashAdd {
     pub message: String,
     pub paths: Vec<String>,
     pub part: StashPart,
+    /// The status `plan` read under the lock, for `run` right after it.
+    pub(super) seen: std::sync::Mutex<Option<Seen>>,
 }
 
 impl WriteIntent for StashAdd {
@@ -395,11 +391,13 @@ impl WriteIntent for StashAdd {
         if at(&pre.api.cli, pre.root, 0).await.as_deref() != Some(self.into.as_str()) {
             return Err(GbError::stale("The latest stash changed; nothing was added"));
         }
-        refuse_stash_push_in_the_way(pre, "stash", Some(&self.paths)).await?;
+        let seen = refuse_stash_push_in_the_way(pre, "stash", Some(&self.paths)).await?;
+        *self.seen.lock().map_err(|_| GbError::other("the stash's plan is poisoned"))? = Some(seen);
         Ok(Plan::default())
     }
     async fn run(&self, cx: &mut WriteCx<'_>) -> Result<StashPushOutcome, GbError> {
-        Ok(match add(cx, &self.into, &self.subject, &self.message, &self.paths, self.part, None).await? {
+        let seen = self.seen.lock().map_err(|_| GbError::other("the stash's plan is poisoned"))?.take();
+        Ok(match add(cx, &self.into, &self.subject, &self.message, &self.paths, self.part, None, seen).await? {
             Some(oid) => StashPushOutcome::Stashed { oid },
             None => StashPushOutcome::NothingToStash,
         })

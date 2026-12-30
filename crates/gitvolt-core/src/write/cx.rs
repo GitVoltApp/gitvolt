@@ -68,9 +68,24 @@ pub(crate) struct WriteCx<'a> {
     pub paused: Option<Pause>,
     /// A repair step (`run_repair`) was stopped: the rest are skipped.
     pub(super) repair_stopped: bool,
+    /// `objects`, once opened.
+    pub(super) objects: std::sync::OnceLock<gix::ThreadSafeRepository>,
 }
 
 impl WriteCx<'_> {
+    /// The repository as this write opened it, for its objects only: they never change under their ids, and one git
+    /// stored since is found too. HEAD, refs, the index and the config are read from a repository opened then.
+    pub(crate) fn objects(&self) -> Result<gix::Repository, GbError> {
+        if self.objects.get().is_none() {
+            let opened = gix::open(self.root).map_err(crate::error::gix_err)?.into_sync();
+            let _ = self.objects.set(opened);
+        }
+        self.objects
+            .get()
+            .map(gix::ThreadSafeRepository::to_thread_local)
+            .ok_or_else(|| GbError::other("the repository didn't open"))
+    }
+
     /// A write in this worktree: cancellable, detached, with askpass, its stderr streamed to
     /// Activity. Hook-running intents get no timeout and a trace2 file.
     pub(crate) fn git<I, S>(&self, args: I) -> GitInvocation

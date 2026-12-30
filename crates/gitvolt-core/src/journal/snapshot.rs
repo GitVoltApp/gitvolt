@@ -307,6 +307,37 @@ pub(crate) async fn create(
     paths: &[String],
     untracked: &[String],
 ) -> Result<Snapshot, GbError> {
+    create_with(cx, label, paths, untracked, None).await
+}
+
+/// What an operation left at `before`'s paths: `create`, with `before`'s own index commit where the index and HEAD
+/// are still what it holds (a discard changes files only).
+pub(crate) async fn create_after(
+    cx: &SnapshotCx<'_>,
+    label: &str,
+    before: &Snapshot,
+    untracked: &[String],
+) -> Result<Snapshot, GbError> {
+    create_with(cx, label, &before.paths, untracked, Some(before)).await
+}
+
+/// `snap`'s index commit, when it's the one `create` would make: `tree` on `base`, named the same.
+fn same_index(root: &Path, snap: &Snapshot, base: &str, tree: &str, message: &str) -> Option<String> {
+    let repo = gix::open(root).ok()?;
+    let w = repo.find_commit(ObjectId::from_hex(snap.commit.as_bytes()).ok()?).ok()?;
+    let i = repo.find_commit(w.parent_ids().nth(1)?.detach()).ok()?;
+    let on: Vec<String> = i.parent_ids().map(|p| p.to_string()).collect();
+    (on == [base] && i.tree_id().ok()? == oid(tree).ok()? && i.message_raw().ok()?.trim_end() == message.as_bytes())
+        .then(|| i.id.to_string())
+}
+
+async fn create_with(
+    cx: &SnapshotCx<'_>,
+    label: &str,
+    paths: &[String],
+    untracked: &[String],
+    before: Option<&Snapshot>,
+) -> Result<Snapshot, GbError> {
     let (paths, untracked) = files_only(cx, paths, untracked).await?;
     let (paths, untracked) = (paths.as_slice(), untracked.as_slice());
     let tracked: Vec<&String> = paths.iter().filter(|p| !untracked.contains(p)).collect();
@@ -333,17 +364,14 @@ pub(crate) async fn create(
     //    read and wrote every file's entry several times, for a one-file discard too.
     let in_index = index_entries(cx.root, None, &tracked, false)?;
     let i_tree = edit_tree(cx.root, base_tree, tracked.iter().copied(), &in_index)?;
-    let i = cx
-        .text(cx.git([
-            "commit-tree",
-            "--no-gpg-sign",
-            i_tree.as_str(),
-            "-p",
-            base.as_str(),
-            "-m",
-            &format!("index on {title}"),
-        ]))
-        .await?;
+    let i_message = format!("index on {title}");
+    let i = match before.and_then(|b| same_index(cx.root, b, &base, &i_tree, &i_message)) {
+        Some(i) => i,
+        None => {
+            let args = ["commit-tree", "--no-gpg-sign", i_tree.as_str(), "-p", base.as_str(), "-m", &i_message];
+            cx.text(cx.git(args)).await?
+        }
+    };
 
     // 2. W-tree: I plus P's tracked worktree state (deletions included), hashed by `add`
     //    (filters, line endings, modes) in a temp index holding I's entries of the paths it adds.

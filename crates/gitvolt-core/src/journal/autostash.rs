@@ -382,19 +382,18 @@ pub(crate) async fn save(
     (Some(st), pushed.map(drop))
 }
 
-/// `git stash drop -q stash@{n}`, `n` found by oid in `git stash list` (a read) under the lock,
+/// `git stash drop -q stash@{n}`, `n` found by oid in the stash list (a read) under the lock,
 /// and checked again just before the drop (the stack is shared). `true`: stopped.
 pub(crate) async fn drop_by_oid(cx: &mut WriteCx<'_>, oid: &str, message: &str) -> Result<bool, GbError> {
-    let list = cx.api.cli.run(GitInvocation::new(cx.root, ["stash", "list", "--format=%H"])).await?;
-    let n = String::from_utf8_lossy(&list.stdout)
-        .lines()
-        .position(|l| l.trim() == oid)
+    let list = crate::write::stash::stash_list(&cx.api.cli, cx.root).await?;
+    let n = list
+        .iter()
+        .position(|(o, _)| o == oid)
         .ok_or_else(|| GbError::new(GbErrorKind::NotFound, "That stash is gone"))?;
-    let at = format!("stash@{{{n}}}");
-    let now = cx.api.cli.run(GitInvocation::new(cx.root, ["rev-parse", "--verify", "-q", at.as_str()])).await?;
-    if String::from_utf8_lossy(&now.stdout).trim() != oid {
+    if crate::write::stash::at(&cx.api.cli, cx.root, n).await.as_deref() != Some(oid) {
         return Err(GbError::stale("The stash list changed; nothing was dropped"));
     }
+    let at = format!("stash@{{{n}}}");
     let inv = cx.git_stash(["stash", "drop", "-q", at.as_str()]);
     let (res, stopped) = cx.run_stash_step(StashStep::Restoring, message, inv).await;
     cx.touch(ChangeKind::Stash);

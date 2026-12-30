@@ -158,7 +158,7 @@ impl WriteIntent for Restore {
         }
         // The same path; untracked now if it came back where the index has none.
         let untracked = untracked_of(cx.root, &self.path)?;
-        cx.after = Some(snapshot::create(&cx.snapshots(), &self.label(), &snap.paths, &untracked).await?);
+        cx.after = Some(snapshot::create_after(&cx.snapshots(), &self.label(), &snap, &untracked).await?);
         cx.touch(ChangeKind::Worktree);
         Ok(())
     }

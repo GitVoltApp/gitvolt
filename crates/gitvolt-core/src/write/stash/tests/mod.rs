@@ -6,15 +6,37 @@ use crate::testing::write::{WriteEnv, identity, open, send, wt};
 use serde_json::json;
 
 mod add_to_latest;
+mod meanwhile;
 mod parts;
 mod paths;
+mod processes;
 mod push_pop;
+mod reads;
 mod safety;
 
 /// Roots whose `narrow` fails (its fallback, git's own stash kept).
 pub(super) static NARROW_FAILS: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
 /// Roots whose add fails to fold (its fallback: the added part kept as its own stash).
 pub(super) static FOLD_FAILS: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// When `meanwhile` acts: once the status is read, just before git stashes, or before a stash is dropped.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum When {
+    Read,
+    Stash,
+    Drop,
+}
+
+type Change = Box<dyn FnOnce() + Send>;
+/// What another program does in a root's repository while a stash runs.
+static MEANWHILE: std::sync::Mutex<Vec<(std::path::PathBuf, When, Change)>> = std::sync::Mutex::new(Vec::new());
+
+pub(super) fn meanwhile(root: &std::path::Path, when: When) {
+    let mut all = MEANWHILE.lock().unwrap();
+    let change = all.iter().position(|(r, w, _)| r == root && *w == when).map(|n| all.remove(n).2);
+    drop(all);
+    change.into_iter().for_each(|c| c());
+}
 
 fn repo() -> TestRepo {
     let r = TestRepo::new();

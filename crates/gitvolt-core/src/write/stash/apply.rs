@@ -1,10 +1,10 @@
 //! Apply and Pop: git's `stash apply`, or a temp index (`index_aside`) or 3-way merges
 //! (`Route`) where git's own would lose what's staged.
 
-use super::add::ls_tree;
-use super::merge::{Change, Entry, TempIndex, commit_like, files_now, merged, pairs, write_files};
+use super::merge::{Change, Entry, Pair, TempIndex, files_now, index_records, merged, write_files};
+use super::objects::{self, commit_like, write_commits};
 use super::{
-    Bytes, drop_oid, forget_kept, raw_names, read_text, refuse_stash_apply_in_the_way, stash_paths, subject_of,
+    Bytes, drop_oid, forget_kept, raw_names, refuse_stash_apply_in_the_way, stash_paths, subject_of,
     unrecord_if_listed, user_message,
 };
 use crate::error::{ErrorDetail, GbError, GbErrorKind, gix_err};
@@ -13,6 +13,7 @@ use crate::git::{GitCli, GitInvocation};
 use crate::journal::{StashMove, UndoKind, snapshot};
 use crate::write::{Plan, Pre, WriteCx, WriteIntent, precheck};
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use ts_rs::TS;
 
@@ -47,21 +48,24 @@ struct Aside {
 
 async fn index_aside(cx: &WriteCx<'_>, oid: &str) -> Result<Option<Aside>, GbError> {
     let (cli, root) = (&cx.api.cli, cx.root);
-    let tree = |c: &str| format!("{oid}{c}^{{tree}}");
-    if read_text(cli, root, &["rev-parse", &tree("^1")]).await?
-        == read_text(cli, root, &["rev-parse", &tree("^2")]).await?
-    {
+    let (index_part, paths) = {
+        let repo = cx.objects()?;
+        let parents = objects::parents(&repo, oid)?;
+        let [base, index, ..] = parents.as_slice() else { return Ok(None) };
+        let index_part = objects::changes(&repo, base, index)?;
+        let mut paths: Vec<Bytes> =
+            objects::changes(&repo, base, oid)?.iter().chain(&index_part).map(|(p, _)| p.clone()).collect();
+        paths.sort();
+        paths.dedup();
+        (index_part, paths)
+    };
+    if index_part.is_empty() || nothing_staged(root)? {
         return Ok(None);
     }
     let staged = raw_names(cli, root, &["diff-index", "--cached", "--name-only", "--no-renames", "-z", "HEAD"]).await?;
     if staged.is_empty() {
         return Ok(None);
     }
-    let (base, index) = (format!("{oid}^1"), format!("{oid}^2"));
-    let mut paths = raw_names(cli, root, &["diff-tree", "-r", "--name-only", "--no-renames", "-z", &base, oid]).await?;
-    paths.extend(raw_names(cli, root, &["diff-tree", "-r", "--name-only", "--no-renames", "-z", &base, &index]).await?);
-    paths.sort();
-    paths.dedup();
     if paths.iter().any(|p| staged.contains(p)) {
         return Err(without_index());
     }
@@ -75,15 +79,17 @@ async fn index_aside(cx: &WriteCx<'_>, oid: &str) -> Result<Option<Aside>, GbErr
     Ok(Some(Aside { _dir: dir, index, paths }))
 }
 
+/// The index is HEAD's tree, as it says itself (its cache-tree, read now). `false`: git is to be asked.
+fn nothing_staged(root: &Path) -> Result<bool, GbError> {
+    let repo = gix::open(root).map_err(gix_err)?;
+    let Ok(head) = repo.head_tree_id() else { return Ok(false) };
+    Ok(crate::journal::staging::known_tree(&repo)?.is_some_and(|tree| tree == head))
+}
+
 /// The stash's paths as the apply left them in the temp index (conflict stages too), written
 /// to the real one; nothing else in it changes.
 async fn take_back(cx: &WriteCx<'_>, aside: &Aside, zero: &str) -> Result<(), GbError> {
-    let listed = cx
-        .api
-        .cli
-        .run(GitInvocation::new(cx.root, ["ls-files", "-s", "-z"]).env("GIT_INDEX_FILE", &aside.index))
-        .await?
-        .stdout;
+    let listed = index_records(&cx.api.cli, cx.root, &aside.index).await?;
     let mut info = Vec::new();
     for p in &aside.paths {
         info.extend_from_slice(format!("0 {zero}\t").as_bytes());
@@ -91,13 +97,10 @@ async fn take_back(cx: &WriteCx<'_>, aside: &Aside, zero: &str) -> Result<(), Gb
         info.push(0);
     }
     // `<mode> <oid> <stage>\t<path>`, as `--index-info` takes it.
-    for rec in listed.split(|b| *b == 0) {
-        if let Some(tab) = rec.iter().position(|b| *b == b'\t')
-            && aside.paths.iter().any(|p| p.as_slice() == &rec[tab + 1..])
-        {
-            info.extend_from_slice(rec);
-            info.push(0);
-        }
+    for r in listed.iter().filter(|r| aside.paths.contains(&r.path)) {
+        info.extend_from_slice(format!("{} {} {}\t", r.entry.0, r.entry.1, r.stage).as_bytes());
+        info.extend_from_slice(&r.path);
+        info.push(0);
     }
     cx.api.cli.run(cx.git_stash(["update-index", "-z", "--index-info"]).stdin(info)).await?;
     Ok(())
@@ -117,7 +120,7 @@ enum Route {
     /// neither route takes. Each file's index entry goes to the index part's, and the file gets
     /// the worktree part's changes on top of the entry it had by a 3-way merge (`merged`); the
     /// untracked files are written.
-    Merge(Vec<Quad>, std::collections::BTreeMap<Bytes, Entry>),
+    Merge(Vec<Quad>, BTreeMap<Bytes, Entry>),
 }
 
 /// A stash's file: its path, and its entries on the base, in the index part and in the
@@ -126,62 +129,107 @@ type Quad = (Bytes, Option<Entry>, Option<Entry>, Option<Entry>);
 
 /// `Route::Merge` of the stash `oid`: its files (`b`, `i`: its base's and index part's trees),
 /// and its untracked ones.
-async fn merge_route(
-    cli: &GitCli,
-    root: &Path,
+fn merge_route(
+    repo: &gix::Repository,
     oid: &str,
     b: &str,
     i: &str,
-    untracked: Option<&str>,
+    untracked: Option<&String>,
 ) -> Result<Route, GbError> {
-    let mut files: std::collections::BTreeMap<Bytes, Quad> = std::collections::BTreeMap::new();
-    for (p, base, new) in pairs(cli, root, &["diff-tree", "-r", "-z", "--no-renames", b, i]).await? {
+    let mut files: BTreeMap<Bytes, Quad> = BTreeMap::new();
+    for (p, base, new) in objects::pairs(repo, b, i)? {
         files.insert(p.clone(), (p, base.clone(), new, base));
     }
-    for (p, base, new) in pairs(cli, root, &["diff-tree", "-r", "-z", "--no-renames", b, oid]).await? {
+    for (p, base, new) in objects::pairs(repo, b, oid)? {
         files.entry(p.clone()).or_insert_with(|| (p, base.clone(), base, None)).3 = new;
     }
     let untracked = match untracked {
-        Some(u) => ls_tree(cli, root, u).await?,
+        Some(u) => objects::files(repo, u)?,
         None => Default::default(),
     };
     Ok(Route::Merge(files.into_values().collect(), untracked))
 }
 
-async fn route(cx: &WriteCx<'_>, oid: &str) -> Result<Route, GbError> {
-    let (cli, root) = (&cx.api.cli, cx.root);
-    let tree = async |c: &str| read_text(cli, root, &["rev-parse", &format!("{oid}{c}^{{tree}}")]).await;
-    let (b, i, w) = (tree("^1").await?, tree("^2").await?, tree("").await?);
-    if b == i {
-        return Ok(Route::Git);
+/// Which of `part`'s files the index has otherwise than their old side, and than their new one.
+#[derive(Debug, PartialEq)]
+pub(super) struct Differ {
+    pub old: HashSet<Bytes>,
+    pub new: HashSet<Bytes>,
+}
+
+/// `Differ` of `part`, the files `from` and `to` (trees) differ at: the index read now, in this process; by git when
+/// it's a sparse one, whose folders stand for their files.
+pub(super) async fn index_differs(
+    cli: &GitCli,
+    root: &Path,
+    part: &[Pair],
+    from: &str,
+    to: &str,
+) -> Result<Differ, GbError> {
+    {
+        let repo = gix::open(root).map_err(gix_err)?;
+        let index = repo.index_or_empty().map_err(gix_err)?;
+        if !index.is_sparse() {
+            let mut have: HashMap<&[u8], Entry> = HashMap::new();
+            let wanted: HashSet<&[u8]> = part.iter().map(|(p, _, _)| p.as_slice()).collect();
+            for e in index.entries() {
+                let path: &[u8] = e.path(&index);
+                if wanted.contains(path) {
+                    have.insert(path, (format!("{:06o}", e.mode.bits()), e.id.to_string()));
+                }
+            }
+            let differs = |side: fn(&Pair) -> &Option<Entry>| {
+                part.iter().filter(|f| side(f).as_ref() != have.get(f.0.as_slice())).map(|f| f.0.clone()).collect()
+            };
+            return Ok(Differ { old: differs(|f| &f.1), new: differs(|f| &f.2) });
+        }
     }
-    let parents = read_text(cli, root, &["show", "-s", "--format=%P", oid]).await?;
-    let parents: Vec<&str> = parents.split(' ').collect();
-    let [_, index, untracked @ ..] = parents.as_slice() else { return Ok(Route::Git) };
-    let part = raw_names(cli, root, &["diff-tree", "-r", "--name-only", "--no-renames", "-z", &b, &i]).await?;
-    let differs = async |from: &str| {
-        raw_names(cli, root, &["diff-index", "--cached", "--name-only", "--no-renames", "-z", from]).await
+    let names = async |tree: &str| {
+        let args = ["diff-index", "--cached", "--name-only", "--no-renames", "-z", tree];
+        let listed = raw_names(cli, root, &args).await?;
+        Ok::<_, GbError>(listed.into_iter().filter(|p| part.iter().any(|f| f.0 == *p)).collect())
     };
-    let not_i = differs(&i).await?;
-    if !not_i.iter().any(|p| part.contains(p)) {
-        let again = commit_like(cx, oid, &i, &[index]).await?;
-        let parents: Vec<&str> = [*index, again.as_str()].into_iter().chain(untracked.iter().copied()).collect();
-        return Ok(Route::Rebased(commit_like(cx, oid, &w, &parents).await?));
+    Ok(Differ { old: names(from).await?, new: names(to).await? })
+}
+
+async fn route(cx: &WriteCx<'_>, oid: &str) -> Result<Route, GbError> {
+    let (b, i, w, parents, part) = {
+        let repo = cx.objects()?;
+        let parents = objects::parents(&repo, oid)?;
+        let [base, index, ..] = parents.as_slice() else { return Ok(Route::Git) };
+        let (b, i) = (objects::tree_of(&repo, base)?, objects::tree_of(&repo, index)?);
+        if b == i {
+            return Ok(Route::Git);
+        }
+        let part = objects::pairs(&repo, &b, &i)?;
+        (b, i, objects::tree_of(&repo, oid)?, parents, part)
+    };
+    let (index, untracked) = (&parents[1], &parents[2..]);
+    let Differ { old: not_b, new: not_i } = index_differs(&cx.api.cli, cx.root, &part, &b, &i).await?;
+    if not_i.is_empty() {
+        let (again, copy) = {
+            let repo = cx.objects()?;
+            let again = commit_like(&repo, oid, &i, &[index])?;
+            let on: Vec<&str> = [index, &again.id].into_iter().chain(untracked).map(String::as_str).collect();
+            let copy = commit_like(&repo, oid, &w, &on)?;
+            (again, copy)
+        };
+        write_commits(cx, &[&again, &copy]).await?;
+        return Ok(Route::Rebased(copy.id));
     }
-    let not_b = differs(&b).await?;
     // Staged already in some files (at I), not in the others (at B).
-    if part.iter().all(|p| !not_i.contains(p) || !not_b.contains(p)) && part.iter().any(|p| !not_i.contains(p)) {
-        return merge_route(cli, root, oid, &b, &i, untracked.first().copied()).await;
+    if part.iter().all(|(p, ..)| !not_i.contains(p) || !not_b.contains(p)) && not_i.len() < part.len() {
+        return merge_route(&cx.objects()?, oid, &b, &i, untracked.first());
     }
-    if w != i || !untracked.is_empty() || not_b.iter().any(|p| part.contains(p)) {
+    if w != i || !untracked.is_empty() || !not_b.is_empty() {
         return Ok(Route::Git);
     }
-    let edited =
-        raw_names(cli, root, &["diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-color", "-z"]).await?;
-    if !edited.iter().any(|p| part.contains(p)) {
+    let edited = ["diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-color", "-z"];
+    let edited: BTreeSet<Bytes> = raw_names(&cx.api.cli, cx.root, &edited).await?.into_iter().collect();
+    if !part.iter().any(|(p, ..)| edited.contains(p)) {
         return Ok(Route::Git);
     }
-    merge_route(cli, root, oid, &b, &i, None).await
+    merge_route(&cx.objects()?, oid, &b, &i, None)
 }
 
 /// `Route::Merge` of the stash `oid`: every file merged first (nothing changes on a refusal),
@@ -190,7 +238,7 @@ async fn apply_merge(
     cx: &mut WriteCx<'_>,
     oid: &str,
     part: Vec<Quad>,
-    untracked: std::collections::BTreeMap<Bytes, Entry>,
+    untracked: BTreeMap<Bytes, Entry>,
 ) -> Result<(), GbError> {
     let refuse = |p: &[u8], why: &str| {
         GbError::new(
@@ -201,20 +249,14 @@ async fn apply_merge(
             ),
         )
     };
-    let base = format!("{oid}^1");
-    // The index entries that aren't the base's.
-    let staged: std::collections::HashMap<Bytes, Option<Entry>> =
-        pairs(&cx.api.cli, cx.root, &["diff-index", "--cached", "-r", "-z", "--no-renames", &base])
-            .await?
-            .into_iter()
-            .map(|(p, _, s)| (p, s))
-            .collect();
     let paths: Vec<Bytes> = part.iter().map(|(p, ..)| p.clone()).chain(untracked.keys().cloned()).collect();
+    // What the index has: read from the copy the files are then read and written through.
     let temp = TempIndex::new(cx)?;
+    let staged: HashMap<Bytes, Entry> = temp.entries(cx).await?;
     let files = files_now(cx, &temp, &paths).await?;
     let (mut out, mut to, mut back): (Vec<Change>, Vec<Change>, Vec<Change>) = Default::default();
     for (p, b, i, w) in &part {
-        let now = staged.get(p).cloned().unwrap_or_else(|| b.clone());
+        let now = staged.get(p).cloned();
         // The file's changes are on top of its index entry: the index part's, or the base's.
         let from = if now == *i {
             i
@@ -271,8 +313,8 @@ async fn apply_merge(
 /// content conflicts; git refusing the index is `ApplyWithoutIndex` (nothing changed).
 pub(super) async fn apply(cx: &mut WriteCx<'_>, oid: &str, with_index: bool) -> Result<Option<u32>, GbError> {
     // git prints a merge's CONFLICT lines on stdout, which a failure doesn't keep: conflicts are
-    // the unmerged paths the apply added.
-    let unmerged_before = precheck::dirty(&cx.api.cli, cx.root).await?.conflicted;
+    // the unmerged paths the apply added, read from the index (as `git status` reads them).
+    let unmerged_before = precheck::unmerged(cx.root)?.len() as u32;
     // With conflicts already, git refuses the apply: as it is.
     let route = if with_index && unmerged_before == 0 { route(cx, oid).await? } else { Route::Git };
     let target = match route {
@@ -326,7 +368,7 @@ pub(super) async fn apply(cx: &mut WriteCx<'_>, oid: &str, with_index: bool) -> 
     }
     // From here the apply may have written some of it.
     cx.partial = true;
-    let now = precheck::dirty(&cx.api.cli, cx.root).await?.conflicted;
+    let now = precheck::unmerged(cx.root)?.len() as u32;
     if now > unmerged_before { Ok(Some(now - unmerged_before)) } else { Err(e) }
 }
 
@@ -356,7 +398,7 @@ impl WriteIntent for StashApply {
         if !self.pop {
             return Ok(Plan::default());
         }
-        let paths = stash_paths(&pre.api.cli, pre.root, &self.oid).await?;
+        let paths = stash_paths(pre.root, &self.oid)?;
         let present_untracked = precheck::untracked_among(&pre.api.cli, pre.root, &paths).await?;
         Ok(Plan { snapshot: Some((paths, present_untracked)), ..Plan::default() })
     }
@@ -401,6 +443,8 @@ pub(super) const NO_AFTER: &str = "Can't be undone: GitVolt couldn't record what
 /// What a clean pop left in its `before` snapshot's paths: an undo autostashes only what
 /// changed since (`changed_since`), as a Restore's does.
 async fn after_snapshot(cx: &WriteCx<'_>, label: &str) -> Result<crate::journal::Snapshot, GbError> {
-    let paths = cx.snapshot.as_ref().map(|s| s.paths.clone()).unwrap_or_default();
-    snapshot::create(&cx.snapshots(), label, &paths, &[]).await
+    match &cx.snapshot {
+        Some(before) => snapshot::create_after(&cx.snapshots(), label, before, &[]).await,
+        None => snapshot::create(&cx.snapshots(), label, &[], &[]).await,
+    }
 }

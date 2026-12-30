@@ -221,7 +221,7 @@ impl WriteIntent for WriteWorktreeFile {
         }
         cx.partial = true;
         write_atomic(&file, &bytes)?;
-        cx.after = Some(snapshot::create(&cx.snapshots(), &self.label(), &snap.paths, &snap.untracked).await?);
+        cx.after = Some(snapshot::create_after(&cx.snapshots(), &self.label(), &snap, &snap.untracked).await?);
         cx.touch(ChangeKind::Worktree);
         Ok(SaveOutcome { hash: worktree_id(cx.h.object_hash(), &bytes) })
     }
@@ -346,7 +346,7 @@ impl WriteIntent for CreateWorktreeFile {
             std::io::ErrorKind::AlreadyExists => self.bad("already exists"),
             _ => e.into(),
         })?;
-        cx.after = Some(snapshot::create(&cx.snapshots(), &self.label(), &snap.paths, &snap.untracked).await?);
+        cx.after = Some(snapshot::create_after(&cx.snapshots(), &self.label(), &snap, &snap.untracked).await?);
         cx.touch(ChangeKind::Worktree);
         Ok(SaveOutcome { hash: worktree_id(cx.h.object_hash(), b"") })
     }

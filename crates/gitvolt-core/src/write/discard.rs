@@ -624,7 +624,7 @@ impl WriteIntent for Discard {
         }
         // The same files as `before`, the untracked part too: a file still there (a cut
         // untracked file, one git left in place) is carried in U again, a deleted one is absent.
-        cx.after = Some(snapshot::create(&cx.snapshots(), &self.label(), &snap.paths, &snap.untracked).await?);
+        cx.after = Some(snapshot::create_after(&cx.snapshots(), &self.label(), &snap, &snap.untracked).await?);
         cx.touch(ChangeKind::Worktree);
         Ok(())
     }

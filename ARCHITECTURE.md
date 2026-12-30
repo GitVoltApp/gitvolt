@@ -260,6 +260,12 @@ commit-msg, pre-push, …) run, every kind of config applies (includes, conditio
 per-repo settings), commit signing works however it's configured, and credential helpers and ssh
 agents are used as usual.
 
+A process costs 10 to 60 ms on Windows, so an operation asks git each question once. A stash of some files picks them
+from one `git status` read under the lock (`write/stash/seen.rs`), reads the commits, trees, blobs and stash list it
+works with in process, and makes its trees and commits there too, stored by git several at a time and checked against
+the ids git prints (`write/stash/objects.rs`). What guards against another program's change stays a read of its own,
+made just before the step it guards.
+
 `run_write`'s steps, in order:
 
 1. **Queue and lock.** Each repository has one write lock and one action queue, shared by all its

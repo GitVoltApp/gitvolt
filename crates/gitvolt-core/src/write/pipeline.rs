@@ -177,6 +177,7 @@ async fn steps<I: WriteIntent>(
         holds,
         paused: None,
         repair_stopped: false,
+        objects: Default::default(),
     };
     macro_rules! fail {
         ($e:expr) => {
@@ -414,7 +415,7 @@ async fn steps<I: WriteIntent>(
             match s.load().ok().and_then(|j| j.undo.iter().find(|e| e.id == id).cloned()) {
                 Some(mut e) => {
                     e.head_after = head_after.clone();
-                    crate::journal::history::tree_paths(&api.cli, root, &e).await
+                    crate::journal::history::tree_paths(root, &e)
                 }
                 None => None,
             }

@@ -13,6 +13,7 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 - **On Windows, git commands start faster:** GitVolt starts Git for Windows's git itself, not the launcher in front of
   it, with the environment the launcher sets.
+- **Stashing is faster,** most of all some of the files or a part added to the latest stash.
 
 ### Fixed
 

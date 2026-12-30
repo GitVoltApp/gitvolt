@@ -174,11 +174,7 @@ fn capped_diff(
 /// worktree and index changes, and its untracked files). `None` when there's nothing to record
 /// (no HEAD move, index tree or stash), for a reset or rewind (strict), or when it can't be read
 /// or holds more than `TREE_PATHS_CAP` paths (logged): the entry then touches every path. Reads.
-pub(crate) async fn tree_paths(
-    cli: &crate::git::GitCli,
-    root: &std::path::Path,
-    e: &JournalEntry,
-) -> Option<Vec<String>> {
+pub(crate) fn tree_paths(root: &std::path::Path, e: &JournalEntry) -> Option<Vec<String>> {
     let strict = matches!(e.undo, UndoKind::Rewind | UndoKind::ResetHard | UndoKind::ResetMixed | UndoKind::ResetSoft);
     let relevant = e.head_before.oid != e.head_after.oid
         || e.head_before.branch != e.head_after.branch
@@ -188,7 +184,7 @@ pub(crate) async fn tree_paths(
     if strict || !relevant {
         return None;
     }
-    match read_tree_paths(cli, root, e).await {
+    match read_tree_paths(root, e) {
         Ok(paths) => Some(paths),
         Err(why) => {
             tracing::warn!(target: "gitvolt_core::journal", "{}: what it changed wasn't recorded ({why}); it counts as touching every path", e.label);
@@ -197,51 +193,35 @@ pub(crate) async fn tree_paths(
     }
 }
 
-async fn read_tree_paths(
-    cli: &crate::git::GitCli,
-    root: &std::path::Path,
-    e: &JournalEntry,
-) -> Result<Vec<String>, String> {
+fn read_tree_paths(root: &std::path::Path, e: &JournalEntry) -> Result<Vec<String>, String> {
     use gix::ObjectId;
     let oid = |s: Option<&str>| {
         s.and_then(|s| ObjectId::from_hex(s.as_bytes()).ok()).ok_or_else(|| format!("no object id ({s:?})"))
     };
     let mut set = BTreeSet::new();
-    let mut untracked = Vec::new();
-    {
-        let repo = gix::open(root).map_err(|e| e.to_string())?;
-        if e.head_before.oid != e.head_after.oid {
-            capped_diff(&repo, oid(e.head_before.oid.as_deref())?, oid(e.head_after.oid.as_deref())?, &mut set)?;
-        }
-        if let Some(before) = &e.index_before {
-            capped_diff(
-                &repo,
-                oid(Some(before))?,
-                oid(e.index_after.as_deref().or(e.head_after.oid.as_deref()))?,
-                &mut set,
-            )?;
-        }
-        for m in &e.stashes {
-            let w = repo.find_commit(oid(Some(&m.oid))?).map_err(|e| e.to_string())?;
-            let parents: Vec<ObjectId> = w.parent_ids().map(|p| p.detach()).collect();
-            let base = *parents.first().ok_or("a stash without a base")?;
-            capped_diff(&repo, base, w.id, &mut set)?;
-            if let Some(index) = parents.get(1) {
-                capped_diff(&repo, base, *index, &mut set)?;
-            }
-            untracked.extend(parents.get(2).map(|u| u.to_string()));
-        }
+    let repo = gix::open(root).map_err(|e| e.to_string())?;
+    if e.head_before.oid != e.head_after.oid {
+        capped_diff(&repo, oid(e.head_before.oid.as_deref())?, oid(e.head_after.oid.as_deref())?, &mut set)?;
     }
-    for u in untracked {
-        let out = cli
-            .run(crate::git::GitInvocation::new(root, ["ls-tree", "-r", "-z", "--name-only", u.as_str()]))
-            .await
-            .map_err(|e| e.message)?;
-        for p in out.stdout.split(|b| *b == 0).filter(|p| !p.is_empty()) {
-            set.insert(String::from_utf8_lossy(p).into_owned());
-            if set.len() > TREE_PATHS_CAP {
-                return Err(format!("more than {TREE_PATHS_CAP} paths"));
-            }
+    if let Some(before) = &e.index_before {
+        capped_diff(
+            &repo,
+            oid(Some(before))?,
+            oid(e.index_after.as_deref().or(e.head_after.oid.as_deref()))?,
+            &mut set,
+        )?;
+    }
+    for m in &e.stashes {
+        let w = repo.find_commit(oid(Some(&m.oid))?).map_err(|e| e.to_string())?;
+        let parents: Vec<ObjectId> = w.parent_ids().map(|p| p.detach()).collect();
+        let base = *parents.first().ok_or("a stash without a base")?;
+        capped_diff(&repo, base, w.id, &mut set)?;
+        if let Some(index) = parents.get(1) {
+            capped_diff(&repo, base, *index, &mut set)?;
+        }
+        // Its untracked files: the third parent's whole tree.
+        if let Some(u) = parents.get(2) {
+            capped_diff(&repo, repo.empty_tree().id, *u, &mut set)?;
         }
     }
     Ok(set.into_iter().collect())

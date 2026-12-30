@@ -1,39 +1,17 @@
 //! A WIP list's part of some paths' changes (`StashPart`): Unstaged's push keeps the staged
 //! part staged (`keep_staged`); Staged's stash is built here (`push_staged`).
 
-use super::merge::{
-    Change, Clash, Pair, TempIndex, changes, commit_like, files_now, merged, pairs, tree_with, write_files,
+use super::merge::{Change, Clash, TempIndex, files_now, merged, move_files, write_files};
+use super::objects::{
+    changes, commit_like, message as message_of, pairs, parents, tree_of, write_commits, write_trees,
 };
-use super::{Bytes, StashPart, drop_at, nul_bytes, raw_names, read_text, within};
-use crate::error::{GbError, GbErrorKind};
+use super::seen::Seen;
+use super::{Bytes, StashPart, drop_at, nul_bytes, within};
+use crate::error::{GbError, GbErrorKind, gix_err};
 use crate::events::ChangeKind;
-use crate::git::{GitCli, GitInvocation};
 use crate::journal::StashMove;
 use crate::write::WriteCx;
-use std::ffi::OsString;
 use std::path::Path;
-
-/// The files under `scope` with unstaged changes, and its untracked files (`stash -u`'s).
-pub(super) async fn unstaged_in(cli: &GitCli, root: &Path, scope: &[Bytes]) -> Result<Vec<Bytes>, GbError> {
-    let read = async |args: &[&str]| {
-        let args: Vec<OsString> = args
-            .iter()
-            .map(OsString::from)
-            .chain(scope.iter().map(|p| crate::platform::osstr::from_vec(p.clone())))
-            .collect();
-        let out = cli.run(GitInvocation::new(root, args).env("GIT_LITERAL_PATHSPECS", "1")).await?;
-        Ok::<_, GbError>(
-            out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(<[u8]>::to_vec).collect::<Vec<_>>(),
-        )
-    };
-    // `diff`, not `diff-files`: a file whose stat alone changed isn't listed.
-    let mut out = read(&["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-color", "--"]).await?;
-    out.extend(read(&["ls-files", "-o", "--exclude-standard", "-z", "--"]).await?);
-    out.retain(|p| within(p, scope));
-    out.sort();
-    out.dedup();
-    Ok(out)
-}
 
 /// An Unstaged part: git's push took the files' staged changes too (its `-- <paths>` resets them
 /// to HEAD); they're checked out again from the stash's index part (it holds them, verified),
@@ -122,30 +100,33 @@ pub(super) fn keep_bits(root: &Path, bits: &[(Bytes, u32)]) {
 /// of the scope only: the stash's index and worktree parts are the scope's staged changes, on
 /// HEAD; each file is merged from its staged version to HEAD's, keeping its unstaged edits, and
 /// unstaged. Every file is merged before anything changes: a clash refuses, nothing stashed.
-/// The commits' identity and message are those of git's `stash create`, run first.
+/// The commits' identity and message are those of git's `stash create`, run first. `seen`: the
+/// status just read; what it says of HEAD and the index is checked against what git then stashes.
 pub(super) async fn push_staged(
     cx: &mut WriteCx<'_>,
     message: &str,
     scope: &[Bytes],
+    seen: &Seen,
 ) -> Result<Option<(String, String)>, GbError> {
-    let (cli, root) = (&cx.api.cli, cx.root);
-    let Ok(head) = read_text(cli, root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"]).await else {
+    #[cfg(test)]
+    super::tests::meanwhile(cx.root, super::tests::When::Read);
+    let head = gix::open(cx.root).map_err(gix_err)?.head_commit().ok().map(|c| c.id.to_string());
+    let Some(head) = head else {
         return Err(GbError::new(GbErrorKind::InvalidInput, "You do not have the initial commit yet"));
     };
-    if !raw_names(cli, root, &["ls-files", "-u", "-z"]).await?.is_empty() {
+    if seen.unmerged {
         return Err(GbError::new(GbErrorKind::InvalidInput, "Resolve the conflicted files first"));
     }
-    let both: Vec<Pair> = pairs(cli, root, &["diff-index", "--cached", "-r", "-z", "--no-renames", &head])
-        .await?
-        .into_iter()
-        .filter(|(p, _, _)| within(p, scope))
-        .collect();
+    // git's stash refuses one, and there'd be no file for its content to stay in.
+    if let Some(p) = seen.intended.iter().find(|p| within(p, scope)) {
+        return Err(refusal(seen, p, true, false, Clash::Whole));
+    }
+    let both = seen.staged_in(scope);
     if both.is_empty() {
         return Ok(None);
     }
-    let staged: Vec<Change> = both.iter().map(|(p, _, s)| (p.clone(), s.clone())).collect();
+    let staged = seen.index_in(scope);
     let paths: Vec<Bytes> = staged.iter().map(|(p, _)| p.clone()).collect();
-    let tree = tree_with(cx, &head, &staged.iter().collect::<Vec<_>>()).await?;
     // Each file without its staged part: merged from the staged version to HEAD's.
     let temp = TempIndex::new(cx)?;
     let files = files_now(cx, &temp, &paths).await?;
@@ -153,39 +134,70 @@ pub(super) async fn push_staged(
     for (p, h, s) in &both {
         match merged(cx, files.get(p), s.as_ref(), h.as_ref()).await? {
             Ok(e) => left.push((p.clone(), e)),
-            Err(clash) => return Err(refusal(cx, p, s.is_some(), h.is_some(), clash).await),
+            Err(clash) => return Err(refusal(seen, p, s.is_some(), h.is_some(), clash)),
         }
     }
 
+    // The stash's tree, and the files' move (`write_files`): the whole index's staged changes on HEAD, with the
+    // files as they are now, then as they're left.
+    let on_index = |files: &[Change]| {
+        let index = seen.staged.iter().map(|(p, _, s)| (p.clone(), s.clone()));
+        index.chain(files.iter().cloned()).collect::<Vec<Change>>()
+    };
+    let now: Vec<Change> = paths.iter().map(|p| (p.clone(), files.get(p).cloned())).collect();
+    let (from, to) = (on_index(&now), on_index(&left));
+    let on = head.as_str();
+    let trees = [(on, staged.iter().collect()), (on, from.iter().collect()), (on, to.iter().collect())];
+    let trees = write_trees(cx, &trees).await?;
+    let [tree, from, to] = trees.as_slice() else { return Err(GbError::other("the stash's trees aren't all there")) };
+
     // git's own stash commit, never stored: the identity and dates git chooses (its fallback
-    // one too), and its message. Its index part is checked to be what was read.
-    let (cli, root) = (&cx.api.cli, cx.root);
+    // one too), and its message. Its base and its index part are checked to be what was read: HEAD
+    // or the index may have changed meanwhile.
+    #[cfg(test)]
+    super::tests::meanwhile(cx.root, super::tests::When::Stash);
     let created = cx.run_git(cx.git(["stash", "create", message])).await?;
     let created = String::from_utf8_lossy(&created.stdout).trim().to_string();
-    let parents = read_text(cli, root, &["show", "-s", "--format=%P", &created]).await?;
-    let index = match parents.split(' ').collect::<Vec<_>>().as_slice() {
-        [h, i, ..] if *h == head => i.to_string(),
-        _ => return Err(GbError::stale("HEAD moved during the stash; nothing was stashed")),
-    };
-    let diff = async |to: &str| changes(cli, root, &["diff-tree", "-r", "-z", "--no-renames", &head, to]).await;
-    if diff(&index).await?.into_iter().filter(|(p, _)| within(p, scope)).collect::<Vec<_>>() != staged {
+    if created.is_empty() {
+        // git found nothing to stash: what was staged is gone.
         return Err(GbError::stale("The staged files changed during the stash; nothing was stashed"));
     }
-    let i_commit = commit_like(cx, &index, &tree, &[&head]).await?;
-    let stash = commit_like(cx, &created, &tree, &[&head, &i_commit]).await?;
-    let w_parents = read_text(cli, root, &["show", "-s", "--format=%P", &stash]).await?;
-    let w_tree = read_text(cli, root, &["rev-parse", &format!("{stash}^{{tree}}")]).await?;
-    if diff(&i_commit).await? != staged || w_tree != tree || w_parents != format!("{head} {i_commit}") {
-        return Err(GbError::other(format!("the stash {stash} doesn't hold the staged changes; nothing was stashed")));
+    let (i_commit, stash, subject) = {
+        let repo = cx.objects()?;
+        let index = match parents(&repo, &created)?.as_slice() {
+            [h, i, ..] if *h == head => i.clone(),
+            _ => return Err(GbError::stale("HEAD moved during the stash; nothing was stashed")),
+        };
+        // HEAD's side too: the files were merged towards the one the status read.
+        let held = pairs(&repo, &head, &index)?;
+        if held.into_iter().filter(|(p, _, _)| within(p, scope)).collect::<Vec<_>>() != both {
+            return Err(GbError::stale("The staged files changed during the stash; nothing was stashed"));
+        }
+        let i = commit_like(&repo, &index, tree, &[&head])?;
+        let w = commit_like(&repo, &created, tree, &[&head, &i.id])?;
+        let full = message_of(&repo, &created)?;
+        (i, w, full.trim().lines().next().unwrap_or_default().trim().to_string())
+    };
+    write_commits(cx, &[&i_commit, &stash]).await?;
+    let (i_commit, stash) = (i_commit.id, stash.id);
+    {
+        // Read back from what git stored.
+        let repo = cx.objects()?;
+        if changes(&repo, &head, &i_commit)? != staged
+            || tree_of(&repo, &stash)? != *tree
+            || parents(&repo, &stash)? != [head.as_str(), i_commit.as_str()]
+        {
+            return Err(GbError::other(format!(
+                "the stash {stash} doesn't hold the staged changes; nothing was stashed"
+            )));
+        }
     }
-    let full = read_text(cli, root, &["show", "-s", "--format=%B", &created]).await?;
-    let subject = full.lines().next().unwrap_or_default().trim().to_string();
 
     let inv = cx.git_stash(["stash", "store", "-m", subject.as_str(), stash.as_str()]);
     cx.run_git(inv).await?;
     cx.touch(ChangeKind::Stash);
     // From here a failure puts back what changed and drops the stash: nothing is stashed.
-    if let Err(e) = write_files(cx, &temp, &left).await {
+    if let Err(e) = move_files(cx, &temp, &left, from, to).await {
         unstash(cx, &stash).await;
         return Err(GbError {
             message: format!(
@@ -198,8 +210,7 @@ pub(super) async fn push_staged(
     cx.partial = true;
     cx.touch(ChangeKind::Worktree);
     if let Err(e) = unstage(cx, &paths).await {
-        let back: Vec<Change> = paths.iter().map(|p| (p.clone(), files.get(p).cloned())).collect();
-        match write_files(cx, &temp, &back).await {
+        match write_files(cx, &temp, &now).await {
             Ok(()) => unstash(cx, &stash).await,
             // Both are in the stash: the files' unstaged edits, the index its staged changes.
             Err(put) => {
@@ -233,7 +244,7 @@ pub(super) async fn push_staged(
 
 /// Why a Staged part's file refuses, as the user sees it. `staged`/`in_head`: the file is in the
 /// index / in HEAD.
-async fn refusal(cx: &WriteCx<'_>, path: &[u8], staged: bool, in_head: bool, clash: Clash) -> GbError {
+fn refusal(seen: &Seen, path: &[u8], staged: bool, in_head: bool, clash: Clash) -> GbError {
     let name = String::from_utf8_lossy(path);
     let why = match clash {
         Clash::Lines => format!("{name} has unstaged edits on or next to the same lines"),
@@ -249,17 +260,7 @@ async fn refusal(cx: &WriteCx<'_>, path: &[u8], staged: bool, in_head: bool, cla
         Clash::Whole if !staged => format!("{name} is staged as deleted, but there's a file there again"),
         Clash::Whole if !in_head => {
             // A rename's new side, or a new file: the edits would have no file to stay in.
-            let listed =
-                raw_names(&cx.api.cli, cx.root, &["diff-index", "--cached", "-M", "--name-status", "-z", "HEAD"])
-                    .await
-                    .unwrap_or_default();
-            // `<status>`, `<path>`, and a rename's (or copy's) new path.
-            let (mut it, mut renamed) = (listed.iter(), false);
-            while let (Some(status), Some(_)) = (it.next(), it.next()) {
-                if status.starts_with(b"R") || status.starts_with(b"C") {
-                    renamed |= it.next().is_some_and(|to| to == path) && status.starts_with(b"R");
-                }
-            }
+            let renamed = seen.renames.iter().any(|(_, to)| to == path);
             let what = if renamed { "renamed" } else { "a new file" };
             format!("{name} is {what} with unstaged edits, which would have no file to stay in")
         }
