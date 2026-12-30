@@ -116,6 +116,11 @@ pub(super) fn plan_capped(
     if linked.is_dir() {
         p.flat.insert(linked);
     }
+    // `info/exclude`: rules for every worktree's files.
+    let info = common_dir.join("info");
+    if info.is_dir() {
+        p.flat.insert(info);
+    }
     p.recursive.insert(common_dir.join("refs"));
     // The stash reflog: dropping an older stash (`stash@{1}`) rewrites only `logs/refs/stash`.
     // Flat, so `logs/refs/heads` churn isn't watched (classify ignores every other reflog).

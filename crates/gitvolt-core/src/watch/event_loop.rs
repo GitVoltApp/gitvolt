@@ -55,6 +55,9 @@ struct Batch {
     heads: BTreeSet<PathBuf>,
     /// A `.gitignore`, `info/exclude` or the config changed: what's ignored may have.
     excludes: bool,
+    /// `info/exclude` (or its folder) was written: whether the rules changed is the snapshot's to
+    /// say (`GitState::ignores`).
+    exclude_file: bool,
     /// Per worktree root: when its latest file change arrived.
     arrived: HashMap<PathBuf, Instant>,
     /// Per worktree root: when its latest HEAD or index change arrived.
@@ -82,6 +85,7 @@ impl Batch {
             && !self.overflow
             && !self.recheck
             && !self.topology
+            && !self.exclude_file
             && self.gone.is_empty()
             && self.vanished.is_empty()
     }
@@ -93,6 +97,7 @@ impl Batch {
             return;
         }
         let linked = spec.common_dir.join("worktrees");
+        let info = spec.common_dir.join("info");
         for (i, p) in ev.paths.iter().enumerate() {
             let gone = match ev.kind {
                 // A lock file renamed into place (`index.lock` → `index`, a refresh's own write
@@ -124,7 +129,10 @@ impl Batch {
                 self.topology = true;
                 continue;
             }
-            if p.file_name().is_some_and(|n| n == ".gitignore") || *p == spec.common_dir.join("info").join("exclude") {
+            if *p == info || *p == info.join("exclude") {
+                self.exclude_file = true;
+            }
+            if self.exclude_file || p.file_name().is_some_and(|n| n == ".gitignore") {
                 self.excludes = true;
             }
             if let Some(c) = classify(p, &spec.common_dir, &spec.worktrees) {
@@ -553,15 +561,20 @@ impl Loop {
             let (added, removed) = self.respec().await;
             status.extend(added.iter().cloned());
             topology.extend(added.union(&removed).map(|p| p.display().to_string()));
-        } else if kinds.contains(&ChangeKind::Head) || kinds.contains(&ChangeKind::Index) {
-            // A checkout may add or remove tracked directories.
+        } else if kinds.contains(&ChangeKind::Head) || kinds.contains(&ChangeKind::Index) || batch.exclude_file {
+            // A checkout may add or remove tracked directories, and `.git/info` may be new.
             self.replan().await;
         } else {
             replanned = false;
         }
         let git_kinds = [ChangeKind::Refs, ChangeKind::Head, ChangeKind::Stash, ChangeKind::Config, ChangeKind::State];
         let mut next = None;
-        if batch.overflow || batch.recheck || rebased || git_kinds.iter().any(|k| kinds.contains(k)) {
+        if batch.overflow
+            || batch.recheck
+            || batch.exclude_file
+            || rebased
+            || git_kinds.iter().any(|k| kinds.contains(k))
+        {
             let (c, w, shared) = (self.spec.common_dir.clone(), self.spec.worktrees.clone(), self.shared.clone());
             next = tokio::task::spawn_blocking(move || git_state(&c, &w, &shared.file_digests)).await.ok();
         }
@@ -570,6 +583,13 @@ impl Loop {
         // need change: read it again, or the WIP row keeps what was just committed as staged.
         let moved = next.as_ref().map(|next| moved_tips(&self.git, next)).unwrap_or_default();
         status.extend(moved.iter().cloned());
+        // Other ignore rules: files of any worktree may have joined or left its status.
+        let ignores = next.as_ref().is_some_and(|next| next.ignores != self.git.ignores);
+        if ignores {
+            status.extend(self.roots());
+            kinds.insert(ChangeKind::Worktree);
+            self.forget_ignored();
+        }
         if batch.overflow {
             tracing::warn!(
                 "file events were lost ({}): re-reading the refs and every worktree's status",
@@ -602,8 +622,9 @@ impl Loop {
         status.retain(|r| r.is_dir());
         // A worktree a write read after every event here arrived: that read saw what they
         // changed (its own echo, or an outside change it announced), so it stands in for the
-        // watcher's. An event after it started (an outside change meanwhile) gets a read.
-        if !batch.overflow {
+        // watcher's. An event after it started (an outside change meanwhile) gets a read, and so
+        // do changed ignore rules, whenever they did.
+        if !batch.overflow && !ignores {
             for (root, read) in reads {
                 let last = batch.arrived.get(&root).max(batch.indexed.get(&root));
                 if last.is_some_and(|at| *at < read.started) && status.remove(&root) {
@@ -622,12 +643,14 @@ impl Loop {
                 kinds.retain(|k| !git_kinds.contains(k));
                 kinds.extend(found.iter().copied());
             }
-            if batch.recheck && (!found.is_empty() || !moved.is_empty() || rechecked.is_some()) {
+            if batch.recheck && (!found.is_empty() || !moved.is_empty() || rechecked.is_some() || ignores) {
                 tracing::info!(
-                    "focus check: {found:?} changed with no file event; HEAD moved in {moved:?}; index re-read in {rechecked:?}"
+                    "focus check: {found:?} changed with no file event; HEAD moved in {moved:?}; index re-read in {rechecked:?}; ignore rules changed: {ignores}"
                 );
-            } else if !found.is_empty() {
-                tracing::debug!("git state changed: {found:?}; HEAD moved in {moved:?}");
+            } else if !found.is_empty() || ignores {
+                tracing::debug!(
+                    "git state changed: {found:?}; HEAD moved in {moved:?}; ignore rules changed: {ignores}"
+                );
             }
             self.git = next;
         }

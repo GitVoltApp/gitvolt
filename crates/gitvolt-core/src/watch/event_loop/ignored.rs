@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// How long an answer holds: a global excludes file or `info/exclude` changes unseen, so an
-/// ignored file is asked about again this often while its writes keep coming.
+/// How long an answer holds: a global excludes file changes unseen until the next snapshot
+/// (`GitState::ignores`), so an ignored file is asked about again this often while its writes
+/// keep coming.
 const IGNORE_TTL: Duration = Duration::from_secs(60);
 /// Answers kept per worktree, at most; past it they're all asked again.
 const IGNORE_MAX: usize = 4096;
@@ -82,6 +83,12 @@ impl Loop {
                 .collect();
             *self.shared.ignored.write().expect("ignored poisoned") = files;
         }
+    }
+
+    /// The rules changed: every answer goes.
+    pub(super) fn forget_ignored(&mut self) {
+        self.ignore.clear();
+        self.shared.ignored.write().expect("ignored poisoned").clear();
     }
 }
 

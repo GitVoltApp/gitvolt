@@ -195,7 +195,9 @@ impl Loop {
         }
         let rebased = match a.git {
             Some(g) => {
-                self.git = g;
+                // Ignore rules changed meanwhile aren't the write's: still a change to `handle`.
+                let ignores = std::mem::replace(&mut self.git, g).ignores;
+                self.git.ignores = ignores;
                 true
             }
             None => false,
