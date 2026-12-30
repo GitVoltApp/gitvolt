@@ -28,6 +28,10 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   worktree again, but a changed file it found that way didn't show until the next change.
 - **On macOS, Option+← and Option+→ in a read-only diff or a merge pane** (desktop app) move the caret by words. They
   went Back and Forward.
+- **A second click on the button of a searchable list closes it** (desktop app), the branch picker's among them: it
+  opened again.
+- **An "Open repository" tab opened from inside a tab group** goes after the group (desktop app): it went between its
+  tabs.
 
 ## [2.3.0] - 2026-12-23
 
