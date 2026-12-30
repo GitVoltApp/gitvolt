@@ -17,6 +17,7 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 ### Fixed
 
 - **Clicks and keys on Linux with X11** no longer lag at times, with AMD and other Mesa graphics drivers.
+- **Videos on macOS** no longer put a bouncing GitVolt icon each in the Dock while they're shown.
 
 ## [2.3.0] - 2026-12-23
 

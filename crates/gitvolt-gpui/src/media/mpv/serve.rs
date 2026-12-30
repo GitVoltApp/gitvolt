@@ -82,6 +82,23 @@ fn saved_path() -> String {
     .join(";")
 }
 
+/// Keeps the worker out of the Dock. libmpv makes a Touch Bar as it starts, window or not, and the first of its icons has
+/// AppKit register the process with LaunchServices as what its bundle says it is: a second GitVolt, which never finishes
+/// launching, so its icon bounces until the video's closed. Called background only in the process's own copy of
+/// Info.plist, it's registered as that. An activation policy (or `TransformProcessType`) would have it in the Dock first,
+/// some 35 ms: enough to push the other icons aside each time a video's opened.
+#[cfg(target_os = "macos")]
+fn stay_out_of_the_dock() {
+    use core_foundation::base::TCFType;
+    use core_foundation::boolean::CFBoolean;
+    use core_foundation::bundle::CFBundle;
+    use core_foundation::string::CFString;
+    // SAFETY: the dictionary CFBundle keeps is a mutable one (undocumented: the test below holds it to that), and nothing
+    // else in the process reads it yet.
+    let mut info = unsafe { CFBundle::main_bundle().info_dictionary().to_mutable() };
+    info.set(CFString::from_static_string("LSBackgroundOnly"), CFBoolean::true_value().into_CFType());
+}
+
 /// The worker's life: confined, says whether libmpv loads, takes the video, and plays it until the app goes.
 pub(super) fn serve() {
     let out: Out = Arc::new(Mutex::new(pipe_out()));
@@ -89,6 +106,8 @@ pub(super) fn serve() {
     crate::worker::confine();
     #[cfg(not(target_os = "linux"))]
     crate::worker::limit_memory();
+    #[cfg(target_os = "macos")]
+    stay_out_of_the_dock();
     if out.lock().map(|mut w| w.write_all(wire::MAGIC).and_then(|()| w.flush())).map_or(true, |r| r.is_err()) {
         return;
     }
@@ -294,5 +313,55 @@ fn render_frames(mut render: ffi::Render, wake: Wake, shm: Arc<Frames>, out: Out
         for seq in asked {
             tell(&out, &Tell::Done(seq));
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+    use std::process::Command;
+
+    /// The worker's side of the next test, in a process of its own: registered by the call libmpv's Touch Bar ends in,
+    /// and exits with the kind of app it's registered as.
+    #[test]
+    fn what_the_child_is_registered_as() {
+        #[link(name = "ApplicationServices", kind = "framework")]
+        unsafe extern "C" {
+            fn GetCurrentProcess(psn: *mut [u32; 2]) -> i32;
+        }
+        let Some(how) = std::env::var_os("GITVOLT_TEST_WORKER_DOCK") else { return };
+        if how == "kept out" {
+            stay_out_of_the_dock();
+        }
+        let mut psn = [0; 2];
+        // SAFETY: a `ProcessSerialNumber` (two 32-bit halves), written once.
+        assert_eq!(unsafe { GetCurrentProcess(&mut psn) }, 0);
+        let policy = objc2_app_kit::NSRunningApplication::currentApplication().activationPolicy();
+        std::process::exit(10 + policy.0 as i32);
+    }
+
+    #[test]
+    fn a_worker_in_the_apps_bundle_stays_out_of_the_dock() {
+        use objc2_app_kit::NSApplicationActivationPolicy as Policy;
+        let dir = std::env::temp_dir().join(format!("gitvolt-dock-{}", std::process::id()));
+        let contents = dir.join("Fictional.app/Contents");
+        let exe = contents.join("MacOS/fictional");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        let plist = "<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>fictional</string>\
+            <key>CFBundleIdentifier</key><string>com.example.fictional</string>\
+            <key>CFBundlePackageType</key><string>APPL</string></dict></plist>";
+        std::fs::write(contents.join("Info.plist"), plist).unwrap();
+        let this = std::env::current_exe().unwrap();
+        std::fs::hard_link(&this, &exe).or_else(|_| std::fs::copy(&this, &exe).map(drop)).unwrap();
+        let registered = |how: &str| {
+            let test = "media::mpv::serve::tests::what_the_child_is_registered_as";
+            let run = Command::new(&exe).args(["--exact", test]).env("GITVOLT_TEST_WORKER_DOCK", how).output().unwrap();
+            run.status.code().map(|c| Policy(c as isize - 10))
+        };
+        let (as_it_is, kept_out) = (registered("as it is"), registered("kept out"));
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(as_it_is, Some(Policy::Regular), "an app of its own, in the Dock");
+        assert_eq!(kept_out, Some(Policy::Prohibited));
     }
 }
