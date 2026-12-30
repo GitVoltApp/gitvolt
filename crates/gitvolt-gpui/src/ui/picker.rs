@@ -531,4 +531,18 @@ mod tests {
         assert_eq!(step(NOWHERE, false, 2), NOWHERE);
         assert_eq!(step(0, false, 4), 0);
     }
+
+    #[gpui::test]
+    fn a_second_click_on_what_opened_it_closes_it(cx: &mut gpui::TestAppContext) {
+        let (_window, mut cx, _rt) = crate::app::tests::with_rows(cx, 1);
+        cx.run_until_parked();
+        let at = cx.update(|_, cx| Ui::get(cx).anchor("toolbar.branch")).expect("the branch button").center();
+        let mut open_after_a_click = || {
+            cx.simulate_click(at, Modifiers::none());
+            cx.run_until_parked();
+            cx.update(|_, cx| is_open_on("toolbar.branch", cx))
+        };
+        let clicks = [open_after_a_click(), open_after_a_click(), open_after_a_click()];
+        assert_eq!(clicks, [true, false, true]);
+    }
 }
