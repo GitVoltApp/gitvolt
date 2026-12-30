@@ -210,7 +210,7 @@ impl GitVolt {
             return;
         };
         let me = t.forge.me.clone();
-        let now = (t.forge.kind == Some(ForgeKind::GitLab)).then(|| crate::forge::poll::now_ms() / 1000);
+        let now = (t.forge.kind == Some(ForgeKind::GitLab)).then_some(crate::forge::poll::now_ms() / 1000);
         let d2 = discussion.clone();
         self.mr_patch_threads(tab, number, move |l| {
             if let Some(d) = l.iter_mut().find(|d| d.id == d2) {
