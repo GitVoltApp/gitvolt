@@ -139,6 +139,9 @@ mod tests {
             let mut vars: Vec<String> = String::from_utf8_lossy(&out.stdout)
                 .lines()
                 .filter(|l| !l.starts_with("_="))
+                // Written `/tmp` or in full by which of the PC's MSYS programs came first, and with which TEMP: its
+                // `/tmp` is that one's, for all of them while any runs.
+                .filter(|l| !["TEMP=", "TMP=", "TMPDIR="].iter().any(|v| l.starts_with(v)))
                 .map(|l| {
                     l.replace(&given, "<git>")
                         .replace(&real, "<git>")
