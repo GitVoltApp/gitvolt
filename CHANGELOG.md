@@ -5,6 +5,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-31
+
 ### Added
 
 - **macOS menu bar:** GitVolt, Edit, Window and Help, so Cmd+H, Cmd+M and Ctrl+Cmd+F work (#52).
