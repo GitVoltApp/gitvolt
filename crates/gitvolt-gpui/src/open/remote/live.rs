@@ -214,7 +214,7 @@ fn changed_notes(rt: &tokio::runtime::Runtime, api: &crate::backend::Backends, w
 }
 
 /// Unknown host key, then known: connect, upload, the graph, a diff, stage and commit; the agent killed and the
-/// connection dropped, each reconnected; Close connection removing the agent; a key's passphrase through askpass to
+/// connection dropped, each reconnected; the tab back after a restart and connected again; Close connection removing the agent; a key's passphrase through askpass to
 /// the app's credential prompt; and `docker exec` when there's a container.
 pub(super) fn run(cx: &mut TestAppContext, target: &Target) {
     let files = Scratch::new("ssh");
@@ -359,6 +359,35 @@ pub(super) fn run(cx: &mut TestAppContext, target: &Target) {
             (g.rows.len() == 2).then_some(())
         });
     }
+
+    // The app started again (its profile read anew, as a profile switch does): the tab's there, on nothing, until Connect.
+    let was = window
+        .update(&mut cx, |v, _, cx| {
+            v.tabs[v.active].alias = Some("Notes".into());
+            v.save_tabs(cx);
+            let was = v.tabs[v.active].state_id.clone();
+            let state = json!({ "profile": v.profile, "settings": v.settings, "profiles": [] });
+            v.adopt_state(state, cx);
+            was
+        })
+        .unwrap();
+    cx.run_until_parked();
+    rt.block_on(async { tokio::time::sleep(Duration::from_secs(2)).await });
+    cx.run_until_parked();
+    let waiting = window
+        .read_with(&cx, |v, _| {
+            let t = &v.tabs[v.active];
+            (t.state_id.clone(), t.name.to_string(), t.waiting_place().is_some(), v.api.keys().len())
+        })
+        .unwrap();
+    assert_eq!(waiting, (was.clone(), "Notes".into(), true, 0), "back, and connected to nothing");
+    window.update(&mut cx, |v, _, cx| v.connect_waiting(v.tabs[v.active].id, cx)).unwrap();
+    until(&window, &mut cx, &rt, "connected again", |v| {
+        let t = &v.tabs[v.active];
+        assert_eq!(t.state_id, was);
+        (t.remote.is_some() && t.graph.is_some()).then_some(())
+    });
+    assert_eq!(rows(&window, &mut cx), ["Remote commit", "First commit"]);
 
     // Close connection: the tab closes and the agent that wasn't kept goes.
     window.update(&mut cx, |v, _, cx| v.close_connection(key.clone(), cx)).unwrap();

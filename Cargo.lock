@@ -2468,7 +2468,7 @@ checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
 
 [[package]]
 name = "gitvolt-agent"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ctor",
  "flate2",
