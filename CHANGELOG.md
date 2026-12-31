@@ -35,6 +35,9 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   repository that can't be opened stays in the reopened group instead of going missing.
 - **File changes after lost file events:** when the system drops file events (a very busy disk), GitVolt reads every
   worktree again, but a changed file it found that way didn't show until the next change.
+- **Changed ignore rules:** a rule added to `.git/info/exclude`, or removed from it, didn't show in the uncommitted files
+  until something else changed. Now it does at once, and one in your global excludes file does when you come back to
+  GitVolt's window.
 - **On macOS, Option+← and Option+→ in a read-only diff or a merge pane** (desktop app) move the caret by words. They
   went Back and Forward.
 - **A second click on the button of a searchable list closes it** (desktop app), the branch picker's among them: it

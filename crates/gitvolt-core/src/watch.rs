@@ -5,11 +5,11 @@
 //!
 //! Instead of one recursive watch per worktree, this watches every tracked
 //! directory non-recursively (from the worktree's index), plus every directory holding an
-//! untracked, non-ignored file (from the last status), `.git` and `.git/worktrees` (flat),
-//! `.git/refs` (recursive) and each linked worktree's gitdir. Ignored trees like `node_modules`
-//! or `vendor` would otherwise eat the inotify watch limit. The folders are watched within a
-//! budget (`budget`: half of inotify's limit for all repositories on Linux, `MAX_FLAT_DIRS` per
-//! repository elsewhere), the shown worktree's first. A worktree some of whose folders are left
+//! untracked, non-ignored file (from the last status), `.git`, `.git/worktrees` and `.git/info`
+//! (flat), `.git/refs` (recursive) and each linked worktree's gitdir. Ignored trees like
+//! `node_modules` or `vendor` would otherwise eat the inotify watch limit. The folders are watched
+//! within a budget (`budget`: half of inotify's limit for all repositories on Linux,
+//! `MAX_FLAT_DIRS` per repository elsewhere), the shown worktree's first. A worktree some of whose folders are left
 //! out (past the budget, or once inotify's own limit is hit) is *partial*: the watch keeps
 //! reporting what it does see there, but its status isn't cached, so every graph build re-reads
 //! it; the other worktrees' stay cached. On macOS,
@@ -21,7 +21,8 @@
 //! cached of the others until theirs land (`WipCache::use_owed`), each reported if it differs.
 //!
 //! When the window gets the focus back, `recheck` compares the refs/HEAD snapshot (and the shown
-//! worktree's index) with what the watcher last saw, in case an event was missed.
+//! worktree's index) with what the watcher last saw, in case an event was missed. The snapshot
+//! holds the ignore rules too: the global excludes file, outside the repository, isn't watched.
 //!
 //! Never triggering itself: reads (GitVolt's, git's, an editor's) only open files, which the
 //! Linux backend (`inotify`) doesn't even subscribe to, so they never wake it; `git status` runs
@@ -278,12 +279,13 @@ impl RepoWatcher {
     }
 
     /// Checks what an event may have been missed for (the window got the focus back): the
-    /// refs/HEAD/stash/config snapshot against the watcher's last one, and the shown worktree's
-    /// index against its last status (a stat, and its entries only if that moved). Whatever
-    /// moved is handled as a change: reported, and the status of each worktree whose HEAD now
-    /// resolves elsewhere (or of the shown one, its index or HEAD changed) read again. Nothing
-    /// moved runs no git. What's returned resolves once it's handled; `None` before the shown
-    /// worktree's first status is in (which reads everything anyway).
+    /// refs/HEAD/stash/config/ignore rules snapshot against the watcher's last one, and the shown
+    /// worktree's index against its last status (a stat, and its entries only if that moved).
+    /// Whatever moved is handled as a change: reported, and the status of each worktree whose HEAD
+    /// now resolves elsewhere (or of the shown one, its index or HEAD changed; of every one, if the
+    /// ignore rules did) read again. Nothing moved runs no git. What's returned resolves once it's
+    /// handled; `None` before the shown worktree's first status is in (which reads everything
+    /// anyway).
     fn recheck(&self) -> Option<oneshot::Receiver<()>> {
         if !self.ready.borrow().ready {
             return None;

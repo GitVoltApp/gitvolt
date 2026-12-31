@@ -457,14 +457,17 @@ gets close to the band's edge, so a fast scroll never shows the graph out of ste
 Only the active tab is watched (`watch.rs`, inotify through the `notify` crate). Instead of one
 recursive watch per worktree, which ignored trees like `node_modules` would exhaust, it watches
 every tracked directory (from the index) and every directory holding an untracked, non-ignored
-file, non-recursively, plus `.git`, `.git/worktrees`, each linked worktree's gitdir, and
-`.git/refs` recursively. Events are classified (worktree, index, refs, HEAD, stash, config,
-merge/rebase state), debounced (150 ms, at most 1 s while events keep coming), and a worktree change
+file, non-recursively, plus `.git`, `.git/worktrees`, `.git/info` (its `exclude`), each linked
+worktree's gitdir, and `.git/refs` recursively. Events are classified (worktree, index, refs, HEAD,
+stash, config, merge/rebase state), debounced (150 ms, at most 1 s while events keep coming), and a worktree change
 is confirmed against a digest of `git status`, so churn in ignored files and GitVolt's own reads
 never reach the UI. An index rewrite that leaves its entries as the last status found them (a
 refresh's, GitVolt's or a terminal's) calls for no status at all. Past 20 000 directories, or at
 inotify's own limit, the watch is degraded: it still reports what it sees, but every graph build
 re-reads status. During a write, the watcher is held and the write announces its own changes.
+When the ignore rules kept outside the worktrees change (`info/exclude`, the global excludes file,
+the config that names it), every worktree's status is read again; the global file isn't watched,
+but compared when the window gets the focus back.
 
 Inactive tabs aren't watched, and aren't even opened until first activated. Activating a tab
 re-reads status for every worktree.

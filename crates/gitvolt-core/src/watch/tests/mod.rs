@@ -17,6 +17,7 @@ mod classify;
 mod events;
 mod focus_check;
 mod holds;
+mod ignore_rules;
 mod status_runs;
 mod wip_lists;
 mod worktrees;

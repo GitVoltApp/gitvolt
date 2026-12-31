@@ -84,7 +84,7 @@ fn plans_flat_watches_on_tracked_dirs_only() {
     let common = root.join(".git");
     let p = plan(&common, &[WatchedWorktree { root: root.clone(), git_dir: common.clone() }]);
     assert!(p.flat.contains(&root) && p.flat.contains(&root.join("src")) && p.flat.contains(&root.join("src/deep")));
-    assert!(p.flat.contains(&common));
+    assert!(p.flat.contains(&common) && p.flat.contains(&common.join("info")));
     assert!(p.recursive.contains(&common.join("refs")));
     assert!(!p.flat.iter().any(|d| d.starts_with(root.join("node_modules"))), "untracked trees aren't watched");
 }
@@ -112,6 +112,41 @@ fn the_git_snapshot_tells_which_kinds_changed() {
     step(&|| drop(r.git(&["config", "gitvolt.test", "1"])), &[ChangeKind::Config]);
     step(&|| drop(r.git(&["switch", "-q", "snap-branch"])), &[ChangeKind::Head]);
     step(&|| drop(r.git(&["stash", "push", "-q"])), &[ChangeKind::Stash]);
+}
+
+/// The ignore rules kept outside the worktrees: `info/exclude`, and the file `core.excludesFile`
+/// names now, a relative one in each worktree. They're no kind of change of their own.
+#[test]
+fn the_git_snapshot_tells_the_ignore_rules_changed() {
+    let r = TestRepo::new();
+    fixtures::basic(&r);
+    let common = crate::platform::fs::canonicalize(r.path().join(".git")).unwrap();
+    let hotfix = crate::platform::fs::canonicalize(r.root().join("wt-hotfix")).unwrap();
+    let wts = [
+        WatchedWorktree { root: crate::platform::fs::canonicalize(r.path()).unwrap(), git_dir: common.clone() },
+        WatchedWorktree { root: hotfix.clone(), git_dir: common.join("worktrees/wt-hotfix") },
+    ];
+    let global = r.root().join("global-ignore");
+    std::fs::write(&global, "*.log\n").unwrap();
+    let digests = Default::default();
+    let mut before = git_state(&common, &wts, &digests);
+    let mut step = |f: &dyn Fn(), changed: bool, kinds: &[ChangeKind]| {
+        f();
+        let now = git_state(&common, &wts, &digests);
+        assert_eq!(before.ignores != now.ignores, changed);
+        assert_eq!(changed_kinds(&before, &now), kinds.iter().copied().collect::<BTreeSet<_>>());
+        before = now;
+    };
+    let write = |p: &Path, text: &str| std::fs::write(p, text).unwrap();
+    step(&|| write(&common.join("info/exclude"), "/x/\n"), true, &[]);
+    step(&|| write(&common.join("info/exclude"), "/x/\n"), false, &[]);
+    step(&|| drop(r.git(&["config", "gitvolt.test", "1"])), false, &[ChangeKind::Config]);
+    let name = |f: &str| drop(r.git(&["config", "core.excludesFile", f]));
+    step(&|| name(global.to_str().unwrap()), true, &[ChangeKind::Config]);
+    step(&|| write(&global, "*.log\n*.tmp\n"), true, &[]);
+    step(&|| name(".ignored-here"), true, &[ChangeKind::Config]);
+    step(&|| write(&global, ""), false, &[]);
+    step(&|| write(&hotfix.join(".ignored-here"), "*.tmp\n"), true, &[]);
 }
 
 /// Only what moves the commit a worktree's HEAD resolves to counts: a commit on its branch,

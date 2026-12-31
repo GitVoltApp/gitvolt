@@ -510,9 +510,9 @@ pub enum Request {
     },
     /// Stops every watcher (the UI's startup reset: none survive a reload); `null`.
     UnwatchAll,
-    /// The window got the focus back: this repo's watcher checks the refs and HEADs (and the
-    /// shown worktree's index) against what it last saw, and reports what an event was missed
-    /// for as a `repoChanged`. File stats and small reads; git runs only for what moved. `null`
+    /// The window got the focus back: this repo's watcher checks the refs, HEADs and ignore rules
+    /// (and the shown worktree's index) against what it last saw, and reports what an event was
+    /// missed for as a `repoChanged`. File stats and small reads; git runs only for what moved. `null`
     /// once done, at once for a repo not watched.
     RecheckRepo {
         repo: u32,

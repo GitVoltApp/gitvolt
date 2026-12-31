@@ -1,5 +1,5 @@
-//! A snapshot of the state outside the worktrees (refs, HEADs, the stash, the config), for what
-//! an overflow or a missed event may have hidden (`GitState`, `moved_tips`).
+//! A snapshot of the state outside the worktrees (refs, HEADs, the stash, the config, the ignore
+//! rules), for what an overflow or a missed event may have hidden (`GitState`, `moved_tips`).
 
 use super::classify::WatchedWorktree;
 use crate::events::ChangeKind;
@@ -17,6 +17,9 @@ pub(super) struct GitState {
     config: u64,
     pub(super) heads: u64,
     state: u64,
+    /// The ignore rules kept outside the worktrees: `info/exclude` and the global excludes file.
+    /// They change what every worktree's status lists, with no change to a file in it.
+    pub(super) ignores: u64,
     /// Per worktree root: the commit its HEAD resolves to, which its status compares the index
     /// with. A commit or reset on the checked-out branch moves it without touching HEAD.
     pub(super) tips: BTreeMap<PathBuf, Option<String>>,
@@ -118,6 +121,16 @@ fn hash_tree(h: &mut impl Hasher, dir: &Path, skip: &Path, reads: &mut Reads) {
     }
 }
 
+/// The global excludes file, as git finds it: `core.excludesFile` as configured now (a relative
+/// one is each worktree's own), else `git/ignore` in the user's config folder.
+fn excludes_files(common_dir: &Path, worktrees: &[WatchedWorktree]) -> BTreeSet<PathBuf> {
+    let file = gix::open_opts(common_dir, crate::api::open_options())
+        .ok()
+        .and_then(|r| r.config_snapshot().trusted_path("core.excludesFile").ok().flatten())
+        .or_else(|| gix::path::env::xdg_config("ignore", &mut gix::path::env::var));
+    file.map(|f| worktrees.iter().map(|w| w.root.join(&f)).collect()).unwrap_or_default()
+}
+
 /// The snapshot now; `digests` keeps what it read, for the next one.
 pub(super) fn git_state(
     common_dir: &Path,
@@ -156,6 +169,10 @@ pub(super) fn git_state(
                     hash_file(h, &w.git_dir.join(f), r);
                 }
             }
+        }),
+        ignores: digest(reads, &|h, r| {
+            hash_file(h, &common_dir.join("info/exclude"), r);
+            excludes_files(common_dir, worktrees).iter().for_each(|f| hash_file(h, f, r));
         }),
         tips: worktrees.iter().map(|w| (w.root.clone(), head_tip(&w.git_dir, common_dir, reads))).collect(),
     };

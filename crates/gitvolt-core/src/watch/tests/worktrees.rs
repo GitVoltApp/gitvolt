@@ -25,10 +25,11 @@ async fn past_the_flat_cap_the_watch_is_degraded_not_recursive() {
     let common = crate::platform::fs::canonicalize(r.path().join(".git")).unwrap();
     let root = crate::platform::fs::canonicalize(r.path()).unwrap();
     let main = WatchedWorktree { root: root.clone(), git_dir: common.clone() };
-    let p = plan_capped(&common, &[main], 3, &mut Default::default());
-    assert!(p.flat.len() == 3 && p.partial == BTreeSet::from([root]));
+    // The repository's own: `.git`, its `info`, `logs/refs` and `worktrees`.
+    let p = plan_capped(&common, &[main], 4, &mut Default::default());
+    assert!(p.flat.len() == 4 && p.partial == BTreeSet::from([root]));
     assert_eq!(p.recursive, BTreeSet::from([common.join("refs")]));
-    let (api, id, _rx) = watched_tuned(&r, Tuning { max_flat: 3, ..Default::default() }).await;
+    let (api, id, _rx) = watched_tuned(&r, Tuning { max_flat: 4, ..Default::default() }).await;
     assert!(with_watcher(&api, id, RepoWatcher::degraded));
     assert!(!api.handle(id).unwrap().wip.covered(r.path()));
 }
