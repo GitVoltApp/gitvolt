@@ -1,12 +1,12 @@
 {
   "comment": "The remote agent this app sends (its own release line, agent/v<version>), and its release assets' SHA-256s. Written by `just pin-agent <version>` from the published release's SHA256SUMS; see docs/releasing.md.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "sha256": {
-    "gitvolt-agent-0.3.0-linux-aarch64.gz": "ce5cc49081f4717d71978b4a46e0a349e594e671fa8f4732d99ca569f04c91c3",
-    "gitvolt-agent-0.3.0-linux-aarch64.xz": "31b4a65effbd6957c2548268aae90a15847186285d06b0acfa77b6f465e98921",
-    "gitvolt-agent-0.3.0-linux-x86_64.gz": "f1c2ddc164465e8597050a116245dab77ed9b2a29d3d90d4897cb3235ec265b1",
-    "gitvolt-agent-0.3.0-linux-x86_64.xz": "00e0300ebe65fc6a3e18407c1f1fe5bfc02a42f0e2bfd62f1e5c7b11c77dba64",
-    "gitvolt-agent-0.3.0-windows-aarch64.gz": "0f26640c1f47787301a9819a5952c1e3c96aeb0db5912c1178983de251982034",
-    "gitvolt-agent-0.3.0-windows-x86_64.gz": "680bb73c8d5dcc7c8f4a502de23598647e3b656fe4f3b03976f3529d15799c27"
+    "gitvolt-agent-0.4.0-linux-aarch64.gz": "634e871930f3f7cda9b84e633013a5b33e2879ded14681066a91e945be0d6b9c",
+    "gitvolt-agent-0.4.0-linux-aarch64.xz": "d9d12837a54b5e5f31f114d7f31b48735eedb65d74f7c8d9b891044e3e1ca0e3",
+    "gitvolt-agent-0.4.0-linux-x86_64.gz": "b525c3046f31f88766c96f2fe5bc7b2cb4511a2f9d4d490b2c64a21d99ede9bb",
+    "gitvolt-agent-0.4.0-linux-x86_64.xz": "256a7cc54170311108f60e7384f6a5bb8b7d7c0a5e1b12964465435de1ec82e8",
+    "gitvolt-agent-0.4.0-windows-aarch64.gz": "27a7ab260fa99765e9f4ac0da5116da322f93e457c7459f220c019898d33115a",
+    "gitvolt-agent-0.4.0-windows-x86_64.gz": "d909f665a5af7549301d0f2561e424c7a0f529496754bc7f7b2f252346e9b193"
   }
 }

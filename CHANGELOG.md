@@ -25,6 +25,8 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
   it, with the environment the launcher sets.
 - **Stashing, staging, discarding and undo are faster,** most of all on Windows, and most of all stashing some of the
   files or adding a part to the latest stash.
+- **Remote repositories** are faster in the same way, and have this version's fixes, with a new remote agent (0.4.0) that
+  GitVolt downloads after the update.
 - **On macOS, a repository with linked worktrees opens with less work:** each worktree's status is read once, not twice.
 - **Add remote, Create worktree, Add submodule and Start a feature, release or hotfix** open beside what you clicked, not
   as a dialog over the window.
