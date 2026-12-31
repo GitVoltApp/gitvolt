@@ -623,7 +623,8 @@ fn section_view(
     let el = div().flex().flex_col().min_h_0().overflow_hidden().child(head).children(body).children(failed);
     let el = match (closed, basis, conflicted_h) {
         (true, _, _) => el.flex_none(),
-        (false, Some(b), _) => el.flex_grow(0.).flex_shrink_0().flex_basis(relative(b)),
+        // The split is Unstaged's share; Staged has the rest.
+        (false, Some(b), _) if which != Which::Staged => el.flex_grow(0.).flex_shrink_0().flex_basis(relative(b)),
         (false, None, Some(h)) => el.flex_none().h(px(h)),
         _ => el.flex_1(),
     };

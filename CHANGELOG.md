@@ -5,6 +5,11 @@ All notable changes to GitVolt (called GitBolt before 0.7.0) are listed here, ne
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Staged list fills the space below Unstaged** (desktop app), wherever the handle between them is: it stopped short
+  with the handle above the middle, and its last files were out of reach with it below.
+
 ## [2.4.0] - 2026-12-31
 
 ### Added

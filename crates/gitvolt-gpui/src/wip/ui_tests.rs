@@ -711,3 +711,35 @@ fn create_file_from_the_palette_is_on_the_unstaged_list(cx: &mut TestAppContext)
     assert_eq!(place(&cx), (None, true), "the edits stay as they are");
     assert_eq!(window.read_with(&cx, |v, _| v.tabs[0].selected).unwrap(), Some(1));
 }
+
+/// Wherever the handle between them is, Staged's list ends where the panel's space does: Unstaged has its share, Staged the
+/// rest.
+#[gpui::test]
+fn staged_has_all_the_height_unstaged_leaves(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..60).map(|i| format!("f{i:02}.txt")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "M")).collect();
+    let (window, mut cx, _rt) = wip_window(cx, &files, &files);
+    for ratio in [0.3, 0.5, 0.7] {
+        // The second frame has the panel's height from the first.
+        for _ in 0..2 {
+            window
+                .update(&mut cx, |v, _, cx| {
+                    v.wip_ratio = ratio;
+                    cx.notify();
+                })
+                .unwrap();
+            cx.run_until_parked();
+        }
+        let (panel, unstaged, staged) = window
+            .update(&mut cx, |v, _, cx| {
+                let wip = v.tabs[0].files.as_ref().unwrap().wip.as_ref().unwrap();
+                let list = |which| wip.section(which).list.0.borrow().base_handle.bounds();
+                let panel = crate::ui::Ui::get(cx).anchor("wip-split").unwrap();
+                (panel, list(Which::Unstaged), list(Which::Staged))
+            })
+            .unwrap();
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+        assert!(near(unstaged.bottom(), panel.top() + panel.size.height * ratio), "{ratio}: {unstaged:?} in {panel:?}");
+        assert!(near(staged.bottom(), panel.bottom()), "{ratio}: {staged:?} in {panel:?}");
+    }
+}
